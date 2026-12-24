@@ -117,17 +117,30 @@ const STOCK: &[(&str, &str)] = &[
     ("app_library", "cosmic-app-library"),
     (
         "brightness_down",
+        "busctl --user call com.system76.CosmicSettingsDaemon /com/system76/CosmicSettingsDaemon com.system76.CosmicSettingsDaemon DecreaseDisplayBrightness",
+    ),
+    (
+        "brightness_down",
         "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.BrightnessDown",
     ),
     (
         "brightness_up",
+        "busctl --user call com.system76.CosmicSettingsDaemon /com/system76/CosmicSettingsDaemon com.system76.CosmicSettingsDaemon IncreaseDisplayBrightness",
+    ),
+    (
+        "brightness_up",
         "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.BrightnessUp",
+    ),
+    (
+        "input_source_switch",
+        "busctl --user call com.system76.CosmicSettingsDaemon /com/system76/CosmicSettingsDaemon com.system76.CosmicSettingsDaemon InputSourceSwitch",
     ),
     ("launcher", "cosmic-launcher"),
     (
         "launcher",
         "gdbus call --session --dest os.athanor.Launcher1 --object-path /os/athanor/Launcher1 --method os.athanor.Launcher1.Show",
     ),
+    ("log_out", "cosmic-osd log-out"),
     (
         "log_out",
         "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.AskLogOut",
@@ -136,29 +149,40 @@ const STOCK: &[(&str, &str)] = &[
         "mute",
         "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.ToggleMute",
     ),
+    ("mute", "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"),
     (
         "mute_mic",
         "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.ToggleMicMute",
     ),
+    ("mute_mic", "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"),
     (
         "play_next",
         "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.Next",
     ),
+    ("play_next", "playerctl next"),
     (
         "play_pause",
         "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.PlayPause",
     ),
+    ("play_pause", "playerctl play-pause"),
     (
         "play_prev",
         "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.Previous",
     ),
+    ("play_prev", "playerctl previous"),
+    ("power_off", "cosmic-osd shutdown"),
     (
         "power_off",
         "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.AskPowerOff",
     ),
+    ("touchpad_toggle", "cosmic-osd touchpad"),
     (
         "touchpad_toggle",
         "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.ToggleTouchpad",
+    ),
+    (
+        "volume_lower",
+        "busctl --user call com.system76.CosmicSettingsDaemon /com/system76/CosmicSettingsDaemon com.system76.CosmicSettingsDaemon VolumeDown",
     ),
     (
         "volume_lower",
@@ -166,8 +190,14 @@ const STOCK: &[(&str, &str)] = &[
     ),
     (
         "volume_raise",
+        "busctl --user call com.system76.CosmicSettingsDaemon /com/system76/CosmicSettingsDaemon com.system76.CosmicSettingsDaemon VolumeUp",
+    ),
+    (
+        "volume_raise",
         "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.VolumeUp",
     ),
+    ("window_switcher", "cosmic-launcher alt-tab"),
+    ("window_switcher_previous", "cosmic-launcher shift-alt-tab"),
     ("workspace_overview", "cosmic-workspaces"),
 ];
 
@@ -529,13 +559,20 @@ mod tests {
         let (bindings, skipped) = parse(
             "schema = 1\n[system_actions]\nworkspace_overview = \"cosmic-workspaces\"\n\
              launcher = \"cosmic-launcher\"\napp_library = \"my-library\"\n\
+             window_switcher = \"cosmic-launcher alt-tab\"\n\
+             window_switcher_previous = \"cosmic-launcher shift-alt-tab\"\n\
+             log_out = \"cosmic-osd log-out\"\n\
              volume_raise = \"gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.VolumeUp\"\n",
         )
         .expect("read");
-        assert_eq!(skipped.len(), 3, "{skipped:?}");
+        assert_eq!(skipped.len(), 6, "{skipped:?}");
         assert_eq!(
             action(&bindings, SUPER, Keysym::w),
             Some(Action::Call(&OVERVIEW))
+        );
+        assert_eq!(
+            action(&bindings, ALT, Keysym::Tab),
+            Some(Action::Call(&SWITCHER_NEXT))
         );
         assert_eq!(bindings.super_alone(), Action::Call(&LAUNCHER));
         assert_eq!(bindings.command(0), Some("my-library"));

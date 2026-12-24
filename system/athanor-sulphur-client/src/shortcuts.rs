@@ -838,8 +838,8 @@ mod store_tests {
     }
 
     /// The compiled-in copy reads whole: 90 defaults and Athanor's Super+C, eight protected
-    /// keys, the launcher's command, COSMIC's stock ones for the launcher, the library and the
-    /// overview, and the twelve of the on-screen display.
+    /// keys, the launcher's command, the twelve of the on-screen display, and COSMIC's stock one
+    /// for each action Athanor carries out itself.
     #[test]
     fn the_defaults_copy_reads() {
         let os13 = os13();
@@ -850,7 +850,9 @@ mod store_tests {
             os13.systems[system].as_array().expect("a list").iter().filter_map(Value::as_str).collect()
         };
         assert_eq!(ours("launcher").len(), 2);
-        assert_eq!(ours("launcher")[1], "cosmic-launcher");
+        assert_eq!(ours("launcher")[0], "cosmic-launcher");
+        assert_eq!(ours("window_switcher"), ["cosmic-launcher alt-tab"]);
+        assert_eq!(ours("window_switcher_previous"), ["cosmic-launcher shift-alt-tab"]);
         assert_eq!(ours("app_library"), ["cosmic-app-library"]);
         assert_eq!(ours("workspace_overview"), ["cosmic-workspaces"]);
         let osd = |list: &Value| list.to_string().contains("--dest os.athanor.Osd1 ");
@@ -1033,7 +1035,11 @@ mod store_tests {
         assert_eq!(import(&locked, Some(&defaults)).expect("defaults only"), "imported");
         assert!(!store.dir().join(FILE).exists(), "nothing to write");
         // COSMIC's stock launcher is not the user's command: Super alone keeps the launcher.
-        let stock = cosmic(&dir, None, Some("{ Launcher: \"cosmic-launcher\" }"));
+        let stock = cosmic(
+            &dir,
+            None,
+            Some("{ Launcher: \"cosmic-launcher\", WindowSwitcher: \"cosmic-launcher alt-tab\" }"),
+        );
         assert_eq!(import(&locked, Some(&stock)).expect("stock launcher"), "imported");
         assert!(!store.dir().join(FILE).exists(), "no command for the launcher");
         fs::remove_dir_all(dir).expect("cleanup");
