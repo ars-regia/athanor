@@ -1,0 +1,81 @@
+{
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "name": "known-vulnerable",
+  "documentNamespace": "https://spdx.org/spdxdocs/athanor-known-vulnerable",
+  "creationInfo": {
+    "created": "2026-12-24T00:00:00Z",
+    "creators": ["Organization: Athanor"]
+  },
+  "packages": [
+    {
+      "SPDXID": "SPDXRef-Package-rpm-fedora-release-common-fixture",
+      "name": "fedora-release-common",
+      "versionInfo": "45-14",
+      "supplier": "Organization: Fedora Project",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:rpm/athanor/fedora-release-common@45-14?arch=noarch&distro=athanor-45"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-rpm-grub2-common-fixture",
+      "name": "grub2-common",
+      "versionInfo": "1:2.12-83.fc45",
+      "supplier": "Organization: Fedora Project",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:rpm/athanor/grub2-common@2.12-83.fc45?arch=noarch&distro=athanor-45&epoch=1&upstream=grub2-2.12-83.fc45.src.rpm"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-rpm-athanor-fixture-fixture",
+      "name": "athanor-fixture",
+      "versionInfo": "1.0.0-1",
+      "supplier": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:rpm/athanor/athanor-fixture@1.0.0-1?arch=x86_64&distro=athanor-45"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-go-module-golang.org-x-net-fixture",
+      "name": "golang.org/x/net",
+      "versionInfo": "v0.50.0",
+      "supplier": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/golang.org/x/net@v0.50.0"
+        }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "spdxElementId": "SPDXRef-Package-rpm-athanor-fixture-fixture",
+      "relatedSpdxElement": "SPDXRef-Package-go-module-golang.org-x-net-fixture",
+      "relationshipType": "OTHER",
+      "comment": "ownership-by-file-overlap: indicates that the parent package claims ownership of a child package"
+    }
+  ]
+}

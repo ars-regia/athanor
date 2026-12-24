@@ -10,13 +10,13 @@
 # an environment of its own, DIR/semgrep, from the hashes of requirements-semgrep.txt, so that
 # its dependencies cannot move those pins; DIR/bin/semgrep runs it.
 #
-# cargo-mutants joins them when ATHANOR_INSTALL_MUTANTS=1.
+# cargo-mutants joins them when ATHANOR_INSTALL_MUTANTS=1, grype when ATHANOR_INSTALL_GRYPE=1.
 #
 # --cosign-only installs DIR/bin/cosign alone, verified the same way, with no virtual environment
 # and no other tool: the bump bot and Bot Merge verify upstream base images with it (ADR-0152), in
 # jobs that hold a bots App token.
 #
-# Usage: [ATHANOR_INSTALL_SEMGREP=1] [ATHANOR_INSTALL_MUTANTS=1] install-tools.sh DIR
+# Usage: [ATHANOR_INSTALL_SEMGREP=1] [ATHANOR_INSTALL_MUTANTS=1] [ATHANOR_INSTALL_GRYPE=1] install-tools.sh DIR
 #        install-tools.sh --cosign-only DIR
 set -euo pipefail
 
@@ -58,6 +58,10 @@ REGISTRY_SHA256=61c9a2c0d5981a78482025b6b69728521fbc78506d68b223d4a2eb825de5ca3d
 # GitHub reports for the release asset.
 CARGO_MUTANTS_URL=https://github.com/sourcefrog/cargo-mutants/releases/download/v27.1.0/cargo-mutants-x86_64-unknown-linux-gnu.tar.gz
 CARGO_MUTANTS_SHA256=dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e
+# grype, which the daily scan of the published images runs (scripts/ci/image_vulnerabilities.py),
+# installed only when ATHANOR_INSTALL_GRYPE=1. The digest matches the one GitHub reports.
+GRYPE_URL=https://github.com/anchore/grype/releases/download/v0.124.0/grype_0.124.0_linux_amd64.tar.gz
+GRYPE_SHA256=eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe
 
 # fetch URL SHA256 FILE: downloads URL to FILE and fails unless FILE has digest SHA256.
 # curl's own --retry gives up within seconds; a GitHub release download answered 504 for
@@ -107,4 +111,8 @@ tar -xzf "$dir/download/registry.tar.gz" -C "$dir/bin" registry
 if [ "${ATHANOR_INSTALL_MUTANTS:-}" = 1 ]; then
     fetch "$CARGO_MUTANTS_URL" "$CARGO_MUTANTS_SHA256" "$dir/download/cargo-mutants.tar.gz"
     tar -xzf "$dir/download/cargo-mutants.tar.gz" -C "$dir/bin" cargo-mutants
+fi
+if [ "${ATHANOR_INSTALL_GRYPE:-}" = 1 ]; then
+    fetch "$GRYPE_URL" "$GRYPE_SHA256" "$dir/download/grype.tar.gz"
+    tar -xzf "$dir/download/grype.tar.gz" -C "$dir/bin" grype
 fi
