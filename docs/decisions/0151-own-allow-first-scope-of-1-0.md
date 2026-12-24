@@ -70,6 +70,9 @@ The estimate the maintainer accepted for an empty list, with this scope, is late
      #1369, #1377, #1660, #1661, #1662, #1663 and #1664. #410 is not done (its items still to
      observe are open), so it moves and is not closed. #1364 to #1369 move because spike S1
      passed on 2026-11-20 without them.
+     *Amended on 2026-12-24 (maintainer decision):* #1173, the nightly scan of the published
+     images for known vulnerabilities, comes back into 1.0, and decision 2 does not hold it. The
+     rest of PB8 stays in 1.1.
    *Amended on 2026-12-13 (maintainer decision, #1653, #1654, #1655, #1420, #1424):* Five more
    items are placed, none of which serves an empty `own-allow.txt`:
    - **Report a problem and PB8 (#1655).** `athanor-report-problem` (`doc_report_problem.md` RP1)

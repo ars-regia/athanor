@@ -33,6 +33,13 @@ On 2026-10-08 the maintainer decided:
    `system/kernel-artifacts.sh`, the image build) keep verifying that record, since they run on
    GitHub and would gain nothing from refusing GitHub's identity; no check after the release
    signing step, and no verifier outside GitHub, relies on it.
+   *Amended on 2026-12-24 (maintainer decision, #1173):* one exception. The nightly scan of the
+   published images for known vulnerabilities (`scripts/ci/image_vulnerabilities.py`,
+   `doc_pipeline.md` PL27) verifies the image's digest with the project key first, and only then
+   reads that digest's SBOM under its keyless attestation, because a release signs the image with
+   the project key and not its SBOM. The scan only reports: it decides nothing about what is
+   signed, promoted or installed. The risk accepted is that whoever forges the keyless
+   attestation can hide a vulnerability from the report. No other check may use the exception.
 3. The key stays in the custody of ADR-0084. A hardware security module is not adopted for 1.0; it
    is reconsidered when a second maintainer joins, together with ADR-0084.
 4. A private Fulcio and Rekor are not adopted.
