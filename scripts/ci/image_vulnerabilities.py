@@ -12,15 +12,17 @@ built are given to it under Fedora's name and release, read from the image's own
 fedora-release-common. No Fedora advisory covers an RPM somebody else built (Azoth, Athanor's own
 and rebuilt packages, RPM Fusion, negativo17, NVIDIA): it is left out and named in the report.
 
-A finding of high or critical severity whose fix can be shipped fails the run (PL26): a Fedora
-RPM with a fixed build, or a component compiled into a package this repository builds. A component
-inside a package somebody else builds waits for that package: it is listed, like every finding
-without a fix. The report names packages, versions and advisories, never how one is exploited.
+A finding of high or critical severity, or that nobody has rated yet, fails the run when its fix
+can be shipped: a Fedora RPM with a fixed build, or a component compiled into a package this
+repository builds. A component inside a package somebody else builds waits for that package. That
+one, a finding without a fix and one below high severity are only listed. The report names packages,
+versions and advisories, never how one is exploited.
 
 A run that saw nothing does not pass. It fails when the database, a signature or an SBOM cannot be
 had, when an SBOM holds no Fedora package, when the database holds no advisory for the image's
 Fedora release, and when fixtures/known-vulnerable.spdx.json, scanned first in the same way, is not
-reported.
+reported. The database carries no signature: grype checks it against the checksum that its publisher
+serves over TLS, and refuses one that is too old.
 
 Usage: image_vulnerabilities.py [--image NAME]...
 Environment: REGISTRY (default <REGISTRY_HOST or ghcr.io>/<GITHUB_REPOSITORY_OWNER>);
@@ -31,6 +33,7 @@ iso-v0), as in system/tier-digests.sh. Needs grype, cosign, skopeo and bash on P
 import argparse
 import base64
 import collections
+import datetime
 import json
 import os
 import pathlib
@@ -51,7 +54,8 @@ ISSUER = "https://token.actions.githubusercontent.com"
 SPDX = "https://spdx.dev/Document"
 OSTREE_OBJECT = "/sysroot/ostree/repo/objects/"
 RANK = ("critical", "high", "medium", "low", "negligible", "unknown")
-ALERTING = ("critical", "high")
+# An unrated finding may be a high one, so it is not passed over.
+ALERTING = ("critical", "high", "unknown")
 # Succeeds when any of the keys verifies the reference: during a rotation the checkout holds two.
 # No transparency log: the key is the trust root (UT2, system/kernel-artifacts.sh).
 ANY_KEY = """ref=$1; shift
@@ -60,7 +64,8 @@ for key; do
 done
 exit 1"""
 
-Finding = collections.namedtuple("Finding", "package installed fixed severity ids")
+# advisories: [(fixed version, or "" without a fix, advisory, severity)]
+Finding = collections.namedtuple("Finding", "package installed advisories")
 Report = collections.namedtuple(
     "Report", "alerts waiting unfixed below unmatched fedora"
 )
@@ -102,8 +107,13 @@ def sbom_of(repo, digest):
                 raise Unreadable(
                     f"{reference}: the attestation is not an SBOM of this digest"
                 )
-            documents.append(statement["predicate"])
-        return max(documents, key=lambda d: d["creationInfo"]["created"])
+            sbom = statement["predicate"]
+            created = datetime.datetime.fromisoformat(sbom["creationInfo"]["created"])
+            # A date still to come would hide every later SBOM of this digest.
+            if created > datetime.datetime.now(datetime.UTC):
+                raise Unreadable(f"{reference}: an SBOM is dated in the future")
+            documents.append((created, sbom))
+        return max(documents, key=lambda d: d[0])[1]
     except (KeyError, TypeError, ValueError) as e:
         raise Unreadable(f"{reference}: the attested SBOM cannot be read: {e!r}") from e
 
@@ -219,19 +229,14 @@ def classify(sbom, found):
             group = "waiting"
         else:
             group = "alerts"
-        entry = groups[group].setdefault((label, installed), (set(), set(), set()))
-        entry[0].update(fix["versions"])
-        entry[1].add(level)
-        entry[2].add(match["vulnerability"]["id"])
+        fixed = " or ".join(fix["versions"]) if fix["state"] == "fixed" else ""
+        groups[group].setdefault((label, installed), set()).add(
+            (fixed, match["vulnerability"]["id"], level)
+        )
     listed = {
         group: [
-            Finding(
-                *key,
-                " or ".join(sorted(fixed)),
-                min(levels, key=RANK.index),
-                sorted(ids),
-            )
-            for key, (fixed, levels, ids) in sorted(entries.items())
+            Finding(*key, sorted(advisories))
+            for key, advisories in sorted(entries.items())
         ]
         for group, entries in groups.items()
     }
@@ -255,26 +260,36 @@ def self_test(work):
         )
 
 
+def fail(message):
+    """Says it at once and in the report too, so a run cut short still names its failures."""
+    print(f"image_vulnerabilities: {message}", file=sys.stderr)
+    print(f"**Failed:** {message}\n", flush=True)
+
+
 def show(title, report):
     print(
         f"## {title}\n\n{report.fedora} Fedora packages matched against Fedora's advisories.\n"
     )
     for heading, findings in (
-        ("To update: high or critical, with a fix that can be shipped", report.alerts),
+        (
+            "To update: high, critical or unrated, with a fix that can be shipped",
+            report.alerts,
+        ),
         ("Fixed upstream, waiting for the vendor of the package", report.waiting),
         ("No fix yet", report.unfixed),
+        ("Fixed, below high severity", report.below),
     ):
         print(f"### {heading}: {len(findings)}\n")
         for f in findings:
-            fixed = f", fixed in {f.fixed}" if f.fixed else ""
-            print(
-                f"- {f.package} {f.installed}{fixed} ({f.severity}: {', '.join(f.ids)})"
+            each = (
+                f"{advisory} ({level}{', fixed in ' + fixed if fixed else ''})"
+                for fixed, advisory, level in f.advisories
             )
+            print(f"- {f.package} {f.installed}: {', '.join(each)}")
         if findings:
             print()
-    print(f"Fixed, below high severity: {len(report.below)} packages.\n")
     print(f"### Not matched, no Fedora advisory covers them: {len(report.unmatched)}\n")
-    print(", ".join(report.unmatched) + "\n")
+    print(", ".join(report.unmatched) + "\n", flush=True)
 
 
 def main(argv=None):
@@ -285,7 +300,7 @@ def main(argv=None):
     registry = (
         os.environ.get("REGISTRY") or f"{host}/{os.environ['GITHUB_REPOSITORY_OWNER']}"
     ).lower()
-    failures = []
+    failed = False
     with tempfile.TemporaryDirectory() as tmp:
         work = pathlib.Path(tmp)
         try:
@@ -294,7 +309,7 @@ def main(argv=None):
             os.environ["GRYPE_DB_AUTO_UPDATE"] = "false"
             self_test(work)
         except Unreadable as e:
-            print(f"image_vulnerabilities: {e}", file=sys.stderr)
+            fail(e)
             return 1
         for image in images:
             repo = f"{registry}/{image}"
@@ -303,12 +318,14 @@ def main(argv=None):
                 try:
                     digest = tag_digest(repo, tag)
                 except Unreadable as e:
-                    failures.append(str(e))
+                    fail(e)
+                    failed = True
                     continue
                 if digest:
                     digests[digest].append(tag)
                 elif tag == "latest":
-                    failures.append(f"{image}: :latest does not exist")
+                    fail(f"{image}: :latest does not exist")
+                    failed = True
                 else:
                     # A :stable that a promotion made and somebody deleted: stable_promotions.py.
                     print(f"{image} has no :stable.\n")
@@ -317,14 +334,14 @@ def main(argv=None):
                 try:
                     report = scan(sbom_of(repo, digest), work)
                 except Unreadable as e:
-                    failures.append(f"{title}: {e}")
+                    fail(f"{title}: {e}")
+                    failed = True
                     continue
                 show(title, report)
                 if report.alerts:
-                    failures.append(f"{title}: {len(report.alerts)} packages to update")
-    for failure in failures:
-        print(f"image_vulnerabilities: {failure}", file=sys.stderr)
-    return 1 if failures else 0
+                    fail(f"{title}: {len(report.alerts)} packages to update")
+                    failed = True
+    return int(failed)
 
 
 if __name__ == "__main__":

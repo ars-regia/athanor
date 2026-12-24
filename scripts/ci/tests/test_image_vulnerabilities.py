@@ -19,11 +19,11 @@ FEDORA, OURS, OTHER = (
 )
 
 
-def match(vulnerability, level, fixed=None, related=()):
+def match(vulnerability, level, fixed=None, related=(), state="unknown"):
     fix = (
         {"state": "fixed", "versions": [fixed]}
         if fixed
-        else {"state": "unknown", "versions": []}
+        else {"state": state, "versions": []}
     )
     return {
         "vulnerability": {"id": vulnerability, "severity": level, "fix": fix},
@@ -57,7 +57,7 @@ RELEASE = package("fedora-release-common", "45-14")
 AZOTH = package("kernel", "7.3.8-300.azoth.fc45", supplier=OURS)
 
 
-def statement(digest, packages, relationships=(), created="2026-12-24T00:00:00Z"):
+def statement(digest, packages, relationships=(), created="2026-12-01T00:00:00Z"):
     return {
         "predicateType": "https://spdx.dev/Document",
         "subject": [{"digest": {"sha256": digest.removeprefix("sha256:")}}],
@@ -145,7 +145,18 @@ class ImageVulnerabilities(unittest.TestCase):
         self.sbom(RELEASE, package("grub2-common", "2.12-83.fc45"))
         out = self.red("1 packages to update")
         self.assertIn(
-            "- grub2-common 2.12-83.fc45, fixed in 1:2.12-84.fc45 (high: FEDORA-1)", out
+            "- grub2-common 2.12-83.fc45: FEDORA-1 (high, fixed in 1:2.12-84.fc45)", out
+        )
+
+    def test_each_advisory_has_its_own_fixed_version(self):
+        self.fx["advisories"]["fedora:45"]["curl"] = [
+            match("FEDORA-7", "High", "2-1"),
+            match("FEDORA-6", "Critical", "3-1"),
+        ]
+        self.sbom(RELEASE, package("curl", "1-1"))
+        self.assertIn(
+            "- curl 1-1: FEDORA-7 (high, fixed in 2-1), FEDORA-6 (critical, fixed in 3-1)",
+            self.red("1 packages to update"),
         )
 
     def test_an_unrated_advisory_takes_the_severity_of_its_cves(self):
@@ -157,19 +168,32 @@ class ImageVulnerabilities(unittest.TestCase):
         )
         self.fx["advisories"]["fedora:45"]["curl"] = [advisory]
         self.sbom(RELEASE, package("curl", "1-1"))
-        self.assertIn("(critical: FEDORA-3)", self.red("1 packages to update"))
+        self.assertIn("FEDORA-3 (critical,", self.red("1 packages to update"))
+
+    def test_a_finding_nobody_rated_alerts(self):
+        for related in ((), [("CVE-1", "Unknown")]):
+            with self.subTest(related):
+                self.fx["advisories"]["fedora:45"]["curl"] = [
+                    match("FEDORA-8", "Unknown", "2-1", related=related)
+                ]
+                self.sbom(RELEASE, package("curl", "1-1"))
+                self.assertIn("FEDORA-8 (unknown,", self.red("1 packages to update"))
 
     def test_a_finding_without_a_fix_is_listed_only(self):
-        self.fx["advisories"]["fedora:45"]["curl"] = [match("FEDORA-4", "Critical")]
-        self.sbom(RELEASE, package("curl", "1-1"))
-        self.assertIn("- curl 1-1 (critical: FEDORA-4)", self.green())
+        for state in ("unknown", "not-fixed", "wont-fix"):
+            with self.subTest(state):
+                self.fx["advisories"]["fedora:45"]["curl"] = [
+                    match("FEDORA-4", "Critical", state=state)
+                ]
+                self.sbom(RELEASE, package("curl", "1-1"))
+                self.assertIn("- curl 1-1: FEDORA-4 (critical)\n", self.green())
 
-    def test_a_fix_below_high_severity_is_counted_only(self):
+    def test_a_fix_below_high_severity_is_listed_only(self):
         self.fx["advisories"]["fedora:45"]["curl"] = [
             match("FEDORA-5", "Medium", "2-1")
         ]
         self.sbom(RELEASE, package("curl", "1-1"))
-        self.assertIn("Fixed, below high severity: 1 packages", self.green())
+        self.assertIn("- curl 1-1: FEDORA-5 (medium, fixed in 2-1)", self.green())
 
     def component(self, *suppliers):
         net = package("golang.org/x/net", "v0.50.0", "golang", OURS)
@@ -232,7 +256,9 @@ class ImageVulnerabilities(unittest.TestCase):
             with self.subTest(name):
                 advisories = self.fx["advisories"]["fedora:45"]
                 kept = advisories.pop(name)
-                self.assertEqual(self.red("the vulnerable fixture is not reported"), "")
+                self.assertNotIn(
+                    "## ", self.red("the vulnerable fixture is not reported")
+                )
                 advisories[name] = kept
 
     def test_the_signature_of_a_project_key_is_required(self):
@@ -249,6 +275,9 @@ class ImageVulnerabilities(unittest.TestCase):
         )
         self.fx["attested"] = {f"{IMAGE}@{D1}": [statement(D2, [RELEASE])]}
         self.red("not an SBOM of this digest")
+        other = {**statement(D1, [RELEASE]), "predicateType": "https://slsa.dev/x"}
+        self.fx["attested"] = {f"{IMAGE}@{D1}": [other]}
+        self.red("not an SBOM of this digest")
         self.fx["attested"] = {}
         self.red("no matching attestations")
 
@@ -258,8 +287,22 @@ class ImageVulnerabilities(unittest.TestCase):
             [RELEASE, package("grub2-common", "2.12-83.fc45")],
             created="2026-01-01T00:00:00Z",
         )
-        self.fx["attested"][f"{IMAGE}@{D1}"].insert(0, old)
-        self.green()
+        new = statement(D1, [RELEASE])
+        for order in ([old, new], [new, old]):
+            self.fx["attested"][f"{IMAGE}@{D1}"] = order
+            self.green()
+
+    def test_an_sbom_dated_in_the_future_fails(self):
+        self.fx["attested"][f"{IMAGE}@{D1}"].append(
+            statement(D1, [RELEASE], created="2999-01-01T00:00:00Z")
+        )
+        self.red("dated in the future")
+
+    def test_every_trusted_branch_is_accepted(self):
+        self.assertEqual(self.scan(TIER_TRUSTED_REFS="iso-v0 main").returncode, 0)
+        self.assertIn(
+            r"@refs/heads/(iso\-v0|main)$", (self.dir / "fx.json.log").read_text()
+        )
 
     def test_no_trusted_branch_is_an_error(self):
         r = self.scan(TIER_TRUSTED_REFS="")
@@ -282,7 +325,7 @@ class ImageVulnerabilities(unittest.TestCase):
         ):
             with self.subTest(text):
                 self.fx["errors"] = [text]
-                self.red("transport failure")
+                self.assertIn("**Failed:** ", self.red("transport failure"))
 
 
 if __name__ == "__main__":

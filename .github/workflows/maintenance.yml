@@ -105,14 +105,15 @@ jobs:
         run: python3 scripts/ci/stable_promotions.py
 
   # Known vulnerabilities of the images people run (#1173, PL27): :stable and :latest of every
-  # system image, from their SBOM. Red when a high or critical finding has a fix that can be shipped,
-  # and when the scan could not see what it should; the report is the summary of the run. The job
+  # system image, from their SBOM. Red when a high, critical or unrated finding has a fix that can be
+  # shipped, and when the scan could not see what it should; the report is the summary of the run.
+  # The time allows for every digest to fail after the waits of forge/scripts/retry.sh. The job
   # holds no environment, no write permission and no secret: the images are public.
   image-vulnerabilities:
     if: ${{ github.event.schedule != '23 6 * * 1' }}
     name: Published images have no known vulnerability to fix
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:

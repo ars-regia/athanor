@@ -26,7 +26,11 @@ def grype(fx, args):
     distro = option(args, "--distro")
     known = fx["advisories"].get(distro, {})
     if args[:2] == ["db", "search"]:
-        print(json.dumps(list(known)))
+        # The real one prints an empty list when the limit is reached.
+        unlimited = option(args, "--limit") == "0"
+        print(
+            json.dumps([n for n in known if unlimited and n == option(args, "--pkg")])
+        )
         return
     sbom = json.loads(pathlib.Path(args[0].removeprefix("sbom:")).read_text())
     found = []

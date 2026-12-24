@@ -38,8 +38,9 @@ On 2026-10-08 the maintainer decided:
    `doc_pipeline.md` PL27) verifies the image's digest with the project key first, and only then
    reads that digest's SBOM under its keyless attestation, because a release signs the image with
    the project key and not its SBOM. The scan only reports: it decides nothing about what is
-   signed, promoted or installed. The risk accepted is that whoever forges the keyless
-   attestation can hide a vulnerability from the report. No other check may use the exception.
+   signed, promoted or installed. The risk accepted is that whoever obtains such an attestation, by
+   forging it or by running the trusted workflow, and can write to the registry, can hide a
+   vulnerability from the report. No other check may use the exception.
 3. The key stays in the custody of ADR-0084. A hardware security module is not adopted for 1.0; it
    is reconsidered when a second maintainer joins, together with ADR-0084.
 4. A private Fulcio and Rekor are not adopted.

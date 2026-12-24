@@ -57,7 +57,7 @@ hours: never use it as a check.
   YAML only checks out, calls them and uploads their output (`.github/workflows/AGENTS.md`).
   No hard-coded registry owner; prefer OCI or a file on disk to a GitHub-only mechanism. Every
   verifier outside the pipeline trusts only the project key; the keyless build record serves only the
-  in-pipeline checks before release signing, and the nightly scan once that key verified the image (ADR-0096).
+  in-pipeline checks before release signing, and its SBOM the nightly scan, once that key verified the image (ADR-0096).
 - **No attribution.** No model names, "Generated with" lines, co-author trailers or session
   links in code, commits, pull requests or documents.
 - **One logical change per commit.** Report unrelated problems instead of fixing them in

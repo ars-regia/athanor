@@ -614,13 +614,16 @@ a `not_affected` statement is written only with its analysis.
 alert of PL51; findings without a fix are listed in the weekly statistics.
 In 1.0 the job `image-vulnerabilities` (`scripts/ci/image_vulnerabilities.py`, #1173) scans
 `:stable` and `:latest` of every system image with grype. It verifies the digest with the
-project key, then reads its SBOM (PL17). A high or critical finding with a fix that Fedora or
-this repository can ship fails the job, which raises the alert of PL51 and names the package
-and the fixed version; the other findings, and the packages the scanner cannot match, such as
-the Azoth kernel, are listed in the report. The job also fails when an SBOM or the vulnerability
-database cannot be read or verified, when no Fedora package is recognised, and when a fixture
-with a known vulnerability is not reported. The CVD workflow and the weekly statistics come
-with PB8.
+project key, then reads its SBOM (PL17). A high, critical or unrated finding fails the job when it
+is in a Fedora RPM with a fixed build, or in a component inside a package this repository builds
+that has a fixed version; the failure raises the alert of PL51, and the report names the package
+and the fixed version. The other findings are only listed: those with no fix, those below high,
+and those in a component inside a package somebody else builds, which waits for that package.
+The packages the scanner cannot match, such as the Azoth kernel, are named. The job also fails
+when a signature, an SBOM or the vulnerability database cannot be read or verified, when no
+Fedora package is recognised, when `:latest` is missing, and when a fixture with a known
+vulnerability is not reported. A missing `:stable`, as of an image never promoted, is named and
+does not fail it. The CVD workflow and the weekly statistics come with PB8.
 
 **PL28. Static analysis runs on every pull request** through `just check` (clippy, ruff,
 shellcheck, actionlint, cargo deny) and CodeQL runs weekly for Rust, Python and the
