@@ -6,11 +6,11 @@ center drawn for one frame at the output's corner (#2174). athanor-sulphur-tap, 
 with its rig-only feature `frame-tap`, writes every frame it draws as <output>-<tick>.rgba. The
 first is the empty output, of one colour, the last the output once it has settled. The tiles of
 TILE pixels where the two differ are where the surfaces belong, and every tile a frame between them
-changes must be one of these. The first frame that breaks this goes to <png>, or the last one when none does. Fails too when the run
-proves nothing: fewer than three frames, frames of a second output, which nothing here reads, a
-first frame that shows something, a settled change too small to be a surface, or one that leaves
-less than a quarter of the output free, as behind a dialog that dims it, where hardly a frame can
-stray. That the settled frame holds the surface and nothing stray is for `rig.sh frames` to say,
+changes must be one of these. The first frame that breaks this goes to <png>, or else the settled
+one, when it shows anything. Fails too when the run proves nothing: fewer than three frames, frames
+of a second output, which nothing here reads, a first frame that shows something, a settled change
+too small to be a surface, or one that leaves less than a quarter of the output free, as behind a
+dialog that dims it, where hardly a frame can stray. That the settled frame holds the surface and nothing stray is for `rig.sh frames` to say,
 which compares it with the picture that `rig.sh surface` held to the goldens.
 
 shortcut: a stray frame over another surface, as a popover's over the bar, is seen only where it
@@ -95,7 +95,7 @@ def main(argv):
         print(f"FAIL {others[0]} is a frame of a second output", file=sys.stderr)
         return 1
     wrong, frame, settled = check(files, width, height)
-    if frame or not wrong:
+    if frame or settled:
         Path(argv[3]).write_bytes(png((frame or files[-1]).read_bytes(), width, height))
     if wrong:
         print(f"FAIL {wrong}", file=sys.stderr)

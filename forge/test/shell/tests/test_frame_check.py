@@ -72,9 +72,11 @@ class FrameCheckTests(unittest.TestCase):
         self.assertEqual(self.run_on(frame(), frame(bar), frame(bar, popover))[0], 0)
 
     def test_a_settled_frame_that_leaves_little_free_fails(self):
-        code, errors, _ = self.run_on(frame(), frame(PANEL), frame((0, 0, 319, 159)))
+        settled = frame((0, 0, 319, 159))
+        code, errors, shown = self.run_on(frame(), frame(PANEL), settled)
         self.assertEqual(code, 1)
         self.assertIn("less than a quarter", errors)
+        self.assertEqual(shown, frame_check.png(settled, WIDTH, HEIGHT))
 
     def test_a_first_frame_that_shows_something_fails(self):
         code, errors, shown = self.run_on(frame((8, 8, 137, 148)), frame(), frame(PANEL))
