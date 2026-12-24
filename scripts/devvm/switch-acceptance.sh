@@ -25,6 +25,9 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # restore_policy, REPO, ACC_STATE.
 # shellcheck source-path=SCRIPTDIR
 source "$HERE/acceptance/lib.sh"
+# a11y_on, a11y_restore.
+# shellcheck source-path=SCRIPTDIR
+source "$HERE/a11y-bus.sh"
 
 SHOTS=$ROOT/.scratch/switch-acceptance
 # The shield's badge titles (2b.5, ui/shield.rs, English locale): the button's accessible
@@ -148,6 +151,10 @@ restore_greetd() {
 # Every check runs, each in a subshell since die exits; any failure fails the run.
 cleanup() {
     local status=0
+    (a11y_restore) || {
+        echo "FAIL  the accessibility bus was not put back" >&2
+        status=1
+    }
     (restore_policy) || status=1
     (restore_greetd) || status=1
     (no_acceptance_units) || status=1
@@ -159,8 +166,8 @@ stage_packages() {
     for pkg in cosmic-panel cosmic-applets cosmic-notifications athanor-layout-translator; do
         if run rpm -q --quiet "$pkg"; then fail "$pkg is installed"; fi
     done
-    run rpm -q --quiet cosmic-comp cosmic-launcher cosmic-app-library || fail "cosmic-comp, the launcher or the app library is missing"
-    pass "item 2: the COSMIC shell packages are gone; cosmic-comp, the launcher and the app library stay"
+    run rpm -q --quiet athanor-sulphur || fail "athanor-sulphur is missing"
+    pass "item 2: the COSMIC shell packages are gone; athanor-sulphur stays"
 }
 
 stage_owners() {
@@ -195,22 +202,30 @@ stage_activation() {
     pass "Review Focus 3: both names activate athanor-shelld"
 }
 
-# P4 (4): Super and Super+A without cosmic-panel. A cold first press only starts the process.
+# The surfaces APP shows (bar_surfaces.py). Both programs run from login, so only a shown
+# surface proves the shortcut.
+app_surfaces_are() { # app_surfaces_are APP COUNT
+    [[ $(in_session "python3 - $1" < "$HERE/bar_surfaces.py") == "$2" ]]
+}
+
+# P4 (4): Super and Super+A show their surface at the first press, and Escape hides it.
 stage_launcher() {
     vm_only "launcher needs the VM's QEMU monitor" || return 0
-    local keys process press
+    local keys process
+    # A Sal client publishes the tree bar_surfaces.py reads only while this is on; cleanup
+    # puts it back.
+    a11y_on || fail "the accessibility bus cannot be enabled"
     for keys in meta_l meta_l-a; do
-        process=cosmic-launcher
-        [[ $keys == meta_l-a ]] && process=cosmic-app-library
-        for press in 1 2; do
-            printf 'sendkey %s\n' "$keys" | socat - "unix:$STATE/monitor.sock" > /dev/null
-            sleep 2
-        done
-        in_session "pidof $process" > /dev/null || fail "$process did not start from its shortcut ($press presses)"
+        process=athanor-launcher
+        [[ $keys == meta_l-a ]] && process=athanor-library
+        wait_until 10 app_surfaces_are "$process" 0 || fail "$process is shown before its shortcut is pressed"
+        printf 'sendkey %s\n' "$keys" | socat - "unix:$STATE/monitor.sock" > /dev/null
+        wait_until 10 app_surfaces_are "$process" 1 || fail "$process shows no surface after its shortcut"
         shot "p4-$process"
         printf 'sendkey esc\n' | socat - "unix:$STATE/monitor.sock" > /dev/null
+        wait_until 10 app_surfaces_are "$process" 0 || fail "$process stays shown after Escape"
     done
-    pass "P4: Super opens cosmic-launcher and Super+A cosmic-app-library without cosmic-panel"
+    pass "P4: Super opens athanor-launcher and Super+A athanor-library without cosmic-panel"
 }
 
 # Review Focus 1: the first-session marker stops a second pick, and the COSMIC panel

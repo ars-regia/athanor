@@ -109,6 +109,18 @@ class BoundaryTest(unittest.TestCase):
         config = 'const X: &str = "app-athanor-com.system76.CosmicSettings";\n'
         self.assertEqual(len(problems({"system/athanor-layout/src/main.rs": config})), 1)
 
+    def test_a_stock_command_of_cosmic_is_not_a_configuration(self):
+        path = "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/user_bindings.rs"
+        call = (
+            "busctl --user call com.system76.CosmicSettingsDaemon /com/system76/CosmicSettingsDaemon "
+            "com.system76.CosmicSettingsDaemon VolumeUp"
+        )
+        self.assertEqual(problems({path: f'    "{call}",\n'}), [])
+        self.assertEqual(len(problems({path.replace("user_bindings", "state"): f'    "{call}",\n'})), 1)
+        for other in (f'"{call} com.system76.CosmicTheme"', f'"{call}", "com.system76.CosmicTheme.Mode"'):
+            with self.subTest(other):
+                self.assertEqual(len(problems({path: other + "\n"})), 1)
+
     def test_only_the_theme_tool_and_the_compositor_client_may_name_cosmic(self):
         allowed = [
             "forge/tools/calmo-cosmic-theme/src/main.rs",

@@ -11,7 +11,7 @@ PartOf=graphical-session.target
 # then sends READY=1; only then does ExecStartPost= start the session, whose readiness gate
 # probes the display. A failed session start fails this unit, the compositor is stopped, and
 # the second ExecStartPost= never runs: its marker tells the script that the session
-# started, so that only a session that never started passes to cosmic-comp's.
+# started, so that only a session that never started passes to the recovery console.
 Type=notify
 ExecStart=/usr/bin/athanor-sulphur --drm
 ExecStartPost=/usr/bin/systemctl --user start athanor-session.target

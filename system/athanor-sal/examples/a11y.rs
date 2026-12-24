@@ -53,7 +53,8 @@ impl Application for Osd {
         ] {
             ui.add(Ui::ROOT, Kind::Button(name.into()));
         }
-        let keyboard = KeyboardInteractivity::OnDemand;
+        // As the dialogs of OD18 and OD19: the keyboard is theirs while they are shown.
+        let keyboard = KeyboardInteractivity::Exclusive;
         Some((ui, options("athanor-sal-dialog", Anchor::empty(), keyboard)))
     }
 

@@ -27,7 +27,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from atspi_check import children, find_application
 
-APP = "athanor-sal-a11y"
+# The example runs as the unit athanor-osd, whose overlay layer athanor-sulphur grants (rig.sh).
+APP = "athanor-osd"
 DIALOG = ("alert", "What did you plug in?")
 STATUS = ("status bar", "Volume 45 percent")
 ANNOUNCED = "Volume 50 percent"

@@ -793,6 +793,18 @@ impl Shield {
     }
 }
 
+/// Puts `seal` and the badge's sentence on the button the bar already shows; false when only a
+/// new button can: a seal that cannot be drawn, or a button that shows its name for want of one.
+fn follow(ui: &mut Ui, button: WidgetId, name: &str, seal: Option<Image>) -> bool {
+    if seal.is_none() || !ui.set_image(button, seal) {
+        return false;
+    }
+    ui.set_text(button, name);
+    ui.set_tooltip(button, Some(name));
+    ui.layout();
+    true
+}
+
 impl Module for Shield {
     fn button(&mut self, cx: &mut Cx, ui: &mut Ui, group: WidgetId) -> Option<WidgetId> {
         let badge = self.trust.badge();
@@ -810,6 +822,17 @@ impl Module for Shield {
     /// The badge ages without an event, and follows each answer of the service.
     fn stale(&self, _cx: &Cx) -> bool {
         self.drawn != Some(self.trust.badge())
+    }
+
+    /// In place: a bar drawn again waits until its popover closes, and the badge must not.
+    fn update(&mut self, cx: &mut Cx, ui: &mut Ui, button: WidgetId) -> bool {
+        let badge = self.trust.badge();
+        let seal = self.seal(badge, cx.scale, &Style::of(&Appearance::read()));
+        let followed = follow(ui, button, &header(badge), seal);
+        if followed {
+            self.drawn = Some(badge);
+        }
+        followed
     }
 
     fn open(&mut self, cx: &mut Cx) -> Option<Ui> {
@@ -970,6 +993,26 @@ mod tests {
             assert!(asked.is_some());
             assert_eq!(ui.focus(), asked);
         }
+    }
+
+    #[test]
+    fn the_button_follows_the_badge_in_place_unless_it_or_the_seal_has_no_image() {
+        let theme = Theme::default();
+        let mut icons = Icons::new("Adwaita", theme.text);
+        let seal = icons
+            .image("system-shutdown-symbolic", SEAL, 1)
+            .expect("the rig has Adwaita's icons");
+        let mut ui = Ui::new("bar", theme, false);
+        let before = header(Badge::Attention);
+        let button = ui.icon_button(Ui::ROOT, &before, seal.clone(), f32::from(SEAL), None);
+        ui.set_tooltip(button, Some(&before));
+        let named = ui.add(Ui::ROOT, Kind::Button(before.clone()));
+        let after = header(Badge::Check);
+        assert!(!follow(&mut ui, button, &after, None));
+        assert!(!follow(&mut ui, named, &after, Some(seal.clone())));
+        assert_eq!(ui.tooltip(button), Some(before.as_str()));
+        assert!(follow(&mut ui, button, &after, Some(seal)));
+        assert_eq!(ui.tooltip(button), Some(after.as_str()));
     }
 
     #[test]

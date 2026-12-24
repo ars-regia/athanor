@@ -7,8 +7,8 @@ import tempfile
 import unittest
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "open_bump_pr.sh"
-LABEL = "cosmic-comp-bump"
-PREFIX = "bump/cosmic-comp"
+LABEL = "spec-bump"
+PREFIX = "bump/spec"
 NEW = "1.9.0-1.fc43"
 
 # The stub answers `gh pr list` with $STUB_PRS, already in the shape the script's --jq
@@ -51,7 +51,7 @@ class OpenBumpPr(unittest.TestCase):
         git(self.work, "remote", "add", "origin", str(self.remote))
         git(self.work, "push", "-q", "origin", "main")
         (self.work / "spec").write_text("new\n")
-        (self.out / "title").write_text(f"chore(cosmic-comp): move to {NEW}\n")
+        (self.out / "title").write_text(f"chore(spec): move to {NEW}\n")
         (self.out / "body.md").write_text("body\n")
         (stub / "gh").write_text(STUB_GH)
         (stub / "gh").chmod(0o755)

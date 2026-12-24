@@ -2,7 +2,7 @@
 
 Switches high contrast on and back off through athanor-bar's accessibility menu over
 AT-SPI, as a user would, and checks that each switch reaches the GNOME key high-contrast and
-the built themes cosmic-comp reads in both modes (Dark/v2 and Light/v2, spike VL-S1): the
+COSMIC's built themes in both modes (Dark/v2 and Light/v2, spike VL-S1): the
 write happens inside the unit's confinement, so a directory or a dconf path the unit cannot
 write shows up here as a key that never changes. Prints one line per step and
 exits non-zero on the first that fails.

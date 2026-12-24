@@ -31,6 +31,7 @@ from bar_e2e import (  # noqa: E402
 )
 from bar_session import STATE_ERROR_FILE, SYSTEM_BUS  # noqa: E402
 from notifications_e2e import alerts, never, notify  # noqa: E402
+from orca_walk import cycle  # noqa: E402
 import trust_state  # noqa: E402
 
 LOG = Path("/out") / f"{os.environ.get('RIG_TAG', 'shield-e2e')}-logind.log"
@@ -214,6 +215,11 @@ def main():
     check("Go back asks first, and confirming", confirm(app, Atspi, "Go back"))
     check("calls GoBack", wait_for(lambda: logged("GoBack"), 3))
 
+    # Ctrl+Alt+Tab gives the bar the keyboard and closes the sheet: AT-SPI reports FOCUSED only
+    # on a surface that holds it.
+    cycle()
+    if not sheet_open(app, Atspi):
+        toggle_sheet(app, Atspi, True)
     # Cancel gives the keyboard back to the action, and a redraw that changes nothing keeps it.
     go_back = "Go back to the previous version"
     press(app, Atspi, go_back)

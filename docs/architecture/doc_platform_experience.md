@@ -108,7 +108,9 @@ The first run is specified in doc_first_run.md.
 The login screen is `athanor-greeter-ui`, a GTK4 client of greetd. `athanor-greeter-session`
 starts it on a `cosmic-comp` instance of its own, inside a bubblewrap sandbox, and the
 greeter confines its own writes with Landlock before anything else. After login the session
-runs on `cosmic-comp` ([doc_shell.md](doc_shell.md)).
+runs on `cosmic-comp` ([doc_shell.md](doc_shell.md)). *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #1602):*
+the login screen, drawn with Sal, is the one client of `athanor-sulphur` in its greeter mode, and the
+session runs on `athanor-sulphur` ([doc_own_stack.md](doc_own_stack.md)).
 First run is specified in [doc_first_run.md](doc_first_run.md).
 
 ---
@@ -124,6 +126,7 @@ today.
 
 - **Interface:** COSMIC on cosmic-comp, with Athanor's own surfaces replacing COSMIC's one
   stage at a time. See [doc_shell.md](doc_shell.md), which supersedes the niri and Relm4
-  panel described here before 2026-09-18.
+  panel described here before 2026-09-18. *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #1602):*
+  the compositor is `athanor-sulphur`.
 - **Development:** the image carries Nix (`athanor-nix-support`); the developer mode is
   part of [doc_software.md](doc_software.md).

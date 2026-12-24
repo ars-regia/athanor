@@ -27,8 +27,8 @@ athanor-sulphur --scale 1.5
 ```
 
 It opens one output the size of its window, at the given scale (1 by default), listens on the
-next free `wayland-N` socket and logs that name. In the shell rig, `RIG_COMPOSITOR=athanor`
-runs it in place of cosmic-comp (`forge/test/shell/session.sh`).
+next free `wayland-N` socket and logs that name. The shell rig runs
+every scene on it (`forge/test/shell/session.sh`).
 
 SIGTERM, which `systemctl --user stop` sends, and SIGINT, which Ctrl+C sends, end the event loop
 as a closed nested window does (`src/shutdown.rs`). The compositor then stops xwayland-satellite
@@ -291,8 +291,7 @@ without a probe; a probe that fails or misses its 3 s deadline is M0, and so is 
 its probe has run. The layouts, options and repeat come from
 cosmic-comp's `cosmic/com.system76.CosmicComp/v1/xkb_config` under the configuration root, read
 before the first client and again after each change of it (an inotify watch of its directory
-and of every ancestor of it, along each link on the way), so one file drives the
-keymap under both compositors. The seat keeps its group, clamped to the new layouts, and its
+and of every ancestor of it, along each link on the way). The seat keeps its group, clamped to the new layouts, and its
 Caps Lock. A file that is malformed, lists more than four layouts, is not a regular file of at
 most 64 KiB or does not compile leaves the last keymap, with a warning; without a file the
 keymap is the environment's and the repeat 25 per second after 200 ms.
@@ -478,7 +477,7 @@ after `--idle`, and checks only that they stay up. The bar and the dock run ther
 closed: the soak shows that they connect and stay up, not that they are drawn.
 
 Task 7 reads the bar through AT-SPI under the compositor, in the rig:
-`RIG_COMPOSITOR=athanor forge/test/shell/rig.sh atspi bar [it]`. The bar runs there as its unit
+`forge/test/shell/rig.sh atspi bar [it]`. The bar runs there as its unit
 would: `session.sh` installs `data/privileged-clients` where the compositor reads it, the
 container runs in podman's systemd mode, whose cgroup tree is writable, and
 `bar_session.py --unit` starts `/usr/bin/athanor-bar` inside the cgroup `athanor-bar.service`, so
@@ -546,7 +545,7 @@ requires (OS4), are served by `src/keyboard_monitor.rs` (#863):
   admitted before its answer, another client is answered `AccessDenied`, a key is addressed to
   its client alone, Orca is forgotten when it lets its name go, and every client when the bus
   goes. Not yet covered: the order of calls under load, `rig.sh orca` testing an Orca command
-  under `RIG_COMPOSITOR=athanor`, and a check on the laptop with Orca itself.
+  in the shell rig, and a check on the laptop with Orca itself.
 
 Task 8 adds the DRM backend (`src/udev.rs`, after Smithay's `anvil`): on a console, in a logind
 session of the seat, it opens the seat's primary GPU through libseat, draws each connected

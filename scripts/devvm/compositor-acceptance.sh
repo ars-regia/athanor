@@ -3,13 +3,11 @@
 # Package 2a of docs/architecture/doc_shell.md in the dev VM's real session, where the rig
 # has no user manager: an application launched by athanor-sulphur-client runs in its own
 # transient unit behind a security context (doc_bar.md, BR2), a Terminal=true entry runs in
-# the default terminal, and the openers of cosmic-launcher and cosmic-app-library start and
-# show them (the workspaces' opener calls athanor-overview, which runs under athanor-sulphur
-# alone: doc_overview.md OV31, OV34). Deploys cc-probe from .scratch/shell-rig/bin (build
-# it with forge/test/shell/rig.sh build-compositor-client). With no argument it runs every
-# stage in order; with arguments, only those, in the order given. Prints PASS <stage> or
-# FAIL <stage>: <what was read>, and exits non-zero on the first failure. Screenshots go to
-# .scratch/compositor-acceptance/; whether an opener showed its surface is read from them.
+# the default terminal. Deploys cc-probe from .scratch/shell-rig/bin (build it with
+# forge/test/shell/rig.sh build-compositor-client). With no argument it runs every stage in
+# order; with arguments, only those, in the order given. Prints PASS <stage> or
+# FAIL <stage>: <what was read>, and exits non-zero on the first failure. The terminal's
+# screenshot goes to .scratch/compositor-acceptance/.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -19,7 +17,7 @@ source "$HERE/devvm.env"
 
 BIN=$ROOT/.scratch/shell-rig/bin
 SHOTS=$ROOT/.scratch/compositor-acceptance
-STAGES=(deploy restricted terminal openers)
+STAGES=(deploy restricted terminal)
 # Globals only the main socket offers: an application behind the context sees none of them.
 mapfile -t PRIVILEGED < "$ROOT/forge/test/shell/forbidden-globals.txt"
 STAGE=
@@ -70,13 +68,6 @@ launch() { # launch DESKTOP-ID
 }
 
 absent() { ! in_session test -e "$1"; }
-# One NameHasOwner call: `busctl status` looks the owner up, then its credentials, and fails
-# with ENXIO when the owner exits in between. An error is neither owned nor unowned, and its
-# message stays in the guest: the caller polls.
-has_owner() { # has_owner NAME: prints "b true" or "b false"
-    in_session busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus \
-        NameHasOwner s "$1" "2> /dev/null"
-}
 
 # The application units and socket directories the session holds, one per line, sorted.
 app_units() {
@@ -86,8 +77,6 @@ socket_dirs() {
     # shellcheck disable=SC2016 # expanded by the guest's shell
     in_session 'ls -1 "/run/user/$(id -u)/athanor" | sort'
 }
-owned() { [[ $(has_owner "$1") == "b true" ]]; }
-unowned() { [[ $(has_owner "$1") == "b false" ]]; }
 
 stage_deploy() {
     "$HERE/deploy.sh" "$BIN/cc-probe:/usr/bin/cc-probe" > /dev/null
@@ -147,39 +136,6 @@ stage_terminal() {
     [[ -n $main && $main != sleep ]] || fail "the unit's main process is '$main', not a terminal"
     shot terminal
     in_session systemctl --user stop "$unit"
-}
-
-# cc-probe open must end with the component shown, whether it was stopped (cold), already
-# shown, or running and hidden (warm). Each screenshot is named after what it must show.
-stage_openers() {
-    local opener name program hide
-    for opener in \
-        "launcher|com.system76.CosmicLauncher|cosmic-launcher|org.freedesktop.DbusActivation ActivateAction sasa{sv} '\"Close\"' 0 0" \
-        "app-library|com.system76.CosmicAppLibrary|cosmic-app-library|org.freedesktop.DbusActivation ActivateAction sasa{sv} '\"Close\"' 0 0"; do
-        IFS='|' read -r opener name program hide <<< "$opener"
-        # Cold: the component is not running, so the opener starts it first. Neither -x
-        # nor -f: comm is truncated to 15 bytes for one of these names, and -f matches the
-        # in_session shell's own "bash -c ..." command line, which carries the pattern and
-        # kills the SSH session's shell instead. pidof matches argv[0]'s basename, so it
-        # has no comm limit and never matches the shell.
-        in_session "if pids=\$(pidof $program); then kill \$pids; fi"
-        wait_until 5 unowned "$name" || fail "$name is still owned after kill"
-        in_session cc-probe open "$opener" | grep -q '^{"opened"' || fail "cc-probe open $opener"
-        owned "$name" || fail "$name is not owned after open"
-        shot "$opener-shown-after-cold-open"
-        in_session cc-probe open "$opener" | grep -q '^{"opened"' || fail "cc-probe open $opener, shown"
-        shot "$opener-still-shown-after-second-open"
-        # Warm: the component closes itself through its own interface and keeps running.
-        # cosmic-app-library ignores a request to show within 100 ms of hiding, which is
-        # how a click on its panel button closes it; the pause keeps this step out of it.
-        in_session busctl --user call "$name" "/${name//.//}" "$hide" ||
-            fail "$name did not hide"
-        sleep 1
-        owned "$name" || fail "$name exited when it hid"
-        in_session cc-probe open "$opener" | grep -q '^{"opened"' || fail "cc-probe open $opener, warm"
-        shot "$opener-shown-after-warm-open"
-        in_session "if pids=\$(pidof $program); then kill \$pids; fi"
-    done
 }
 
 run=("$@")

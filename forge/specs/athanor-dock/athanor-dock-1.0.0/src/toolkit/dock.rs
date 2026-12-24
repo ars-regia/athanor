@@ -730,9 +730,9 @@ impl Dock {
         }
     }
 
-    fn open(&self, shell: &mut Shell, opener: Opener) {
+    fn open(&self, opener: Opener) {
         if let Some(client) = &self.client {
-            row::open(shell, client, opener);
+            row::open(client, opener);
         }
     }
 
@@ -892,7 +892,7 @@ impl Application for Dock {
         };
         match event {
             Event::Clicked(button) => match out.act(button) {
-                Some(opener) => self.open(shell, opener),
+                Some(opener) => self.open(opener),
                 None => self.press(shell, surface, button),
             },
             Event::ContextMenu(button) => {

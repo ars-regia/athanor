@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """lock_e2e.py - athanor-lock under athanor-sulphur (doc_lock_and_prompts.md, LP3, LP6, LP8,
-LP10; LP18 step 2). Run by `rig.sh lock-e2e` as RIG_HOLD of two scenes under
-RIG_COMPOSITOR=athanor: Sulphur on two headless outputs, then, with RIG_NESTED=1, Sulphur nested
+LP10; LP18 step 2). Run by `rig.sh lock-e2e` as RIG_HOLD of two scenes:
+Sulphur on two headless outputs, then, with RIG_NESTED=1, Sulphur nested
 in sway's window.
 
 The lock talks to the real path, never overridden: a fake logind owns org.freedesktop.login1 on

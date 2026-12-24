@@ -2,7 +2,7 @@
 # with-display.sh <command...>: runs the command with a Wayland display, a headless sway on
 # pixman, and ATHANOR_REQUIRE_DISPLAY=1 so that a test which needs the display fails
 # instead of passing without having run. Runs inside the rig's build image, which has sway;
-# scene.sh is the one that adds cosmic-comp and a capture.
+# scene.sh is the one that adds athanor-sulphur and a capture.
 set -euo pipefail
 
 # A directory of its own: whatever compositor the caller has stays out of reach, and the
