@@ -4540,6 +4540,7 @@ BOUNDARY_DIRS = ("system", "forge/specs", "forge/tools")
 COSMIC_APPLICATION_ID = re.compile(r"com\.system76\.\w+\.desktop\b|app-athanor-com\.system76\.\w+(?:\*@|@[\w-]+)\.service\b")
 # COSMIC's stock command of a system action, a string literal of its own: the compositor's import
 # recognises it so as not to take it for the user's (#1602). It names a D-Bus method, no configuration.
+COSMIC_STOCK_COMMAND_FILE = "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/user_bindings.rs"
 COSMIC_STOCK_COMMAND = re.compile(
     r'"busctl --user call com\.system76\.CosmicSettingsDaemon /com/system76/CosmicSettingsDaemon '
     r'com\.system76\.CosmicSettingsDaemon \w+"')
@@ -4589,7 +4590,9 @@ def boundary_problems(root):
                 # A desktop id names an application, not a configuration (the favourites'
                 # successors of COSMIC's former default apps, doc_bar.md BR7), and so does the
                 # family of units an allow-list line names for it, and a unit of that family.
-                code = COSMIC_STOCK_COMMAND.sub("", line.split("//")[0])
+                code = line.split("//")[0]
+                if relative == COSMIC_STOCK_COMMAND_FILE:
+                    code = COSMIC_STOCK_COMMAND.sub("", code)
                 if "com.system76" in COSMIC_APPLICATION_ID.sub("", code):
                     problems.append(f"{relative}:{i} names a com.system76 configuration: read it "
                                     f"through athanor-sulphur-client")

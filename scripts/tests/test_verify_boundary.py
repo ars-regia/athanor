@@ -116,6 +116,7 @@ class BoundaryTest(unittest.TestCase):
             "com.system76.CosmicSettingsDaemon VolumeUp"
         )
         self.assertEqual(problems({path: f'    "{call}",\n'}), [])
+        self.assertEqual(len(problems({path.replace("user_bindings", "state"): f'    "{call}",\n'})), 1)
         for other in (f'"{call} com.system76.CosmicTheme"', f'"{call}", "com.system76.CosmicTheme.Mode"'):
             with self.subTest(other):
                 self.assertEqual(len(problems({path: other + "\n"})), 1)
