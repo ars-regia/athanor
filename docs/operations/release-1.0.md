@@ -149,7 +149,9 @@ only by a decision record (section 5). *Amended on 2026-11-28 (approved by the m
   "before 1.0", read as: the hierarchy exists before 1.0 is signed; the mechanism is not written, and the approved text defers it to the revision
   that builds it. The next step is an amendment of UT2 that defines the mechanism, for approval.
   *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, [ADR-0160](../decisions/0160-no-p256-in-the-image-trust.md)):* key 2 is
-  retired unused and leaves the image in 0.11; 1.0 is signed with a P-384 online key that the root certifies.
+  retired unused and leaves the image in 0.11; 1.0 is signed with a P-384 online key that the root certifies. The anchor
+0.11 carries is the root pair in `/usr/share/athanor/trust-root/`, which no policy names: an ML-DSA key in
+`keyPaths` makes the policy refuse every image (`doc_update_trust.md` K8, K9).
 - **Row 9, greeter.** For 0.9, D7's acceptance is met on the greeter's own conversation code.
   LP18 step 4, moving it into `athanor-auth`, is in 1.0 with Athanor's lock ([ADR-0138](../decisions/0138-own-components-in-1-0.md)).
   In 1.0 the greeter UI is ported to Sal, last of the GTK4 programs (`doc_own_stack.md` decision

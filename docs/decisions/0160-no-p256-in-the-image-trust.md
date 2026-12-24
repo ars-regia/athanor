@@ -53,7 +53,7 @@ that pulls the image.
    installed machines trust and that can be restored if key 1 is lost or leaks before 0.11 is signed. Task B1a of the row 7 plan writes
    that procedure or, if it finds none, has key 2 destroyed at the ceremony. The cost is a trusted
    P-256 private key kept offline for that time. This amends
-   ADR-0128: "key 2" in its items 1, 2 and 7 reads as the first online key the root certifies,
+   ADR-0128: "key 2" in its items 1 and 2 reads as the first online key the root certifies,
    and so it does in the context of ADR-0155. The order of its releases stands.
 6. **0.11 ships the P-384 and ML-DSA verifier with the anchor,** which widens the scope item 4 of
    ADR-0128 gave it. A 0.10 machine reads P-256 alone.
@@ -92,7 +92,8 @@ that pulls the image.
 - The backup of ADR-0084 holds two root private keys and their passphrases in place of one, and
   losing either ends what the root can certify (K7).
 - `RECOVERY.md` ships in the image and describes the code it ships with: it changes with that code,
-  in 0.11, where its example no longer names key 2, for the root pair and for the machines that skipped the release.
+  in 0.11, where its example no longer names key 2, and for the root pair. The commands for the machines that skipped
+  0.11 carry its run id, so they enter the repository's copy once it is promoted.
 - This record decides the algorithms and the rules of trust, not how the pipeline applies them. That
   takes a further revision (Task B1a of the row 7 plan), before the ceremony and before 0.11.
 - The code, the ceremony and the signing change are separate, each a stop-and-ask.
