@@ -63,7 +63,7 @@ jobs:
       # App's permissions, which are read-only; the action cannot request the Variables
       # permission by name, so narrowing the token here would drop it.
       - id: app-token
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.4.0 # zizmor: ignore[github-app]
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # zizmor: ignore[github-app] # v3.5.0
         with:
           client-id: ${{ vars.SETTINGS_APP_CLIENT_ID }}
           private-key: ${{ secrets.SETTINGS_APP_PRIVATE_KEY }}
