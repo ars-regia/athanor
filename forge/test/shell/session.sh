@@ -45,4 +45,9 @@ if [ -n "${RIG_NESTED:-}" ]; then
     # Its output at the scene's scale (scene.sh exports RIG_SCALE).
     exec /out/bin/athanor-sulphur --scale "${RIG_SCALE:-1.0}" &> "/out/${RIG_TAG:-scene}-compositor.log"
 fi
+if [ -n "${RIG_FRAMES:-}" ]; then
+    # rig.sh frames: the build that writes every frame it draws (frame_check.py).
+    export ATHANOR_FRAME_TAP=$RIG_FRAMES
+    exec /out/bin/athanor-sulphur-tap --headless "$@" &> "/out/${RIG_TAG:-scene}-compositor.log"
+fi
 exec /out/bin/athanor-sulphur --headless "$@" &> "/out/${RIG_TAG:-scene}-compositor.log"

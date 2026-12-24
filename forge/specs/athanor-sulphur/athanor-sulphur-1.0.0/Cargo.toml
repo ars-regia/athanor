@@ -10,6 +10,9 @@ description = "Athanor's Wayland compositor on Smithay (doc_own_stack.md, milest
 # `fuzz::run`, the entry of the protocol fuzz target, and `readers`, the readers of the files
 # Settings writes, for athanor-fuzz-entries (issues #1172 and #2070).
 fuzz = []
+# The headless backend writes every frame it draws to the directory ATHANOR_FRAME_TAP names, for
+# forge/test/shell/frame_check.py. The rig alone turns it on: no package has it.
+frame-tap = []
 
 [dependencies]
 # Readiness for the `Type=notify` unit of the preview session (`ready.rs`), and the admission
