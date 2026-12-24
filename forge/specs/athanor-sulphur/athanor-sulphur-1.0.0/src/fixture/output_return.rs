@@ -917,8 +917,9 @@ fn a_window_is_paced_by_the_output_that_came_back() {
 fn an_output_that_went_is_freed_while_its_window_stays() {
     let mut run = Running::start(None);
     let mut local = Local::connect(&mut run, None);
+    run.state.output_grace = Duration::from_millis(50);
     let gone = plug(&mut run, "DP-9", (800, 600, 1.0));
-    run.state.last_output = Some(gone.clone());
+    run.state.last_output = Some(gone.downgrade());
     let other = local.another(&mut run, "w");
     let window = local.server_window(&run, &other.surface);
     let placed = run
@@ -931,8 +932,6 @@ fn an_output_that_went_is_freed_while_its_window_stays() {
     );
     drop(placed);
     unplug(&mut run, &gone);
-    // The next press names another output.
-    run.state.last_output = None;
     local.roundtrip(&mut run);
     let freed = gone.downgrade();
     drop(gone);
@@ -944,6 +943,65 @@ fn an_output_that_went_is_freed_while_its_window_stays() {
     assert!(
         !freed.is_alive(),
         "something still holds the output that went"
+    );
+    run.stop();
+}
+
+/// An output disabled and enabled again with no frame in between is the same `Output` under a
+/// new global: a client that lists the windows is told that they left it and, once it binds the
+/// new global, that they are on it.
+#[test]
+fn a_window_enters_again_an_output_enabled_before_the_next_frame() {
+    use athanor_toplevel::athanor_toplevel_manager_v1::AthanorToplevelManagerV1;
+    let mut run = Running::start(None);
+    let mut local = Local::connect(&mut run, None);
+    let _list: ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1 = local.bind(1);
+    let manager: AthanorToplevelManagerV1 = local.bind(1);
+    let bound = local.output(1);
+    let second = output_at(&run, 1);
+    run.state.last_output = Some(second.downgrade());
+    let _probe = local.another(&mut run, "probe");
+    let handle = local.handle(&mut run, "probe");
+    let object = manager.get_toplevel_state(&handle, &local.queue.handle(), ());
+    let events = local.state_events(&mut run, &object);
+    assert!(
+        events.contains(&StateEvent::Enter(bound.id())),
+        "{events:?}"
+    );
+    let mut control_center = Local::control_center(&mut run);
+    let (manager, serial) = control_center.output_manager(&mut run);
+
+    headless(&mut run).still = true;
+    let disabled = control_center.configure_each(&mut run, &manager, serial, |config, seen, qh| {
+        if seen.name == "headless-1" {
+            config.disable_head(&seen.head);
+        } else {
+            config.enable_head(&seen.head, qh, ());
+        }
+    });
+    assert_eq!(disabled, "succeeded");
+    control_center.pump(&mut run, "a new serial", |client, _| {
+        client.output_serial != Some(serial)
+    });
+    let serial = control_center.client.output_serial.expect("a serial");
+    let enabled = control_center.configure(&mut run, &manager, serial, "headless-1", |_| {});
+    assert_eq!(enabled, "succeeded");
+    let events = local.state_events(&mut run, &object);
+    assert!(
+        events.contains(&StateEvent::Leave(bound.id())),
+        "{events:?}"
+    );
+
+    let offered = local.outputs_offered(&mut run);
+    let qh = local.queue.handle();
+    let again: wl_output::WlOutput =
+        local
+            .registry
+            .bind(*offered.last().expect("a global again"), 4, &qh, ());
+    let events = local.state_events(&mut run, &object);
+    assert!(
+        events.contains(&StateEvent::Enter(again.id())),
+        "{events:?}"
     );
     run.stop();
 }

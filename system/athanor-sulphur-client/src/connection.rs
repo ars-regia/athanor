@@ -996,21 +996,27 @@ impl State {
         }
     }
 
-    /// The monitor of `output` went: no window is on it. The compositor's `output_leave` cannot
-    /// say so, as it finds no output of this client's any more, and for a window out of the
-    /// space it does not come.
+    /// The monitor of `output` went: no window is on it, or has a place on it. The compositor's
+    /// `output_leave` and empty `geometry` may never say so: it sends them after a frame, and
+    /// only through a `wl_output` this client still holds.
     fn output_gone(&mut self, output: &ObjectId) {
         self.output_modes.remove(output);
         let Some(name) = self.output_names.remove(output) else {
             return;
         };
-        for window in self.windows.pending_values() {
+        // Whether the window was on the monitor, which it leaves.
+        let leave = |window: &mut Window| {
+            let held = (window.outputs.len(), window.geometry.len());
             window.outputs.retain(|entered| *entered != name);
+            window.geometry.retain(|(on, _)| *on != name);
+            held != (window.outputs.len(), window.geometry.len())
+        };
+        for window in self.windows.pending_values() {
+            leave(window);
         }
         let mut changed = Vec::new();
         for window in self.windows.committed_values() {
-            if window.outputs.contains(&name) {
-                window.outputs.retain(|entered| *entered != name);
+            if leave(window) {
                 changed.push(window.clone());
             }
         }
@@ -1706,6 +1712,12 @@ mod tests {
     #[test]
     fn a_monitor_that_goes_leaves_every_window() {
         let id = WindowId(1);
+        let place = crate::Rect {
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+        };
         let mut state = State::default();
         state
             .output_names
@@ -1719,7 +1731,7 @@ mod tests {
                 state: WindowState::default(),
                 outputs: vec!["DP-2".to_owned(), "DP-1".to_owned()],
                 workspaces: Vec::new(),
-                geometry: Vec::new(),
+                geometry: vec![("DP-2".to_owned(), place), ("DP-1".to_owned(), place)],
             },
         );
         state.windows.commit_all();
@@ -1732,13 +1744,21 @@ mod tests {
             .events
             .iter()
             .map(|event| match event {
-                Event::WindowChanged(window) => (window.title.as_str(), window.outputs.as_slice()),
+                Event::WindowChanged(window) => (
+                    window.title.as_str(),
+                    window.outputs.as_slice(),
+                    window.geometry.as_slice(),
+                ),
                 other => panic!("not a window change: {other:?}"),
             })
             .collect();
-        assert_eq!(seen, [("seen", ["DP-1".to_owned()].as_slice())]);
+        let left = (["DP-1".to_owned()], [("DP-1".to_owned(), place)]);
+        assert_eq!(seen, [("seen", left.0.as_slice(), left.1.as_slice())]);
         match state.windows.commit(&id) {
-            Some(Change::Changed(window)) => assert_eq!(window.outputs, ["DP-1"]),
+            Some(Change::Changed(window)) => {
+                assert_eq!(window.outputs, left.0);
+                assert_eq!(window.geometry, left.1);
+            }
             other => panic!("not a change: {other:?}"),
         }
     }

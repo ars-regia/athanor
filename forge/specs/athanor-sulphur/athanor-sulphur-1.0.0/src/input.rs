@@ -328,7 +328,9 @@ impl State {
         };
         self.a11y.set_pointing(true);
         if button_state == ButtonState::Pressed {
-            self.last_output = self.output_nearest(pointer.current_location()).cloned();
+            self.last_output = self
+                .output_nearest(pointer.current_location())
+                .map(Output::downgrade);
         }
         if button_state == ButtonState::Pressed && !pointer.is_grabbed() {
             self.click_focus(pointer.current_location());

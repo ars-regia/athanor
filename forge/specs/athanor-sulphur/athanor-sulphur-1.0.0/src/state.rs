@@ -42,7 +42,7 @@ use smithay::desktop::{
 use smithay::input::keyboard::Keycode;
 use smithay::input::pointer::CursorImageStatus;
 use smithay::input::{Seat, SeatState};
-use smithay::output::{Mode, Output, PhysicalProperties, Scale, Subpixel};
+use smithay::output::{Mode, Output, PhysicalProperties, Scale, Subpixel, WeakOutput};
 use smithay::reexports::calloop::channel::{self, Channel};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
@@ -288,7 +288,7 @@ pub struct State {
     /// under the finger at its last touch-down, on any surface, or the output of the window the user activated through
     /// `athanor_toplevel_actions_v1`. A client mapping or activating its own window never sets
     /// it. `active_output` reads it first (maintainer decision, 2026-12-15).
-    pub last_output: Option<Output>,
+    pub last_output: Option<WeakOutput>,
     /// The live objects of athanor-workspace-tiling-v1, those of a workspace gone excepted.
     pub workspace_tilings: Vec<AthanorWorkspaceTilingV1>,
     /// The workspaces pinned through athanor-workspace-v1, kept when they empty for the
