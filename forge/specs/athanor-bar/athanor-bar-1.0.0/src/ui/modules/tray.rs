@@ -51,8 +51,10 @@ struct Known {
     item: Option<Item>,
     fetching: bool,
     again: bool,
-    /// The reads that failed since the last one that answered.
+    /// The waits used since the last read that answered.
     failures: usize,
+    /// Held while a read waits for its time; without it, the wait ends in nothing.
+    retry: Option<Rc<()>>,
     _subscription: gio::SignalSubscription,
 }
 
@@ -264,6 +266,10 @@ impl Host {
             {
                 tracing::warn!(error = %err, "the tray watcher did not register the bar as its host");
             }
+            let current = || {
+                me.upgrade()
+                    .filter(|host| host.generation.get() == generation)
+            };
             let mut delays = RETRIES.into_iter();
             let reply = loop {
                 let reply = connection
@@ -278,21 +284,18 @@ impl Host {
                         TIMEOUT_MS,
                     )
                     .await;
-                // A watcher that left is not asked again: its successor starts a new generation.
-                let current = me
-                    .upgrade()
-                    .is_some_and(|host| host.generation.get() == generation);
                 match (&reply, delays.next()) {
-                    (Err(_), Some(delay)) if current => glib::timeout_future(delay).await,
+                    (Err(_), Some(delay)) => glib::timeout_future(delay).await,
                     _ => break reply,
                 }
+                // A watcher that left is not asked again: its successor starts a new generation.
+                if current().is_none() {
+                    return;
+                }
             };
-            let Some(host) = me.upgrade() else {
+            let Some(host) = current() else {
                 return;
             };
-            if host.generation.get() != generation {
-                return;
-            }
             match reply {
                 Ok(reply) => {
                     let ids = reply
@@ -352,6 +355,7 @@ impl Host {
             fetching: false,
             again: false,
             failures: 0,
+            retry: None,
             _subscription: subscription,
         });
         self.fetch(id);
@@ -397,16 +401,17 @@ impl Host {
     }
 
     fn fetched(&self, id: &str, reply: Result<glib::Variant, glib::Error>) {
-        let mut retry = None;
         let again = {
             let mut known = self.known.borrow_mut();
             let Some(entry) = known.iter_mut().find(|known| known.id == id) else {
                 return;
             };
             entry.fetching = false;
+            let again = std::mem::take(&mut entry.again);
             match reply {
                 Ok(reply) => {
                     entry.failures = 0;
+                    entry.retry = None;
                     match reply
                         .try_child_value(0)
                         .and_then(|props| sni::read(&props, WANTED_PX))
@@ -419,39 +424,44 @@ impl Host {
                 }
                 Err(err) => {
                     tracing::warn!(error = %err, "a tray item did not give its properties");
-                    retry = RETRIES.get(entry.failures).copied();
-                    entry.failures += 1;
+                    // A read that a signal asked for uses up no wait: one is pending, or `again`
+                    // reads at once.
+                    if !again && entry.retry.is_none() {
+                        if let Some(delay) = RETRIES.get(entry.failures) {
+                            entry.failures = entry.failures.saturating_add(1);
+                            entry.retry = Some(self.fetch_later(id, *delay));
+                        }
+                    }
                 }
             }
-            std::mem::take(&mut entry.again)
+            again
         };
         if again {
             self.fetch(id);
-        } else if let Some(delay) = retry {
-            self.fetch_later(id, delay);
         }
         self.changed();
     }
 
-    /// Reads the item again after `delay`, unless a signal of it had it read meanwhile.
-    fn fetch_later(&self, id: &str, delay: Duration) {
-        let (me, id, generation) = (self.me.clone(), id.to_owned(), self.generation.get());
+    /// Reads the item again after `delay`, unless what this returns is dropped before: the item
+    /// answered, or it is gone.
+    fn fetch_later(&self, id: &str, delay: Duration) -> Rc<()> {
+        let held = Rc::new(());
+        let (me, id, wanted) = (self.me.clone(), id.to_owned(), Rc::downgrade(&held));
         glib::timeout_add_local_once(delay, move || {
-            let Some(host) = me
-                .upgrade()
-                .filter(|host| host.generation.get() == generation)
-            else {
+            let Some(host) = me.upgrade().filter(|_| wanted.strong_count() > 0) else {
                 return;
             };
-            let failed = host
+            if let Some(entry) = host
                 .known
-                .borrow()
-                .iter()
-                .any(|known| known.id == id && known.failures > 0);
-            if failed {
-                host.fetch(&id);
+                .borrow_mut()
+                .iter_mut()
+                .find(|known| known.id == id)
+            {
+                entry.retry = None;
             }
+            host.fetch(&id);
         });
+        held
     }
 
     fn reset(&self) {

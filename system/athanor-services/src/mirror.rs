@@ -355,7 +355,9 @@ impl Mirror<'_> {
         }
         if !failed.is_empty() {
             match retry::delay(self.failures) {
-                Some(delay) => self.retry = Some((Instant::now() + delay, failed)),
+                Some(delay) => {
+                    self.retry = Instant::now().checked_add(delay).map(|at| (at, failed));
+                }
                 None => {
                     tracing::warn!(
                         name = &*self.name,
@@ -363,7 +365,7 @@ impl Mirror<'_> {
                     );
                 }
             }
-            self.failures += 1;
+            self.failures = self.failures.saturating_add(1);
         }
         events.extend(
             self.buffered

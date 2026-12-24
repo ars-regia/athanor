@@ -608,11 +608,11 @@ async fn power_battery(connection: Connection) -> Option<Option<PowerBattery>> {
     let paths = match timeout(TIMEOUT, listed).await {
         Ok(Ok(paths)) => paths,
         Ok(Err(err)) => {
-            tracing::warn!(error = %err, "UPower's devices could not be read; the battery's health and charge limit are not shown");
+            tracing::warn!(error = %err, "UPower's devices could not be read");
             return None;
         }
         Err(_) => {
-            tracing::warn!("UPower did not list its devices within 5 s; the battery's health and charge limit are not shown");
+            tracing::warn!("UPower did not list its devices within 5 s");
             return None;
         }
     };
@@ -723,7 +723,13 @@ async fn run(
             finding = owned.then(|| {
                 let connection = connection.clone();
                 let search = retry::retried(move || power_battery(connection.clone()));
-                Box::pin(async { search.await.flatten() }) as Finding
+                Box::pin(async {
+                    let found = search.await;
+                    if found.is_none() {
+                        tracing::warn!("the battery's health and charge limit are not shown until UPower restarts");
+                    }
+                    found.flatten()
+                }) as Finding
             });
         }
         // Both backlights are read at start, and then only when something signals that they

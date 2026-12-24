@@ -1,5 +1,7 @@
 //! When a read that a service refused, or did not answer, is asked again. A service owns its name
-//! before it is ready to answer, so a first read can fail while the service is well.
+//! before it is ready to answer, so a first read can fail while the service is well. The error does
+//! not tell the two apart, since an object not exported yet is an unknown object: a mirror asks
+//! again whatever the error was, and the number of attempts bounds what a real refusal costs.
 
 #[cfg(any(feature = "battery", feature = "network"))]
 use std::future::Future;

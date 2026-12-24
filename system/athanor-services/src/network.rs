@@ -16,6 +16,7 @@ use std::time::Duration;
 use athanor_unit::text::{line, NAME_CHARS};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, watch};
+use tokio::task::JoinSet;
 use tokio::time::timeout;
 use zbus::proxy::MethodFlags;
 use zbus::{Array, ObjectPath, OwnedObjectPath, Variant};
@@ -510,18 +511,6 @@ fn counts(command: &NetworkCommand) -> bool {
 /// A command being carried out.
 type Running = Pin<Box<dyn Future<Output = zbus::Result<()>> + Send>>;
 
-/// What the profile of a path says, read once per owner of NetworkManager.
-type Info = (u64, String, Option<ConnectionInfo>);
-
-/// Settings reads that may wait for the model's loop. Each profile is read once per owner and a
-/// profile has one message, so a few dozen cover a normal host; a host with more has the
-/// reading tasks wait their turn, none is dropped, and the loop empties the queue at every turn.
-const INFO_QUEUE: usize = 64;
-
-fn info_queue() -> (mpsc::Sender<Info>, mpsc::Receiver<Info>) {
-    mpsc::channel(INFO_QUEUE)
-}
-
 async fn run(
     handle: &Handle,
     connection: Connection,
@@ -529,7 +518,8 @@ async fn run(
     mut commands: mpsc::UnboundedReceiver<NetworkCommand>,
 ) {
     let mut nm = mirror::spawn(handle, connection.clone(), NM, Source::Managed(NM_ROOT));
-    let (info_tx, mut infos) = info_queue();
+    // The reads of the profiles, for the current owner: dropping the set ends them.
+    let mut reads: JoinSet<(String, Option<ConnectionInfo>)> = JoinSet::new();
     // The settings of each saved profile, read once: they tell a saved network from a new one,
     // and name the VPNs. `asked` keeps the profiles whose read was started in this generation,
     // answered or not, so that a profile of another user, which answers PermissionDenied each
@@ -552,11 +542,9 @@ async fn run(
                 Some(command) => waiting.push_back(command),
                 None => return,
             },
-            Some((generation, path, info)) = infos.recv() => {
-                if generation == seen {
-                    if let Some(info) = info {
-                        connections.insert(path, info);
-                    }
+            Some(Ok((path, info))) = reads.join_next() => {
+                if let Some(info) = info {
+                    connections.insert(path, info);
                 }
             }
             result = async {
@@ -590,6 +578,7 @@ async fn run(
         if generation != seen {
             seen = generation;
             // A new owner of NetworkManager knows nothing of the profiles read from the old one.
+            reads = JoinSet::new();
             connections.clear();
             asked.clear();
         }
@@ -598,13 +587,9 @@ async fn run(
         if let Some(owner) = &owner {
             for path in &profiles {
                 if !connections.contains_key(path) && asked.insert(path.clone()) {
-                    let (connection, owner, path, infos) = (
-                        connection.clone(),
-                        owner.clone(),
-                        path.clone(),
-                        info_tx.clone(),
-                    );
-                    handle.spawn(async move {
+                    let (connection, owner, path) =
+                        (connection.clone(), owner.clone(), path.clone());
+                    let read = async move {
                         let read = || read_info(&connection, &owner, &path);
                         let info = retry::retried(read).await.flatten();
                         if info.is_none() {
@@ -613,11 +598,9 @@ async fn run(
                                 "a NetworkManager profile has unreadable settings; it is not listed"
                             );
                         }
-                        // Every answer is a distinct profile the model needs, so the task waits
-                        // for room (it is its own task: nothing else waits with it); the model
-                        // has ended when the send fails.
-                        infos.send((generation, path, info)).await.ok();
-                    });
+                        (path, info)
+                    };
+                    reads.spawn_on(read, handle);
                 }
             }
         }
@@ -1769,29 +1752,6 @@ mod tests {
             .send(NetworkCommand::Details(BROKEN.into(), reply))
             .unwrap();
         assert_eq!(answer.await.expect("answered"), None);
-    }
-
-    /// Readings that finish faster than the loop drains are all delivered, and the queue never
-    /// holds more than its capacity.
-    #[tokio::test(flavor = "current_thread")]
-    async fn a_flood_of_profile_reads_waits_and_loses_none() {
-        let (tx, mut rx) = info_queue();
-        assert_eq!(tx.max_capacity(), INFO_QUEUE);
-        let total = INFO_QUEUE * 4;
-        for n in 0..total {
-            let tx = tx.clone();
-            tokio::spawn(async move {
-                tx.send((0, format!("/profile/{n}"), None)).await.ok();
-            });
-        }
-        drop(tx);
-        let mut paths = BTreeSet::new();
-        while let Some((_, path, _)) = rx.recv().await {
-            assert!(rx.len() <= INFO_QUEUE);
-            paths.insert(path);
-            tokio::task::yield_now().await;
-        }
-        assert_eq!(paths.len(), total);
     }
 
     /// NetworkManager's manager object, with its `State` alone.
