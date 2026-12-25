@@ -135,6 +135,8 @@ struct Drawn<W = WindowId, S = WorkspaceId> {
     /// lands replaces its image in place, so that the widgets, a drag or a menu among them,
     /// stay as they are (OV6).
     pictures: HashMap<Thumb<W, S>, (WidgetId, Frame)>,
+    /// The line saying what an action could not do.
+    notice: Option<WidgetId>,
 }
 
 impl<W, S> Default for Drawn<W, S> {
@@ -146,6 +148,7 @@ impl<W, S> Default for Drawn<W, S> {
             jobs: Vec::new(),
             minis: Vec::new(),
             pictures: HashMap::new(),
+            notice: None,
         }
     }
 }
@@ -161,6 +164,8 @@ struct Output {
     selected: usize,
     focus: Focus,
     drawn: Drawn,
+    /// What the last action could not do, shown until the next one.
+    notice: Option<String>,
 }
 
 impl Output {
@@ -173,6 +178,7 @@ impl Output {
             selected: 0,
             focus: Focus::Strip(0),
             drawn: Drawn::default(),
+            notice: None,
         }
     }
 }
@@ -180,6 +186,8 @@ impl Output {
 /// An open menu: its popup and what each item does.
 struct OpenMenu {
     popup: SurfaceId,
+    /// The output's surface the menu opened on.
+    on: SurfaceId,
     /// The window of a card's menu.
     window: Option<WindowId>,
     items: Vec<(WidgetId, menu::Item<WorkspaceId>)>,
@@ -416,6 +424,9 @@ impl Overview {
             return;
         };
         self.close_menu(shell);
+        for output in self.outputs.values_mut() {
+            output.notice = None;
+        }
         let surfaces: Vec<SurfaceId> = self.outputs.keys().copied().collect();
         for surface in surfaces {
             let active = self
@@ -560,7 +571,8 @@ impl Overview {
             .selected
             .min(strip.workspaces.len().saturating_sub(1));
         let (size, scale, focus) = (output.size, output.scale, output.focus);
-        let (mut ui, drawn) = self.build(&strip, selected, size, scale);
+        let notice = output.notice.clone();
+        let (mut ui, drawn) = self.build(&strip, selected, size, scale, notice.as_deref());
         let focus = match focus {
             Focus::Grid(i) if !drawn.cards.is_empty() => {
                 Focus::Grid(i.min(drawn.cards.len().saturating_sub(1)))
@@ -591,6 +603,7 @@ impl Overview {
         selected: usize,
         size: (f64, f64),
         scale: u16,
+        notice: Option<&str>,
     ) -> (Ui, Drawn) {
         let apps = &self.apps;
         let describe = |app_id: &str| {
@@ -599,6 +612,7 @@ impl Overview {
             (name, entry_icon(info))
         };
         let look = Look {
+            notice,
             icons: &mut self.icons,
             describe: &describe,
             clear: &self.clear,
@@ -737,9 +751,11 @@ impl Overview {
 
     /// Activates `window` through the compositor, which activates its workspace or unminimises
     /// it, and hides the overview (OV7).
-    fn activate_window(&mut self, shell: &mut Shell, window: WindowId) {
+    fn activate_window(&mut self, shell: &mut Shell, surface: SurfaceId, window: WindowId) {
         if let Err(error) = self.client.window_actions().activate(window) {
             tracing::warn!(%error, "the window cannot be activated");
+            self.tell(shell, surface, a11y::not_activated());
+            return;
         }
         self.thumbs.state.hide();
         self.leave(shell);
@@ -747,26 +763,56 @@ impl Overview {
 
     /// Selects and activates the workspace at `index` of the strip of `surface` (OV7), which
     /// shows no indicator.
-    fn activate_workspace(&mut self, shell: &mut Shell, surface: SurfaceId, index: usize) {
+    /// `false` when the workspace could not be opened, which the surface then says.
+    fn activate_workspace(&mut self, shell: &mut Shell, surface: SurfaceId, index: usize) -> bool {
         let Some(strip) = self.strip_of(surface) else {
-            return;
+            return false;
         };
         let Some(space) = strip.workspaces.get(index) else {
-            return;
+            return false;
         };
         let (id, connector) = (space.id, strip.output.clone());
         if let Err(error) = self.client.activate_workspace(id) {
             tracing::warn!(%error, "the workspace cannot be activated");
+            self.tell(shell, surface, a11y::not_opened());
+            return false;
         }
         self.ours.insert(connector, id);
         if let Some(output) = self.outputs.get_mut(&surface) {
             output.selected = index;
             output.focus = Focus::Strip(index);
+            output.notice = None;
         }
         self.rebuild(shell, surface);
         self.refresh_jobs();
         if let Some(ui) = shell.ui_mut(surface) {
             ui.announce(&a11y::workspace(index.saturating_add(1)), Priority::Polite);
+        }
+        true
+    }
+
+    /// Shows `message` on `surface` and says it at once.
+    fn tell(&mut self, shell: &mut Shell, surface: SurfaceId, message: String) {
+        if let Some(output) = self.outputs.get_mut(&surface) {
+            output.notice = Some(message.clone());
+        }
+        self.rebuild(shell, surface);
+        if let Some(ui) = shell.ui_mut(surface) {
+            ui.announce(&message, Priority::Assertive);
+        }
+    }
+
+    /// Says what an action did, and takes away what an earlier one could not do.
+    fn did(&mut self, shell: &mut Shell, surface: SurfaceId, message: &str) {
+        let cleared = self
+            .outputs
+            .get_mut(&surface)
+            .and_then(|o| o.notice.take());
+        if cleared.is_some() {
+            self.rebuild(shell, surface);
+        }
+        if let Some(ui) = shell.ui_mut(surface) {
+            ui.announce(message, Priority::Polite);
         }
     }
 
@@ -826,14 +872,15 @@ impl Overview {
                     .and_then(|o| o.drawn.cards.get(i))
                     .map(|&(_, w)| w);
                 if let Some(window) = window {
-                    self.activate_window(shell, window);
+                    self.activate_window(shell, surface, window);
                 }
                 return;
             }
             Effect::Activate(Focus::Strip(i)) => {
-                self.activate_workspace(shell, surface, i);
-                self.thumbs.state.hide();
-                self.leave(shell);
+                if self.activate_workspace(shell, surface, i) {
+                    self.thumbs.state.hide();
+                    self.leave(shell);
+                }
                 return;
             }
             Effect::None => {}
@@ -874,7 +921,13 @@ impl Overview {
             .map(drag::Grab::Workspace)
     }
 
-    fn dropped(&mut self, surface: SurfaceId, from: WidgetId, to: Option<WidgetId>) {
+    fn dropped(
+        &mut self,
+        shell: &mut Shell,
+        surface: SurfaceId,
+        from: WidgetId,
+        to: Option<WidgetId>,
+    ) {
         let Some(grab) = self.grab(surface, from) else {
             return;
         };
@@ -902,9 +955,25 @@ impl Overview {
                     workspace, other, ..
                 } => controls.move_workspace_after(workspace, other),
             });
+        let (moved, failed) = match drop {
+            drag::Drop::MoveWindow { .. } => (
+                onto.map(|i| a11y::moved_to_workspace(i.saturating_add(1))),
+                a11y::not_moved(),
+            ),
+            drag::Drop::MoveWorkspace { .. } => {
+                (Some(a11y::workspace_moved()), a11y::not_reordered())
+            }
+        };
         match done {
-            Ok(()) => tracing::debug!(?drop, "dropped"),
-            Err(error) => tracing::warn!(%error, ?drop, "the drop did nothing"),
+            Ok(()) => {
+                if let Some(moved) = moved {
+                    self.did(shell, surface, &moved);
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, ?drop, "the drop did nothing");
+                self.tell(shell, surface, failed);
+            }
         }
     }
 
@@ -959,11 +1028,15 @@ impl Overview {
             Ok(popup) => {
                 self.menu = Some(OpenMenu {
                     popup,
+                    on: surface,
                     window,
                     items: mapped,
                 })
             }
-            Err(error) => tracing::warn!(%error, "the menu cannot open"),
+            Err(error) => {
+                tracing::warn!(%error, "the menu cannot open");
+                self.tell(shell, surface, a11y::no_menu());
+            }
         }
     }
 
@@ -1003,8 +1076,27 @@ impl Overview {
                 .and_then(|c| c.set_pinned(*workspace, false)),
             _ => Ok(()),
         };
-        if let Err(error) = done {
-            tracing::warn!(%error, ?item, "the menu's action did nothing");
+        match done {
+            Ok(()) => {
+                let moved = match &item {
+                    menu::Item::ToWorkspace(n, _) => Some(a11y::moved_to_workspace(*n)),
+                    menu::Item::ToNewWorkspace(_) => Some(a11y::moved_to_new_workspace()),
+                    menu::Item::ToOutput(connector, _) => Some(a11y::moved_to_display(connector)),
+                    _ => None,
+                };
+                if let Some(moved) = moved {
+                    self.did(shell, open.on, &moved);
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, ?item, "the menu's action did nothing");
+                let failed = match item {
+                    menu::Item::Close => a11y::not_closed(),
+                    menu::Item::Keep(_) | menu::Item::LetGo(_) => a11y::not_changed(),
+                    _ => a11y::not_moved(),
+                };
+                self.tell(shell, open.on, failed);
+            }
         }
     }
 
@@ -1223,15 +1315,16 @@ impl Application for Overview {
         }
         match event {
             Event::Clicked(widget) => match self.grab(surface, widget) {
-                Some(drag::Grab::Window(window)) => self.activate_window(shell, window),
+                Some(drag::Grab::Window(window)) => {
+                    self.activate_window(shell, surface, window)
+                }
                 Some(drag::Grab::Workspace(index)) => {
                     let now = Instant::now();
                     let double = self.last_click.is_some_and(|(w, at)| {
                         w == widget && now.saturating_duration_since(at) < DOUBLE_CLICK
                     });
                     self.last_click = Some((widget, now));
-                    self.activate_workspace(shell, surface, index);
-                    if double {
+                    if self.activate_workspace(shell, surface, index) && double {
                         self.thumbs.state.hide();
                         self.leave(shell);
                     }
@@ -1246,11 +1339,12 @@ impl Application for Overview {
                 if let Some(drag::Grab::Window(window)) = self.grab(surface, widget) {
                     if let Err(error) = self.client.window_actions().close(window) {
                         tracing::warn!(%error, "the window cannot be closed");
+                        self.tell(shell, surface, a11y::not_closed());
                     }
                 }
             }
             Event::ContextMenu(widget) => self.open_menu(shell, surface, widget),
-            Event::DragEnded { from, to, .. } => self.dropped(surface, from, to),
+            Event::DragEnded { from, to, .. } => self.dropped(shell, surface, from, to),
             Event::Wheel { widget, dx, dy, .. } => {
                 if !matches!(self.grab(surface, widget), Some(drag::Grab::Workspace(_))) {
                     return;
@@ -1412,6 +1506,7 @@ impl Application for Overview {
 /// What the drawing of a surface reads besides the model: the icons, the applications' names
 /// and icons by app id, the transparent image of a button and the appearance.
 struct Look<'a> {
+    notice: Option<&'a str>,
     icons: &'a mut Icons,
     describe: &'a dyn Fn(&str) -> (String, String),
     clear: &'a Image,
@@ -1595,6 +1690,20 @@ fn draw<W: Copy + Eq + Hash, S: Copy + Eq + Hash>(
         );
     }
     drawn.placed = placement.cards;
+    if let Some(notice) = look.notice {
+        let line = f64::from(sal::space::XL);
+        let label = text(&mut ui, fixed, notice, size.0);
+        drawn.notice = Some(label);
+        ui.set_frame(
+            label,
+            rect(Frame {
+                x: 0.0,
+                y: size.1 - 2.0 * line,
+                width: size.0,
+                height: line,
+            }),
+        );
+    }
     ui.layout();
     (ui, drawn)
 }
@@ -2020,6 +2129,7 @@ mod tests {
         let mut icons = Icons::new(ICON_THEME, ink(&appearance));
         let describe = |_: &str| ("Notes".to_owned(), "org.example.Notes".to_owned());
         let look = Look {
+            notice: Some("The window could not be moved"),
             icons: &mut icons,
             describe: &describe,
             clear: &clear,
@@ -2027,6 +2137,14 @@ mod tests {
         };
         let (mut ui, drawn) = draw(look, &thumbs, &strip, 0, (1280.0, 800.0), 1);
         ui.layout();
+        assert_eq!(
+            drawn.notice.map(|id| match &ui.widget(id).kind {
+                Kind::Label(text) => text.clone(),
+                _ => String::new(),
+            }),
+            Some("The window could not be moved".to_owned()),
+            "what an action could not do is shown"
+        );
         let named = |ids: Vec<WidgetId>| -> Vec<(bool, String)> {
             ids.into_iter()
                 .map(|id| {
