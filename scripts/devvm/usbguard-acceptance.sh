@@ -35,6 +35,8 @@
 #              for 30 s allows nothing; whether a prompt showed over the lock (recorded);
 #              listDevices("block") lists it after the unlock
 #   ipc        15: as the wheel user over SSH, `usbguard allow-device` (recorded, D-3)
+#   lockedinput a QEMU usb-kbd and usb-hub are allowed when added to the unlocked session, and
+#              stay blocked when added while it is locked
 #   hub        10: the permanent rule behind a QEMU usb-hub (recorded)
 #   exposure   13, S6 (f): the measured exposure of usbguard-dbus.service, printed as MEASURED
 #              and failed above the 2.0 target; CapBnd zero and NoNewPrivs 1. The drop-in holds
@@ -61,7 +63,7 @@ source "$HERE/acceptance/lib.sh"
 source "$HERE/a11y-bus.sh"
 
 SHOTS=$ROOT/.scratch/usbguard-acceptance
-STAGES=(image s6a policy blocked once always noclass locked ipc hub exposure health reboot health other)
+STAGES=(image s6a policy blocked once always noclass locked ipc lockedinput hub exposure health reboot health other)
 # The target of criterion 13 (doc_disks.md DK20 D (3)), in tenths, as systemd-analyze's
 # --threshold takes it. Not yet the ceiling: that is the exposure S6 (f) measures plus 0.3,
 # recorded after the VM run, when the drop-in is pruned.
@@ -413,6 +415,55 @@ stage_ipc() {
     pass "ipc"
 }
 
+inserted_policy_blocks() { [[ $(guest_ssh sudo usbguard get-parameter InsertedDevicePolicy) == block ]]; }
+# add_input DEVICE SERIAL PORT: attaches a QEMU usb-kbd or usb-hub; ADDED is its QEMU id.
+add_input() {
+    PLUGS=$((PLUGS + 1))
+    ADDED=usbacc$PLUGS
+    PLUGGED+=("$ADDED")
+    hmp "device_add $1,id=$ADDED,serial=$2,port=$3" > /dev/null
+    wait_until 20 attached "$ADDED" || fail "$ADDED is not attached 20 s after device_add"
+}
+stage_lockedinput() {
+    local policy kbd hub serial
+    [[ -n $SESSION ]] || fail "no graphical session"
+    unlocked || fail "the session is locked before the stage"
+    # Ports 3 and 4 are the free ones of the controller.
+    for serial in "$SERIAL" "$SERIAL_LOCKED"; do
+        if [[ -n ${AT[$serial]:-} ]]; then unplug "$serial"; fi
+    done
+    policy=$(guest_ssh sudo usbguard get-parameter InsertedDevicePolicy)
+    [[ $policy == apply-policy ]] || fail "InsertedDevicePolicy of the unlocked session is $policy"
+    add_input usb-kbd "${SERIAL}K1" 3
+    kbd=$ADDED
+    add_input usb-hub "${SERIAL}H1" 4
+    hub=$ADDED
+    for serial in "${SERIAL}K1" "${SERIAL}H1"; do
+        wait_until 20 allowed "$serial" || fail "added unlocked, $serial is not allowed: $(device_line "$serial")"
+    done
+    unplug_id "$kbd"
+    unplug_id "$hub"
+    guest_ssh loginctl lock-session "$SESSION"
+    wait_until 15 locked || fail "no lock 15 s after loginctl lock-session"
+    wait_until 15 inserted_policy_blocks || fail "InsertedDevicePolicy is not block 15 s after the lock"
+    add_input usb-kbd "${SERIAL}K2" 3
+    kbd=$ADDED
+    add_input usb-hub "${SERIAL}H2" 4
+    hub=$ADDED
+    for serial in "${SERIAL}K2" "${SERIAL}H2"; do
+        wait_until 20 blocked "$serial" || fail "added while locked, $serial is not blocked: $(device_line "$serial")"
+    done
+    sleep 10
+    for serial in "${SERIAL}K2" "${SERIAL}H2"; do
+        blocked "$serial" || fail "$serial did not stay blocked: $(device_line "$serial")"
+    done
+    # Unplugged first, so the password comes from the keyboard the VM started with.
+    unplug_id "$kbd"
+    unplug_id "$hub"
+    type_keys "$USER_NAME" @enter
+    wait_until 15 unlocked || fail "still locked 15 s after the password"
+    pass "lockedinput"
+}
 stage_hub() {
     local hub line disk=no
     if [[ -n ${AT[$SERIAL]:-} ]]; then unplug "$SERIAL"; fi
