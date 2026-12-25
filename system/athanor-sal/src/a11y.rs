@@ -906,7 +906,7 @@ mod tests {
 
         assert_eq!(
             update.tree.as_ref().map(|t| t.root),
-            Some(node_id(&ui, Ui::ROOT))
+            Some(node_id(ui, Ui::ROOT))
         );
         assert_eq!(node(Ui::ROOT).role(), Role::Window);
         assert_eq!(node(Ui::ROOT).label(), Some("Layout"));
@@ -1227,10 +1227,7 @@ mod tests {
                     .find(|(n, _)| *n == id)
                     .and_then(|(_, node)| node.value().map(str::to_owned))
             };
-            (
-                value(node_id(&ui, field)),
-                value(text_run_id(&ui, field, 0)),
-            )
+            (value(node_id(ui, field)), value(text_run_id(ui, field, 0)))
         };
 
         // A preedit is not text yet; the commit is.
