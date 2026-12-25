@@ -55,8 +55,13 @@ impl Bind for Timer {
 
 /// The Power page, on GSettings' default backend.
 pub fn new() -> Box<dyn Page> {
+    on(Store::default())
+}
+
+/// The Power page on `store`.
+pub fn on(store: Store) -> Box<dyn Page> {
     Box::new(Power {
-        store: Store::default(),
+        store,
         battery: None,
         on_battery: false,
         bound: Bound::default(),

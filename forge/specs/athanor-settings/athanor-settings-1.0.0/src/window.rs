@@ -3,7 +3,7 @@
 //! opened ([`pages::PAGES`]); the rest of the registry joins as SE26 builds it.
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -20,6 +20,7 @@ use athanor_style::appearance::Appearance;
 
 use crate::i18n::tr;
 use crate::info::{self, Info};
+use crate::gsettings::{Store, Watched};
 use crate::look::{self, Look};
 use crate::pages::{self, Ctx, Notifier};
 
@@ -132,6 +133,10 @@ pub struct Settings {
     system: Option<String>,
     services: Option<Services>,
     dirty: Notifier,
+    /// The pages whose keys changed outside Settings since the last turn.
+    stale: Rc<RefCell<BTreeSet<&'static str>>>,
+    /// The watch over every key Settings may write, for the life of the process.
+    watched: Watched,
     /// Every page of the build, made once and kept while the process lives (SE5).
     pages: Vec<(&'static str, Box<dyn pages::Page>)>,
     /// The `Show` calls since the last turn.
@@ -174,6 +179,8 @@ impl Settings {
             system: info::system(),
             services: None,
             dirty: Notifier::default(),
+            stale: Rc::default(),
+            watched: Watched::default(),
             pages: pages::PAGES.iter().map(|page| (page.id, (page.new)())).collect(),
             shows,
             state_dir,
@@ -193,6 +200,15 @@ impl Settings {
         }
         settings.ui = Some(ui);
         settings
+    }
+
+    /// Draws the open page again when a key of it takes a value written outside Settings.
+    pub fn with_watch(mut self, store: &Store) -> Self {
+        let stale = self.stale.clone();
+        self.watched = store.watch(move |page| {
+            stale.borrow_mut().insert(page);
+        });
+        self
     }
 
     /// Attaches the shared `athanor-services` handle for pages that read or control system models.
@@ -645,8 +661,19 @@ impl Application for Settings {
             let target = resolve(&self.registry, &show.target);
             self.navigate(ui, target);
         }
-        let changed = std::mem::take(&mut self.info.borrow_mut().changed) && shows.is_empty();
-        let dirty = self.dirty.take();
+        self.update(ui, shows.is_empty());
+        self.follow_appearance(ui);
+        self.follow_presence(ui);
+    }
+}
+
+impl Settings {
+    /// Takes what came since the last turn, the identity read, the page's answers and the keys
+    /// changed elsewhere, and draws the open page again when they call for it.
+    fn update(&mut self, ui: &mut Ui, quiet: bool) {
+        let changed = std::mem::take(&mut self.info.borrow_mut().changed) && quiet;
+        let stale = std::mem::take(&mut *self.stale.borrow_mut());
+        let dirty = self.dirty.take() || self.current.page().is_some_and(|id| stale.contains(id));
         let mut page_turn = Turn::Unchanged;
         self.on_page(|page, ctx| {
             page_turn = page.turn(ctx, ui);
@@ -666,14 +693,14 @@ impl Application for Settings {
                 }
             }
         }
-        self.follow_appearance(ui);
-        self.follow_presence(ui);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gsettings::testing::{self, idle_schema};
+    use athanor_settings_core::writes::handle;
     use athanor_style::appearance::Appearance;
     use std::cell::Cell;
 
@@ -699,6 +726,48 @@ mod tests {
             Rc::default(),
             None,
         )
+    }
+
+    impl Settings {
+        /// The first idle timer of the Power page, as drawn.
+        fn idle_row(&mut self) -> WidgetId {
+            let mut row = None;
+            self.on_page(|page, _| row = page.section("idle"));
+            row.expect("the Power page shows its timers")
+        }
+    }
+
+    #[test]
+    fn a_value_changed_elsewhere_appears_in_the_open_page() {
+        pages::test_harness::on_context(|context| {
+            let schemas = [("org.athanor.desktop.idle.gschema.xml", idle_schema())];
+            let (store, _, _dir) = testing::store("window-watch", &schemas, "/");
+            let mut settings = settings(Target::Page("power")).with_watch(&store);
+            let mut ui = settings.ui.take().expect("not yet opened");
+            if let Some((_, page)) = settings.pages.iter_mut().find(|(id, _)| *id == "power") {
+                *page = pages::power::on(store.clone());
+            }
+            settings.draw_page(&mut ui);
+            let row = settings.idle_row();
+            assert_eq!(ui.chosen(row), Some(3), "5 minutes");
+            let blank = handle::<u32>("power", "org.athanor.desktop.idle", "blank-after")
+                .expect("in the table");
+            let settle = || while context.iteration(false) {};
+
+            // Its own write: not drawn again, so a drag, the focus and the caret stay.
+            store.write(&blank, 600).expect("written");
+            settle();
+            settings.update(&mut ui, true);
+            assert_eq!(settings.idle_row(), row);
+
+            testing::elsewhere(&store, &blank, 900);
+            testing::elsewhere(&store, &blank, 60);
+            settle();
+            settings.update(&mut ui, true);
+            let drawn = settings.idle_row();
+            assert_ne!(drawn, row);
+            assert_eq!(ui.chosen(drawn), Some(0), "1 minute");
+        });
     }
 
     #[test]

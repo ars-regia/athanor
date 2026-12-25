@@ -257,7 +257,8 @@ fn main() -> ExitCode {
         shows,
         Some(state_dir),
     )
-    .with_services(athanor_controls::bridge::services());
+    .with_services(athanor_controls::bridge::services())
+    .with_watch(&athanor_settings::gsettings::Store::default());
     // Resident (SE5): the run outlives the window, which the next `Show` builds again in this
     // process, and ends with the unit.
     // The thread's appearance watch, made before `appearance::watch` is called.
