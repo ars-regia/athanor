@@ -83,8 +83,8 @@ struct Choices {
 
 /// The dialog's buttons.
 struct Buttons {
-    /// The action the confirming button carries out.
-    ask: Ask,
+    /// The action the confirming button carries out, what blocks it and what it says.
+    confirms: (Ask, Vec<String>, String),
     cancel: WidgetId,
     confirm: WidgetId,
     firmware: Option<WidgetId>,
@@ -1257,7 +1257,7 @@ fn dialog_ui(appearance: &Appearance, view: &DialogView) -> (Ui, Buttons) {
     (
         ui,
         Buttons {
-            ask: view.ask,
+            confirms: (view.ask, view.blockers.clone(), view.confirm.clone()),
             cancel,
             confirm,
             firmware,
@@ -1273,8 +1273,8 @@ fn carry_dialog(shown: Option<(&Ui, &Buttons)>, ui: &mut Ui, new: &Buttons) {
         let same = if Some(focus) == buttons.firmware {
             new.firmware
         } else if focus == buttons.confirm {
-            // Another action's confirming button is another button.
-            (buttons.ask == new.ask).then_some(new.confirm)
+            // Another action, another blocker or another label is another button.
+            (buttons.confirms == new.confirms).then_some(new.confirm)
         } else {
             Some(new.cancel)
         };
@@ -1615,6 +1615,35 @@ mod tests {
         carry_dialog(Some((&shown, &open)), &mut drawn, &buttons);
         let (x, y) = centre(&drawn, buttons.confirm);
         assert_eq!(drawn.pointer_release(x, y, PointerButton::Primary), None);
+    }
+
+    /// A blocker listed meanwhile: the confirming button now says something else, and what
+    /// was pressed on it does not confirm that.
+    #[test]
+    fn a_press_does_not_confirm_a_button_that_now_says_something_else() {
+        let appearance = Appearance::default();
+        let anyway = DialogView {
+            confirm: "Shut Down Anyway".into(),
+            countdown: None,
+            blockers: vec!["Editor: unsaved work".into()],
+            ..power_off(10, true)
+        };
+
+        let (mut shown, open) = dialog_ui(&appearance, &power_off(10, true));
+        let (x, y) = centre(&shown, open.confirm);
+        shown.pointer_press(x, y, PointerButton::Primary);
+        let (mut drawn, buttons) = dialog_ui(&appearance, &anyway);
+        carry_dialog(Some((&shown, &open)), &mut drawn, &buttons);
+        let (x, y) = centre(&drawn, buttons.confirm);
+        assert_eq!(drawn.pointer_release(x, y, PointerButton::Primary), None);
+
+        let (mut shown, open) = dialog_ui(&appearance, &power_off(10, true));
+        shown.set_focus(Some(open.confirm));
+        shown.key(Key::Text(" ".into()));
+        let (mut drawn, buttons) = dialog_ui(&appearance, &anyway);
+        carry_dialog(Some((&shown, &open)), &mut drawn, &buttons);
+        assert_eq!(drawn.release_key(Key::Text(" ".into())), None);
+        assert_eq!(drawn.focus(), Some(buttons.cancel));
     }
 
     /// M25f: the same for a Space held on the focused button.
