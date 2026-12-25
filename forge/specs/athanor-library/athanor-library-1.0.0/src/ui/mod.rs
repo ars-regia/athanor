@@ -906,7 +906,9 @@ mod tests {
         put_note(&mut ui, panel.note, &note_text(None, false, true));
         ui.layout();
         assert!(ui.is_visible(panel.note));
-        assert!(matches!(&ui.widget(panel.note).kind, Kind::Label(t) if t == "No applications found"));
+        assert!(
+            matches!(&ui.widget(panel.note).kind, Kind::Label(t) if t == "No applications found")
+        );
         assert!(ui.widget(panel.note).rect.h > 0.0);
         put_note(&mut ui, panel.note, &note_text(None, false, false));
         assert!(!ui.is_visible(panel.note));

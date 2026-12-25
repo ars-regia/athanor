@@ -12,9 +12,9 @@ use athanor_layout::favorites;
 use athanor_library::groups::{self, Unchanged};
 use athanor_library::menu::{self, Choice};
 use athanor_library::view::View;
-use athanor_search::usage::Usage;
 use athanor_sal::driver::{Shell, SurfaceId};
 use athanor_sal::{Kind, Priority, Side, Ui, WidgetId, Wrap};
+use athanor_search::usage::Usage;
 use athanor_sulphur_client::Client;
 use gio::glib;
 use gio::prelude::*;
@@ -37,7 +37,11 @@ impl Library {
             return;
         };
         let (id, name) = (entry.id.clone(), entry.name.clone());
-        let record = recorder(self.usage_path.clone(), self.query(shell), format!("app:{id}"));
+        let record = recorder(
+            self.usage_path.clone(),
+            self.query(shell),
+            format!("app:{id}"),
+        );
         let parts = match (gio_unix::DesktopAppInfo::new(&id), self.client.clone()) {
             (Some(info), Some(client)) => Ok((client, info)),
             (None, _) => Err("the application's desktop entry is gone"),
@@ -241,10 +245,9 @@ impl Library {
     pub(super) fn rename(&mut self, shell: &mut Shell) {
         let Some(Menu {
             popup,
-            open:
-                Open::Rename {
-                    row, group, field, ..
-                },
+            open: Open::Rename {
+                row, group, field, ..
+            },
         }) = &self.menu
         else {
             return;
