@@ -183,6 +183,18 @@ impl Output {
     }
 }
 
+/// Whether an output's surface in `mode` is to show an overview that is already shown: a
+/// monitor plugged while it is open (OV10).
+fn joins(shown: bool, mode: Mode) -> bool {
+    shown && mode != Mode::Shown
+}
+
+/// Whether the surface of an output is owed the indicator once it has left: a change that
+/// came while it was still leaving (OV12).
+fn owed(indicator: Option<&Indicator>, now: Duration) -> bool {
+    indicator.is_some_and(|i| i.shown(now))
+}
+
 /// An open menu: its popup and what each item does.
 struct OpenMenu {
     popup: SurfaceId,
@@ -429,44 +441,49 @@ impl Overview {
         }
         let surfaces: Vec<SurfaceId> = self.outputs.keys().copied().collect();
         for surface in surfaces {
-            let active = self
-                .strip_of(surface)
-                .and_then(|s| s.workspaces.iter().position(|w| w.active))
-                .unwrap_or(0);
-            if let Some(output) = self.outputs.get_mut(&surface) {
-                output.mode = Mode::Shown;
-                output.selected = active;
-                output.focus = Focus::Grid(0);
-                if let Some(connector) = &output.connector {
-                    if let Some(indicator) = self.indicators.get_mut(connector) {
-                        indicator.hide();
-                    }
-                }
-            }
-            self.rebuild(shell, surface);
-            let opened = [
-                shell.set_layer(surface, &options(Mode::Shown)),
-                shell.set_accessible(surface, true),
-                shell.animate(
-                    surface,
-                    motion(
-                        Pose {
-                            opacity: 0.0,
-                            ..Pose::REST
-                        },
-                        Pose::REST,
-                    ),
-                ),
-            ];
-            for result in opened {
-                if let Err(error) = result {
-                    tracing::error!(%error, "the overview cannot show on an output");
-                }
-            }
-            self.move_focus(shell, surface);
+            self.show_on(shell, surface);
         }
         self.update_corners(shell);
         self.capture(opening);
+    }
+
+    /// Shows the overview on the output of `surface`.
+    fn show_on(&mut self, shell: &mut Shell, surface: SurfaceId) {
+        let active = self
+            .strip_of(surface)
+            .and_then(|s| s.workspaces.iter().position(|w| w.active))
+            .unwrap_or(0);
+        if let Some(output) = self.outputs.get_mut(&surface) {
+            output.mode = Mode::Shown;
+            output.selected = active;
+            output.focus = Focus::Grid(0);
+            if let Some(connector) = &output.connector {
+                if let Some(indicator) = self.indicators.get_mut(connector) {
+                    indicator.hide();
+                }
+            }
+        }
+        self.rebuild(shell, surface);
+        let opened = [
+            shell.set_layer(surface, &options(Mode::Shown)),
+            shell.set_accessible(surface, true),
+            shell.animate(
+                surface,
+                motion(
+                    Pose {
+                        opacity: 0.0,
+                        ..Pose::REST
+                    },
+                    Pose::REST,
+                ),
+            ),
+        ];
+        for result in opened {
+            if let Err(error) = result {
+                tracing::error!(%error, "the overview cannot show on an output");
+            }
+        }
+        self.move_focus(shell, surface);
     }
 
     /// Hides the overview on every output: no input and no keyboard at once, then the motion
@@ -1281,10 +1298,13 @@ impl Application for Overview {
         if let Some((w, h)) = info.logical_size {
             output.size = (f64::from(w.max(1)), f64::from(h.max(1)));
         }
-        let shown = output.mode == Mode::Shown;
+        let mode = output.mode;
         let connector = output.connector.clone();
-        if shown {
+        if mode == Mode::Shown {
             self.rebuild(shell, surface);
+        } else if joins(self.shown(), mode) {
+            self.show_on(shell, surface);
+            self.refresh_jobs();
         } else if let Err(error) = shell.set_accessible(surface, false) {
             tracing::warn!(%error, "the hidden surface stays in the accessibility tree");
         }
@@ -1491,6 +1511,12 @@ impl Application for Overview {
     fn settled(&mut self, shell: &mut Shell, surface: SurfaceId) {
         if self.outputs.get(&surface).map(|o| o.mode) == Some(Mode::Leaving) {
             self.hide_surface(shell, surface);
+            let connector = self.outputs.get(&surface).and_then(|o| o.connector.clone());
+            if let Some(connector) = connector {
+                if owed(self.indicators.get(&connector), self.epoch.elapsed()) {
+                    self.show_indicator(shell, &connector);
+                }
+            }
         }
     }
 
@@ -2084,6 +2110,25 @@ mod tests {
             !thumbs.take(next, workspace, image),
             "nor taken once hidden"
         );
+    }
+
+    #[test]
+    fn a_monitor_plugged_while_the_overview_is_open_shows_it() {
+        assert!(joins(true, Mode::Hidden));
+        assert!(joins(true, Mode::Indicator(1)));
+        assert!(!joins(true, Mode::Shown), "already shown");
+        assert!(!joins(false, Mode::Hidden));
+    }
+
+    #[test]
+    fn a_change_during_the_close_keeps_its_indicator() {
+        let mut indicator = Indicator::default();
+        assert!(indicator.changed(Duration::ZERO, false, false));
+        assert!(owed(Some(&indicator), Duration::from_millis(200)));
+        assert!(!owed(Some(&indicator), Duration::from_secs(2)));
+        indicator.hide();
+        assert!(!owed(Some(&indicator), Duration::ZERO), "nothing changed since");
+        assert!(!owed(None, Duration::ZERO));
     }
 
     #[test]
