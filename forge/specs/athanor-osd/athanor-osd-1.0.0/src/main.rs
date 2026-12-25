@@ -108,7 +108,7 @@ fn main() -> ExitCode {
     };
     let (views, mut view_rx) = mpsc::channel::<Input>(VIEWS);
     let (compositor, compositor_rx) = mpsc::channel::<Compositor>(COMPOSITOR);
-    let (answers, answer_rx) = mpsc::channel::<Answer>(ANSWERS);
+    let (answers, answer_rx) = mpsc::channel::<(u64, Answer)>(ANSWERS);
     let (pairing_answers, pairing_answer_rx) = mpsc::channel(PAIRING_ANSWERS);
     let pairing_views = views.clone();
     // Here, so the headset dialog's surface sends its answer to the model itself (OD19).
@@ -312,7 +312,7 @@ fn client(args: impl Iterator<Item = String>) -> ExitCode {
 /// What the surfaces hand the core.
 struct FromSurface {
     compositor: mpsc::Receiver<Compositor>,
-    answers: mpsc::Receiver<Answer>,
+    answers: mpsc::Receiver<(u64, Answer)>,
 }
 
 /// Holds logind's `handle-power-key` inhibitor for the life of the service (M10), so the power
@@ -491,7 +491,7 @@ async fn drive(
             },
             answer = answers.recv(), if asking => {
                 match answer {
-                    Some(answer) => to_surfaces = session.answer(answer),
+                    Some((id, answer)) => to_surfaces = session.answer(id, answer),
                     None => {
                         tracing::error!("the surfaces stopped answering; a dialog counts down alone");
                         asking = false;

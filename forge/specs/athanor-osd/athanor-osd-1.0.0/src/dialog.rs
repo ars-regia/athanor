@@ -2,6 +2,7 @@
 //! the inhibitors a dialog lists, and the call each answer makes. No Sal, Wayland or D-Bus type:
 //! the facts come in from logind's model and the view goes out to the surface.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use athanor_services::logind::{Inhibitor, SessionEnd};
@@ -43,6 +44,8 @@ pub enum Answer {
 /// What the surface draws.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DialogView {
+    /// The dialog this is a view of: an answer names it.
+    pub id: u64,
     pub ask: Ask,
     /// The question, also the name of the `alert-dialog` (OD11, S2).
     pub question: String,
@@ -60,6 +63,8 @@ pub struct DialogView {
 /// An open dialog.
 #[derive(Clone, Debug)]
 pub struct Dialog {
+    /// Its own among the dialogs this program opened.
+    id: u64,
     ask: Ask,
     blockers: Vec<Inhibitor>,
     firmware: bool,
@@ -87,7 +92,9 @@ impl Dialog {
             Ask::LogOut => Vec::new(),
             Ask::Restart | Ask::PowerOff => blocking(&facts.inhibitors),
         };
+        static OPENED: AtomicU64 = AtomicU64::new(0);
         Dialog {
+            id: OPENED.fetch_add(1, Ordering::Relaxed),
             ask,
             firmware: ask == Ask::Restart && facts.firmware,
             ends: blockers
@@ -101,6 +108,16 @@ impl Dialog {
 
     pub fn ask(&self) -> Ask {
         self.ask
+    }
+
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Takes the dialog an answer that names `id` is for. An answer to a dialog that another
+    /// replaced meanwhile takes nothing.
+    pub fn answered(open: &mut Option<Dialog>, id: u64) -> Option<Dialog> {
+        open.take_if(|dialog| dialog.id == id)
     }
 
     /// The whole seconds left, rounded up, so the first view reads 60.
@@ -182,6 +199,7 @@ impl Dialog {
             ),
         };
         DialogView {
+            id: self.id,
             ask: self.ask,
             question,
             confirm,
@@ -336,5 +354,19 @@ mod tests {
             dialog.announcement(now + Duration::from_secs(51), false),
             None
         );
+    }
+
+    #[test]
+    fn an_answer_ends_only_the_dialog_it_names() {
+        let now = Instant::now();
+        let first = Dialog::open(Ask::LogOut, Facts::default(), now)
+            .view(now)
+            .id;
+        let mut open = Some(Dialog::open(Ask::PowerOff, Facts::default(), now));
+        assert!(Dialog::answered(&mut open, first).is_none());
+        assert_eq!(open.as_ref().map(Dialog::ask), Some(Ask::PowerOff));
+        let second = open.as_ref().map_or(first, Dialog::id);
+        assert!(Dialog::answered(&mut open, second).is_some());
+        assert!(open.is_none());
     }
 }

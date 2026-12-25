@@ -83,6 +83,8 @@ struct Choices {
 
 /// The dialog's buttons.
 struct Buttons {
+    /// The dialog these answer.
+    id: u64,
     /// The action the confirming button carries out, what blocks it and what it says.
     confirms: (Ask, Vec<String>, String),
     cancel: WidgetId,
@@ -161,7 +163,7 @@ pub struct Osd {
     step: Option<Step>,
     /// The timer that draws the step, while one runs: at most one exists.
     timer: Option<glib::SourceId>,
-    answers: Sender<Answer>,
+    answers: Sender<(u64, Answer)>,
     /// The dialog on screen, on that surface.
     dialog: Option<(SurfaceId, Buttons)>,
     /// The person's answers to the pairing prompt, with its id, back to athanor-sessiond.
@@ -194,7 +196,7 @@ impl Osd {
         inputs: Rc<RefCell<Vec<Input>>>,
         client: Option<Client>,
         compositor: Sender<Compositor>,
-        answers: Sender<Answer>,
+        answers: Sender<(u64, Answer)>,
         pairing_answers: Sender<(u32, bool)>,
         audio: UnboundedSender<AudioCommand>,
     ) -> Osd {
@@ -447,10 +449,10 @@ impl Osd {
     }
 
     /// Hands the person's answer to the core, which closes the dialog.
-    fn answer(&self, answer: Answer) {
-        match self.answers.try_send(answer) {
+    fn answer(&self, id: u64, answer: Answer) {
+        match self.answers.try_send((id, answer)) {
             Ok(()) => {}
-            Err(TrySendError::Full(answer)) => {
+            Err(TrySendError::Full((_, answer))) => {
                 tracing::warn!(?answer, "the keys' core is behind; the answer is dropped");
             }
             Err(TrySendError::Closed(_)) => {
@@ -969,7 +971,7 @@ impl Application for Osd {
             } else {
                 Answer::Cancel
             };
-            self.answer(answer);
+            self.answer(open.id, answer);
         }
     }
 
@@ -1006,15 +1008,13 @@ impl Application for Osd {
             self.answer_pairing(prompt.id, false);
             return true;
         }
-        let escape = matches!(pressed, Key::Escape)
-            && self
-                .dialog
-                .as_ref()
-                .is_some_and(|(open, _)| *open == surface);
-        if escape {
-            self.answer(Answer::Cancel);
+        match (pressed, self.dialog.as_ref()) {
+            (Key::Escape, Some((open, buttons))) if *open == surface => {
+                self.answer(buttons.id, Answer::Cancel);
+                true
+            }
+            _ => false,
         }
-        escape
     }
 
     fn turn(&mut self, shell: &mut Shell) {
@@ -1099,10 +1099,9 @@ impl Application for Osd {
             self.numbers.remove(&output);
             self.refused.insert(output);
         }
-        if self.dialog.as_ref().is_some_and(|(open, _)| *open == surface) {
+        if let Some((_, buttons)) = self.dialog.take_if(|(open, _)| *open == surface) {
             // Its output left: the dialog is cancelled, so nothing acts unseen.
-            self.dialog = None;
-            self.answer(Answer::Cancel);
+            self.answer(buttons.id, Answer::Cancel);
         }
         if let Some((_, prompt)) = self.pairing.take_if(|(open, _)| *open == surface) {
             // Its output left: the prompt is answered no, so nothing pairs unseen.
@@ -1257,6 +1256,7 @@ fn dialog_ui(appearance: &Appearance, view: &DialogView) -> (Ui, Buttons) {
     (
         ui,
         Buttons {
+            id: view.id,
             confirms: (view.ask, view.blockers.clone(), view.confirm.clone()),
             cancel,
             confirm,
@@ -1545,6 +1545,7 @@ mod tests {
         assert_eq!(options.anchor, Anchor::empty(), "centred");
         assert_eq!(options.keyboard, KeyboardInteractivity::Exclusive);
         let view = DialogView {
+            id: 0,
             ask: athanor_osd::dialog::Ask::Restart,
             question: "Restart now?".into(),
             confirm: "Restart".into(),
@@ -1563,6 +1564,7 @@ mod tests {
 
     fn power_off(seconds: u64, firmware: bool) -> DialogView {
         DialogView {
+            id: 0,
             ask: athanor_osd::dialog::Ask::PowerOff,
             question: "Shut down now?".into(),
             confirm: "Shut Down".into(),
