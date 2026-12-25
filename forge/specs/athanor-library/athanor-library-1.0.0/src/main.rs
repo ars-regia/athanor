@@ -129,6 +129,9 @@ fn main() -> glib::ExitCode {
         return glib::ExitCode::FAILURE;
     }
     i18n::init();
+    if let Err(err) = athanor_search::collate::use_locale(c"") {
+        tracing::warn!(error = %err, "the library orders names without the locale's collation");
+    }
 
     let glib = match GlibSource::new() {
         Ok(glib) => glib,
