@@ -1,6 +1,8 @@
 //! The layout chooser window (doc_shell.md, SH6-SH8): three groups of toggle buttons. A
 //! pick writes the user document; the translator, watching it, applies it.
 
+use std::sync::mpsc;
+
 use athanor_layout::document::{Document, DocumentError, Key};
 use athanor_layout::loader::{self, Paths, Resolved, UserState};
 use athanor_layout::preset::{DockKnob, PanelEdge, Preset};
@@ -78,11 +80,18 @@ pub struct Chooser {
     groups: Vec<Group>,
     status: WidgetId,
     question: Option<Question>,
+    /// The tokens of second launches, to raise the window with.
+    activations: mpsc::Receiver<Option<String>>,
 }
 
 impl Chooser {
     /// The window for the layout in force, in the catalogue's direction.
-    pub fn new(paths: Paths, look: Look, rtl: bool) -> Self {
+    pub fn new(
+        paths: Paths,
+        look: Look,
+        rtl: bool,
+        activations: mpsc::Receiver<Option<String>>,
+    ) -> Self {
         let mut ui = Ui::new(&tr("Layout"), look.theme.clone(), rtl);
         ui.min_width = 420.0;
         // The GTK chooser's window was not resizable.
@@ -130,6 +139,7 @@ impl Chooser {
             groups,
             status,
             question: None,
+            activations,
         };
         chooser.refresh(&mut ui);
         chooser.ui = Some(ui);
@@ -259,6 +269,18 @@ impl Application for Chooser {
             app_id: APP_ID.into(),
         };
         self.ui.take().map(|ui| (ui, role)).into_iter().collect()
+    }
+
+    fn turn(&mut self, shell: &mut Shell) {
+        let Some(window) = self.window else {
+            return;
+        };
+        for token in self.activations.try_iter() {
+            // Without a token, or with one that cannot be asked with, the window stays put.
+            if !token.is_some_and(|token| shell.activate_window(window, &token)) {
+                tracing::info!("a second launch brought no usable activation token");
+            }
+        }
     }
 
     fn drawn(&mut self, _: &mut Shell, surface: SurfaceId) {
@@ -430,7 +452,9 @@ mod tests {
     }
 
     fn chooser(paths: Paths) -> Chooser {
-        Chooser::new(paths, crate::look::look(&Appearance::default()), false)
+        let (_, activations) = mpsc::channel();
+        let look = crate::look::look(&Appearance::default());
+        Chooser::new(paths, look, false, activations)
     }
 
     #[test]

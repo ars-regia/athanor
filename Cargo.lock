@@ -625,6 +625,7 @@ dependencies = [
  "athanor-sal",
  "athanor-style",
  "athanor-unit",
+ "calloop",
  "tracing",
  "zbus 5.19.0",
 ]
