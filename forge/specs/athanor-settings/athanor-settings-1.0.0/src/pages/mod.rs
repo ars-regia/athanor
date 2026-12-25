@@ -104,6 +104,11 @@ pub trait Page {
     /// keeps for its next draw of the same view goes, an error shown included. No default:
     /// every page decides.
     fn leave(&mut self);
+
+    /// The first control of the registry's section `id`, as drawn.
+    fn section(&self, _id: &str) -> Option<WidgetId> {
+        None
+    }
 }
 
 /// The note of a row whose last write was refused, with the reason.

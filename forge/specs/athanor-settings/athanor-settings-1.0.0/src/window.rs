@@ -309,6 +309,14 @@ impl Settings {
                 self.fill_nav(ui, &query);
             }
         }
+        // A hit on a section: focus its first control, which scrolls it into view.
+        if let Target::Section(_, section) = target {
+            let mut first = None;
+            self.on_page(|page, _| first = page.section(section));
+            if first.is_some() {
+                ui.set_focus(first);
+            }
+        }
     }
 
     /// The sidebar's row of the page shown, if it has one.
@@ -1322,5 +1330,33 @@ Group(\"Hardware\") 400@1.000
         let ui = settings.ui().expect("the window's widgets");
         let name = glib::user_name().to_string_lossy().into_owned();
         assert!(children_labels(ui, settings.page).contains(&name));
+    }
+
+    /// M20f: a target that names a section focuses its first control.
+    #[test]
+    fn a_section_target_focuses_the_sections_first_control() {
+        struct Fake(Rc<Cell<Option<WidgetId>>>);
+        impl pages::Page for Fake {
+            fn draw(&mut self, _: &Ctx, ui: &mut Ui, column: WidgetId) {
+                let _first = ui.add(column, Kind::Button("other".to_owned()));
+                self.0.set(Some(ui.add(column, Kind::Button("idle".to_owned()))));
+            }
+            fn section(&self, id: &str) -> Option<WidgetId> {
+                (id == "idle").then(|| self.0.get()).flatten()
+            }
+            fn refusal(&mut self) -> Option<String> {
+                None
+            }
+            fn leave(&mut self) {}
+        }
+        let mut settings = settings(Target::Landing);
+        let button = Rc::new(Cell::new(None));
+        if let Some((_, page)) = settings.pages.iter_mut().find(|(id, _)| *id == "power") {
+            *page = Box::new(Fake(button.clone()));
+        }
+        let mut ui = settings.ui.take().expect("the window's widgets");
+        settings.navigate(&mut ui, Target::Section("power", "idle"));
+        assert!(button.get().is_some());
+        assert_eq!(ui.focus(), button.get());
     }
 }

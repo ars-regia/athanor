@@ -1056,6 +1056,14 @@ impl Page for Displays {
         }
     }
 
+    fn section(&self, id: &str) -> Option<WidgetId> {
+        let mode = |(_, control): &&(WidgetId, Control)| matches!(control, Control::Resolution(_));
+        (id == "mode")
+            .then(|| self.controls.iter().find(mode))
+            .flatten()
+            .map(|&(widget, _)| widget)
+    }
+
     fn leave(&mut self) {
         if self.identifying {
             self.identifying = false;
@@ -1698,5 +1706,13 @@ mod tests {
 
     fn rig_absent_osd() -> Rig {
         rig("identify-absent", vec![head("eDP-1", 0)], false)
+    }
+
+    /// M20f: the "mode" section starts at the first resolution.
+    #[test]
+    fn the_mode_section_starts_at_the_resolution() {
+        let rig = rig("section", vec![head("eDP-1", 0)], true);
+        let resolution = rig.harness.drop_down("Resolution");
+        assert_eq!(rig.page.section("mode"), Some(resolution));
     }
 }
