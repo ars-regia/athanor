@@ -29,8 +29,8 @@ pub(crate) const SEAL_ICON: u16 = 24;
 /// The scale the seal is drawn at, whatever the output's: Sal scales it when it draws.
 const ICON_SCALE: u16 = 2;
 /// The most characters a line of the notice takes, and its most lines: PAM's text can be as
-/// long as the helper's line, 4096 bytes, and a lock surface whose widgets lay out larger than
-/// the output ends the run (`Application::lock_surface`).
+/// long as the helper's line, 4096 bytes, and a lock surface is cut at the edges of its output
+/// (`Application::lock_surface`).
 pub const NOTICE_CHARS: u32 = 40;
 /// The most lines the notice takes.
 pub const NOTICE_LINES: u32 = 4;
@@ -302,7 +302,7 @@ pub fn add_card(
     ui.set_sensitive(field, false);
     // The chip and the menu's button share a line, and the menu's four rows stand two by two on
     // two lines; the open menu takes the initial's and the power row's room (`show_menu`), so
-    // that the card still fits 640 by 480.
+    // that a small output keeps the rest of the card whole longer (`fit`).
     let line = centred_line(ui, column);
     let chip = if shows.switchable {
         let chip = ui.add(line, Kind::Button(String::new()));
@@ -364,38 +364,53 @@ pub fn add_card(
     };
     show_seal(ui, &card, face, badge);
     show_power(ui, &card, None);
-    if let (Some(id), Some(account)) = (card.name, &face.account) {
-        set_fitted(ui, id, &account.name, NAME_CHARS);
-    }
+    show_name(ui, &card, face);
     show_layout(ui, &card, shows.layout);
     show_status(ui, &card, shows.status);
     card
 }
 
-/// The smallest output the lock's first surface must fit, in logical pixels: a surface laid out
-/// larger than its output ends the run (`athanor-sal`'s `driver.rs`).
-pub const FIT: (f32, f32) = (640.0, 480.0);
+/// The widest a line of the card with the name or the layout is, in logical pixels, on an output
+/// that is wider or not known yet.
+pub const WIDEST: f32 = 640.0;
 
-/// Sets label `id` to `text` on one line in at most `most` cells ([`one_line`]), then halves
-/// the cells while the widgets, measured with the fonts they are drawn with, are larger than
-/// [`FIT`]: text from the passwd database or the compositor never ends the lock's run, whatever
-/// its glyphs.
-fn set_fitted(ui: &mut Ui, id: WidgetId, text: &str, most: usize) {
+/// The cells below which the chip never cuts a layout's name: on an output too narrow for them the
+/// card's text gets smaller (`fit`), so that who types blind can read the layout.
+const CHIP_CELLS: usize = 12;
+
+/// Sets label `id` to `text` on one line in at most `cells.1` cells ([`one_line`]), then halves
+/// the cells, down to `cells.0`, while `line`, the label or the line it stands on, measured with
+/// the fonts it is drawn with, is wider than the output or [`WIDEST`]: text from the passwd
+/// database or the compositor never pushes the rest of the card out, whatever its glyphs.
+fn set_fitted(ui: &mut Ui, id: WidgetId, line: WidgetId, text: &str, cells: (usize, usize)) {
     // A configured surface's least size is its output's (`athanor-sal`'s driver), which the
     // layout would report in place of the widgets' own: measure without it, then restore it.
     let least = (ui.min_width, ui.min_height);
     (ui.min_width, ui.min_height) = (0.0, 0.0);
-    let mut most = most;
+    let output = if least.0 > 0.0 {
+        least.0.min(WIDEST)
+    } else {
+        WIDEST
+    };
+    let room = output - 2.0 * (ui.theme.margin + ui.theme.island_padding);
+    let (least_cells, mut most) = cells;
     loop {
         ui.set_text(id, &one_line(text, most));
-        let (width, height) = ui.layout();
-        if (width <= FIT.0 && height <= FIT.1) || most <= 1 {
+        ui.layout();
+        if ui.widget(line).rect.w <= room || most <= least_cells {
             break;
         }
-        most /= 2;
+        most = (most / 2).max(least_cells);
     }
     (ui.min_width, ui.min_height) = least;
     ui.layout();
+}
+
+/// The user's name on one line, as much of it as the output's width takes.
+pub fn show_name(ui: &mut Ui, card: &Card, face: &Face) {
+    if let (Some(id), Some(account)) = (card.name, &face.account) {
+        set_fitted(ui, id, id, &account.name, (1, NAME_CHARS));
+    }
 }
 
 /// The seal's icon, words and accessible name for `badge`.
@@ -409,15 +424,16 @@ pub fn show_seal(ui: &mut Ui, card: &Card, face: &Face, badge: Badge) {
 }
 
 /// The chip's text: the active layout's name on one line, hidden before the compositor names
-/// one. A chip that switches the layout is named for what it does, and the layout is its
-/// description.
+/// one. A chip that switches the layout is named for what it does, and the layout's name, not cut
+/// to the output, is its description.
 pub fn show_layout(ui: &mut Ui, card: &Card, layout: Option<&str>) {
     // Shown first, so that the chip is measured with the rest.
     ui.set_visible(card.chip, layout.is_some());
-    set_fitted(ui, card.chip, layout.unwrap_or_default(), NOTICE_CHARS as usize);
-    if let Kind::Button(shown) = &ui.widget(card.chip).kind {
-        let shown = shown.clone();
-        ui.set_description(card.chip, Some(&shown));
+    let line = ui.widget(card.chip).parent.unwrap_or(card.chip);
+    let (name, most) = (layout.unwrap_or_default(), NOTICE_CHARS as usize);
+    set_fitted(ui, card.chip, line, name, (CHIP_CELLS, most));
+    if matches!(ui.widget(card.chip).kind, Kind::Button(_)) {
+        ui.set_description(card.chip, Some(&one_line(name, most)));
     }
 }
 
@@ -440,7 +456,7 @@ pub fn show_status(ui: &mut Ui, card: &Card, status: Status) {
 pub fn show_menu(ui: &mut Ui, card: &Card, open: bool) {
     ui.set_visible(card.menu, open);
     // The initial, which only adorns the name, and the power row give the open menu their
-    // height, so that the card still fits 640 by 480.
+    // height, so that a small output keeps the rest of the card whole longer (`fit`).
     let initial = card.initial.and_then(|initial| ui.widget(initial).parent);
     for room in initial.into_iter().chain(ui.widget(card.suspend).parent) {
         ui.set_visible(room, !open);

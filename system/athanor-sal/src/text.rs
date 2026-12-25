@@ -297,6 +297,8 @@ pub(crate) fn printable(text: &str, multiline: bool) -> zeroize::Zeroizing<Strin
 pub struct TextField {
     pub(crate) name: String,
     editor: PlainEditor<Brush>,
+    /// The text's size: the editor reports only the one it was made with.
+    size: f32,
     /// The lines a text area shows; 1 for a single-line field.
     lines: usize,
     /// How far a text area is scrolled, in logical pixels from the top of its text.
@@ -335,6 +337,7 @@ impl TextField {
         Self {
             name: name.to_owned(),
             editor,
+            size,
             lines: 1,
             offset: 0.0,
             column: None,
@@ -393,6 +396,16 @@ impl TextField {
         self.hidden.as_ref().map(Secret::as_str)
     }
 
+    /// Draws a single-line field's text at `size` logical pixels: the theme's, which can change
+    /// after the field is made.
+    pub(crate) fn set_size(&mut self, size: f32) {
+        if self.size != size {
+            self.size = size;
+            let styles = self.editor.edit_styles();
+            styles.insert(StyleProperty::FontSize(size));
+        }
+    }
+
     /// Whether a trusted password field shows its characters ([`TextField::set_peek`]).
     pub fn is_peeking(&self) -> bool {
         self.peek
@@ -424,7 +437,7 @@ impl TextField {
     /// or holds nothing.
     fn peek_layout<'a>(&self, cx: &'a mut TextContext) -> Option<&'a Layout<Brush>> {
         let shown = self.hidden.as_ref().filter(|s| self.peek && !s.as_str().is_empty())?;
-        let size = self.editor.get_font_size();
+        let size = self.size;
         Some(cx.layout_shown(shown.as_str(), size, self.rtl))
     }
 
@@ -444,7 +457,7 @@ impl TextField {
         cx: &'a mut TextContext,
     ) -> std::borrow::Cow<'a, Layout<Brush>> {
         if self.is_peeking() && self.password_text().is_some_and(|s| !s.is_empty()) {
-            let size = self.editor.get_font_size();
+            let size = self.size;
             let shown = self.password_text().unwrap_or_default();
             return std::borrow::Cow::Borrowed(cx.layout_shown(shown, size, self.rtl));
         }
@@ -505,7 +518,7 @@ impl TextField {
     /// The height of one line of text: the first line's, or 1.25 times the font size when
     /// Parley has none.
     pub(crate) fn line_height(&mut self, cx: &mut TextContext) -> f32 {
-        let size = self.editor.get_font_size();
+        let size = self.size;
         let layout = self.layout(cx);
         let first = layout.lines().next().map(|l| l.metrics().line_height);
         first.filter(|h| *h > 0.0).unwrap_or(size * 1.25)

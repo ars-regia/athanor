@@ -873,7 +873,8 @@ pub enum Event {
     /// The compositor configured a window that takes its size ([`Ui::sized_by_compositor`])
     /// to another one: the size the window takes, in logical pixels, which is the one configured
     /// but never less than its widgets' size, and along an axis configured as 0 (left to the
-    /// window) the size it has. It also follows a change of scale that bounds the size again. It
+    /// window) the size it has. It also follows a change of scale that bounds the size again. A
+    /// lock surface hears each new size too, and takes exactly that one. It
     /// comes before the window is drawn at that size, so that the application lays its widgets
     /// out for it: a sidebar and a page that collapse into one column below a width.
     #[non_exhaustive]
@@ -1154,6 +1155,10 @@ pub struct Ui {
     /// The root's size without [`Ui::configured`] after the last layout: the widgets' size,
     /// which the window's minimum is.
     pub(crate) natural: (f32, f32),
+    /// Whether the root takes exactly [`Ui::min_width`] by [`Ui::min_height`], along each axis
+    /// where it is set, whatever its widgets need: what does not fit is cut at the far edges. A
+    /// lock surface's, which commits no other size than the one configured; the driver sets it.
+    pub(crate) exact: bool,
     hover: Option<WidgetId>,
     press: Option<Press>,
     /// The widget Space was pressed on, which the key's release activates: see
@@ -1236,6 +1241,7 @@ impl Ui {
             size: (0.0, 0.0),
             configured: (0.0, 0.0),
             natural: (0.0, 0.0),
+            exact: false,
             hover: None,
             press: None,
             space_held: None,
@@ -2963,7 +2969,14 @@ impl Ui {
                     let edge = 2.0 * margin;
                     let w = (w + edge).max(bar.0).max(min_width);
                     self.natural = (w, (h + edge + bar.1).max(min_height));
-                    (w.max(configured.0), self.natural.1.max(configured.1))
+                    let axis = |natural: f32, min: f32, configured: f32| match self.exact {
+                        true if min > 0.0 => min,
+                        _ => natural.max(configured),
+                    };
+                    (
+                        axis(w, min_width, configured.0),
+                        axis(self.natural.1, min_height, configured.1),
+                    )
                 } else {
                     (w, h)
                 }
@@ -3150,6 +3163,7 @@ impl Ui {
                 wh
             }
             Kind::Field(field) => {
+                field.set_size(size);
                 let line = field.layout(&mut self.text).height().max(size * 1.25);
                 (field_width, line + pad)
             }
@@ -6217,6 +6231,31 @@ mod tests {
         };
         assert!(!field.is_composing());
         assert_eq!(field.shown(), "ab");
+    }
+
+    /// A single-line field's text takes the theme's size also when the theme changes after the
+    /// field was added: a password's masks and its characters shown.
+    #[test]
+    fn a_field_draws_its_text_at_the_size_the_theme_has_now() {
+        for peek in [false, true] {
+            let mut ui = Ui::new("Text", Theme::default(), false);
+            let id = ui.trusted_password(Ui::ROOT, "Password");
+            ui.set_field_text(id, "hunter2");
+            let mut drawn = |size: f32| {
+                ui.theme.font_size = size;
+                ui.layout();
+                let Kind::Field(field) = &mut ui.widgets[id].kind else {
+                    panic!("not a field");
+                };
+                field.set_peek(peek);
+                let layout = field.drawn_layout(&mut ui.text);
+                (layout.width(), layout.height())
+            };
+            let (large, small) = (drawn(20.0), drawn(10.0));
+            assert!(small.0 < large.0 * 0.6, "{peek}: {small:?} of {large:?}");
+            assert!(small.1 < large.1 * 0.6, "{peek}: {small:?} of {large:?}");
+            assert_eq!(drawn(20.0), large, "{peek}");
+        }
     }
 
     #[test]

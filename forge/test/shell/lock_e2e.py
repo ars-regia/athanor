@@ -33,7 +33,9 @@ decodes with its own keymap. A fake athanor-unlockd listens at the real
 value, else PAM's text REFUSAL and FAILURE. There, after logind's Lock:
 
 - a wrong password: PAM's text on the accessibility bus, and no unlock;
-- the right one: `unlock_and_destroy`, no lock surface, and LockedHint false.
+- the right one: `unlock_and_destroy`, no lock surface, and LockedHint false. Halfway through it
+  the screen shrinks to 320 by 180 (sway's output, which Sulphur's window fills): the lock keeps
+  running, its card gives up the time, and the characters typed and the focus stay.
 
 The nested scene also runs LP6's chip, menu and status (#1504, PR 3). Sulphur has two layouts,
 us and it, and cc-probe, as rig-cc-probe.service, reads the group throughout. NetworkManager and
@@ -438,10 +440,10 @@ class SwayKeyboard:
         self.wire.close()
 
 
-def type_keys(text):
+def type_keys(text, end="\n"):
     """Types `text`, then Return, on sway's virtual keyboard."""
     with SwayKeyboard() as keyboard:
-        keyboard.send(*[(CODES[char], state) for char in text + "\n" for state in (1, 0)])
+        keyboard.send(*[(CODES[char], state) for char in text + end for state in (1, 0)])
 
 
 def strokes(chords):
@@ -952,7 +954,26 @@ def passwords(logind, lock, trace, helper):
 
     until("the field did not take input again after the refusal", field_takes_input)
 
-    type_keys(PASSWORD)
+    def time_showing():
+        return any(
+            showing and re.match(r"\d{1,2}:\d{2}", name)
+            for _, name, showing, _ in walk(app, Atspi)
+        )
+
+    def screen(mode):
+        subprocess.run(["swaymsg", "output", "HEADLESS-1", "mode", mode], check=True)
+
+    if not time_showing():
+        fail("the lock does not show the time before the screen shrinks")
+    type_keys(PASSWORD[:3], end="")
+    screen("320x180")
+    until("the card did not give up the time on a small screen", lambda: not time_showing())
+    if lock.poll() is not None or len(live(trace)) != OUTPUTS:
+        fail("the lock did not survive a smaller screen")
+    if not field_focused(app, Atspi):
+        fail("the field lost the focus on a smaller screen")
+    note("the screen shrunk to 320x180 halfway through the password: the card refitted")
+    type_keys(PASSWORD[3:])
     until(
         "the helper did not answer the right password",
         lambda: len(helper.verdicts) == 2,
@@ -973,6 +994,7 @@ def passwords(logind, lock, trace, helper):
     note(
         "the right password: unlock_and_destroy, the lock surfaces gone, LockedHint false"
     )
+    screen("1280x800")
 
 
 # Run as a separate process, a sibling of the lock rather than its ancestor, as an unconfined

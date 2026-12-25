@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 
 use athanor_auth::{Refusal, Secret};
 use athanor_sal::{
-    is_invisible_format, Image, Key, KeyModifiers, Kind, Priority, TextStyle, Ui, WidgetId,
+    is_invisible_format, Image, Key, KeyModifiers, Kind, Priority, TextStyle, Theme, Ui, WidgetId,
 };
 use athanor_style::sal::{font, size};
 use athanor_style::variant::Variant;
@@ -47,6 +47,7 @@ use crate::aids::{Aid, Aids};
 use crate::card::{self, Card, Click, Face, Shows};
 #[cfg(test)]
 use crate::card::{NOTICE_CHARS, NOTICE_LINES};
+use crate::fit::{self, Room};
 use crate::i18n::{self, tr};
 use crate::logind::{Call, Power, Report, Status};
 use crate::look;
@@ -101,7 +102,7 @@ pub trait Compositor {
 }
 
 /// The widgets of one lock surface.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Widgets {
     /// The label of the time.
     pub time: WidgetId,
@@ -113,6 +114,8 @@ pub struct Widgets {
     pub top_end: WidgetId,
     /// The card, on the first surface of a lock.
     pub card: Option<Card>,
+    /// The lengths of the whole look, which [`fit`] shrinks on a small output.
+    pub room: Room,
 }
 
 /// The time and the date as the lock shows them, in the thread's time locale
@@ -172,7 +175,17 @@ pub fn lock_ui(
     card: Option<Shows>,
     texts: Option<&(String, String)>,
 ) -> (Ui, Widgets) {
-    let mut ui = Ui::new(&tr("Screen locked"), look::theme(face.variant), i18n::is_rtl());
+    themed_ui(look::theme(face.variant), face, card, texts)
+}
+
+/// [`lock_ui`] in `theme`.
+fn themed_ui(
+    theme: Theme,
+    face: &Face,
+    card: Option<Shows>,
+    texts: Option<&(String, String)>,
+) -> (Ui, Widgets) {
+    let mut ui = Ui::new(&tr("Screen locked"), theme, i18n::is_rtl());
     let top = ui.add(Ui::ROOT, Kind::CenterBox);
     let top_start = ui.inline(top, [0.0, 0.0]);
     let middle = ui.inline(top, [0.0, 0.0]);
@@ -196,6 +209,7 @@ pub fn lock_ui(
     ui.set_text_style(date, card::style(size::BODY));
     let card = card.map(|shows| card::add_card(&mut ui, (top_start, top_end), face, &shows));
     ui.layout();
+    let room = Room::of(&ui.theme);
     (
         ui,
         Widgets {
@@ -204,6 +218,7 @@ pub fn lock_ui(
             top_start,
             top_end,
             card,
+            room,
         },
     )
 }
@@ -359,8 +374,8 @@ impl<S: Copy + Eq> Screen<S> {
                 if let Some((surface, card)) = self.card() {
                     if let Some(ui) = shell.ui_mut(surface) {
                         card::show_seal(ui, &card, &self.face, badge);
-                        ui.layout();
                     }
+                    self.fit(shell, surface);
                 }
             }
             Report::Status(status) => {
@@ -368,8 +383,8 @@ impl<S: Copy + Eq> Screen<S> {
                 if let Some((surface, card)) = self.card() {
                     if let Some(ui) = shell.ui_mut(surface) {
                         card::show_status(ui, &card, status);
-                        ui.layout();
                     }
+                    self.fit(shell, surface);
                 }
             }
         }
@@ -407,14 +422,41 @@ impl<S: Copy + Eq> Screen<S> {
     pub fn layout_changed<C: Compositor<Surface = S>>(&mut self, shell: &mut C, name: Option<String>) {
         let announced = name.clone().filter(|_| self.layout.is_some() && self.layout != name);
         self.layout = name;
-        if let Some((surface, card)) = self.card() {
-            if let Some(ui) = shell.ui_mut(surface) {
-                card::show_layout(ui, &card, self.layout.as_deref());
-                ui.layout();
-                if let Some(name) = announced {
-                    ui.announce(&name, Priority::Polite);
-                }
+        if let Some((surface, _)) = self.card() {
+            self.resized(shell, surface);
+            if let (Some(ui), Some(name)) = (shell.ui_mut(surface), announced) {
+                ui.announce(&name, Priority::Polite);
             }
+        }
+    }
+
+    /// The compositor gave `surface` another size (`Event::Resized`), at its first configure, at
+    /// a change of its output's scale or mode: the name and the layout take what its width gives
+    /// them, and the widgets fit in it.
+    pub fn resized<C: Compositor<Surface = S>>(&mut self, shell: &mut C, surface: S) {
+        let Some(widgets) = self.widgets(surface) else {
+            return;
+        };
+        if let (Some(ui), Some(card)) = (shell.ui_mut(surface), widgets.card) {
+            fit::whole(ui, &widgets);
+            card::show_name(ui, &card, &self.face);
+            card::show_layout(ui, &card, self.layout.as_deref());
+        }
+        self.fit(shell, surface);
+    }
+
+    /// The widgets of `surface`, if it is one of the lock's.
+    fn widgets(&self, surface: S) -> Option<Widgets> {
+        self.shown
+            .iter()
+            .find(|s| s.surface == surface)
+            .map(|s| s.widgets)
+    }
+
+    /// Lays `surface` out in its output ([`fit::fit`]).
+    fn fit<C: Compositor<Surface = S>>(&self, shell: &mut C, surface: S) {
+        if let (Some(ui), Some(widgets)) = (shell.ui_mut(surface), self.widgets(surface)) {
+            fit::fit(ui, &widgets);
         }
     }
 
@@ -523,8 +565,8 @@ impl<S: Copy + Eq> Screen<S> {
         self.asking = asking;
         if let Some(ui) = shell.ui_mut(at) {
             card::show_power(ui, &card, asking);
-            ui.layout();
         }
+        self.fit(shell, at);
     }
 
     /// The widgets for a new lock surface (`Application::lock_surface`); `opened` follows with
@@ -589,12 +631,12 @@ impl<S: Copy + Eq> Screen<S> {
         let (mut plain, widgets) = lock_ui(&self.face, None, self.clock.texts().as_ref());
         if let Some(ui) = shell.ui_mut(from) {
             (plain.min_width, plain.min_height) = (ui.min_width, ui.min_height);
-            plain.layout();
             *ui = plain;
         }
         if let Some(shown) = self.shown.iter_mut().find(|s| s.surface == from) {
             shown.widgets = widgets;
         }
+        self.fit(shell, from);
         self.give_card(shell, surface);
     }
 
@@ -623,11 +665,12 @@ impl<S: Copy + Eq> Screen<S> {
         };
         if let Some(shown) = self.shown.iter_mut().find(|s| s.surface == surface) {
             if let Some(ui) = shell.ui_mut(surface) {
+                fit::whole(ui, &shown.widgets);
                 let tops = (shown.widgets.top_start, shown.widgets.top_end);
                 shown.widgets.card = Some(card::add_card(ui, tops, &self.face, &shows));
-                ui.layout();
             }
         }
+        self.fit(shell, surface);
         shell.send_keys_to(surface);
         let notice = std::mem::take(&mut self.notice);
         self.show_notice(shell, &notice);
@@ -815,7 +858,7 @@ impl<S: Copy + Eq> Screen<S> {
         if !open {
             ui.set_focus(self.opener.take().flatten());
         }
-        ui.layout();
+        self.fit(shell, surface);
     }
 
     /// Every lock surface in `variant`, at once.
@@ -827,7 +870,7 @@ impl<S: Copy + Eq> Screen<S> {
                 if let Some(card) = shown.widgets.card {
                     card::show_seal(ui, &card, &self.face, self.badge);
                 }
-                ui.layout();
+                fit::fit(ui, &shown.widgets);
             }
         }
     }
@@ -1037,7 +1080,9 @@ impl<S: Copy + Eq> Screen<S> {
     fn show_notice<C: Compositor<Surface = S>>(&mut self, shell: &mut C, text: &str) {
         text.clone_into(&mut self.notice);
         if let Some((surface, card)) = self.card() {
-            set_label(shell, surface, card.notice, &bounded(text));
+            if set_label(shell, surface, card.notice, &bounded(text)) {
+                self.fit(shell, surface);
+            }
         }
     }
 
@@ -1050,8 +1095,11 @@ impl<S: Copy + Eq> Screen<S> {
             return;
         };
         for shown in &self.shown {
-            set_label(shell, shown.surface, shown.widgets.time, &time);
-            set_label(shell, shown.surface, shown.widgets.date, &date);
+            let time = set_label(shell, shown.surface, shown.widgets.time, &time);
+            let date = set_label(shell, shown.surface, shown.widgets.date, &date);
+            if time || date {
+                self.fit(shell, shown.surface);
+            }
         }
     }
 
@@ -1104,18 +1152,20 @@ fn fill(secret: &mut Secret, text: &str) {
     }
 }
 
-/// Sets the text of label `id` of `surface`, and lays it out again, only when it changed.
-fn set_label<C: Compositor>(shell: &mut C, surface: C::Surface, id: WidgetId, text: &str) {
+/// Sets the text of label `id` of `surface` only when it changed; whether it did, and the surface
+/// needs its layout again.
+fn set_label<C: Compositor>(shell: &mut C, surface: C::Surface, id: WidgetId, text: &str) -> bool {
     let same = shell
         .ui(surface)
         .is_some_and(|ui| matches!(&ui.widget(id).kind, Kind::Label(now) if now == text));
     if same {
-        return;
+        return false;
     }
-    if let Some(ui) = shell.ui_mut(surface) {
-        ui.set_text(id, text);
-        ui.layout();
-    }
+    let Some(ui) = shell.ui_mut(surface) else {
+        return false;
+    };
+    ui.set_text(id, text);
+    true
 }
 
 #[cfg(test)]
@@ -1251,6 +1301,13 @@ mod tests {
             let ui = self.screen.lock_surface();
             self.shell.uis.push((surface, ui));
             self.screen.opened(&mut self.shell, surface);
+        }
+
+        /// What Sal does when the compositor configures `surface` to `output`.
+        fn configure(&mut self, surface: u32, output: (f32, f32)) {
+            let ui = self.shell.ui_mut(surface).expect("ui");
+            (ui.min_width, ui.min_height) = output;
+            self.screen.resized(&mut self.shell, surface);
         }
 
         /// Locked on two outputs, 1 and 2.
@@ -2119,6 +2176,332 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The logical size of outputs at a scale Settings offers, 100 to 400 %, down to the small
+    /// modes a screen still lists, 800x600, 640x480 and 720x400, at 400 %; then those Settings
+    /// turned on their side.
+    const OUTPUTS: [(f32, f32); 17] = [
+        (1920.0, 1080.0),
+        (960.0, 540.0),
+        (683.0, 384.0),
+        (640.0, 360.0),
+        (480.0, 270.0),
+        (427.0, 240.0),
+        (320.0, 180.0),
+        (200.0, 150.0),
+        (160.0, 120.0),
+        (180.0, 100.0),
+        (540.0, 960.0),
+        (360.0, 640.0),
+        (270.0, 480.0),
+        (180.0, 320.0),
+        (150.0, 200.0),
+        (120.0, 160.0),
+        (100.0, 180.0),
+    ];
+
+    /// The controls the card shows now.
+    fn controls(ui: &Ui, card: &Card) -> Vec<WidgetId> {
+        [
+            card.chip,
+            card.menu_button,
+            card.suspend,
+            card.restart,
+            card.power_off,
+            card.confirm,
+            card.cancel,
+        ]
+        .into_iter()
+        .chain(card.rows.into_iter().flatten())
+        .filter(|id| ui.is_visible(*id))
+        .collect()
+    }
+
+    /// What of a card is cut on its output: the widgets' own size when it is larger, the field
+    /// or the notice when it is hidden or not whole inside, and a control shown when it is not
+    /// whole inside.
+    fn cut(ui: &mut Ui, card: &Card) -> Option<String> {
+        let output = (ui.min_width, ui.min_height);
+        (ui.min_width, ui.min_height) = (0.0, 0.0);
+        let (width, height) = ui.layout();
+        (ui.min_width, ui.min_height) = output;
+        ui.layout();
+        if width > output.0 || height > output.1 {
+            return Some(format!("{width}x{height}"));
+        }
+        let controls = controls(ui, card).into_iter().map(|id| ("control", id));
+        [("field", card.field), ("notice", card.notice)]
+            .into_iter()
+            .chain(controls)
+            .find_map(|(name, id)| {
+                let r = ui.widget(id).rect;
+                let inside =
+                    r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= output.0 && r.bottom() <= output.1;
+                (!inside || !ui.is_visible(id)).then(|| format!("{name} at {r:?}"))
+            })
+    }
+
+    /// The lock shows its field, the Caps Lock warning inside it, and its notice on every output,
+    /// at rest, with the menu open and while a power action asks; in English and with the longest
+    /// texts of the catalogs, the Italian ones among them; with the text as it is and half as
+    /// large again, the largest Settings offers.
+    #[test]
+    fn nothing_of_the_card_is_cut_on_the_outputs_settings_can_scale() {
+        let rows: Vec<_> = crate::aids::AIDS.iter().map(|aid| (*aid, true)).collect();
+        let texts = ("12:00".to_owned(), "Wednesday 30 September".to_owned());
+        let refused = longest(TRY_AGAIN);
+        let mut over = Vec::new();
+        for output in OUTPUTS {
+            for (large, long) in [(false, false), (false, true), (true, false), (true, true)] {
+                // The buttons do not shrink with the text: at half as large again the card is 113
+                // to 127 wide at the least, too much for 640x480 and 720x400 on their side at
+                // 400 %. The lock does not apply Settings' larger text today.
+                if large && output.0 < 150.0 {
+                    continue;
+                }
+                for (menu, asking) in [(false, None), (true, None), (false, Some(Power::PowerOff))]
+                {
+                    for notice in [refused.as_str(), REFUSAL_TEXT] {
+                        let shown = Shows {
+                            status: Status {
+                                battery: Some(100),
+                                network: Some(Reach::Limited),
+                            },
+                            aids: &rows,
+                            ..shows(Badge::Check, Some("English (US, intl., with dead keys)"))
+                        };
+                        let mut theme = look::theme(face().variant);
+                        if large {
+                            theme.font_size *= 1.5;
+                        }
+                        let (mut ui, widgets) =
+                            themed_ui(theme, &face(), Some(shown), Some(&texts));
+                        let card = widgets.card.expect("a card");
+                        card::show_power(&mut ui, &card, asking);
+                        card::show_menu(&mut ui, &card, menu);
+                        if long {
+                            translated(&mut ui, &card);
+                            ui.set_text(card.seal_words, &longest("System image verified"));
+                            ui.set_text(card.suspend, &longest("Suspend"));
+                            ui.set_text(card.restart, &longest("Restart"));
+                            ui.set_text(card.power_off, &longest("Power Off"));
+                            ui.set_text(card.question, &longest("Power off now?"));
+                            ui.set_text(card.confirm, &longest("Power Off"));
+                            ui.set_text(card.cancel, &longest("Cancel"));
+                        }
+                        ui.set_text(card.notice, &bounded(notice));
+                        (ui.min_width, ui.min_height) = output;
+                        let before = controls(&ui, &card);
+                        fit::fit(&mut ui, &widgets);
+                        let state = format!(
+                            "{output:?}, large {large}, long {long}, menu {menu}, {asking:?}, {notice:?}"
+                        );
+                        eprintln!("{state}: text {}", ui.theme.font_size);
+                        assert_eq!(controls(&ui, &card), before, "{state}: a control hidden");
+                        if let Some(cut) = cut(&mut ui, &card) {
+                            over.push(format!("{state}: {cut}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(over.is_empty(), "{} cut: {over:#?}", over.len());
+    }
+
+    /// On an output too narrow for the top line, but tall, the card gives up nothing else; on one
+    /// too narrow for the rest too, only its text gets smaller.
+    #[test]
+    fn a_narrow_output_gives_up_only_what_is_too_wide() {
+        let texts = ("12:00".to_owned(), "Wednesday 30 September".to_owned());
+        let shown = Shows {
+            status: Status {
+                battery: Some(100),
+                network: Some(Reach::Limited),
+            },
+            ..shows(Badge::Cross, Some("English (US)"))
+        };
+        let (mut ui, widgets) = lock_ui(&face(), Some(shown), Some(&texts));
+        let card = widgets.card.expect("a card");
+        translated(&mut ui, &card);
+        ui.set_text(card.seal_words, &longest("System image verified"));
+        for (output, smaller) in [((360.0, 640.0), false), ((270.0, 480.0), true)] {
+            (ui.min_width, ui.min_height) = output;
+            fit::fit(&mut ui, &widgets);
+            assert_eq!(cut(&mut ui, &card), None);
+            for (what, id) in [
+                ("the time", widgets.time),
+                ("the date", widgets.date),
+                ("the initial", card.initial.expect("an initial")),
+                ("the name", card.name.expect("a name")),
+            ] {
+                assert!(ui.is_visible(id), "{what} is given up on {output:?}");
+            }
+            let room = widgets.room.font_size;
+            assert_eq!(ui.theme.font_size < room, smaller, "{output:?}");
+        }
+    }
+
+    /// A long name is cut to what the card takes of its output's width: it never makes the rest
+    /// of the card smaller.
+    #[test]
+    fn a_long_name_leaves_the_rest_of_the_card_its_size() {
+        let name = crate::account::Account::new(&"n".repeat(400), "ada");
+        let face = Face::new(face().variant, Some(name));
+        for width in (300_u16..=660).step_by(2).map(f32::from) {
+            let (mut ui, widgets) = lock_ui(&face, Some(shows(Badge::Check, None)), None);
+            let card = widgets.card.expect("a card");
+            (ui.min_width, ui.min_height) = (width, 2000.0);
+            card::show_name(&mut ui, &card, &face);
+            fit::fit(&mut ui, &widgets);
+            assert_eq!(ui.theme.font_size, widgets.room.font_size, "{width}");
+            assert!(ui.is_visible(card.name.expect("a name")), "{width}");
+        }
+    }
+
+    /// The status and the seal's words are fitted as they come: each makes the top line wider
+    /// than an output that had just the room for the card before it.
+    #[test]
+    fn a_status_and_a_seal_that_come_later_are_fitted() {
+        let status = || {
+            Report::Status(Status {
+                battery: Some(100),
+                network: Some(Reach::Limited),
+            })
+        };
+        for (before, comes) in [
+            (None, status()),
+            (Some(status()), Report::Seal(Badge::Check)),
+        ] {
+            let mut rig = Rig::locked(unreachable());
+            rig.configure(1, (1280.0, 2000.0));
+            if let Some(before) = before {
+                rig.report(before);
+            }
+            let ui = rig.shell.ui_mut(1).expect("ui");
+            (ui.min_width, ui.min_height) = (0.0, 0.0);
+            let width = ui.layout().0.ceil();
+            rig.configure(1, (width, 2000.0));
+            let (_, card) = rig.screen.card().expect("a card");
+            let top = card.seal_words;
+            assert!(rig.shell.ui(1).expect("ui").is_visible(top), "{width}");
+            rig.report(comes);
+            let ui = rig.shell.ui_mut(1).expect("ui");
+            assert!(!ui.is_visible(top), "{width}: too wide, and still shown");
+            assert_eq!(cut(ui, &card), None);
+        }
+    }
+
+    /// A person types blind: the chip names the layout on every output, a long name cut but still
+    /// read, and its description is the whole name.
+    #[test]
+    fn the_chip_names_the_layout_on_every_output() {
+        let long = "English (US, intl., with dead keys)";
+        for output in OUTPUTS {
+            for layout in ["Portuguese", long] {
+                let mut rig = Rig::locked(unreachable());
+                rig.configure(1, output);
+                rig.screen
+                    .layout_changed(&mut rig.shell, Some(layout.into()));
+                let (_, card) = rig.screen.card().expect("a card");
+                let ui = rig.shell.ui_mut(1).expect("ui");
+                let Kind::Button(shown) = &ui.widget(card.chip).kind else {
+                    panic!("the chip is no button");
+                };
+                let shown = shown.clone();
+                let read = shown == layout || (layout == long && shown.starts_with("English ("));
+                assert!(read, "{output:?}: {shown:?}");
+                assert_eq!(ui.description(card.chip), Some(layout), "{output:?}");
+                assert_eq!(cut(ui, &card), None, "{output:?}");
+            }
+        }
+    }
+
+    /// The card's surface goes from a large output's size to a small one's and back while locked:
+    /// nothing is cut, the password typed and the focus stay, and the whole look comes back.
+    #[test]
+    fn a_change_of_scale_while_locked_keeps_the_card_whole() {
+        let mut rig = Rig::locked(unreachable());
+        rig.configure(1, (1280.0, 720.0));
+        rig.configure(2, (1920.0, 1080.0));
+        rig.screen
+            .layout_changed(&mut rig.shell, Some("English (US)".into()));
+        let (surface, field) = rig.field();
+        let ui = rig.shell.ui_mut(surface).expect("ui");
+        ui.set_field_text(field, "hunter2");
+        let look = |rig: &Rig| {
+            let ui = rig.shell.ui(1).expect("ui");
+            let (_, card) = rig.screen.card().expect("a card");
+            let time = rig.screen.widgets(1).expect("widgets").time;
+            let whole = ui.is_visible(time) && ui.is_visible(card.initial.expect("an initial"));
+            (
+                whole,
+                label(ui, card.name.expect("a name")),
+                ui.theme.font_size,
+                ui.size(),
+            )
+        };
+        let before = look(&rig);
+        assert!(before.0);
+        for output in OUTPUTS.into_iter().rev() {
+            rig.configure(1, output);
+            rig.screen.show_notice(&mut rig.shell, REFUSAL_TEXT);
+            let (_, card) = rig.screen.card().expect("a card");
+            let ui = rig.shell.ui_mut(1).expect("ui");
+            assert_eq!(cut(ui, &card), None, "{output:?}");
+            assert_eq!(ui.password_text(field), Some("hunter2"));
+            assert_eq!(ui.focus(), Some(field), "{output:?}");
+        }
+        rig.screen.show_notice(&mut rig.shell, "");
+        rig.configure(1, (1280.0, 720.0));
+        assert_eq!(look(&rig), before);
+    }
+
+    /// Every change of the card on a small output lays it out again in it, and so do a card that
+    /// moves there and the surface it leaves.
+    #[test]
+    fn a_small_output_keeps_the_card_whole_through_its_changes() {
+        let mut rig = Rig::locked(unreachable());
+        let small = (640.0, 360.0);
+        rig.configure(1, small);
+        rig.configure(2, small);
+        let whole = |rig: &mut Rig, what: &str| {
+            let (surface, card) = rig.screen.card().expect("a card");
+            let ui = rig.shell.ui_mut(surface).expect("ui");
+            assert_eq!(cut(ui, &card), None, "{what}");
+        };
+        whole(&mut rig, "at rest");
+        rig.screen.show_notice(&mut rig.shell, REFUSAL_TEXT);
+        whole(&mut rig, "a notice");
+        rig.screen
+            .layout_changed(&mut rig.shell, Some("W".repeat(400)));
+        whole(&mut rig, "a long layout");
+        rig.report(Report::Status(Status {
+            battery: Some(100),
+            network: Some(Reach::Limited),
+        }));
+        whole(&mut rig, "the status");
+        rig.report(Report::Seal(Badge::Cross));
+        whole(&mut rig, "the seal");
+        rig.screen.show_menu(&mut rig.shell, true);
+        whole(&mut rig, "the menu");
+        rig.screen.show_menu(&mut rig.shell, false);
+        whole(&mut rig, "the menu shut");
+        rig.screen.restyle(&mut rig.shell, Variant::DarkHc);
+        whole(&mut rig, "high contrast");
+        let (surface, card) = rig.screen.card().expect("a card");
+        rig.screen.clicked(&mut rig.shell, surface, card.power_off);
+        whole(&mut rig, "a question");
+        rig.screen.clicked(&mut rig.shell, surface, card.cancel);
+        rig.screen.pointer(&mut rig.shell, 2, true);
+        assert_eq!(rig.field().0, 2, "the card moved");
+        whole(&mut rig, "the card moved");
+        let time = rig.screen.widgets(1).expect("widgets").time;
+        let ui = rig.shell.ui(1).expect("ui");
+        assert!(ui.is_visible(time), "the surface left shows the time");
+        assert_eq!(ui.size(), small);
+        rig.screen.closed(&mut rig.shell, 2);
+        whole(&mut rig, "the output left");
     }
 
     /// What a card shows in the tests: `badge`, `layout`, a chip that switches, no status and
