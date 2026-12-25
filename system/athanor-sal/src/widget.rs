@@ -1491,6 +1491,18 @@ impl Ui {
         self.control_names = names;
     }
 
+    /// The rectangle field `id` has for its text: its own, less the squares of its aids at the
+    /// end edge.
+    pub(crate) fn field_text_rect(&self, id: WidgetId) -> Rect {
+        let r = self.widgets[id].rect;
+        let taken = self.field_aids(id).len() as f32 * r.h;
+        Rect {
+            x: if self.rtl { r.x + taken } else { r.x },
+            w: (r.w - taken).max(0.0),
+            ..r
+        }
+    }
+
     /// The squares of trusted password field `id`'s aids, from its end edge in: the eye's, then
     /// the Caps Lock warning's while it shows ([`Ui::caps_lock_shown`]); none for any other
     /// widget. Each is as wide as the field is high.
@@ -4079,13 +4091,13 @@ impl Ui {
         if !extend && self.on_peek(id, x, y) {
             return true;
         }
-        let r = self.widgets[id].rect;
+        let r = self.field_text_rect(id);
         let (Kind::Field(field) | Kind::TextArea(field)) = &mut self.widgets[id].kind else {
             return false;
         };
         if !field.is_composing() {
             let cx = &mut self.text;
-            let (ox, oy) = field.origin(cx, r, self.theme.padding, self.rtl);
+            let (ox, oy) = field.origin(cx, r, (self.theme.padding, self.rtl), false);
             if extend {
                 field.drag_to(cx, x - ox, y - oy);
             } else {

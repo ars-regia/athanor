@@ -705,7 +705,7 @@ pub fn paint<C: Canvas>(
             .and_then(|line| ui.widgets.get(line))
             .map(|w| w.rect.y);
         // A trusted password field's eye and Caps Lock warning (Ui::field_aids).
-        let aids = ui.field_aids(id);
+        let (aids, text_rect) = (ui.field_aids(id), ui.field_text_rect(id));
         let widget = &mut ui.widgets[id];
         let r = widget.rect;
         match &mut widget.kind {
@@ -1289,17 +1289,13 @@ pub fn paint<C: Canvas>(
                 ctx.set_stroke(Stroke::new(1.0));
                 ctx.stroke_path(&rounded(r, -0.5, t.radius));
                 // A text area's lines are laid out at its width, which aligns them to the start
-                // edge; it shows them from its scroll offset down.
-                let (x, y) = field.origin(&mut ui.text, r, t.padding, ui.rtl);
+                // edge; it shows them from its scroll offset down. A single line follows its
+                // caret.
+                let inside = (t.padding, ui.rtl);
+                let (x, y) = field.origin(&mut ui.text, text_rect, inside, focus == Some(id));
                 let layout = field.drawn_layout(&mut ui.text);
                 // Text longer than the field stays inside it, and out of the squares of its
                 // aids at the end edge; the selection is filled under it.
-                let taken = aids.len() as f32 * r.h;
-                let text_rect = WRect {
-                    x: if ui.rtl { r.x + taken } else { r.x },
-                    w: (r.w - taken).max(0.0),
-                    ..r
-                };
                 ctx.push_clip_path(&rounded(text_rect, 0.0, t.radius));
                 ctx.set_paint(color(mix(t.view, t.accent, SELECTED_TEXT)));
                 for b in field.selection_boxes() {
@@ -1578,6 +1574,147 @@ mod tests {
         ui.key(crate::widget::Key::SelectAll);
         let selected = filled(&render(&mut ui, 1.0)?);
         assert!(selected >= 50, "{selected} pixels of the selection's fill");
+        Ok(())
+    }
+
+    /// Draws `ui` and gives where the caret of its field `id` is across it, from the start edge
+    /// of the field's text, and how wide that text's room is.
+    fn caret_across(ui: &mut Ui, id: WidgetId) -> Result<(f32, f32), Error> {
+        render(ui, 1.0)?;
+        let (r, pad, rtl) = (ui.field_text_rect(id), ui.theme.padding, ui.rtl);
+        let Kind::Field(field) = &mut ui.widgets[id].kind else {
+            panic!("not a field");
+        };
+        let (x, _) = field.origin(&mut ui.text, r, (pad, rtl), false);
+        let caret = field.caret(&mut ui.text, 1.5).map_or(0.0, |c| c.x0 as f32);
+        let from_left = x + caret - (r.x + pad);
+        let room = r.w - 2.0 * pad;
+        Ok((if rtl { room - from_left } else { from_left }, room))
+    }
+
+    #[test]
+    fn a_line_longer_than_its_field_shows_the_caret() -> Result<(), Error> {
+        use crate::widget::Key;
+        let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+        for (rtl, first, text) in [(false, "a", "a path "), (true, "ש", "שלום עולם ")] {
+            for trusted in [false, true] {
+                let mut ui = Ui::new("Field", crate::Theme::default(), rtl);
+                let id = if trusted {
+                    ui.trusted_password(Ui::ROOT, "Password")
+                } else {
+                    ui.field(Ui::ROOT, "Path", "")
+                };
+                ui.layout();
+                ui.set_focus(Some(id));
+                let what = format!("rtl {rtl}, trusted {trusted}");
+                ui.key(Key::Text(first.into()));
+                let (at, room) = caret_across(&mut ui, id)?;
+                assert!(at > 0.0 && at < room / 2.0, "{what}: a short text stays");
+                ui.key(Key::Text(text.repeat(20)));
+                let (at, room) = caret_across(&mut ui, id)?;
+                assert!(near(at, room), "{what}: typed at {at} of {room}");
+                // Back inside what is shown, the text stays and the caret moves.
+                ui.key(if rtl { Key::Right } else { Key::Left });
+                let (back, _) = caret_across(&mut ui, id)?;
+                assert!(back < at && back > at - 30.0, "{what}: {back}");
+                ui.key(Key::Home);
+                let (start, _) = caret_across(&mut ui, id)?;
+                assert!(near(start, 0.0), "{what}: at the start {start}");
+                ui.key(Key::End);
+                let (end, room) = caret_across(&mut ui, id)?;
+                assert!(near(end, room), "{what}: at the end {end} of {room}");
+                // A shorter text leaves no gap after it.
+                for _ in 0..text.chars().count() * 19 {
+                    ui.key(Key::Backspace);
+                }
+                let (at, room) = caret_across(&mut ui, id)?;
+                assert!(at > 0.0 && at <= room, "{what}: {at} after deleting");
+                let Kind::Field(field) = &ui.widgets[id].kind else {
+                    panic!("not a field");
+                };
+                assert!(near(field.offset, 0.0), "{what}: a text that fits");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_caret_after_spaces_stays_in_a_field_of_either_direction() -> Result<(), Error> {
+        for (rtl, text) in [(true, "a path"), (false, "שלום")] {
+            let mut ui = Ui::new("Field", crate::Theme::default(), rtl);
+            let id = ui.field(Ui::ROOT, "Path", "");
+            ui.layout();
+            ui.set_focus(Some(id));
+            ui.key(crate::widget::Key::Text(format!(
+                "{text}{}",
+                " ".repeat(20)
+            )));
+            let (at, room) = caret_across(&mut ui, id)?;
+            assert!(at > -0.5 && at < room, "rtl {rtl}: {at} of {room}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_press_in_a_scrolled_line_goes_to_the_character_under_it() -> Result<(), Error> {
+        let mut ui = Ui::new("Field", crate::Theme::default(), false);
+        let text = "0123456789".repeat(20);
+        let id = ui.field(Ui::ROOT, "Path", &text);
+        let other = ui.field(Ui::ROOT, "Name", "");
+        ui.layout();
+        ui.set_focus(Some(other));
+        // Without the focus a new value shows from its start, where a press then goes.
+        render(&mut ui, 1.0)?;
+        let r = ui.field_text_rect(id);
+        let (x, y) = (r.x + ui.theme.padding, r.y + r.h / 2.0);
+        ui.pointer_press(x + 1.0, y, crate::widget::PointerButton::Primary);
+        ui.pointer_release(x + 1.0, y, crate::widget::PointerButton::Primary);
+        assert_eq!(ui.field_range(id), Some((0, 0)));
+        ui.key(crate::widget::Key::End);
+        render(&mut ui, 1.0)?;
+        // The scrolled line stays as it is while the press puts the caret in it.
+        ui.pointer_press(x + 1.0, y, crate::widget::PointerButton::Primary);
+        let (first, _) = ui.field_range(id).unwrap_or_default();
+        assert!(first > 100 && first < text.len(), "{first}");
+        // A drag past the edge brings the text before it into view, a step at a time.
+        ui.pointer_motion(r.x - 40.0, y);
+        render(&mut ui, 1.0)?;
+        ui.pointer_motion(r.x - 41.0, y);
+        let (_, dragged) = ui.field_range(id).unwrap_or_default();
+        assert!(dragged < first, "{dragged} from {first}");
+        ui.pointer_release(r.x - 41.0, y, crate::widget::PointerButton::Primary);
+        // It stays where it was when the focus leaves.
+        render(&mut ui, 1.0)?;
+        let offset = |ui: &Ui| match &ui.widgets[id].kind {
+            Kind::Field(field) => field.offset,
+            _ => f32::NAN,
+        };
+        let scrolled = offset(&ui);
+        ui.set_focus(Some(other));
+        render(&mut ui, 1.0)?;
+        assert!(scrolled > 0.0 && offset(&ui) == scrolled);
+        ui.set_field_text(id, &text);
+        render(&mut ui, 1.0)?;
+        assert_eq!(offset(&ui), 0.0, "a value set anew shows from its start");
+        Ok(())
+    }
+
+    #[test]
+    fn a_long_preedit_shows_its_end() -> Result<(), Error> {
+        let mut ui = Ui::new("Field", crate::Theme::default(), false);
+        let id = ui.field(Ui::ROOT, "Name", "");
+        ui.layout();
+        ui.set_focus(Some(id));
+        ui.compose(&"word ".repeat(40), None);
+        render(&mut ui, 1.0)?;
+        let room = ui.field_text_rect(id).w - 2.0 * ui.theme.padding;
+        let Kind::Field(field) = &mut ui.widgets[id].kind else {
+            panic!("not a field");
+        };
+        let width = field.layout(&mut ui.text).width();
+        assert!(width > room, "{width} in {room}");
+        let end = width - field.offset;
+        assert!(end > 0.0 && end <= room + 0.5, "{end} of {room}");
         Ok(())
     }
 

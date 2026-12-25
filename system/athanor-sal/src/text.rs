@@ -375,7 +375,8 @@ pub struct TextField {
     size: f32,
     /// The lines a text area shows; 1 for a single-line field.
     lines: usize,
-    /// How far a text area is scrolled, in logical pixels from the top of its text.
+    /// How far the text is scrolled, in logical pixels: a text area's from its top, a single
+    /// line's from its start edge.
     pub(crate) offset: f32,
     /// The horizontal position moves up and down keep, from the first of them to the next other
     /// change of the caret or the text.
@@ -619,6 +620,10 @@ impl TextField {
     /// Scrolls by `dy` logical pixels, down when positive, within the text; returns whether
     /// the text moved.
     pub(crate) fn scroll_by(&mut self, cx: &mut TextContext, dy: f32) -> bool {
+        // A single line follows its caret across instead: see `origin`.
+        if !self.multiline {
+            return false;
+        }
         let most = (self.layout(cx).height() - self.view_height(cx)).max(0.0);
         let to = (self.offset + dy).min(most).max(0.0);
         let moved = to != self.offset;
@@ -626,23 +631,26 @@ impl TextField {
         moved
     }
 
-    /// Scrolls the least that brings the caret's line into view, and no further than the text;
-    /// while the input method hides the caret, the line of its preedit's end.
+    /// The caret's rectangle in the field's layout, or, while the input method hides the caret,
+    /// one at its preedit's end.
+    pub(crate) fn caret_or_preedit(&mut self, cx: &mut TextContext) -> Option<parley::BoundingBox> {
+        if let Some(caret) = self.caret(cx, 1.5) {
+            return Some(caret);
+        }
+        let end = self.editor.raw_compose().as_ref()?.end;
+        let layout = self.layout(cx);
+        let end = parley::Cursor::from_byte_index(layout, end, parley::Affinity::Upstream);
+        Some(end.geometry(layout, 1.5))
+    }
+
+    /// Scrolls a text area the least that brings the caret's line into view, and no further
+    /// than the text; while the input method hides the caret, the line of its preedit's end.
     pub(crate) fn scroll_to_caret(&mut self, cx: &mut TextContext) {
+        if !self.multiline {
+            return;
+        }
         let view = self.view_height(cx);
-        let caret = match self.caret(cx, 1.5) {
-            Some(c) => Some(c),
-            None => self.editor.raw_compose().clone().map(|preedit| {
-                let layout = self.layout(cx);
-                let end = parley::Cursor::from_byte_index(
-                    layout,
-                    preedit.end,
-                    parley::Affinity::Upstream,
-                );
-                end.geometry(layout, 1.5)
-            }),
-        };
-        if let Some(c) = caret {
+        if let Some(c) = self.caret_or_preedit(cx) {
             let (top, bottom) = (c.y0 as f32, c.y1 as f32);
             if top < self.offset {
                 self.offset = top;
@@ -706,6 +714,9 @@ impl TextField {
     pub fn set_text(&mut self, text: &str) {
         self.column = None;
         self.history = History::default();
+        if !self.multiline {
+            self.offset = 0.0;
+        }
         if let Some(hidden) = self.hidden.as_mut() {
             let kept = printable(text, false);
             self.editor.set_text(&mask(kept.chars().count()));
@@ -1157,17 +1168,21 @@ impl TextField {
         boxes.into_iter().map(|(b, _)| b).collect()
     }
 
-    /// Where the layout's origin is in `r`, the field's rectangle, with `padding` inside its
-    /// edges: a text area's lines from its scroll offset down, a single line centred and at the
-    /// end edge in right-to-left text.
+    /// Where the layout's origin is in `r`, the rectangle the field has for its text
+    /// (`Ui::field_text_rect`), with `padding` inside its edges: a text area's lines from its
+    /// scroll offset down, a single line centred and from the start edge. A line longer than the
+    /// field scrolls by the least that brings its caret into view with `follow`, as the focused
+    /// field is drawn; without, it stays as it was drawn last.
     pub(crate) fn origin(
         &mut self,
         cx: &mut TextContext,
         r: Rect,
-        padding: f32,
-        rtl: bool,
+        (padding, rtl): (f32, bool),
+        follow: bool,
     ) -> (f32, f32) {
-        let (offset, multiline) = (self.offset, self.multiline);
+        if self.multiline {
+            return (r.x + padding, r.y + padding / 2.0 - self.offset);
+        }
         let (width, height) = match self.peek_layout(cx) {
             Some(layout) => (layout.width(), layout.height()),
             None => {
@@ -1175,17 +1190,21 @@ impl TextField {
                 (layout.width(), layout.height())
             }
         };
-        let x = if rtl && !multiline {
-            r.x + r.w - padding - width
+        // How far the caret is from the start edge of the text; past its end after a space.
+        let caret = self.caret_or_preedit(cx).map_or(0.0, |c| c.x0 as f32);
+        let caret = if rtl { width - caret } else { caret };
+        let view = (r.w - 2.0 * padding).max(0.0);
+        let most = (width.max(caret) - view).max(0.0);
+        if follow {
+            self.offset = self.offset.max(caret - view).min(caret);
+        }
+        self.offset = self.offset.clamp(0.0, most);
+        let x = if rtl {
+            r.x + r.w - padding - width + self.offset
         } else {
-            r.x + padding
+            r.x + padding - self.offset
         };
-        let y = if multiline {
-            r.y + padding / 2.0 - offset
-        } else {
-            r.y + (r.h - height) / 2.0
-        };
-        (x, y)
+        (x, r.y + (r.h - height) / 2.0)
     }
 
     /// Parley's editing driver, for a change of the caret or the text; one but a move up or down
