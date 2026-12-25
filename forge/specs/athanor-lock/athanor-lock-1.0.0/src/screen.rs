@@ -357,16 +357,26 @@ impl<S: Copy + Eq> Screen<S> {
     /// A report of the logind thread.
     pub fn report<C: Compositor<Surface = S>>(&mut self, shell: &mut C, report: Report) {
         match report {
-            Report::Ready { locked_hint } if self.machine.is_none() => {
+            Report::Ready {
+                locked_hint,
+                preparing_for_sleep,
+            } if self.machine.is_none() => {
                 let (machine, actions) = Machine::start(locked_hint);
                 self.machine = Some(machine);
                 self.apply(shell, actions);
+                if preparing_for_sleep {
+                    self.handle(shell, Event::PrepareForSleep(true));
+                }
                 if let Some(group) = self.group {
                     self.handle(shell, Event::Group(group));
                 }
             }
             Report::Ready { .. } => shell.fail("logind: a second Ready".into()),
             Report::Inhibiting => self.inhibiting(shell),
+            Report::InhibitorRefused => {
+                self.handle(shell, Event::InhibitorRefused);
+                self.inhibiting(shell);
+            }
             Report::Event(event) => self.handle(shell, event),
             Report::PowerRefused(power) => self.show_notice(shell, &card::refused(power)),
             Report::Seal(badge) => {
@@ -395,13 +405,14 @@ impl<S: Copy + Eq> Screen<S> {
         self.readiness
     }
 
-    /// logind gave the sleep inhibitor. At the first, the lock can lock: logind found its
-    /// session (`Report::Ready` came first), it holds the inhibitor, and the compositor offers
-    /// it the session lock, read once, since the compositor announces its globals to a client
-    /// once it admits it. It then tells systemd it is ready, once (doc_session.md, SN4); the
-    /// inhibitor taken again after each sleep sends nothing more. Without the global it never
-    /// gets ready, logs why at err, and runs on: systemd's start timeout ends this start and the
-    /// unit's restart tries again.
+    /// logind gave the sleep inhibitor, or refused it because a sleep is in progress (LP4). At
+    /// the first answer, the lock can lock: logind found its session (`Report::Ready` came
+    /// first) and answered for the inhibitor, and the compositor offers it the session lock,
+    /// read once, since the compositor announces its globals to a client once it admits it. It
+    /// then tells systemd it is ready, once (doc_session.md, SN4); the inhibitor taken again
+    /// after each sleep sends nothing more. Without the global it never gets ready, logs why at
+    /// err, and runs on: systemd's start timeout ends this start and the unit's restart tries
+    /// again.
     fn inhibiting<C: Compositor<Surface = S>>(&mut self, shell: &mut C) {
         if self.readiness.is_some() {
             return;
@@ -1332,7 +1343,7 @@ mod tests {
         /// `rig`, after its first turn, which binds the keyboard group, locked on two outputs.
         fn locked_with(mut rig: Rig) -> Rig {
             rig.screen.turn(&mut rig.shell, Instant::now());
-            rig.report(Report::Ready { locked_hint: false });
+            rig.report(ready(false));
             rig.report(Report::Event(Event::Lock));
             rig.open(1);
             rig.open(2);
@@ -1490,6 +1501,26 @@ mod tests {
         }
     }
 
+    /// logind's first report, with no sleep in progress.
+    fn ready(locked_hint: bool) -> Report {
+        Report::Ready {
+            locked_hint,
+            preparing_for_sleep: false,
+        }
+    }
+
+    #[test]
+    fn a_start_during_a_sleep_locks_at_once() {
+        for (preparing_for_sleep, locks) in [(true, 1), (false, 0)] {
+            let mut rig = Rig::new(unreachable());
+            rig.report(Report::Ready {
+                locked_hint: false,
+                preparing_for_sleep,
+            });
+            assert_eq!(rig.shell.locks, locks, "preparing: {preparing_for_sleep}");
+        }
+    }
+
     fn unreachable() -> PathBuf {
         Path::new("/nonexistent/athanor-lock/unlockd.socket").to_owned()
     }
@@ -1510,7 +1541,7 @@ mod tests {
     #[test]
     fn the_field_takes_input_once_locked() {
         let mut rig = Rig::new(unreachable());
-        rig.report(Report::Ready { locked_hint: false });
+        rig.report(ready(false));
         rig.report(Report::Event(Event::Lock));
         rig.open(1);
         let (surface, field) = rig.field();
@@ -1525,7 +1556,7 @@ mod tests {
     #[test]
     fn a_start_with_the_hint_set_locks_at_once() {
         let mut rig = Rig::new(unreachable());
-        rig.report(Report::Ready { locked_hint: true });
+        rig.report(ready(true));
         assert_eq!(rig.shell.locks, 1);
         assert_eq!(
             rig.calls(),
@@ -1537,7 +1568,7 @@ mod tests {
     fn a_lock_the_shell_refuses_keeps_the_hint_and_asks_again_after_a_second() {
         let mut rig = Rig::new(unreachable());
         rig.shell.refuse_lock = true;
-        rig.report(Report::Ready { locked_hint: true });
+        rig.report(ready(true));
         assert_eq!(rig.shell.failed, None, "a missing global is no failure");
         assert_eq!(
             rig.calls(),
@@ -1805,7 +1836,7 @@ mod tests {
     #[test]
     fn the_card_is_where_the_pointer_rests_when_the_lock_is_asked_for() {
         let mut rig = Rig::new(unreachable());
-        rig.report(Report::Ready { locked_hint: false });
+        rig.report(ready(false));
         rig.report(Report::Event(Event::Lock));
         rig.open(1);
         rig.open(2);
@@ -1978,7 +2009,7 @@ mod tests {
     #[test]
     fn the_inhibitor_goes_once_every_surface_is_drawn_before_sleep() {
         let mut rig = Rig::new(unreachable());
-        rig.report(Report::Ready { locked_hint: false });
+        rig.report(ready(false));
         rig.report(Report::Event(Event::PrepareForSleep(true)));
         rig.open(1);
         rig.open(2);
@@ -2067,7 +2098,7 @@ mod tests {
     #[test]
     fn the_power_actions_wait_for_the_lock_to_hold() {
         let mut rig = Rig::new(unreachable());
-        rig.report(Report::Ready { locked_hint: false });
+        rig.report(ready(false));
         rig.report(Report::Event(Event::Lock));
         rig.open(1);
         rig.calls();
@@ -2088,7 +2119,7 @@ mod tests {
     #[test]
     fn each_lock_asks_for_the_seal_and_shows_what_it_backs() {
         let mut rig = Rig::new(unreachable());
-        rig.report(Report::Ready { locked_hint: false });
+        rig.report(ready(false));
         rig.report(Report::Event(Event::Lock));
         assert!(rig.calls().contains(&Call::AskSeal));
         rig.open(1);
@@ -2136,7 +2167,7 @@ mod tests {
     #[test]
     fn the_lock_is_announced_once_it_holds() {
         let mut rig = Rig::new(unreachable());
-        rig.report(Report::Ready { locked_hint: false });
+        rig.report(ready(false));
         rig.report(Report::Event(Event::Lock));
         rig.open(1);
         let surface = rig.screen.card().expect("a card").0;
@@ -3026,7 +3057,7 @@ mod tests {
         // Before sleep.
         let keys = Keys::new(Some(Variant::Dark));
         let mut rig = keys.rig();
-        rig.report(Report::Ready { locked_hint: false });
+        rig.report(ready(false));
         assert_eq!(keys.reads.get(), 0, "no read before a lock");
         rig.report(Report::Event(Event::PrepareForSleep(true)));
         assert_eq!((rig.shell.locks, keys.reads.get()), (1, 1), "before sleep");
@@ -3036,14 +3067,14 @@ mod tests {
         // A start with the hint set.
         let keys = Keys::new(Some(Variant::Dark));
         let mut rig = keys.rig();
-        rig.report(Report::Ready { locked_hint: true });
+        rig.report(ready(true));
         assert_eq!((rig.shell.locks, keys.reads.get()), (1, 1), "a start with the hint");
 
         // The retry: the refused request reads nothing, the one that holds reads.
         let keys = Keys::new(Some(Variant::Dark));
         let mut rig = keys.rig();
         rig.shell.refuse_lock = true;
-        rig.report(Report::Ready { locked_hint: true });
+        rig.report(ready(true));
         assert_eq!(keys.reads.get(), 0, "a refused request reads nothing");
         rig.shell.refuse_lock = false;
         rig.screen.turn(&mut rig.shell, Instant::now() + RETRY);
@@ -3062,7 +3093,7 @@ mod tests {
         // A `Lock` that cancels a kept `Unlock`.
         let keys = Keys::new(Some(Variant::Dark));
         let mut rig = keys.rig();
-        rig.report(Report::Ready { locked_hint: false });
+        rig.report(ready(false));
         rig.report(Report::Event(Event::Lock));
         rig.open(1);
         assert_eq!(keys.reads.get(), 1);
@@ -3267,7 +3298,7 @@ mod tests {
                 let reader: ReadVariant = Box::new(move |last| variant_keys.read(last));
                 let mut rig = Rig::reading(unreachable(), Fake::default(), aids, reader);
                 rig.screen.turn(&mut rig.shell, Instant::now());
-                rig.report(Report::Ready { locked_hint: false });
+                rig.report(ready(false));
                 // On, then off, as Settings writes it between locks. The source has no colour
                 // scheme: light, as drawn before.
                 for on in [true, false] {

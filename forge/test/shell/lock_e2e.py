@@ -22,7 +22,9 @@ must show, in order:
 - after `kill -9` while locked: a new instance locks at once from LockedHint, with one lock
   surface on each output;
 - after logind's Unlock: `unlock_and_destroy`, no lock surface, LockedHint false, and the lock
-  still running.
+  still running;
+- started while logind prepares a sleep, LockedHint false and the inhibitor refused: it locks
+  every output at once and runs on, and takes the inhibitor when the sleep is over (LP4).
 
 Sulphur delivers no virtual or injected key while the session is locked (athanor-sulphur's
 lock.rs, `drops_key`), and the headless backend has no physical keyboard. So the password steps
@@ -183,6 +185,7 @@ NODE = Gio.DBusNodeInfo.new_for_xml("""
       <arg type="h" direction="out"/>
     </method>
     <signal name="PrepareForSleep"><arg type="b"/></signal>
+    <property name="PreparingForSleep" type="b" access="read"/>
   </interface>
   <interface name="org.freedesktop.login1.User">
     <property name="Display" type="(so)" access="read"/>
@@ -223,6 +226,7 @@ class Logind:
 
     def __init__(self):
         self.hint = False
+        self.preparing = False
         self.calls = []
         self.inhibitors = []
         ready = threading.Event()
@@ -250,6 +254,8 @@ class Logind:
         def get(_connection, _sender, _path, _interface, name):
             if name == "LockedHint":
                 return GLib.Variant("b", self.hint)
+            if name == "PreparingForSleep":
+                return GLib.Variant("b", self.preparing)
             return properties[name]
 
         def call(
@@ -259,6 +265,11 @@ class Logind:
             if method == "SetLockedHint":
                 (self.hint,) = parameters.unpack()
                 invocation.return_value(None)
+            elif method == "Inhibit" and self.preparing:
+                invocation.return_dbus_error(
+                    "org.freedesktop.login1.OperationInProgress",
+                    "The operation inhibition has been requested for is already running",
+                )
             elif method == "Inhibit":
                 kept, given = os.pipe()
                 self.inhibitors.append(kept)
@@ -299,6 +310,17 @@ class Logind:
     def unlock(self):
         self.bus.emit_signal(
             None, SESSION, "org.freedesktop.login1.Session", "Unlock", None
+        )
+
+    def prepare_for_sleep(self, start):
+        """A sleep begins, or is over."""
+        self.preparing = start
+        self.bus.emit_signal(
+            None,
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+            "PrepareForSleep",
+            GLib.Variant("(b)", (start,)),
         )
 
     def called(self, method):
@@ -1011,6 +1033,35 @@ def passwords(logind, lock, trace, helper):
     screen("1280x800")
 
 
+def start_during_a_sleep(logind, trace):
+    """LP4: a lock of its own that starts while logind prepares a sleep."""
+    asked, taken = len(logind.called("Inhibit")), len(logind.inhibitors)
+    logind.preparing = True
+    lock = start_lock(trace)
+    try:
+        surfaces_on_every_output(lock, trace, "a start during a sleep")
+        if locks(trace) != 1 or not logind.hint:
+            fail("a start during a sleep: the lock surfaces, but not locked or no LockedHint")
+        if len(logind.called("Inhibit")) == asked or len(logind.inhibitors) != taken:
+            fail("the inhibitor was not refused during the sleep: the scene proves nothing")
+        logind.prepare_for_sleep(False)
+        until(
+            "the inhibitor was not taken after the sleep",
+            lambda: len(logind.inhibitors) > taken,
+        )
+        if lock.poll() is not None or unlocks(trace):
+            fail("the end of the sleep ended the lock or unlocked it")
+        note(
+            "a start while logind prepares a sleep: locked at once on each output; "
+            "the inhibitor, refused then, was taken after it"
+        )
+        logind.unlock()
+        until("logind's Unlock did not unlock", lambda: unlocks(trace) == 1 and not live(trace))
+    finally:
+        lock.terminate()
+        lock.wait(TIMEOUT)
+
+
 # Run as a separate process, a sibling of the lock rather than its ancestor, as an unconfined
 # process of the same user would be: Yama's scope 1 lets an ancestor attach.
 PROBE = r"""
@@ -1228,6 +1279,10 @@ def main():
         note(
             "logind's Unlock: unlock_and_destroy, the lock surfaces gone, LockedHint false"
         )
+
+        lock.terminate()
+        lock.wait(TIMEOUT)
+        start_during_a_sleep(logind, f"/out/{tag}-third.trace")
     finally:
         lock.terminate()
         lock.wait(TIMEOUT)

@@ -84,6 +84,10 @@ pub enum Event {
     Unlock,
     /// logind's `PrepareForSleep` (LP4).
     PrepareForSleep(bool),
+    /// logind refused the sleep inhibitor because a sleep is in progress.
+    InhibitorRefused,
+    /// logind came back on the bus: it knows no `LockedHint` and no sleep in progress.
+    LogindRestarted,
     /// The compositor confirmed the lock (`Application::locked`).
     Locked,
     /// The compositor refused or ended the lock (`Application::finished`), after the driver's
@@ -210,12 +214,14 @@ impl Machine {
                 self.request_lock(&mut out);
                 self.release_if_shown(&mut out);
             }
-            Event::PrepareForSleep(false) => {
-                self.sleeping = false;
-                if !self.inhibitor {
-                    self.inhibitor = true;
-                    out.push(Action::TakeInhibitor);
+            Event::PrepareForSleep(false) => self.end_sleep(&mut out),
+            Event::InhibitorRefused => self.inhibitor = false,
+            Event::LogindRestarted => {
+                // First, since it is asked until logind answers (`logind::HINT_TRIES`).
+                if self.hint {
+                    out.push(Action::SetLockedHint(true));
                 }
+                self.end_sleep(&mut out);
             }
             Event::Unlock => match self.state {
                 State::Locked | State::Authenticating => {
@@ -305,6 +311,15 @@ impl Machine {
             Event::Fatal(fatal) => out.push(Action::Fail(fatal)),
         }
         out
+    }
+
+    /// The sleep is over, or the logind that announced it is gone: the inhibitor is held again.
+    fn end_sleep(&mut self, out: &mut Vec<Action>) {
+        self.sleeping = false;
+        if !self.inhibitor {
+            self.inhibitor = true;
+            out.push(Action::TakeInhibitor);
+        }
     }
 
     fn lock_asked(&self) -> bool {
@@ -686,6 +701,8 @@ mod tests {
                 Event::Unlock,
                 Event::PrepareForSleep(true),
                 Event::PrepareForSleep(false),
+                Event::InhibitorRefused,
+                Event::LogindRestarted,
                 Event::Locked,
                 Event::Finished,
                 Event::SurfaceAdded(1),
@@ -782,6 +799,23 @@ mod tests {
                             "{m:?} on {event:?}: a request without the hint"
                         );
                     }
+                    // The end of a sleep leaves the inhibitor held or asked for (LP4).
+                    if matches!(event, Event::PrepareForSleep(false) | Event::LogindRestarted) {
+                        assert!(!after.sleeping, "{m:?} on {event:?}");
+                        assert!(after.inhibitor, "{m:?} on {event:?}");
+                        assert_eq!(
+                            actions.contains(&Action::TakeInhibitor),
+                            !m.inhibitor,
+                            "{m:?} on {event:?}"
+                        );
+                    }
+                    if event == Event::LogindRestarted {
+                        assert_eq!(
+                            actions.contains(&Action::SetLockedHint(true)),
+                            after.hint,
+                            "{m:?} on {event:?}: the new logind has no hint"
+                        );
+                    }
                     if actions.contains(&Action::ReleaseInhibitor) {
                         assert!(
                             after.is_locked()
@@ -861,6 +895,36 @@ mod tests {
         m.handle(Event::SurfaceAdded(1));
         m.handle(Event::Presented(1));
         assert!(m.handle(Event::Locked).contains(&Action::ReleaseInhibitor));
+    }
+
+    #[test]
+    fn a_restarted_logind_ends_the_sleep() {
+        let mut m = locked();
+        m.handle(Event::Presented(1));
+        m.handle(Event::Presented(2));
+        m.handle(Event::PrepareForSleep(true));
+        assert_eq!(
+            m.handle(Event::LogindRestarted),
+            vec![Action::SetLockedHint(true), Action::TakeInhibitor]
+        );
+        assert!(!m.sleeping);
+        // The inhibitor outlives logind, and an unlocked session has no hint to set.
+        let (mut m, _) = Machine::start(false);
+        assert_eq!(m.handle(Event::LogindRestarted), vec![]);
+    }
+
+    #[test]
+    fn an_inhibitor_refused_during_a_sleep_is_asked_for_after_it() {
+        let (mut m, _) = Machine::start(false);
+        m.handle(Event::PrepareForSleep(true));
+        assert_eq!(m.handle(Event::InhibitorRefused), vec![]);
+        m.handle(Event::SurfaceAdded(1));
+        m.handle(Event::Locked);
+        assert_eq!(m.handle(Event::Presented(1)), vec![], "nothing to release");
+        assert_eq!(
+            m.handle(Event::PrepareForSleep(false)),
+            vec![Action::TakeInhibitor]
+        );
     }
 
     #[test]
@@ -1130,6 +1194,8 @@ mod tests {
                 | Event::Locked
                 | Event::Finished
                 | Event::Submit
+                | Event::InhibitorRefused
+                | Event::LogindRestarted
                 | Event::RetryDue => {}
                 Event::PrepareForSleep(b) => {
                     let _: bool = b;

@@ -1,7 +1,8 @@
 //! The lock's readiness (doc_session.md, SN4): `READY=1` reaches `$NOTIFY_SOCKET` once, after the
 //! fake logind found the session and gave the sleep inhibitor, and only where the compositor
 //! offers the session lock, a session already locked at the start included (a restart while
-//! locked). The real logind thread runs against a fake logind on a private `dbus-daemon`; the
+//! locked). An inhibitor logind refuses because a sleep is in progress is an answer too (LP4).
+//! The real logind thread runs against a fake logind on a private `dbus-daemon`; the
 //! compositor is a fake that offers the global or not.
 //!
 //! `NOTIFY_SOCKET` is the process's: this binary has one test, which sets it before any thread
@@ -20,7 +21,7 @@ use athanor_lock::screen::{Compositor, Screen};
 use athanor_lock::unlock::{Source, SOCKET};
 use athanor_sal::Ui;
 use athanor_style::variant::Variant;
-use common::{Bus, Fake, Lock, Record, Setup};
+use common::{Bus, Fake, Lock, Record, Refusal, Setup};
 
 /// A compositor that offers the session lock, or not, and is asked nothing else here.
 struct Offering(bool);
@@ -90,12 +91,25 @@ fn ready_is_sent_once_after_the_session_and_the_inhibitor_and_never_without_the_
     socket.set_nonblocking(true).expect("nonblocking");
     env::set_var("NOTIFY_SOCKET", &path);
 
-    for (offered, locked_hint) in [(true, false), (false, false), (true, true)] {
+    for (offered, locked_hint, asleep) in [
+        (true, false, false),
+        (false, false, false),
+        (true, true, false),
+        (true, false, true),
+    ] {
         let bus = Bus::start();
         let setup = Setup {
             locked_hint,
+            preparing_for_sleep: asleep,
+            refuse_inhibit: asleep.then(|| Refusal::OperationInProgress("asleep".into())),
             ..Setup::default()
         };
+        let inhibited = if asleep {
+            Report::InhibitorRefused
+        } else {
+            Report::Inhibiting
+        };
+        let locks = locked_hint || asleep;
         let fake = Fake::start(&bus, setup);
         let mut lock = Lock::start(&bus);
         let (_source, _ping, watch) = Source::new().expect("source");
@@ -110,22 +124,28 @@ fn ready_is_sent_once_after_the_session_and_the_inhibitor_and_never_without_the_
         let mut shell = Offering(offered);
 
         let found = lock.next();
-        assert_eq!(found, Report::Ready { locked_hint });
+        assert_eq!(
+            found,
+            Report::Ready {
+                locked_hint,
+                preparing_for_sleep: asleep
+            }
+        );
         screen.report(&mut shell, found);
         // The session alone is not enough: the screen asked for the inhibitor and, on a locked
-        // session, for the lock again.
-        let records: Vec<Record> = (0..1 + usize::from(locked_hint)).map(|_| fake.record()).collect();
+        // session or during a sleep, for the lock.
+        let records: Vec<Record> = (0..1 + usize::from(locks)).map(|_| fake.record()).collect();
         assert!(records.iter().any(|record| matches!(record, Record::Inhibit(_))), "{records:?}");
         assert_eq!(
             records.iter().any(|record| matches!(record, Record::SetLockedHint(true))),
-            locked_hint,
+            locks,
             "{records:?}"
         );
         assert_eq!(sent(&socket), None, "READY=1 before the inhibitor");
         assert_eq!(screen.readiness(), None);
 
         let held = next_not_seal(&mut lock);
-        assert_eq!(held, Report::Inhibiting);
+        assert_eq!(held, inhibited);
         screen.report(&mut shell, held);
         let expected = offered.then(|| b"READY=1".to_vec());
         assert_eq!(sent(&socket), expected, "offered: {offered}, locked: {locked_hint}");
@@ -134,7 +154,7 @@ fn ready_is_sent_once_after_the_session_and_the_inhibitor_and_never_without_the_
         // The inhibitor taken again, as after each sleep, sends nothing more.
         lock.call(Call::TakeInhibitor);
         let again = next_not_seal(&mut lock);
-        assert_eq!(again, Report::Inhibiting);
+        assert_eq!(again, inhibited);
         screen.report(&mut shell, again);
         assert_eq!(sent(&socket), None, "a second READY=1");
     }
