@@ -3,14 +3,16 @@
 //! fails closed: a notification names it and the error is logged at err priority (LA10).
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::num::NonZeroU32;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use athanor_layout::favorites;
 use athanor_library::groups::{self, Unchanged};
 use athanor_library::menu::{self, Choice};
 use athanor_library::view::View;
+use athanor_search::usage::Usage;
 use athanor_sal::driver::{Shell, SurfaceId};
 use athanor_sal::{Kind, Priority, Side, Ui, WidgetId, Wrap};
 use athanor_sulphur_client::Client;
@@ -31,33 +33,35 @@ impl Library {
     }
 
     fn start(&mut self, shell: &mut Shell, app: usize, action: Option<String>) {
-        let Some(id) = self.apps.get(app).map(|app| app.entry.id.clone()) else {
+        let Some(entry) = self.apps.get(app).map(|app| &app.entry) else {
             return;
         };
-        let query = self.query(shell);
-        let Some(info) = gio_unix::DesktopAppInfo::new(&id) else {
-            self.hide(shell);
-            tracing::error!(id, "the application's desktop entry is gone");
-            return;
+        let (id, name) = (entry.id.clone(), entry.name.clone());
+        let record = recorder(self.usage_path.clone(), self.query(shell), format!("app:{id}"));
+        let parts = match (gio_unix::DesktopAppInfo::new(&id), self.client.clone()) {
+            (Some(info), Some(client)) => Ok((client, info)),
+            (None, _) => Err("the application's desktop entry is gone"),
+            (_, None) => Err("no compositor client"),
         };
-        let Some(client) = self.client.clone() else {
-            self.hide(shell);
-            tracing::error!(id, "no compositor client; the application cannot start");
-            return;
-        };
-        // Asked before the library hides, while its key or click is still the latest input:
-        // the application started with the token takes the focus (doc_bar.md BR2.4).
-        shell.with_activation_token(move |token| {
-            glib::spawn_future_local(launch(client, info, action, token));
-        });
-        self.hide(shell);
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        self.usage.record(&query, &format!("app:{id}"), now);
-        if let Err(err) = self.usage.save(&self.usage_path) {
-            tracing::warn!(error = %err, path = %self.usage_path.display(), "usage was not saved");
+        match parts {
+            // Asked before the library hides, while its key or click is still the latest input:
+            // the application started with the token takes the focus (doc_bar.md BR2.4).
+            Ok((client, info)) => shell.with_activation_token(move |token| {
+                glib::spawn_future_local(async move {
+                    let started = launch(client, info, action, token).await;
+                    settle(started, name, record, notify_failure).await;
+                });
+            }),
+            Err(reason) => {
+                glib::spawn_future_local(settle(
+                    Err(reason.to_owned()),
+                    name,
+                    record,
+                    notify_failure,
+                ));
+            }
         }
+        self.hide(shell);
     }
 
     /// Opens the menu of application `app` beside its tile.
@@ -332,27 +336,54 @@ fn rename_ui(
 }
 
 /// Starts `info`, or its desktop action `action`, behind a security context of its own (BR2),
-/// with `token`, the activation token of the input that asked. A failed start fails closed and
-/// says so (LA10).
+/// with `token`, the activation token of the input that asked.
 async fn launch(
     client: Rc<Client>,
     info: gio_unix::DesktopAppInfo,
     action: Option<String>,
     token: Option<String>,
-) {
+) -> Result<(), String> {
     let token = token.as_deref();
-    let started = match &action {
+    match &action {
         None => client.launch(&info, token).await,
         Some(action) => client.launch_action(&info, action, token).await,
-    };
-    if let Err(err) = started {
-        let name = info.name().to_string();
-        tracing::error!(error = %err, app = %name, action, "the application was not started");
-        notify_failure(&name).await;
+    }
+    .map(drop)
+    .map_err(|err| err.to_string())
+}
+
+/// What follows a start: one that worked is counted in the launcher's usage (LA3); one that did
+/// not fails closed, is not counted, and a notification names it (LA10).
+async fn settle<N: Future<Output = ()>>(
+    started: Result<(), String>,
+    name: String,
+    record: impl FnOnce(),
+    notify: impl FnOnce(String) -> N,
+) {
+    match started {
+        Ok(()) => record(),
+        Err(error) => {
+            tracing::error!(error, app = %name, "the application was not started");
+            notify(name).await;
+        }
     }
 }
 
-async fn notify_failure(name: &str) {
+/// Counts a start of `entry`, found by `query`, in the usage file at `path`.
+fn recorder(path: PathBuf, query: String, entry: String) -> impl FnOnce() {
+    move || {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let mut usage = Usage::load(&path);
+        usage.record(&query, &entry, now);
+        if let Err(err) = usage.save(&path) {
+            tracing::warn!(error = %err, path = %path.display(), "usage was not saved");
+        }
+    }
+}
+
+async fn notify_failure(name: String) {
     let bus = match gio::bus_get_future(gio::BusType::Session).await {
         Ok(bus) => bus,
         Err(err) => {
@@ -364,7 +395,7 @@ async fn notify_failure(name: &str) {
         "Athanor",
         0u32,
         "dialog-error",
-        tr_with("{name} could not start", "name", name),
+        tr_with("{name} could not start", "name", &name),
         tr("The reason is in the system journal."),
         Vec::<String>::new(),
         HashMap::<String, glib::Variant>::new(),
@@ -430,6 +461,26 @@ mod tests {
         let line = line.expect("a line that says why");
         assert!(matches!(&ui.widget(line).kind, Kind::Label(t) if t == refused));
         assert!(ui.widget(line).rect.h > 0.0);
+    }
+
+    #[test]
+    fn a_start_that_fails_is_said_and_not_counted() {
+        let path = std::env::temp_dir().join(format!("library-usage-{}", std::process::id()));
+        let said = std::cell::RefCell::new(Vec::new());
+        let start = |started| {
+            let record = recorder(path.clone(), "fi".into(), "app:a.desktop".into());
+            glib::MainContext::new().block_on(settle(started, "Files".into(), record, |name| {
+                said.borrow_mut().push(name);
+                async {}
+            }));
+        };
+        start(Err("the application's desktop entry is gone".to_owned()));
+        assert!(!path.exists(), "a failed start was counted");
+        assert_eq!(*said.borrow(), ["Files"]);
+        start(Ok(()));
+        assert!(path.exists());
+        std::fs::remove_file(&path).expect("removed");
+        assert_eq!(said.borrow().len(), 1);
     }
 
     #[test]

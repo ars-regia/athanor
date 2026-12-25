@@ -8,61 +8,61 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: src/ui/actions.rs:163
+#: src/ui/actions.rs:167
 msgid "New group"
 msgstr "Nuovo gruppo"
 
-#: src/ui/actions.rs:187
+#: src/ui/actions.rs:191
 msgid "The application could not be added to the group"
 msgstr "Impossibile aggiungere l'applicazione al gruppo"
 
-#: src/ui/actions.rs:267
+#: src/ui/actions.rs:271
 msgid "The name is empty or another group's"
 msgstr "Il nome è vuoto o è già di un altro gruppo"
 
-#: src/ui/actions.rs:296
+#: src/ui/actions.rs:300
 msgid "The groups could not be saved"
 msgstr "Impossibile salvare i gruppi"
 
-#: src/ui/actions.rs:305
+#: src/ui/actions.rs:309
 msgid "The application could not be added to the dock favourites"
 msgstr "Impossibile aggiungere l'applicazione ai preferiti del dock"
 
-#: src/ui/actions.rs:319
+#: src/ui/actions.rs:323
 msgid "Group name"
 msgstr "Nome del gruppo"
 
-#: src/ui/actions.rs:322
+#: src/ui/actions.rs:326
 msgid "Rename"
 msgstr "Rinomina"
 
-#: src/ui/actions.rs:367
+#: src/ui/actions.rs:398
 #, rust-format
 msgid "{name} could not start"
 msgstr "Impossibile avviare {name}"
 
-#: src/ui/actions.rs:368
+#: src/ui/actions.rs:399
 msgid "The reason is in the system journal."
 msgstr "Il motivo è nel registro di sistema."
 
-#: src/ui/actions.rs:393
+#: src/ui/actions.rs:424
 msgid "Open"
 msgstr "Apri"
 
-#: src/ui/actions.rs:394
+#: src/ui/actions.rs:425
 msgid "New window"
 msgstr "Nuova finestra"
 
-#: src/ui/actions.rs:401
+#: src/ui/actions.rs:432
 msgid "Add to dock favourites"
 msgstr "Aggiungi ai preferiti del dock"
 
-#: src/ui/actions.rs:402
+#: src/ui/actions.rs:433
 #, rust-format
 msgid "Add to group {group}"
 msgstr "Aggiungi al gruppo {group}"
 
-#: src/ui/actions.rs:403
+#: src/ui/actions.rs:434
 msgid "Add to a new group"
 msgstr "Aggiungi a un nuovo gruppo"
 
