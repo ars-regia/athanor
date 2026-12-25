@@ -766,17 +766,31 @@ class Kept(unittest.TestCase):
                 self.assertTrue(any("does not hold" in p for p in result.problems))
 
     def test_a_kept_entry_does_not_hide_a_moved_citation(self):
-        key = next(k for k in verify.CITATION_FINDINGS_KEPT if not k[2].startswith("#"))
-        moved = {key[1]: [(0, 0, 3)]}
-        with (
-            mock.patch.object(verify, "BASE_REF", "HEAD"),
-            mock.patch.object(verify, "diff_hunks", return_value=moved),
-        ):
-            result = verify.check_symbol_citations()
-        self.assertTrue(
-            any(key[0] in p and f"`{key[1]}:{key[2]}` is moved by this change" in p for p in result.problems),
-            result.problems,
-        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+
+            def git(*args):
+                subprocess.run(["git", "-C", tmp, *args], check=True, capture_output=True)
+
+            docs = root / "docs/architecture"
+            docs.mkdir(parents=True)
+            (docs / "doc_a.md").write_text("The line `grant` is at `x.rs:2`.\n")
+            (docs / "shell-features.md").write_text("Nothing cited.\n")
+            (root / "x.rs").write_text("one\ntwo\ngrant\n")
+            git("init", "-q")
+            git("add", ".")
+            git("-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "base")
+            with (
+                mock.patch.object(verify, "ROOT", root),
+                mock.patch.object(verify, "BASE_REF", "HEAD"),
+                mock.patch.object(verify, "CITATION_LINES_KEPT", {"x.rs": "no symbol"}),
+                mock.patch.object(verify, "LINE_CITATIONS_UPSTREAM", {}),
+                mock.patch.object(verify, "CITATION_FINDINGS_KEPT", {("doc_a.md", "x.rs", "2", "grant", 1): "why"}),
+            ):
+                self.assertEqual(verify.check_symbol_citations().problems, [])
+                (root / "x.rs").write_text("zero\none\ntwo\ngrant\n")
+                problems = verify.check_symbol_citations().problems
+        self.assertTrue(any("doc_a.md:1: `x.rs:2` is moved by this change" in p for p in problems), problems)
 
     def test_a_kept_entry_that_matches_no_finding_fails(self):
         stale = dict(verify.CITATION_FINDINGS_KEPT)

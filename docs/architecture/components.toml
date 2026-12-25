@@ -180,13 +180,6 @@ item = "SH5"
 purpose = "The Calmo identity: COSMIC defaults overlay, hearth wallpaper, seal icons"
 
 [[component]]
-path = "forge/specs/athanor-cliphist"
-kind = "rpm spec"
-area = "shell"
-status = "missing"
-purpose = "cliphist, a Wayland clipboard history store; shipped"
-
-[[component]]
 path = "forge/specs/athanor-control-center"
 kind = "rpm spec"
 area = "shell"
@@ -459,7 +452,7 @@ area = "security"
 status = "specified"
 spec = "doc_tetragon.md"
 item = "TG1"
-purpose = "Cilium Tetragon with Athanor's tracing policies; shipped"
+purpose = "Cilium Tetragon with Athanor's tracing policies; neither built nor shipped until 1.1 (#153)"
 
 [[component]]
 path = "forge/specs/athanor-unlockd"
