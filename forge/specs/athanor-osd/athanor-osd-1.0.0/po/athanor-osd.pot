@@ -71,7 +71,7 @@ msgstr ""
 msgid "Shutting down in {seconds} seconds"
 msgstr ""
 
-#: src/dialog.rs:203
+#: src/dialog.rs:205
 #, rust-format
 msgid "{who}: {why}"
 msgstr ""
@@ -97,92 +97,116 @@ msgstr ""
 msgid "Displays: {list}"
 msgstr ""
 
-#: src/logic.rs:170
+#: src/logic.rs:175
 msgid "Muted"
-msgstr ""
-
-#: src/logic.rs:171
-#, rust-format
-msgid "Volume {percent} percent"
-msgstr ""
-
-#: src/logic.rs:172
-msgid "Microphone muted"
-msgstr ""
-
-#: src/logic.rs:173
-#, rust-format
-msgid "Microphone {percent} percent"
-msgstr ""
-
-#: src/logic.rs:174
-#, rust-format
-msgid "Brightness {percent} percent"
 msgstr ""
 
 #: src/logic.rs:176
 #, rust-format
+msgid "Volume {percent} percent"
+msgstr ""
+
+#: src/logic.rs:177
+msgid "Microphone muted"
+msgstr ""
+
+#: src/logic.rs:178
+#, rust-format
+msgid "Microphone {percent} percent"
+msgstr ""
+
+#: src/logic.rs:179
+#, rust-format
+msgid "Brightness {percent} percent"
+msgstr ""
+
+#: src/logic.rs:181
+#, rust-format
 msgid "Keyboard brightness {percent} percent"
 msgstr ""
 
-#: src/logic.rs:569
+#: src/logic.rs:455
+msgid "No microphone"
+msgstr ""
+
+#: src/logic.rs:456
+msgid "No audio output device"
+msgstr ""
+
+#: src/logic.rs:537
+msgid "Airplane mode is not available"
+msgstr ""
+
+#: src/logic.rs:558
+msgid "Media controls are not available"
+msgstr ""
+
+#: src/logic.rs:570
 #, rust-format
 msgid "Pause {player}"
 msgstr ""
 
-#: src/logic.rs:574
+#: src/logic.rs:575
 #, rust-format
 msgid "Play {player}"
 msgstr ""
 
-#: src/logic.rs:579
+#: src/logic.rs:580
 #, rust-format
 msgid "Next track in {player}"
 msgstr ""
 
-#: src/logic.rs:584
+#: src/logic.rs:585
 #, rust-format
 msgid "Previous track in {player}"
 msgstr ""
 
-#: src/logic.rs:657
+#: src/logic.rs:693
 #, rust-format
 msgid "Layout {number}"
 msgstr ""
 
-#: src/logic.rs:674
+#: src/logic.rs:710
 msgid "Touchpad on"
 msgstr ""
 
-#: src/logic.rs:676
+#: src/logic.rs:712
 msgid "Touchpad off"
 msgstr ""
 
-#: src/logic.rs:923
+#: src/logic.rs:728
+msgid "Brightness is not available"
+msgstr ""
+
+#: src/logic.rs:730
+msgid "Keyboard brightness is not available"
+msgstr ""
+
+#: src/logic.rs:961
 msgid "Built-in display only"
 msgstr ""
 
-#: src/logic.rs:924
+#: src/logic.rs:962
 msgid "External display only"
 msgstr ""
 
-#: src/logic.rs:925
+#: src/logic.rs:963
 msgid "Displays mirrored"
 msgstr ""
 
-#: src/logic.rs:926
+#: src/logic.rs:964
 msgid "Displays extended"
 msgstr ""
 
-#: src/logic.rs:941
+#: src/logic.rs:979
 msgid "Airplane mode on, by the hardware switch"
 msgstr ""
 
-#: src/logic.rs:943
+#: src/logic.rs:981
 msgid "Airplane mode on"
 msgstr ""
 
-#: src/logic.rs:944
+#: src/logic.rs:982
 msgid "Airplane mode off"
 msgstr ""
 
@@ -210,23 +234,23 @@ msgstr ""
 msgid "Pair"
 msgstr ""
 
-#: src/surface.rs:626
+#: src/surface.rs:614
 msgid "Volume"
 msgstr ""
 
-#: src/surface.rs:627
+#: src/surface.rs:615
 msgid "Microphone"
 msgstr ""
 
-#: src/surface.rs:628
+#: src/surface.rs:616
 msgid "Brightness"
 msgstr ""
 
-#: src/surface.rs:629
+#: src/surface.rs:617
 msgid "Keyboard brightness"
 msgstr ""
 
-#: src/surface.rs:1342
+#: src/surface.rs:1349
 #, rust-format
 msgid "Display {number}"
 msgstr ""
