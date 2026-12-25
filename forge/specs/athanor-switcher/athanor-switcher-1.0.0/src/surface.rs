@@ -439,12 +439,18 @@ fn output_height(shell: &Shell, name: Option<&str>) -> f32 {
 
 /// The scale the card's icons are drawn at: that of the output `name` among `outputs`, or
 /// the densest one when the compositor picks the output.
-fn icon_scale<'a>(outputs: impl Iterator<Item = (Option<&'a str>, i32)>, name: Option<&str>) -> u16 {
+fn icon_scale<'a>(
+    outputs: impl Iterator<Item = (Option<&'a str>, i32)>,
+    name: Option<&str>,
+) -> u16 {
     let scale = outputs
         .filter(|&(output, _)| name.is_none() || output == name)
         .map(|(_, scale)| scale)
         .max();
-    scale.and_then(|s| u16::try_from(s).ok()).unwrap_or(1).max(1)
+    scale
+        .and_then(|s| u16::try_from(s).ok())
+        .unwrap_or(1)
+        .max(1)
 }
 
 /// A label that keeps to one line and ends in an ellipsis past [`TITLE_WIDTH`] characters.
