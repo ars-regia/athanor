@@ -421,9 +421,12 @@ impl Settings {
         let user = ui.add(self.page, Kind::Group(tr("Your account")));
         let heading = ui.add(user, Kind::Label(tr("Your account")));
         self.look.heading(ui, heading);
-        if let Some(name) = &info.real_name {
-            ui.add(user, Kind::Label(name.clone()));
-        }
+        // The login name until AccountsService answers, or when it never does.
+        let name = info
+            .real_name
+            .clone()
+            .unwrap_or_else(|| glib::user_name().to_string_lossy().into_owned());
+        ui.add(user, Kind::Label(name));
 
         let device = ui.add(self.page, Kind::Group(tr("This device")));
         let heading = ui.add(device, Kind::Label(tr("This device")));
@@ -1310,5 +1313,14 @@ Group(\"Hardware\") 400@1.000
             ui.announcement().map(|(text, _)| text),
             Some("No results")
         );
+    }
+
+    /// M21f: the user's card names the user before, or without, AccountsService's answer.
+    #[test]
+    fn the_account_card_names_the_user_without_an_answer() {
+        let settings = settings(Target::Landing);
+        let ui = settings.ui().expect("the window's widgets");
+        let name = glib::user_name().to_string_lossy().into_owned();
+        assert!(children_labels(ui, settings.page).contains(&name));
     }
 }
