@@ -133,8 +133,9 @@ impl TextContext {
         collection.set_generic_families(GenericFamily::SansSerif, families.into_iter());
     }
 
-    /// Shapes one paragraph of `text` in the system's sans-serif font, aligned to its start, at
-    /// `size` times the style's scale.
+    /// Shapes one paragraph of `text` in the system's sans-serif font, at `size` times the
+    /// style's scale. It reads the way its first letter does; `rtl` is the interface's direction,
+    /// for a text without letters and for the edge it is aligned to.
     pub fn layout(&mut self, text: &str, size: f32, rtl: bool, style: &TextStyle) -> Layout<Brush> {
         self.layout_at(text, size, rtl, style, None)
     }
@@ -178,10 +179,10 @@ impl TextContext {
             layout,
             text,
             size,
-            rtl,
+            direction(rtl),
             &style,
         );
-        finish(layout, None);
+        finish(layout, rtl, None);
         layout
     }
 
@@ -216,10 +217,10 @@ impl TextContext {
             layout,
             &fill,
             size,
-            rtl,
+            direction(rtl),
             &style,
         );
-        finish(layout, None);
+        finish(layout, rtl, None);
     }
 }
 
@@ -241,14 +242,16 @@ fn shape(
     width: Option<f32>,
 ) -> Layout<Brush> {
     let mut layout = Layout::default();
-    shape_into(layouts, fonts, &mut layout, text, size, rtl, style);
-    finish(&mut layout, width);
+    let direction = base_direction(text, rtl);
+    shape_into(layouts, fonts, &mut layout, text, size, direction, style);
+    finish(&mut layout, rtl, width);
     layout
 }
 
-/// Aligns `layout` to its start edge and breaks its lines at `width`, as [`shape`] leaves it.
-fn finish(layout: &mut Layout<Brush>, width: Option<f32>) {
-    layout.set_alignment(Alignment::Start, AlignmentOptions::default());
+/// Aligns `layout` to the interface's start edge, the right one with `rtl`, whatever way its text
+/// reads, and breaks its lines at `width`, as [`shape`] leaves it.
+fn finish(layout: &mut Layout<Brush>, rtl: bool, width: Option<f32>) {
+    layout.set_alignment(start_edge(rtl), AlignmentOptions::default());
     layout.break_all_lines(width);
 }
 
@@ -260,7 +263,7 @@ fn shape_into(
     layout: &mut Layout<Brush>,
     text: &str,
     size: f32,
-    rtl: bool,
+    direction: BaseDirection,
     style: &TextStyle,
 ) {
     let features: Vec<FontFeature> = style
@@ -277,7 +280,7 @@ fn shape_into(
     builder.push_default(StyleProperty::FontFeatures(FontFeatures::from(
         &features[..],
     )));
-    builder.set_base_direction(base_direction(rtl));
+    builder.set_base_direction(direction);
     builder.build_into(layout, text);
 }
 
@@ -299,11 +302,36 @@ pub fn glyph_runs(text: &str) -> Vec<Vec<u32>> {
     runs
 }
 
-fn base_direction(rtl: bool) -> BaseDirection {
+/// The direction `text` reads in, that of its first strong character, as Pango takes it: a letter,
+/// or a mark that stands for one; without any, as a number or a password field's masks, the
+/// interface's, right to left with `rtl`.
+fn base_direction(text: &str, rtl: bool) -> BaseDirection {
+    const LEFT_TO_RIGHT_MARK: char = '\u{200E}';
+    const RIGHT_TO_LEFT_MARK: char = '\u{200F}';
+    let strong =
+        |c: &char| c.is_alphabetic() || matches!(*c, LEFT_TO_RIGHT_MARK | RIGHT_TO_LEFT_MARK);
+    // The blocks of the right-to-left scripts.
+    let right_to_left = |c: char| {
+        matches!(c, RIGHT_TO_LEFT_MARK | '\u{590}'..='\u{8FF}' | '\u{FB1D}'..='\u{FDFF}'
+            | '\u{FE70}'..='\u{FEFF}' | '\u{10800}'..='\u{10FFF}' | '\u{1E800}'..='\u{1EFFF}')
+    };
+    direction(text.chars().find(strong).map_or(rtl, right_to_left))
+}
+
+fn direction(rtl: bool) -> BaseDirection {
     if rtl {
         BaseDirection::Rtl
     } else {
         BaseDirection::Ltr
+    }
+}
+
+/// The edge the interface's lines start from.
+fn start_edge(rtl: bool) -> Alignment {
+    if rtl {
+        Alignment::Right
+    } else {
+        Alignment::Left
     }
 }
 
@@ -397,7 +425,8 @@ pub struct TextField {
     peek: bool,
     /// What undo and redo go back to; always empty where [`TextField::past`] gives none.
     history: History,
-    /// Whether the base reading direction is right to left.
+    /// Whether the interface reads right to left: the text starts from its start edge, and reads
+    /// its own way ([`base_direction`]).
     rtl: bool,
     /// The text shown, dimmed, while the field is empty: see [`crate::Ui::set_placeholder`].
     pub(crate) placeholder: String,
@@ -405,11 +434,12 @@ pub struct TextField {
 
 impl TextField {
     /// A field named `name` for assistive technologies, holding the characters of `text` a field
-    /// keeps at `size` logical pixels; `rtl` sets the base reading direction.
+    /// keeps at `size` logical pixels, in an interface that reads right to left with `rtl`.
     pub fn new(name: &str, text: &str, size: f32, rtl: bool) -> Self {
         let mut editor = PlainEditor::new(size);
         editor.edit_styles().insert(GenericFamily::SansSerif.into());
-        editor.set_base_direction(base_direction(rtl));
+        editor.set_base_direction(direction(rtl));
+        editor.set_alignment(start_edge(rtl));
         editor.set_text(&printable(text, false));
         Self {
             name: name.to_owned(),
@@ -1211,11 +1241,22 @@ impl TextField {
     /// forgets the column those keep.
     fn driver<'a>(&'a mut self, cx: &'a mut TextContext) -> parley::PlainEditorDriver<'a, Brush> {
         self.column = None;
+        self.settle_direction();
         self.editor.driver(&mut cx.fonts, &mut cx.layouts)
     }
 
     pub(crate) fn layout(&mut self, cx: &mut TextContext) -> &Layout<Brush> {
+        self.settle_direction();
         self.editor.layout(&mut cx.fonts, &mut cx.layouts)
+    }
+
+    /// Gives the editor the direction its text reads in now, the input method's preedit
+    /// included.
+    fn settle_direction(&mut self) {
+        let direction = base_direction(self.editor.raw_text(), self.rtl);
+        if self.editor.base_direction() != direction {
+            self.editor.set_base_direction(direction);
+        }
     }
 
     /// The caret's rectangle in the field's layout, `width` wide.
@@ -1605,6 +1646,94 @@ mod tests {
         assert!(at > 0 && at < words.len(), "{at}");
         field.step(cx, Step::WordRight, false);
         assert_eq!(field.selection(), Some((0, 0)));
+    }
+
+    /// Where the character at byte `at` is drawn across `layout`.
+    fn drawn_at(layout: &Layout<Brush>, at: usize) -> f32 {
+        parley::Cluster::from_byte_index(layout, at)
+            .and_then(|c| c.visual_offset())
+            .expect("a character drawn")
+    }
+
+    #[test]
+    fn a_text_reads_its_own_way_in_an_interface_of_either_direction() {
+        let mut cx = TextContext::default();
+        let style = TextStyle::default();
+        for rtl in [false, true] {
+            let mut order = |text: &str| {
+                let layout = cx.layout(text, 15.0, rtl, &style);
+                let end = text.char_indices().next_back().expect("a text").0;
+                (drawn_at(&layout, 0), drawn_at(&layout, end))
+            };
+            // The first character on the left, and the full stop after the last word.
+            for text in [
+                "Rete di casa.",
+                "Casa, שלום.",
+                "2 file, תודה.",
+                "\u{200E}(א) b.",
+            ] {
+                let (first, stop) = order(text);
+                assert!(first < stop, "{text:?} in rtl {rtl}: {first} {stop}");
+            }
+            for text in ["הבית שלי.", "שלום, Athanor.", "2 שלום.", "بيت Wi-Fi."] {
+                let (first, stop) = order(text);
+                assert!(first > stop, "{text:?} in rtl {rtl}: {first} {stop}");
+            }
+            // Without a letter, the interface's.
+            for text in ["12:30 (5)", "", "●●●"] {
+                let layout = cx.layout(text, 15.0, rtl, &style);
+                assert_eq!(layout.is_rtl(), rtl, "{text:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_of_either_direction_starts_from_the_edge_of_the_interface() {
+        let mut cx = TextContext::default();
+        let style = TextStyle::default();
+        for text in ["Rete di casa", "הבית שלי"] {
+            let inked = |layout: &Layout<Brush>| {
+                let line = layout.lines().next().expect("a line");
+                let m = *line.metrics();
+                (m.offset, m.offset + m.advance)
+            };
+            let ltr = cx.layout_at(text, 15.0, false, &style, Some(300.0));
+            assert_eq!(inked(&ltr).0, 0.0, "{text:?}");
+            let rtl = cx.layout_at(text, 15.0, true, &style, Some(300.0));
+            assert!((inked(&rtl).1 - 300.0).abs() < 0.5, "{text:?}");
+            let mut area = TextField::area("Notes", text, (15.0, false), 300.0, 2);
+            assert_eq!(inked(area.layout(&mut cx)).0, 0.0, "{text:?} in an area");
+            let mut area = TextField::area("Notes", text, (15.0, true), 300.0, 2);
+            let end = inked(area.layout(&mut cx)).1;
+            assert!((end - 300.0).abs() < 0.5, "{text:?} in an area: {end}");
+        }
+    }
+
+    #[test]
+    fn a_field_reads_the_way_of_what_is_typed_and_a_password_the_way_of_the_interface() {
+        let mut cx = TextContext::default();
+        let cx = &mut cx;
+        for rtl in [false, true] {
+            let mut field = TextField::new("Name", "", 15.0, rtl);
+            assert_eq!(field.layout(cx).is_rtl(), rtl);
+            field.insert(cx, "שלום.");
+            assert!(field.layout(cx).is_rtl(), "rtl {rtl}");
+            assert_eq!(field.selection(), Some((9, 9)));
+            field.set_text("");
+            field.compose(cx, "casa", None);
+            assert!(!field.layout(cx).is_rtl(), "rtl {rtl}");
+
+            // Neither the masks nor the characters shown tell which script they are in.
+            let mut password = TextField::trusted_password("Password", 15.0, rtl);
+            for typed in ["שלום", "casa"] {
+                password.set_text("");
+                password.insert(cx, typed);
+                assert_eq!(password.layout(cx).is_rtl(), rtl, "{typed}");
+                assert!(password.set_peek(true));
+                assert_eq!(password.drawn_layout(cx).is_rtl(), rtl, "{typed} shown");
+                assert!(password.set_peek(false));
+            }
+        }
     }
 
     #[test]
