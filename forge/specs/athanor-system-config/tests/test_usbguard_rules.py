@@ -61,9 +61,9 @@ def matches(rule, interfaces):
     _, quantifier, patterns = rule
     hits = [any(fnmatch.fnmatchcase(i, p) for i in interfaces) for p in patterns]
     if quantifier == "equals":
-        return len(interfaces) == len(patterns) and all(hits) and all(
-            any(fnmatch.fnmatchcase(i, p) for p in patterns) for i in interfaces
-        )
+        # As the library does (Rule.hpp#setSolveEquals): the same count, and every value of the
+        # rule found among the interfaces; an interface no value names does not stop the match.
+        return len(interfaces) == len(patterns) and all(hits)
     return all(hits) if quantifier == "all-of" else any(hits)
 
 
@@ -91,6 +91,90 @@ KEYBOARD = "03:01:01"
 MOUSE = "03:01:02"
 HUB = "09:00:00"
 STORAGE = "08:06:50"
+# The two sets of interfaces a hub has: one interface, or the single-TT and multi-TT settings of
+# a high-speed hub (drivers/usb/core/hub.c#hub_configure, USB_HUB_PR_HS_MULTI_TT).
+TT_HUB = ["09:00:01", "09:00:02"]
+
+# The interfaces that carry storage or a network and that a kernel driver binds by class alone
+# (modinfo -F alias, the modules of drivers/net and drivers/usb).
+STORAGE_OR_NETWORK = [
+    STORAGE,
+    "08:06:62",
+    "02:02:00",
+    "02:02:ff",
+    "02:06:00",
+    "02:09:00",
+    "02:0a:00",
+    "02:0c:07",
+    "02:0d:00",
+    "02:0e:00",
+    "e0:01:03",
+    "ef:01:01",
+    "ef:04:01",
+    "14:00:01",
+    "14:02:01",
+]
+
+KBD = "03:01:01"
+DATA = "0a:00:00"
+# A device as USBGuard sees it, every alternate setting and configuration included, and the
+# target it meets when connected at boot or inserted unlocked; while the session is locked the
+# daemon's InsertedDevicePolicy blocks every new device before any rule.
+COMPOSITE = [
+    ("keyboard", [KBD], "allow"),
+    ("mouse", [MOUSE], "allow"),
+    ("Wooting 60HE+", ["03:00:00", KBD, "03:00:00", "03:00:00", "03:00:00"], "allow"),
+    ("Logitech PRO X 2", [MOUSE, KBD, "03:00:00"], "allow"),
+    ("hub", [HUB], "allow"),
+    ("hub with single and multi TT", TT_HUB, "allow"),
+    ("hub of another subclass", ["09:01:00"], "allow"),
+    ("keyboard and vendor", [KBD, "ff:00:00"], "allow"),
+    ("keyboard and vendor network chip", [KBD, "ff:ff:00"], "allow"),
+    ("headset", ["01:01:00", "01:02:00", "03:00:00"], "allow"),
+    ("security key with smart card", ["03:00:00", "0b:00:00"], "allow"),
+    ("keyboard and hub", [HUB, KBD], "allow"),
+    ("keyboard and CDC data alone", [KBD, DATA], "allow"),
+    ("no interface", [], "block"),
+    ("stick", [STORAGE], "block"),
+    ("hub and disk", [HUB, STORAGE], "block"),
+    ("hub and UAS disk", [HUB, "08:06:62"], "block"),
+    ("hub and CDC network", [HUB, "02:06:00", DATA], "block"),
+    ("hub and RNDIS e0", [HUB, "e0:01:03", DATA], "block"),
+    ("hub and RNDIS ef", [HUB, "ef:04:01", DATA], "block"),
+    ("hub and vendor", [HUB, "ff:ff:00"], "block"),
+    ("TT hub and disk", [*TT_HUB, STORAGE], "block"),
+    ("two equal hub interfaces", [HUB, HUB], "block"),
+    ("two equal TT settings", ["09:00:01", "09:00:01"], "block"),
+    ("hub with several configurations", [HUB, *TT_HUB], "block"),
+    ("CDC network", ["02:06:00", DATA], "block"),
+    ("vendor gamepad", ["ff:5d:01"], "block"),
+    ("keyboard and disk", [KBD, STORAGE], "reject"),
+    ("keyboard and CDC network", [KBD, "02:06:00", DATA], "reject"),
+    ("keyboard and Bluetooth", [KBD, "e0:01:01"], "reject"),
+    ("keyboard and RNDIS e0", [KBD, "e0:01:03", DATA], "reject"),
+    ("keyboard and RNDIS ef", [KBD, "ef:04:01", DATA], "reject"),
+    ("keyboard and ActiveSync", [KBD, "ef:01:01", DATA], "reject"),
+    ("keyboard and MCTP", [KBD, "14:00:01"], "reject"),
+    ("hub, keyboard and disk", [HUB, KBD, STORAGE], "reject"),
+]
+# What a permanent decision on one device does, with permanent_decision().
+PERMANENT = [
+    ("keyboard", [KBD], "refused"),
+    ("composite keyboard", [KBD, "03:00:00"], "refused"),
+    ("keyboard with a vendor interface", [KBD, "ff:00:00"], "refused"),
+    ("mouse receiver", [KBD, MOUSE, "03:00:00"], "refused"),
+    ("hub", [HUB], "refused"),
+    ("hub of another subclass", ["09:01:00"], "refused"),
+    ("hub with two settings", TT_HUB, "refused"),
+    ("hub with a keyboard", [HUB, KBD], "refused"),
+    ("storage with HID", [STORAGE, KBD], "refused"),
+    ("network with HID", ["02:02:00", KBD], "refused"),
+    ("wireless with HID", ["e0:01:01", KBD], "refused"),
+    ("RNDIS with HID", ["ef:04:01", KBD], "refused"),
+    ("stick", [STORAGE], "appended"),
+    ("no interface", [], "appended"),
+    ("hub and disk", [HUB, STORAGE], "appended"),
+]
 
 
 class BaselineTest(unittest.TestCase):
@@ -121,25 +205,32 @@ class BaselineTest(unittest.TestCase):
         after = [r[0] for r in found[first_reject:]]
         self.assertLess(max(i for i, t in enumerate(after) if t == "reject"), after.index("allow"))
 
-    def test_no_permanent_decision_replaces_a_shipped_rule(self):
-        for name, device in {
-            "keyboard": [KEYBOARD],
-            "composite keyboard": [KEYBOARD, "03:00:00"],
-            "keyboard with a vendor interface": [KEYBOARD, "ff:00:00"],
-            "mouse receiver": [KEYBOARD, MOUSE, "03:00:00"],
-            "hub": [HUB],
-            "hub of another subclass": ["09:01:00"],
-            "hub with two settings": ["09:00:01", "09:00:02"],
-            "hub with a keyboard": [HUB, KEYBOARD],
-            "storage with HID": [STORAGE, KEYBOARD],
-            "network with HID": ["02:02:00", KEYBOARD],
-            "wireless with HID": ["e0:01:01", KEYBOARD],
-        }.items():
+    def test_composite_devices_meet_their_target(self):
+        for name, device, target in COMPOSITE:
             with self.subTest(name):
-                self.assertEqual(permanent_decision(device), "refused")
+                self.assertEqual(evaluate(device), target)
 
-    def test_a_permanent_decision_on_a_stick_is_appended(self):
-        self.assertEqual(permanent_decision([STORAGE]), "appended")
+    def test_a_device_is_allowed_as_a_hub_only_when_it_is_nothing_else(self):
+        for cls in range(256):
+            if cls not in (0x03, 0x09):
+                self.assertNotEqual(evaluate([HUB, f"{cls:02x}:00:00"]), "allow", cls)
+
+    def test_no_storage_or_network_interface_is_allowed_beside_a_hub_or_a_keyboard(self):
+        for other in STORAGE_OR_NETWORK:
+            for device in ([other], [HUB, other], [KBD, other]):
+                self.assertNotEqual(evaluate(device), "allow", device)
+
+    def test_equals_reads_as_the_library_reads_it(self):
+        rule = ("allow", "equals", ["09:00:*", "09:00:*"])
+        self.assertTrue(matches(rule, [HUB, STORAGE]))
+        self.assertFalse(matches(rule, [HUB]))
+
+    def test_no_permanent_decision_replaces_a_shipped_rule(self):
+        # Shipped allows are never replaced: a decision on a device one matches is refused, and
+        # one on a device none matches adds a rule of its own.
+        for name, device, outcome in PERMANENT:
+            with self.subTest(name):
+                self.assertEqual(permanent_decision(device), outcome)
 
     def test_inserted_devices_are_blocked_and_present_ones_follow_the_rules(self):
         conf = (SOURCES / "usbguard-daemon.conf").read_text()
@@ -922,8 +1013,13 @@ class BaselineUnchangedTest(unittest.TestCase):
                 "reject with-interface all-of { 08:*:* 03:*:* }",
                 "reject with-interface all-of { 02:*:* 03:*:* }",
                 "reject with-interface all-of { e0:*:* 03:*:* }",
-                "allow with-interface one-of { 09:00:* }",
-                "allow with-interface one-of { 09:00:* }",
+                "reject with-interface all-of { ef:01:01 03:*:* }",
+                "reject with-interface all-of { ef:04:01 03:*:* }",
+                "reject with-interface all-of { 14:*:* 03:*:* }",
+                "allow with-interface equals { 09:00:* }",
+                "allow with-interface equals { 09:00:* }",
+                "allow with-interface equals { 09:00:01 09:00:02 }",
+                "allow with-interface equals { 09:00:01 09:00:02 }",
                 "allow with-interface one-of { 03:*:* }",
                 "allow with-interface one-of { 03:*:* }",
             ],
