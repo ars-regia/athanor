@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use athanor_osd::dialog::{Answer, DialogView};
+use athanor_osd::dialog::{Answer, Ask, DialogView};
 use athanor_osd::headset::{HeadsetDialog, HeadsetView, Reply};
 use athanor_osd::i18n::{self, tr, tr_with};
 use athanor_osd::identify::{Change, Identify, Modes};
@@ -83,6 +83,8 @@ struct Choices {
 
 /// The dialog's buttons.
 struct Buttons {
+    /// The action the confirming button carries out.
+    ask: Ask,
     cancel: WidgetId,
     confirm: WidgetId,
     firmware: Option<WidgetId>,
@@ -400,33 +402,22 @@ impl Osd {
     /// Opens the dialog on the output of the active workspace, or updates the open one in
     /// place, keeping the button that has the focus.
     fn show_dialog(&mut self, shell: &mut Shell, view: &DialogView, announce: Option<String>) {
-        let (target, focused) = match &self.dialog {
-            Some((surface, open)) => {
-                let focused = shell.ui(*surface).and_then(Ui::focus).map(|focus| {
-                    if Some(focus) == open.firmware {
-                        Answer::Firmware
-                    } else if focus == open.confirm {
-                        Answer::Confirm
-                    } else {
-                        Answer::Cancel
-                    }
-                });
-                (*surface, focused)
-            }
+        let target = match &self.dialog {
+            Some((surface, _)) => *surface,
             None => {
                 let Some(target) = self.target(shell) else {
                     return;
                 };
                 self.hide_now(shell, target);
-                (target, None)
+                target
             }
         };
         let (mut ui, open) = dialog_ui(&self.appearance, view);
-        ui.set_focus(Some(match focused {
-            Some(Answer::Confirm) => open.confirm,
-            Some(Answer::Firmware) => open.firmware.unwrap_or(open.cancel),
-            _ => open.cancel,
-        }));
+        let shown = self
+            .dialog
+            .as_ref()
+            .and_then(|(surface, buttons)| Some((shell.ui(*surface)?, buttons)));
+        carry_dialog(shown, &mut ui, &open);
         if let Some(text) = announce {
             ui.announce(&text, athanor_sal::Priority::Polite);
         }
@@ -947,7 +938,11 @@ impl Application for Osd {
     }
 
     fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event) {
-        if let Some((_, choices)) = self.headset_ui.as_ref().filter(|(open, _)| *open == surface) {
+        if let Some((_, choices)) = self
+            .headset_ui
+            .as_ref()
+            .filter(|(open, _)| *open == surface)
+        {
             let (apply, cancel) = (choices.apply, choices.cancel);
             self.headset_input(Instant::now());
             match event {
@@ -994,7 +989,11 @@ impl Application for Osd {
         pressed: &Key,
         _modifiers: KeyModifiers,
     ) -> bool {
-        if let Some((_, choices)) = self.headset_ui.as_ref().filter(|(open, _)| *open == surface) {
+        if let Some((_, choices)) = self
+            .headset_ui
+            .as_ref()
+            .filter(|(open, _)| *open == surface)
+        {
             let radios = [choices.headphones, choices.headset];
             let on_choice = shell
                 .ui(surface)
@@ -1106,11 +1105,18 @@ impl Application for Osd {
             .find(|(_, id)| **id == surface)
             .map(|(output, _)| output.clone())
         {
-            tracing::warn!(output, "an output's number was closed; it shows nothing there");
+            tracing::warn!(
+                output,
+                "an output's number was closed; it shows nothing there"
+            );
             self.numbers.remove(&output);
             self.refused.insert(output);
         }
-        if self.dialog.as_ref().is_some_and(|(open, _)| *open == surface) {
+        if self
+            .dialog
+            .as_ref()
+            .is_some_and(|(open, _)| *open == surface)
+        {
             // Its output left: the dialog is cancelled, so nothing acts unseen.
             self.dialog = None;
             self.answer(Answer::Cancel);
@@ -1119,7 +1125,11 @@ impl Application for Osd {
             // Its output left: the prompt is answered no, so nothing pairs unseen.
             self.answer_pairing(prompt.id, false);
         }
-        if self.headset_ui.take_if(|(open, _)| *open == surface).is_some() {
+        if self
+            .headset_ui
+            .take_if(|(open, _)| *open == surface)
+            .is_some()
+        {
             // Its output left: nothing is applied unseen.
             self.headset.answer(Reply::Cancel);
         }
@@ -1268,11 +1278,37 @@ fn dialog_ui(appearance: &Appearance, view: &DialogView) -> (Ui, Buttons) {
     (
         ui,
         Buttons {
+            ask: view.ask,
             cancel,
             confirm,
             firmware,
         },
     )
+}
+
+/// Focuses `ui`, the dialog drawn anew, on the button that gives the answer the focus of
+/// `shown` gave, or on Cancel, and carries a press or a Space under way to that button.
+fn carry_dialog(shown: Option<(&Ui, &Buttons)>, ui: &mut Ui, new: &Buttons) {
+    let kept = shown.and_then(|(shown, buttons)| {
+        let focus = shown.focus()?;
+        let same = if Some(focus) == buttons.firmware {
+            new.firmware
+        } else if focus == buttons.confirm {
+            // Another action's confirming button is another button.
+            (buttons.ask == new.ask).then_some(new.confirm)
+        } else {
+            Some(new.cancel)
+        };
+        same.map(|id| (shown, id))
+    });
+    match kept {
+        Some((shown, id)) => {
+            ui.carry_focus(shown, Some(id));
+            ui.carry_press(shown);
+        }
+        // A press on a button that is gone lands nowhere.
+        None => ui.set_focus(Some(new.cancel)),
+    }
 }
 
 /// The headset dialog's widgets (OD19): the question, the two choices of one radio group,
@@ -1405,6 +1441,7 @@ fn theme(appearance: &Appearance) -> Theme {
 mod tests {
     use super::*;
     use athanor_osd::logic::{Topic, AIRPLANE_ICON};
+    use athanor_sal::PointerButton;
 
     fn level(percent: f64, max: f64) -> Level {
         Level {
@@ -1505,6 +1542,62 @@ mod tests {
         assert!(open.firmware.is_some());
         assert_ne!(open.cancel, open.confirm);
         assert!(ui.size().0 >= WIDTH);
+    }
+
+    fn power_off(seconds: u64, firmware: bool) -> DialogView {
+        DialogView {
+            ask: athanor_osd::dialog::Ask::PowerOff,
+            question: "Shut down now?".into(),
+            confirm: "Shut Down".into(),
+            firmware: firmware.then(|| "Restart to Firmware Setup".into()),
+            cancel: "Cancel".into(),
+            countdown: Some(format!("Shutting down in {seconds} seconds")),
+            blockers: Vec::new(),
+        }
+    }
+
+    fn centre(ui: &Ui, id: WidgetId) -> (f32, f32) {
+        let r = ui.widget(id).rect;
+        (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    }
+
+    /// M25f: the countdown draws the dialog anew each second, under a pointer that may be
+    /// pressed.
+    #[test]
+    fn a_press_across_the_second_clicks_its_button_once_and_no_other() {
+        let appearance = Appearance::default();
+        let (mut shown, open) = dialog_ui(&appearance, &power_off(10, true));
+        let (x, y) = centre(&shown, open.confirm);
+        shown.pointer_press(x, y, PointerButton::Primary);
+        let (mut drawn, buttons) = dialog_ui(&appearance, &power_off(9, true));
+        carry_dialog(Some((&shown, &open)), &mut drawn, &buttons);
+        let (x, y) = centre(&drawn, buttons.confirm);
+        let release = drawn.pointer_release(x, y, PointerButton::Primary);
+        assert_eq!(release, Some(Event::Clicked(buttons.confirm)));
+        assert_eq!(drawn.pointer_release(x, y, PointerButton::Primary), None);
+
+        // The pressed button is gone: the press clicks nothing, Cancel least of all.
+        let (mut shown, open) = dialog_ui(&appearance, &power_off(10, true));
+        let gone = open.firmware.expect("offered");
+        let (x, y) = centre(&shown, gone);
+        shown.pointer_press(x, y, PointerButton::Primary);
+        let (mut drawn, buttons) = dialog_ui(&appearance, &power_off(9, false));
+        carry_dialog(Some((&shown, &open)), &mut drawn, &buttons);
+        let (x, y) = centre(&drawn, buttons.cancel);
+        assert_eq!(drawn.pointer_release(x, y, PointerButton::Primary), None);
+
+        // Another action was asked for meanwhile: the press does not confirm it.
+        let (mut shown, open) = dialog_ui(&appearance, &power_off(10, true));
+        let (x, y) = centre(&shown, open.confirm);
+        shown.pointer_press(x, y, PointerButton::Primary);
+        let restart = DialogView {
+            ask: athanor_osd::dialog::Ask::Restart,
+            ..power_off(60, true)
+        };
+        let (mut drawn, buttons) = dialog_ui(&appearance, &restart);
+        carry_dialog(Some((&shown, &open)), &mut drawn, &buttons);
+        let (x, y) = centre(&drawn, buttons.confirm);
+        assert_eq!(drawn.pointer_release(x, y, PointerButton::Primary), None);
     }
 
     #[test]
