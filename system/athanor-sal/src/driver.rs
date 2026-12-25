@@ -123,7 +123,9 @@ fn renderer_value(
         ),
         (new, Some(_)) => (
             new,
-            Some(format!("{OLD_RENDERER} is ignored because {RENDERER} is set")),
+            Some(format!(
+                "{OLD_RENDERER} is ignored because {RENDERER} is set"
+            )),
             RENDERER,
         ),
         (new, None) => (new, None, RENDERER),
@@ -136,9 +138,7 @@ fn wants_gpu(value: Option<std::ffi::OsString>, name: &str) -> Result<bool, Erro
     match value.as_deref().map(|v| v.to_str()) {
         None | Some(Some("cpu")) => Ok(false),
         Some(Some("gpu")) if cfg!(feature = "gpu") => Ok(true),
-        Some(Some("gpu")) => {
-            Err(format!("{name} is gpu; this build has no gpu feature").into())
-        }
+        Some(Some("gpu")) => Err(format!("{name} is gpu; this build has no gpu feature").into()),
         Some(Some(other)) => Err(format!("{name} is {other:?}; it takes cpu or gpu").into()),
         Some(None) => Err(format!("{name} is not valid UTF-8; it takes cpu or gpu").into()),
     }
@@ -634,7 +634,13 @@ fn run_turns(
     while !app.shell.exit {
         // A handle a turn asked for again is answered at once, not after the next event.
         let pending = !app.shell.settled.is_empty() || !app.shell.handles.is_empty();
-        dispatch(&mut event_loop, conn, wait(pending), SESSION_STOP_GRACE, &mut app)?;
+        dispatch(
+            &mut event_loop,
+            conn,
+            wait(pending),
+            SESSION_STOP_GRACE,
+            &mut app,
+        )?;
         app.deliver_handles();
         app.application.turn(&mut app.shell);
         // A lock asked for in this turn has its surfaces before anything is drawn.
@@ -897,7 +903,10 @@ impl Shell {
 
     /// What waits for the token of `request`, which no longer waits.
     fn take_waiting(&mut self, request: u64) -> Option<TokenThen> {
-        let at = self.waiting.iter().position(|(asked, _)| *asked == request)?;
+        let at = self
+            .waiting
+            .iter()
+            .position(|(asked, _)| *asked == request)?;
         Some(self.waiting.remove(at).1)
     }
 
@@ -956,7 +965,9 @@ impl Shell {
         if let Some(open) = popup {
             // Without a counterpart the menu closes on no widget, rather than on another one
             // that took the slot.
-            let anchor = ui.counterpart(&surface.ui, open.anchor).unwrap_or(crate::widget::REFUSED);
+            let anchor = ui
+                .counterpart(&surface.ui, open.anchor)
+                .unwrap_or(crate::widget::REFUSED);
             if open.menu && ui.contains(anchor) {
                 ui.set_expanded(anchor, true);
             }
@@ -1041,8 +1052,14 @@ impl Shell {
         // An axis still stretched keeps the length configured, whatever widgets are in place; one
         // no longer stretched takes its widgets' size again.
         let kept = spanned(was, surface.span);
-        let shrink = (surface.stretch.0 && !stretch.0, surface.stretch.1 && !stretch.1);
-        let min = (if shrink.0 { 0.0 } else { kept.0 }, if shrink.1 { 0.0 } else { kept.1 });
+        let shrink = (
+            surface.stretch.0 && !stretch.0,
+            surface.stretch.1 && !stretch.1,
+        );
+        let min = (
+            if shrink.0 { 0.0 } else { kept.0 },
+            if shrink.1 { 0.0 } else { kept.1 },
+        );
         layout_at_min(&mut surface.ui, surface.scale, min)?;
         let region = match Self::region(compositor, options.input_region.as_deref()) {
             Ok(region) => region,
@@ -1248,7 +1265,9 @@ impl Shell {
             let surface = self.surfaces.iter().find(|s| s.id == id);
             surface.is_some_and(|s| matches!(s.shown, Shown::Lock(_)))
         };
-        let named = self.lock_keys.filter(|&named| is_lock(named) && is_lock(id));
+        let named = self
+            .lock_keys
+            .filter(|&named| is_lock(named) && is_lock(id));
         named.unwrap_or(id)
     }
 
@@ -1380,7 +1399,10 @@ impl Shell {
         ui: Ui,
         side: Side,
     ) -> Result<SurfaceId, Error> {
-        let held = self.popup.filter(|open| open.grabs).map(|open| open.surface);
+        let held = self
+            .popup
+            .filter(|open| open.grabs)
+            .map(|open| open.surface);
         let asks = self.seat.is_some() && self.grab.serial().is_some();
         let id = self.show_popup(parent, anchor, None, ui, side, true)?;
         if let Some(open) = &mut self.popup {
@@ -1494,7 +1516,10 @@ impl Shell {
         }
         if reopened_quietly {
             // An anchor that takes no focus, as a bar's line, got none back: nothing to hide.
-            if let Some(from) = self.get_mut(parent).filter(|s| s.ui.focus() == Some(anchor)) {
+            if let Some(from) = self
+                .get_mut(parent)
+                .filter(|s| s.ui.focus() == Some(anchor))
+            {
                 from.ui.focus_quietly(anchor);
             }
         }
@@ -1582,7 +1607,9 @@ impl Shell {
         mut ui: Ui,
         positioner: &XdgPositioner,
     ) -> Result<SurfaceId, Error> {
-        let surface = self.get_mut(id).ok_or_else(|| format!("no open surface {id:?}"))?;
+        let surface = self
+            .get_mut(id)
+            .ok_or_else(|| format!("no open surface {id:?}"))?;
         let Shown::Popup(popup) = &surface.shown else {
             return Err(format!("{id:?} is no popup").into());
         };
@@ -2060,7 +2087,10 @@ fn span_after(span: (f32, f32), stretch: (bool, bool), new_size: (u32, u32)) -> 
         (true, 0) => span,
         (true, new) => new as f32,
     };
-    (axis(span.0, stretch.0, new_size.0), axis(span.1, stretch.1, new_size.1))
+    (
+        axis(span.0, stretch.0, new_size.0),
+        axis(span.1, stretch.1, new_size.1),
+    )
 }
 
 /// The size a layer surface asks for: its widgets' `size`, and 0 along a `stretch`ed axis,
@@ -2113,14 +2143,16 @@ fn fill(
     }
     let (min_w, min_h) = natural_size(ui);
     let max = largest_logical(scale);
-    let axis = |n: Option<std::num::NonZeroU32>, was: f32| {
-        n.map_or(was as u32, |n| n.get()).min(max)
-    };
+    let axis =
+        |n: Option<std::num::NonZeroU32>, was: f32| n.map_or(was as u32, |n| n.get()).min(max);
     let (width, height) =
         within_pixel_ceiling((axis(new_size.0, was.0), axis(new_size.1, was.1)), scale);
     let (width, height) = (width.max(min_w), height.max(min_h));
     let fill = (width as f32, height as f32);
-    (fill, (fill != was).then_some(Event::Resized { width, height }))
+    (
+        fill,
+        (fill != was).then_some(Event::Resized { width, height }),
+    )
 }
 
 /// The largest logical size along an axis whose physical size at `scale` the renderer accepts:
@@ -2129,7 +2161,10 @@ fn largest_logical(scale: f32) -> u32 {
     // `physical` at the largest 16-bit size: 65535 * 120 + 59, in 120ths of a pixel.
     const LARGEST: u64 = 7_864_259;
     let scale120 = ((scale * 120.0).round() as u64).max(1);
-    LARGEST.checked_div(scale120).and_then(|n| u32::try_from(n).ok()).map_or(u32::MAX, |n| n.max(1))
+    LARGEST
+        .checked_div(scale120)
+        .and_then(|n| u32::try_from(n).ok())
+        .map_or(u32::MAX, |n| n.max(1))
 }
 
 /// The most physical pixels a frame has: 2^26, 256 MB at 4 bytes a pixel, and an 8K square fits.
@@ -2155,7 +2190,11 @@ fn within_pixel_ceiling((w, h): (u32, u32), scale: f32) -> (u32, u32) {
     let mean = area.isqrt().saturating_add(1);
     let target = PIXEL_CEILING.isqrt().saturating_mul(120);
     let shrink = |s: u64| {
-        let n = s.saturating_mul(target).checked_div(mean).unwrap_or(0).saturating_sub(60);
+        let n = s
+            .saturating_mul(target)
+            .checked_div(mean)
+            .unwrap_or(0)
+            .saturating_sub(60);
         u32::try_from(n.checked_div(scale120).unwrap_or(0)).map_or(u32::MAX, |n| n.max(1))
     };
     (shrink(sw), shrink(sh))
@@ -2351,7 +2390,13 @@ impl Surface {
         // The dropped adapter's alone: a later adapter of the surface starts from a new one.
         let initial = std::mem::take(&mut self.initial);
         let scale = f64::from(self.scale);
-        leave(&mut a11y, &initial, &mut self.ui, scale, self.window_focused);
+        leave(
+            &mut a11y,
+            &initial,
+            &mut self.ui,
+            scale,
+            self.window_focused,
+        );
     }
 
     fn draw(
@@ -2481,7 +2526,9 @@ impl Surface {
     /// until the publish after the activation ([`Surface::activated`]).
     fn publish_tree(&mut self) {
         let adapter = self.a11y.is_some();
-        let updates = self.hold.updates(&mut self.ui, f64::from(self.scale), adapter);
+        let updates = self
+            .hold
+            .updates(&mut self.ui, f64::from(self.scale), adapter);
         if let (Some(last), Ok(mut initial)) = (updates.last(), self.initial.lock()) {
             *initial = Some(last.clone());
         }
@@ -2763,10 +2810,7 @@ struct Pending {
 /// The preedit without what a single-line field drops from it, the newline included, with its
 /// cursor's byte offsets moved to match: a preedit is shown on one line. A cursor that is not
 /// on a character boundary of the preedit is dropped.
-fn printable_preedit(
-    text: &str,
-    cursor: Option<(usize, usize)>,
-) -> Preedit {
+fn printable_preedit(text: &str, cursor: Option<(usize, usize)>) -> Preedit {
     let kept = |at: usize| {
         text.is_char_boundary(at).then(|| {
             let dropped: usize = text[..at]
@@ -3016,7 +3060,9 @@ impl App {
             .show_popup(id, widget, self.pressed_at, menu, Side::Bottom, true)
         {
             Ok(surface) => {
-                let items = items.into_iter().map(|(item, key)| (item, Choice::Edit(key)));
+                let items = items
+                    .into_iter()
+                    .map(|(item, key)| (item, Choice::Edit(key)));
                 let peek = peek.map(|(item, on)| (item, Choice::Peek(on)));
                 self.own_menu = Some((surface, items.chain(peek).collect()));
             }
@@ -3027,15 +3073,25 @@ impl App {
     /// Opens the items of drop-down `widget` of `id` in a menu under it, with the focus on the
     /// chosen one, as GTK's DropDown does.
     fn open_drop_down(&mut self, id: SurfaceId, widget: WidgetId) {
-        let max_height = self.shell.surfaces.iter().find(|s| s.id == id).and_then(|from| {
-            let height = |info: &OutputInfo| info.logical_size.map(|(_, h)| h as f32);
-            let output = from.output.as_ref().and_then(|output| {
-                let (_, info) = self.shell.outputs.iter().find(|(o, _)| o == output)?;
-                height(info)
+        let max_height = self
+            .shell
+            .surfaces
+            .iter()
+            .find(|s| s.id == id)
+            .and_then(|from| {
+                let height = |info: &OutputInfo| info.logical_size.map(|(_, h)| h as f32);
+                let output = from.output.as_ref().and_then(|output| {
+                    let (_, info) = self.shell.outputs.iter().find(|(o, _)| o == output)?;
+                    height(info)
+                });
+                let outputs: Vec<f32> = self
+                    .shell
+                    .outputs
+                    .iter()
+                    .filter_map(|(_, i)| height(i))
+                    .collect();
+                menu_max_height(output, &outputs, from.size.1)
             });
-            let outputs: Vec<f32> = self.shell.outputs.iter().filter_map(|(_, i)| height(i)).collect();
-            menu_max_height(output, &outputs, from.size.1)
-        });
         let Some((menu, items)) = self
             .shell
             .ui(id)
@@ -3043,8 +3099,14 @@ impl App {
         else {
             return;
         };
-        let chosen = items.iter().find(|&&(item, _)| menu.is_active(item)).map(|&(item, _)| item);
-        match self.shell.show_popup(id, widget, None, menu, Side::Bottom, true) {
+        let chosen = items
+            .iter()
+            .find(|&&(item, _)| menu.is_active(item))
+            .map(|&(item, _)| item);
+        match self
+            .shell
+            .show_popup(id, widget, None, menu, Side::Bottom, true)
+        {
             Ok(surface) => {
                 // Opened by a click, the menu shows no ring on its chosen item (AX8).
                 let quiet = self.shell.grab.by_pointer();
@@ -3054,7 +3116,9 @@ impl App {
                         _ => ui.set_focus(chosen),
                     }
                 }
-                let items = items.into_iter().map(|(item, index)| (item, Choice::Item(index)));
+                let items = items
+                    .into_iter()
+                    .map(|(item, index)| (item, Choice::Item(index)));
                 self.own_menu = Some((surface, items.collect()));
             }
             Err(error) => eprintln!("athanor-sal: no menu for the drop-down: {error}"),
@@ -3064,8 +3128,7 @@ impl App {
     /// Does what `item` of the driver's open menu says, once the menu has closed and the focus
     /// returned to its widget: edits the field, or chooses in the drop-down.
     fn menu_chosen(&mut self, item: WidgetId) {
-        let (Some((surface, items)), Some(open)) = (self.own_menu.take(), self.shell.popup)
-        else {
+        let (Some((surface, items)), Some(open)) = (self.own_menu.take(), self.shell.popup) else {
             return;
         };
         let Some((_, choice)) = items.into_iter().find(|&(i, _)| i == item) else {
@@ -3075,20 +3138,17 @@ impl App {
             return;
         }
         self.close_popup();
-        let event = self
-            .shell
-            .get_mut(open.parent)
-            .and_then(|parent| {
-                let anchor = open.anchor_in(&parent.ui)?;
-                match choice {
-                    Choice::Edit(key) => parent.ui.field_edit(anchor, key),
-                    Choice::Peek(on) => {
-                        parent.ui.set_peek(anchor, on);
-                        None
-                    }
-                    Choice::Item(index) => parent.ui.choose(anchor, index),
+        let event = self.shell.get_mut(open.parent).and_then(|parent| {
+            let anchor = open.anchor_in(&parent.ui)?;
+            match choice {
+                Choice::Edit(key) => parent.ui.field_edit(anchor, key),
+                Choice::Peek(on) => {
+                    parent.ui.set_peek(anchor, on);
+                    None
                 }
-            });
+                Choice::Item(index) => parent.ui.choose(anchor, index),
+            }
+        });
         self.changed(open.parent, event);
     }
 
@@ -3125,9 +3185,11 @@ impl App {
             Err(error) => self.fail(error),
         }
         // The lock surface of the output follows its change; one announced while locked gets one.
-        let lock = self.shell.surfaces.iter().find(|s| {
-            matches!(s.shown, Shown::Lock(_)) && s.output.as_ref() == Some(&output)
-        });
+        let lock = self
+            .shell
+            .surfaces
+            .iter()
+            .find(|s| matches!(s.shown, Shown::Lock(_)) && s.output.as_ref() == Some(&output));
         if let Some(id) = lock.map(|s| s.id) {
             self.application.output_changed(&mut self.shell, id, &info);
         }
@@ -3170,7 +3232,10 @@ impl App {
             .ime
             .entered
             .and_then(|surface| Some((surface, ime_field(self.shell.ui(surface)?)?)));
-        if !self.ime.change(field.map(|(surface, (id, _, hint))| (surface, id, hint))) {
+        if !self
+            .ime
+            .change(field.map(|(surface, (id, _, hint))| (surface, id, hint)))
+        {
             return;
         }
         if let Some((_, (_, r, hint))) = field {
@@ -3418,7 +3483,10 @@ impl App {
             return;
         };
         let (event, redraw) = moved(&mut surface.ui, x, y);
-        let target = surface.ui.hovered().filter(|&w| surface.ui.tooltip(w).is_some());
+        let target = surface
+            .ui
+            .hovered()
+            .filter(|&w| surface.ui.tooltip(w).is_some());
         if redraw {
             self.changed(id, event);
         }
@@ -3433,7 +3501,11 @@ impl App {
         self.shell.grab.pressed(serial);
         self.shell.input_surface = Some(id);
         self.hide_tooltip();
-        if let Some(open) = self.shell.popup.filter(|p| p.dismissed_by(Dismiss::Press(id))) {
+        if let Some(open) = self
+            .shell
+            .popup
+            .filter(|p| p.dismissed_by(Dismiss::Press(id)))
+        {
             let next = open.parent == id
                 && self.shell.ui(id).is_some_and(|ui| {
                     ui.menu_bar && ui.hit(x, y).is_some_and(|on| on != open.anchor)
@@ -3476,7 +3548,11 @@ impl App {
     /// answers an older state sends no new state; the next one that answers the latest does.
     fn text_input_done(&mut self, serial: u32) {
         let (Pending { preedit, commit }, current) = self.ime.done(serial);
-        let Some(id) = self.ime.entered.filter(|&id| !self.shell.dialogs.blocked(id)) else {
+        let Some(id) = self
+            .ime
+            .entered
+            .filter(|&id| !self.shell.dialogs.blocked(id))
+        else {
             return;
         };
         let Some(surface) = self.shell.get_mut(id) else {
@@ -3565,7 +3641,11 @@ impl App {
     /// menu a click opened shows no ring on its button, and the keys that work it show it there
     /// too (#2008).
     fn key_shows_ring(&mut self, id: SurfaceId) {
-        let opener = self.shell.popup.filter(|open| open.surface == id).map(|open| open.parent);
+        let opener = self
+            .shell
+            .popup
+            .filter(|open| open.surface == id)
+            .map(|open| open.parent);
         for s in std::iter::once(id).chain(opener) {
             if let Some(surface) = self.shell.get_mut(s) {
                 surface.ui.quiet_focus = None;
@@ -3716,7 +3796,11 @@ impl App {
             return;
         };
         // A held chord whose press an accelerator took repeats nothing, not the bare key either.
-        if repeat && accel.as_ref().is_some_and(|a| surface.ui.accelerator_takes_first(a)) {
+        if repeat
+            && accel
+                .as_ref()
+                .is_some_and(|a| surface.ui.accelerator_takes_first(a))
+        {
             if let Some(ref mut k) = key {
                 forget(k);
             }
@@ -3857,7 +3941,8 @@ impl OutputHandler for App {
             self,
             |app| {
                 let mut on = app.shell.surfaces.iter();
-                on.find(|s| s.output.as_ref() == Some(&output)).map(|s| s.id)
+                on.find(|s| s.output.as_ref() == Some(&output))
+                    .map(|s| s.id)
             },
             App::lost,
         );
@@ -3884,7 +3969,11 @@ impl LayerShellHandler for App {
         configure: LayerSurfaceConfigure,
         _: u32,
     ) {
-        if self.shell.solids.configure(layer.wl_surface(), configure.new_size) {
+        if self
+            .shell
+            .solids
+            .configure(layer.wl_surface(), configure.new_size)
+        {
             return;
         }
         let Some(surface) = self.shell.find(layer.wl_surface()) else {
@@ -4000,7 +4089,11 @@ impl PopupHandler for App {
     ) {
         // The popup keeps its widgets' size: the place is the compositor's, at its opening and
         // after each `Shell::refill`.
-        let Some(id) = self.shell.find(popup.wl_surface()).map(|surface| surface.id) else {
+        let Some(id) = self
+            .shell
+            .find(popup.wl_surface())
+            .map(|surface| surface.id)
+        else {
             return;
         };
         // The middle of the widget it opened from, in the popup's own coordinates, for the
@@ -4245,7 +4338,10 @@ impl KeyboardHandler for App {
             self.application.layout_changed(&mut self.shell);
         }
         if let Some(id) = self.keyboard_focus {
-            let state = self.shell.layouts.split([raw.depressed, raw.latched, raw.locked]);
+            let state = self
+                .shell
+                .layouts
+                .split([raw.depressed, raw.latched, raw.locked]);
             // The first modifiers after the keyboard's enter tell what it entered with.
             if self.entering.take() == Some(id) {
                 let takes = self.shell.keys_of(id);
@@ -4293,7 +4389,10 @@ impl PointerHandler for App {
             // A parent a dialog blocks takes nothing but the pointer leaving it, nor does a menu
             // that waits for its place, whose new widgets are not the ones shown yet.
             let leaving = matches!(event.kind, PointerEventKind::Leave { .. });
-            let open = self.shell.find(&event.surface).map(|s| (s.id, s.configured));
+            let open = self
+                .shell
+                .find(&event.surface)
+                .map(|s| (s.id, s.configured));
             let blocked = !leaving
                 && open.is_some_and(|(id, placed)| !placed || self.shell.dialogs.blocked(id));
             if let Some(surface) = self.shell.find(&event.surface).filter(|_| !blocked) {
@@ -4603,10 +4702,7 @@ mod tests {
             self.ping.reregister(poll, factory)
         }
 
-        fn unregister(
-            &mut self,
-            poll: &mut calloop::Poll,
-        ) -> calloop::Result<()> {
+        fn unregister(&mut self, poll: &mut calloop::Poll) -> calloop::Result<()> {
             self.ping.unregister(poll)
         }
     }
@@ -4639,10 +4735,18 @@ mod tests {
         };
         pings[1].ping();
         turn(&mut event_loop);
-        assert_eq!((counts[0].get(), counts[1].get()), (0, 1), "the second alone");
+        assert_eq!(
+            (counts[0].get(), counts[1].get()),
+            (0, 1),
+            "the second alone"
+        );
         pings[0].ping();
         turn(&mut event_loop);
-        assert_eq!((counts[0].get(), counts[1].get()), (1, 1), "then the first alone");
+        assert_eq!(
+            (counts[0].get(), counts[1].get()),
+            (1, 1),
+            "then the first alone"
+        );
     }
 
     /// A motion during a drag of an output draws the surface again, so that the output follows
@@ -4658,9 +4762,12 @@ mod tests {
             width: 1920,
             height: 1080,
         });
-        let Some(id) =
-            ui.output_arrangement(Ui::ROOT, "Arrangement", &outputs, &ArrangementText::default())
-        else {
+        let Some(id) = ui.output_arrangement(
+            Ui::ROOT,
+            "Arrangement",
+            &outputs,
+            &ArrangementText::default(),
+        ) else {
             panic!("the arrangement was refused");
         };
         ui.layout();
@@ -4670,7 +4777,11 @@ mod tests {
         let r = ui.widget(output).rect;
         let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
         assert_eq!(ui.pointer_press(x, y, PointerButton::Primary), None);
-        assert_eq!(moved(&mut ui, x - 30.0, y + 10.0), (None, true), "past the threshold");
+        assert_eq!(
+            moved(&mut ui, x - 30.0, y + 10.0),
+            (None, true),
+            "past the threshold"
+        );
         assert_eq!(moved(&mut ui, x - 40.0, y + 10.0), (None, true), "and on");
     }
 
@@ -4708,7 +4819,10 @@ mod tests {
         };
         assert!(hold.waiting());
         assert!(activation.request_initial_tree().is_none());
-        assert!(hold.waiting(), "a surface out of the tree activates nothing");
+        assert!(
+            hold.waiting(),
+            "a surface out of the tree activates nothing"
+        );
         let mut ui = Ui::new("Battery", Theme::default(), false);
         ui.layout();
         if let Ok(mut tree) = initial.lock() {
@@ -4768,7 +4882,11 @@ mod tests {
         ui.announce("Charged", Priority::Polite);
         hold.active.store(true, Ordering::Release);
         assert!(hold.activated(&mut ui), "replaced: published");
-        assert_eq!(hold.updates(&mut ui, 1.0, true).len(), 2, "added, then removed");
+        assert_eq!(
+            hold.updates(&mut ui, 1.0, true).len(),
+            2,
+            "added, then removed"
+        );
         assert!(ui.announcement.is_none() && hold.held.is_none());
     }
 
@@ -4785,7 +4903,11 @@ mod tests {
         };
         ui.announce("Charging", Priority::Polite);
         assert!(hold.activated(&mut ui), "fresh: published");
-        assert_eq!(hold.updates(&mut ui, 1.0, true).len(), 2, "added, then removed");
+        assert_eq!(
+            hold.updates(&mut ui, 1.0, true).len(),
+            2,
+            "added, then removed"
+        );
         assert!(ui.announcement.is_none() && hold.held.is_none());
     }
 
@@ -4933,14 +5055,22 @@ mod tests {
         for _ in 0..3 {
             assert_eq!(axis(&mut ui, at, none, turn(30, 3.75)), (false, None));
         }
-        let step = Event::Wheel { widget: item, dx: 0, dy: 1 };
+        let step = Event::Wheel {
+            widget: item,
+            dx: 0,
+            dy: 1,
+        };
         assert_eq!(axis(&mut ui, at, none, turn(30, 3.75)), (true, Some(step)));
         // The deprecated discrete count, from an older compositor.
         let old = AxisScroll {
             discrete: -1,
             ..turn(0, -15.0)
         };
-        let up = Event::Wheel { widget: item, dx: 0, dy: -1 };
+        let up = Event::Wheel {
+            widget: item,
+            dx: 0,
+            dy: -1,
+        };
         assert_eq!(axis(&mut ui, at, none, old), (true, Some(up)));
         // Over the scroll, the scroll takes the vertical axis, and the horizontal one is kept.
         let s = ui.widget(scroll).rect;
@@ -4974,7 +5104,10 @@ mod tests {
         }
         ui.layout();
         let r = ui.widget(first).rect;
-        assert_eq!(axis(&mut ui, (r.x + 1.0, r.y + 1.0), none, turn(-120, -15.0)), (false, None));
+        assert_eq!(
+            axis(&mut ui, (r.x + 1.0, r.y + 1.0), none, turn(-120, -15.0)),
+            (false, None)
+        );
     }
 
     #[test]
@@ -4993,7 +5126,11 @@ mod tests {
     #[test]
     fn a_window_that_is_not_resizable_takes_its_minimum_as_its_maximum() {
         let mut ui = Ui::new("Fixed", crate::Theme::default(), false);
-        assert_eq!(max_size(&ui, (420, 300)), None, "a window is resizable by default");
+        assert_eq!(
+            max_size(&ui, (420, 300)),
+            None,
+            "a window is resizable by default"
+        );
         ui.resizable = false;
         assert_eq!(max_size(&ui, (420, 300)), Some((420, 300)));
     }
@@ -5017,14 +5154,26 @@ mod tests {
 
     #[test]
     fn a_drop_down_menu_is_bounded_by_its_output_else_the_shortest_one() {
-        assert_eq!(menu_max_height(Some(1080.0), &[720.0, 1080.0], 40), Some(1080.0), "its own");
+        assert_eq!(
+            menu_max_height(Some(1080.0), &[720.0, 1080.0], 40),
+            Some(1080.0),
+            "its own"
+        );
         assert_eq!(
             menu_max_height(None, &[1440.0, 720.0, 1080.0], 40),
             Some(720.0),
             "a window, or a layer surface the compositor placed"
         );
-        assert_eq!(menu_max_height(Some(0.0), &[0.0, 900.0], 40), Some(900.0), "0 is unknown");
-        assert_eq!(menu_max_height(None, &[], 40), Some(40.0), "no output: the surface");
+        assert_eq!(
+            menu_max_height(Some(0.0), &[0.0, 900.0], 40),
+            Some(900.0),
+            "0 is unknown"
+        );
+        assert_eq!(
+            menu_max_height(None, &[], 40),
+            Some(40.0),
+            "no output: the surface"
+        );
         assert_eq!(menu_max_height(None, &[0.0], 0), None, "nothing known");
     }
 
@@ -5044,7 +5193,9 @@ mod tests {
         };
         let open = OpenPopup::opened(0, players, 1, &mut ui, &mut menu, true);
         let (spotify, index) = items[1];
-        let routed = menu.activate(spotify).map(|event| route(&menu, event, true));
+        let routed = menu
+            .activate(spotify)
+            .map(|event| route(&menu, event, true));
         assert_eq!(routed, Some(Route::Chosen(spotify)));
         open.closed(&mut ui);
         assert_eq!(ui.choose(players, index), Some(Event::Changed(players)));
@@ -5098,7 +5249,11 @@ mod tests {
             );
         };
         turn(&mut state, vec![a, b]);
-        assert_eq!(state.1, [a], "b is not reported with the batch that moved it");
+        assert_eq!(
+            state.1,
+            [a],
+            "b is not reported with the batch that moved it"
+        );
         let next = std::mem::take(&mut state.0);
         turn(&mut state, next);
         assert_eq!(state.1, [a, b], "b is reported once, on the next turn");
@@ -5123,7 +5278,10 @@ mod tests {
         assert_eq!(named_key(Keysym::a, true, false), Some(Key::SelectAll));
         // Ctrl+Tab moves focus as Tab does, out of a text area too; a letter is its text.
         assert_eq!(named_key(Keysym::Tab, true, false), Some(Key::Tab));
-        assert_eq!(named_key(Keysym::ISO_Left_Tab, true, true), Some(Key::BackTab));
+        assert_eq!(
+            named_key(Keysym::ISO_Left_Tab, true, true),
+            Some(Key::BackTab)
+        );
         assert_eq!(named_key(Keysym::f, false, false), None);
     }
 
@@ -5133,8 +5291,18 @@ mod tests {
         assert!(!once(Keysym::Right, false), "an arrow repeats");
         assert!(!once(Keysym::Right, true));
         assert!(!once(Keysym::c, false), "a letter repeats");
-        assert!(!once(Keysym::a, true), "Ctrl+A selecting all again changes nothing");
-        for keysym in [Keysym::c, Keysym::C, Keysym::x, Keysym::X, Keysym::v, Keysym::V] {
+        assert!(
+            !once(Keysym::a, true),
+            "Ctrl+A selecting all again changes nothing"
+        );
+        for keysym in [
+            Keysym::c,
+            Keysym::C,
+            Keysym::x,
+            Keysym::X,
+            Keysym::v,
+            Keysym::V,
+        ] {
             assert!(once(keysym, true), "{keysym:?}");
         }
         // Enter breaks lines in a text area and activates once elsewhere; Space activates once
@@ -5174,14 +5342,24 @@ mod tests {
             assert!(!lets_go_of_space(modifier), "{modifier:?} down");
             // `App::key` gives a modifier to no widget: it names no key and no accelerator.
             assert_eq!(named_key(modifier, false, true), None, "{modifier:?}");
-            assert_eq!(crate::accelerator::key_from_keysym(modifier), None, "{modifier:?}");
+            assert_eq!(
+                crate::accelerator::key_from_keysym(modifier),
+                None,
+                "{modifier:?}"
+            );
             assert_eq!(
                 ui.release_key(Key::Text(" ".into())),
                 Some(Event::Clicked(button)),
                 "Space up after {modifier:?}"
             );
         }
-        for key in [Keysym::a, Keysym::Tab, Keysym::Escape, Keysym::Return, Keysym::space] {
+        for key in [
+            Keysym::a,
+            Keysym::Tab,
+            Keysym::Escape,
+            Keysym::Return,
+            Keysym::space,
+        ] {
             assert!(lets_go_of_space(key), "{key:?}");
         }
     }
@@ -5212,7 +5390,10 @@ mod tests {
             cfg!(feature = "gpu").then_some(true)
         );
         for refused in ["", "GPU", "vulkan"] {
-            assert!(wants_gpu(Some(refused.into()), RENDERER).is_err(), "{refused:?}");
+            assert!(
+                wants_gpu(Some(refused.into()), RENDERER).is_err(),
+                "{refused:?}"
+            );
         }
         use std::os::unix::ffi::OsStringExt;
         let invalid = std::ffi::OsString::from_vec(vec![0x67, 0xff]);
@@ -5242,7 +5423,11 @@ mod tests {
             ..Theme::default()
         };
         let mut ui = Ui::new("Wallpaper", theme, false);
-        ui.picture(Ui::ROOT, crate::Image::from_rgba8(1, 1, vec![0, 0, 0, 255])?, "");
+        ui.picture(
+            Ui::ROOT,
+            crate::Image::from_rgba8(1, 1, vec![0, 0, 0, 255])?,
+            "",
+        );
         // Before the first configure: 0 on both axes, which the compositor sizes.
         layout(&mut ui, 1.0)?;
         assert_eq!(requested(logical_size(&ui), all), (0, 0));
@@ -5304,7 +5489,11 @@ mod tests {
                 ..Theme::default()
             };
             let mut ui = Ui::new("Wallpaper", theme, false);
-            ui.picture(Ui::ROOT, crate::Image::from_rgba8(1, 1, vec![0, 0, 0, 255])?, "");
+            ui.picture(
+                Ui::ROOT,
+                crate::Image::from_rgba8(1, 1, vec![0, 0, 0, 255])?,
+                "",
+            );
             (ui.min_width, ui.min_height) = min;
             Ok(ui)
         };
@@ -5475,7 +5664,10 @@ mod tests {
             Ok(Some(8))
         });
         assert_eq!(again.ok(), Some(None));
-        assert!(!asked.get(), "the application was asked again for a closed surface");
+        assert!(
+            !asked.get(),
+            "the application was asked again for a closed surface"
+        );
         // Leaving, the output has no surface to close; back, it is asked again.
         assert_eq!(outputs.left(&1), None);
         assert_eq!(outputs.seen(1, |_| Ok(Some(9))).ok(), Some(Some(9)));
@@ -5498,7 +5690,11 @@ mod tests {
                 }
             },
         );
-        assert_eq!(state.1, [1], "a surface closed at the application's asking was lost");
+        assert_eq!(
+            state.1,
+            [1],
+            "a surface closed at the application's asking was lost"
+        );
         assert_eq!(state.0, [(3, 8)]);
     }
 
@@ -5506,7 +5702,10 @@ mod tests {
     fn a_frame_is_reported_first_and_when_asked_once_committed() {
         // The first frame, whether or not the draw committed it.
         assert!(reported(true, false, false, (true, true)));
-        assert!(!reported(true, false, false, (false, false)), "not configured yet");
+        assert!(
+            !reported(true, false, false, (false, false)),
+            "not configured yet"
+        );
         // Later frames only when asked, and only a draw that committed one.
         assert!(!reported(false, false, false, (true, true)));
         assert!(reported(false, true, false, (true, true)));
@@ -5514,7 +5713,10 @@ mod tests {
             !reported(false, true, true, (true, true)),
             "a draw while a frame is pending only lays out"
         );
-        assert!(!reported(false, true, false, (true, false)), "nothing committed");
+        assert!(
+            !reported(false, true, false, (true, false)),
+            "nothing committed"
+        );
     }
 
     #[test]
@@ -5568,16 +5770,26 @@ mod tests {
         };
         assert_eq!(layer_change(&placed, &options, 4).ok(), Some(None));
         options.layer = Layer::Overlay;
-        assert_eq!(layer_change(&placed, &options, 2).ok(), Some(Some(Layer::Overlay)));
-        assert_eq!(layer_change(&placed, &options, 4).ok(), Some(Some(Layer::Overlay)));
+        assert_eq!(
+            layer_change(&placed, &options, 2).ok(),
+            Some(Some(Layer::Overlay))
+        );
+        assert_eq!(
+            layer_change(&placed, &options, 4).ok(),
+            Some(Some(Layer::Overlay))
+        );
         // Version 1 has no set_layer: refused, not dropped.
-        let error = layer_change(&placed, &options, 1).err().map(|e| e.to_string());
+        let error = layer_change(&placed, &options, 1)
+            .err()
+            .map(|e| e.to_string());
         assert!(error.is_some_and(|e| e.contains("version 1")));
         // Version 1 keeps a surface that stays on its layer.
         options.layer = Layer::Background;
         assert_eq!(layer_change(&placed, &options, 1).ok(), Some(None));
         options.namespace = "athanor-other".into();
-        let error = layer_change(&placed, &options, 4).err().map(|e| e.to_string());
+        let error = layer_change(&placed, &options, 4)
+            .err()
+            .map(|e| e.to_string());
         assert!(error.is_some_and(|e| e.contains("\"athanor-osd\"")));
     }
 
@@ -5683,7 +5895,10 @@ mod tests {
         ui.layout();
         ui.set_focus(Some(new));
         assert_eq!(new.index(), old.index(), "the slot is reused");
-        assert!(ime.change(field(&ui)), "the removed field's cursor rectangle stays");
+        assert!(
+            ime.change(field(&ui)),
+            "the removed field's cursor rectangle stays"
+        );
         assert!(!ime.change(field(&ui)));
     }
 
@@ -5729,9 +5944,15 @@ mod tests {
         let asked = |ui: &Ui| ime_field(ui).map(|(id, _, hint)| (id, content_type(hint)));
         ui.set_focus(Some(password));
         let hidden = ContentHint::HiddenText | ContentHint::SensitiveData;
-        assert_eq!(asked(&ui), Some((password, (hidden, ContentPurpose::Password))));
+        assert_eq!(
+            asked(&ui),
+            Some((password, (hidden, ContentPurpose::Password)))
+        );
         ui.set_focus(Some(name));
-        assert_eq!(asked(&ui), Some((name, (ContentHint::None, ContentPurpose::Normal))));
+        assert_eq!(
+            asked(&ui),
+            Some((name, (ContentHint::None, ContentPurpose::Normal)))
+        );
     }
 
     #[test]
@@ -5806,9 +6027,15 @@ mod tests {
     /// An event loop on the client end of a socket pair, as the driver runs one on the
     /// compositor's socket, its registry as object 2, and the server end, which has read the
     /// request for it.
-    fn on_socket_pair(
-    ) -> Result<(EventLoop<'static, Client>, Connection, wl_registry::WlRegistry, UnixStream), Error>
-    {
+    fn on_socket_pair() -> Result<
+        (
+            EventLoop<'static, Client>,
+            Connection,
+            wl_registry::WlRegistry,
+            UnixStream,
+        ),
+        Error,
+    > {
         let (client, mut server) = UnixStream::pair()?;
         let conn = Connection::from_socket(client)?;
         let queue = conn.new_event_queue::<Client>();
@@ -5855,7 +6082,11 @@ mod tests {
         // a session's stop; with a minute's grace, a wait would show.
         let started = Instant::now();
         let error = first_error(&mut event_loop, &conn, Duration::from_secs(60));
-        assert!(started.elapsed() < Duration::from_secs(30), "waited {:?}", started.elapsed());
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "waited {:?}",
+            started.elapsed()
+        );
         let ended = "the compositor ended the Wayland connection: \
                      Protocol error 3 on object wl_registry@2";
         // The Rust backend keeps the message; libwayland's does not. Which one runs is not Sal's
@@ -5875,7 +6106,9 @@ mod tests {
         drop(server);
         let error = first_error(&mut event_loop, &conn, Duration::ZERO);
         assert!(
-            error.as_deref().is_some_and(|e| e.starts_with("the compositor ended the Wayland")),
+            error
+                .as_deref()
+                .is_some_and(|e| e.starts_with("the compositor ended the Wayland")),
             "{error:?}"
         );
         Ok(())
@@ -5893,9 +6126,16 @@ mod tests {
         for _ in 0..100 {
             let started = Instant::now();
             if let Err(error) = dispatch(&mut event_loop, &conn, timeout, grace, &mut Client) {
-                assert!(started.elapsed() >= grace, "failed after {:?}", started.elapsed());
+                assert!(
+                    started.elapsed() >= grace,
+                    "failed after {:?}",
+                    started.elapsed()
+                );
                 let error = error.to_string();
-                assert!(error.starts_with("the compositor ended the Wayland"), "{error}");
+                assert!(
+                    error.starts_with("the compositor ended the Wayland"),
+                    "{error}"
+                );
                 return Ok(());
             }
         }
@@ -5918,12 +6158,26 @@ mod tests {
         let widgets = ui.size();
         let (size, resized) = fill(&ui, (0.0, 0.0), suggested(900, 700), 1.0);
         assert_eq!(size, (900.0, 700.0));
-        assert!(matches!(resized, Some(Event::Resized { width: 900, height: 700 })));
+        assert!(matches!(
+            resized,
+            Some(Event::Resized {
+                width: 900,
+                height: 700
+            })
+        ));
         // As the driver draws: the size filled, then a layout at it.
         ui.configured = filled(&ui, size);
         ui.layout();
-        assert_eq!(ui.size(), (900.0, 700.0), "the window takes the size configured");
-        assert_eq!(natural_size(&ui), whole(widgets), "its minimum stays its widgets' size");
+        assert_eq!(
+            ui.size(),
+            (900.0, 700.0),
+            "the window takes the size configured"
+        );
+        assert_eq!(
+            natural_size(&ui),
+            whole(widgets),
+            "its minimum stays its widgets' size"
+        );
     }
 
     /// A configure below the widgets' size: the window keeps theirs, and its application hears
@@ -5937,7 +6191,9 @@ mod tests {
         let (w, h) = natural_size(&ui);
         let (size, resized) = fill(&ui, (0.0, 0.0), suggested(1, 1), 1.0);
         assert_eq!(size, (w as f32, h as f32));
-        assert!(matches!(resized, Some(Event::Resized { width, height }) if (width, height) == (w, h)));
+        assert!(
+            matches!(resized, Some(Event::Resized { width, height }) if (width, height) == (w, h))
+        );
         ui.configured = filled(&ui, size);
         ui.layout();
         assert_eq!(whole(ui.size()), (w, h), "drawn at its widgets' size");
@@ -5951,33 +6207,68 @@ mod tests {
         ui.layout();
         let (size, resized) = fill(&ui, (0.0, 0.0), suggested(0, 0), 1.0);
         let (w, h) = natural_size(&ui);
-        assert_eq!(size, (w as f32, h as f32), "nothing configured, the widgets' size");
+        assert_eq!(
+            size,
+            (w as f32, h as f32),
+            "nothing configured, the widgets' size"
+        );
         assert_eq!(w, 400);
-        assert!(matches!(resized, Some(Event::Resized { width, height }) if (width, height) == (w, h)));
+        assert!(
+            matches!(resized, Some(Event::Resized { width, height }) if (width, height) == (w, h))
+        );
         let (size, resized) = fill(&ui, (900.0, 700.0), suggested(900, 700), 1.0);
-        assert_eq!((size, resized), ((900.0, 700.0), None), "the same size again");
+        assert_eq!(
+            (size, resized),
+            ((900.0, 700.0), None),
+            "the same size again"
+        );
         let (size, resized) = fill(&ui, (900.0, 700.0), suggested(0, 500), 1.0);
-        assert_eq!(size, (900.0, 500.0), "0 keeps the size the window has along that axis");
-        assert!(matches!(resized, Some(Event::Resized { width: 900, height: 500 })));
+        assert_eq!(
+            size,
+            (900.0, 500.0),
+            "0 keeps the size the window has along that axis"
+        );
+        assert!(matches!(
+            resized,
+            Some(Event::Resized {
+                width: 900,
+                height: 500
+            })
+        ));
         ui.configured = filled(&ui, size);
         ui.layout();
         assert_eq!(ui.size(), (900.0, 500.0));
         // The application reads it as any event of its widgets'.
-        let resized = Event::Resized { width: 900, height: 500 };
-        assert!(matches!(route(&ui, resized.clone(), false), Route::Application(e) if e == resized));
+        let resized = Event::Resized {
+            width: 900,
+            height: 500,
+        };
+        assert!(
+            matches!(route(&ui, resized.clone(), false), Route::Application(e) if e == resized)
+        );
     }
 
     #[test]
     fn a_window_keeps_its_widgets_size_unless_it_takes_the_size_configured_and_is_resizable() {
         let mut ui = Ui::new("Chooser", crate::Theme::default(), false);
         assert!(!ui.sized_by_compositor, "the widgets' size by default");
-        assert_eq!(fill(&ui, (0.0, 0.0), suggested(900, 700), 1.0), ((0.0, 0.0), None));
+        assert_eq!(
+            fill(&ui, (0.0, 0.0), suggested(900, 700), 1.0),
+            ((0.0, 0.0), None)
+        );
         ui.sized_by_compositor = true;
         ui.resizable = false;
-        assert_eq!(fill(&ui, (0.0, 0.0), suggested(900, 700), 1.0), ((0.0, 0.0), None));
+        assert_eq!(
+            fill(&ui, (0.0, 0.0), suggested(900, 700), 1.0),
+            ((0.0, 0.0), None)
+        );
         ui.add(Ui::ROOT, Kind::Button("Open".into()));
         ui.layout();
-        assert_eq!(natural_size(&ui), logical_size(&ui), "unfilled, its minimum is its size");
+        assert_eq!(
+            natural_size(&ui),
+            logical_size(&ui),
+            "unfilled, its minimum is its size"
+        );
     }
 
     /// A window that stops taking the size configured after a configure is drawn at its widgets'
@@ -6032,7 +6323,10 @@ mod tests {
         let (size, _) = settle(&mut ui, 2.0, (0.0, 0.0), suggested(40_000, 100));
         assert_eq!(size, (32_767.0, 100.0));
         ui.configured = filled(&ui, size);
-        assert!(layout(&mut ui, 2.0).is_ok(), "the renderer takes the size reported");
+        assert!(
+            layout(&mut ui, 2.0).is_ok(),
+            "the renderer takes the size reported"
+        );
         assert_eq!(largest_logical(1.0), 65_535);
     }
 
@@ -6041,8 +6335,15 @@ mod tests {
     fn the_largest_logical_size_is_the_largest_the_renderer_accepts() {
         for scale in [1.0, 1.25, 1.5, 2.0, 3.0, 1.0 / 3.0] {
             let largest = largest_logical(scale);
-            assert!(crate::render::physical(largest as f32, scale).is_ok(), "{largest} at {scale}");
-            assert!(crate::render::physical((largest + 1) as f32, scale).is_err(), "{} at {scale}", largest + 1);
+            assert!(
+                crate::render::physical(largest as f32, scale).is_ok(),
+                "{largest} at {scale}"
+            );
+            assert!(
+                crate::render::physical((largest + 1) as f32, scale).is_err(),
+                "{} at {scale}",
+                largest + 1
+            );
         }
     }
 
@@ -6057,7 +6358,13 @@ mod tests {
         assert_eq!(size, (30_000.0, 100.0));
         let (size, resized) = resettle(&mut ui, 3.0, size);
         assert_eq!(size, (21_845.0, 100.0));
-        assert!(matches!(resized, Some(Event::Resized { width: 21_845, height: 100 })));
+        assert!(matches!(
+            resized,
+            Some(Event::Resized {
+                width: 21_845,
+                height: 100
+            })
+        ));
         ui.configured = filled(&ui, size);
         assert!(layout(&mut ui, 3.0).is_ok());
     }
@@ -6078,12 +6385,21 @@ mod tests {
         let (size, resized) = settle(&mut ui, 1.0, (0.0, 0.0), suggested(65_535, 65_535));
         assert_eq!(size, (8_191.0, 8_191.0));
         assert!(pixels(size, 1.0) <= 1 << 26);
-        assert!(matches!(resized, Some(Event::Resized { width: 8_191, height: 8_191 })));
+        assert!(matches!(
+            resized,
+            Some(Event::Resized {
+                width: 8_191,
+                height: 8_191
+            })
+        ));
         // Proportions: 4 to 1 stays 4 to 1, to a pixel.
         let (size, _) = settle(&mut ui, 1.0, (0.0, 0.0), suggested(65_535, 16_383));
         assert!(pixels(size, 1.0) <= 1 << 26);
         assert!((size.0 - 4.0 * size.1).abs() <= 4.0, "{size:?}");
-        assert!(size.0 > 16_000.0, "the largest size within the ceiling: {size:?}");
+        assert!(
+            size.0 > 16_000.0,
+            "the largest size within the ceiling: {size:?}"
+        );
     }
 
     /// A size within the ceiling is the size configured: 8K square fits exactly.
@@ -6111,7 +6427,10 @@ mod tests {
         for scale in [1.25, 1.5, 1.0 / 3.0] {
             let (size, _) = settle(&mut ui, scale, (0.0, 0.0), suggested(30_000, 20_000));
             assert!(pixels(size, scale) <= 1 << 26, "{size:?} at {scale}");
-            assert!(pixels(size, scale) > (1 << 26) - (1 << 20), "{size:?} at {scale}");
+            assert!(
+                pixels(size, scale) > (1 << 26) - (1 << 20),
+                "{size:?} at {scale}"
+            );
         }
         let (size, _) = settle(&mut ui, 1.0, (0.0, 0.0), suggested(8_000, 8_000));
         assert_eq!(size, (8_000.0, 8_000.0));
@@ -6128,7 +6447,11 @@ mod tests {
         ui.sized_by_compositor = true;
         ui.natural = (10_000.0, 9_000.0);
         let (size, _) = fill(&ui, (0.0, 0.0), suggested(65_535, 65_535), 1.0);
-        assert_eq!(size, (10_000.0, 9_000.0), "the ceiling is 8191, the widgets need more");
+        assert_eq!(
+            size,
+            (10_000.0, 9_000.0),
+            "the ceiling is 8191, the widgets need more"
+        );
     }
 
     /// The preferred scale usually comes before the first configure: nothing to tell yet.
@@ -6273,15 +6596,13 @@ mod tests {
                     // wl_registry.bind of zxdg_exporter_v2 or zxdg_importer_v2: its id, the last
                     // word.
                     (object, 0)
-                        if object == registry
-                            && args.get(8..25) == Some(b"zxdg_exporter_v2\0") =>
+                        if object == registry && args.get(8..25) == Some(b"zxdg_exporter_v2\0") =>
                     {
                         let id = args.len().checked_sub(4).and_then(|at| word(&args, at));
                         exporter = id.unwrap_or(0);
                     }
                     (object, 0)
-                        if object == registry
-                            && args.get(8..25) == Some(b"zxdg_importer_v2\0") =>
+                        if object == registry && args.get(8..25) == Some(b"zxdg_importer_v2\0") =>
                     {
                         let id = args.len().checked_sub(4).and_then(|at| word(&args, at));
                         importer = id.unwrap_or(0);
@@ -6396,8 +6717,11 @@ mod tests {
 
     wayland_client::delegate_noop!(Formats: ignore wl_seat::WlSeat);
 
-    impl wayland_client::Dispatch<wl_registry::WlRegistry, wayland_client::globals::GlobalListContents>
-        for Client
+    impl
+        wayland_client::Dispatch<
+            wl_registry::WlRegistry,
+            wayland_client::globals::GlobalListContents,
+        > for Client
     {
         fn event(
             _: &mut Self,
@@ -6417,7 +6741,15 @@ mod tests {
     /// driver's queue in an event loop, as [`run`] has them.
     fn driver_on(
         offered: &'static [(&'static str, u32)],
-    ) -> Result<(EventLoop<'static, Client>, Connection, wl_registry::WlRegistry, Thread), Error> {
+    ) -> Result<
+        (
+            EventLoop<'static, Client>,
+            Connection,
+            wl_registry::WlRegistry,
+            Thread,
+        ),
+        Error,
+    > {
         let (client, server) = UnixStream::pair()?;
         let thread = compositor(server, offered);
         let conn = Connection::from_socket(client)?;
@@ -6450,7 +6782,9 @@ mod tests {
         let argb = wayland_client::WEnum::Value(wl_shm::Format::Argb8888);
         assert_eq!(formats.0, [argb]);
         drop((shm, queue, registry, event_loop, conn));
-        thread.join().map_err(|_| "the compositor's thread panicked")??;
+        thread
+            .join()
+            .map_err(|_| "the compositor's thread panicked")??;
         Ok(())
     }
 
@@ -6466,17 +6800,31 @@ mod tests {
         let seat = globals::bind::<wl_seat::WlSeat, _, _>(&registry, &qh, 1..=1, ());
         assert!(matches!(seat, Err(BindError::NotPresent)), "{seat:?}");
         let above = globals::bind::<wl_shm::WlShm, _, _>(&registry, &qh, 2..=2, ());
-        assert!(matches!(above, Err(BindError::UnsupportedVersion)), "{above:?}");
+        assert!(
+            matches!(above, Err(BindError::UnsupportedVersion)),
+            "{above:?}"
+        );
         let unknown = wl_shm::WlShm::interface().version + 1;
         let past = globals::bind::<wl_shm::WlShm, _, _>(&registry, &qh, 1..=unknown, ());
-        assert!(matches!(past, Err(BindError::UnsupportedVersion)), "{past:?}");
+        assert!(
+            matches!(past, Err(BindError::UnsupportedVersion)),
+            "{past:?}"
+        );
         #[allow(clippy::reversed_empty_ranges)]
         let empty = globals::bind::<wl_shm::WlShm, _, _>(&registry, &qh, 1..=0, ());
-        assert!(matches!(empty, Err(BindError::UnsupportedVersion)), "{empty:?}");
+        assert!(
+            matches!(empty, Err(BindError::UnsupportedVersion)),
+            "{empty:?}"
+        );
         let zero = globals::bind::<wl_shm::WlShm, _, _>(&registry, &qh, 0..=0, ());
-        assert!(matches!(zero, Err(BindError::UnsupportedVersion)), "{zero:?}");
+        assert!(
+            matches!(zero, Err(BindError::UnsupportedVersion)),
+            "{zero:?}"
+        );
         drop((qh, queue, registry, event_loop, conn));
-        thread.join().map_err(|_| "the compositor's thread panicked")??;
+        thread
+            .join()
+            .map_err(|_| "the compositor's thread panicked")??;
         Ok(())
     }
 
@@ -6505,8 +6853,11 @@ mod tests {
         }
     }
 
-    impl wayland_client::Dispatch<wl_registry::WlRegistry, wayland_client::globals::GlobalListContents>
-        for Keys
+    impl
+        wayland_client::Dispatch<
+            wl_registry::WlRegistry,
+            wayland_client::globals::GlobalListContents,
+        > for Keys
     {
         fn event(
             _: &mut Self,
@@ -6551,19 +6902,29 @@ mod tests {
             false,
             actions,
         )?;
-        assert_eq!(app.shell.wl_keyboard(), None, "no keyboard before the seat has one");
+        assert_eq!(
+            app.shell.wl_keyboard(),
+            None,
+            "no keyboard before the seat has one"
+        );
         // The seat bound, and its capabilities: the driver asks for the keyboard.
         queue.roundtrip(&mut app)?;
         let keyboard = app.shell.wl_keyboard();
         assert!(keyboard.is_some(), "the seat's keyboard once it has one");
-        assert_eq!(keyboard, app.shell.wl_keyboard(), "the same keyboard each time");
+        assert_eq!(
+            keyboard,
+            app.shell.wl_keyboard(),
+            "the same keyboard each time"
+        );
         // A key, then capabilities without the keyboard: the driver releases it.
         queue.roundtrip(&mut app)?;
         assert_eq!(app.shell.wl_keyboard(), None, "none once the seat lost it");
         drop((keyboard, app, receiver, event_loop, qh, queue, globals));
         conn.flush()?;
         drop(conn);
-        thread.join().map_err(|_| "the compositor's thread panicked")??;
+        thread
+            .join()
+            .map_err(|_| "the compositor's thread panicked")??;
         Ok(())
     }
 
@@ -6619,7 +6980,9 @@ mod tests {
         drop((app, receiver, event_loop, qh, queue, globals));
         conn.flush()?;
         drop(conn);
-        thread.join().map_err(|_| "the compositor's thread panicked")??;
+        thread
+            .join()
+            .map_err(|_| "the compositor's thread panicked")??;
         Ok(handed.take())
     }
 
@@ -6638,7 +7001,10 @@ mod tests {
                 .with_activation_token(move |token| into.borrow_mut().push(token));
             let request = app.shell.request_activation_token(None, None);
             assert_eq!(request, Some(1), "the second request asked for");
-            assert!(given.borrow().is_empty(), "nothing before the compositor answers");
+            assert!(
+                given.borrow().is_empty(),
+                "nothing before the compositor answers"
+            );
             queue.roundtrip(app)?;
             assert!(app.shell.waiting.is_empty(), "nothing waits once answered");
             Ok(())
@@ -6658,13 +7024,19 @@ mod tests {
             app.shell
                 .with_activation_token(move |token| into.borrow_mut().push(token));
             queue.roundtrip(app)?;
-            assert!(given.borrow().is_empty(), "nothing before the wait runs out");
+            assert!(
+                given.borrow().is_empty(),
+                "nothing before the wait runs out"
+            );
             let start = Instant::now();
             while given.borrow().is_empty() && start.elapsed() < TOKEN_WAIT * 5 {
                 event_loop.dispatch(Some(Duration::from_millis(50)), app)?;
             }
             assert!(start.elapsed() >= TOKEN_WAIT / 2, "not before the wait");
-            assert!(app.shell.waiting.is_empty(), "nothing waits once the wait ran out");
+            assert!(
+                app.shell.waiting.is_empty(),
+                "nothing waits once the wait ran out"
+            );
             Ok(())
         })?;
         assert_eq!(*given.borrow(), [None]);
@@ -6676,16 +7048,20 @@ mod tests {
     #[test]
     fn without_the_activation_global_the_action_runs_at_once() -> Result<(), Error> {
         let given = Given::default();
-        tokens_on(&[("wl_compositor", 4), ("wl_shm", 1)], true, |app, queue, _| {
-            let into = std::rc::Rc::clone(&given);
-            app.shell
-                .with_activation_token(move |token| into.borrow_mut().push(token));
-            assert_eq!(*given.borrow(), [None]);
-            assert!(app.shell.waiting.is_empty());
-            // Read what the compositor sent, which a close would otherwise reset.
-            queue.roundtrip(app)?;
-            Ok(())
-        })?;
+        tokens_on(
+            &[("wl_compositor", 4), ("wl_shm", 1)],
+            true,
+            |app, queue, _| {
+                let into = std::rc::Rc::clone(&given);
+                app.shell
+                    .with_activation_token(move |token| into.borrow_mut().push(token));
+                assert_eq!(*given.borrow(), [None]);
+                assert!(app.shell.waiting.is_empty());
+                // Read what the compositor sent, which a close would otherwise reset.
+                queue.roundtrip(app)?;
+                Ok(())
+            },
+        )?;
         Ok(())
     }
 
@@ -6928,7 +7304,9 @@ mod tests {
         drop((app, receiver, event_loop, qh, queue, globals));
         conn.flush()?;
         drop(conn);
-        thread.join().map_err(|_| "the compositor's thread panicked")??;
+        thread
+            .join()
+            .map_err(|_| "the compositor's thread panicked")??;
         Ok(())
     }
 
@@ -6947,12 +7325,18 @@ mod tests {
             // The seat's keyboard, whose key and loss come with the next roundtrip.
             queue.roundtrip(app)?;
             let keyboard = app.shell.keyboard.clone().ok_or("no keyboard")?;
-            let data = keyboard.data::<KeyboardData<App, ()>>().ok_or("not the toolkit's")?;
+            let data = keyboard
+                .data::<KeyboardData<App, ()>>()
+                .ok_or("not the toolkit's")?;
             let surface = app.shell.get_mut(first).ok_or("no surface")?;
             let surface = surface.wl_surface().clone();
             let path = std::env::temp_dir().join(format!("sal-keymap-{}", std::process::id()));
             let mut options = std::fs::File::options();
-            let mut keymap = options.read(true).write(true).create_new(true).open(&path)?;
+            let mut keymap = options
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(&path)?;
             std::fs::remove_file(&path)?;
             keymap.write_all(US_RU.as_bytes())?;
             keymap.write_all(&[0])?;
@@ -6962,8 +7346,15 @@ mod tests {
                     fd: keymap.into(),
                     size: US_RU.len() as u32 + 1,
                 },
-                wl_keyboard::Event::RepeatInfo { rate: 100, delay: 10 },
-                wl_keyboard::Event::Enter { serial: 1, surface, keys: Vec::new() },
+                wl_keyboard::Event::RepeatInfo {
+                    rate: 100,
+                    delay: 10,
+                },
+                wl_keyboard::Event::Enter {
+                    serial: 1,
+                    surface,
+                    keys: Vec::new(),
+                },
             ];
             let (conn, qh) = (app.shell.conn.clone(), queue.handle());
             for event in events {
@@ -7003,7 +7394,11 @@ mod tests {
     fn the_card_takes_the_keys_of_every_lock_surface() -> Result<(), Error> {
         on_two_lock_surfaces(|app, first, second, field| {
             app.key(typed("a"), false);
-            assert_eq!(password(app, second, field), "", "none named: the focused one's");
+            assert_eq!(
+                password(app, second, field),
+                "",
+                "none named: the focused one's"
+            );
             app.shell.send_lock_keys_to(second);
             app.key(typed("b"), false);
             app.repeat(typed("c"));
@@ -7110,7 +7505,9 @@ mod tests {
         drop((app, receiver, event_loop, qh, queue, globals));
         conn.flush()?;
         drop(conn);
-        thread.join().map_err(|_| "the compositor's thread panicked")??;
+        thread
+            .join()
+            .map_err(|_| "the compositor's thread panicked")??;
         Ok(handed)
     }
 
@@ -7146,8 +7543,16 @@ mod tests {
     /// would take every shortcut, as US-Intl's AltGr+A, which types `á`.
     #[test]
     fn alt_or_super_alone_make_a_shortcut_and_altgr_types() -> Result<(), Error> {
-        assert_eq!(handed((true, false, true, false), ef())?, ["shortcut a"], "Alt");
-        assert_eq!(handed((false, true, true, false), ef())?, ["shortcut a"], "Super");
+        assert_eq!(
+            handed((true, false, true, false), ef())?,
+            ["shortcut a"],
+            "Alt"
+        );
+        assert_eq!(
+            handed((false, true, true, false), ef())?,
+            ["shortcut a"],
+            "Super"
+        );
         let acute = KeyEvent {
             time: 0,
             raw_code: 30,
@@ -7155,7 +7560,11 @@ mod tests {
             utf8: Some("á".into()),
         };
         let typed = format!("key {:?}", Key::Text("á".into()));
-        assert_eq!(handed((false, false, true, false), acute)?, [typed], "AltGr");
+        assert_eq!(
+            handed((false, false, true, false), acute)?,
+            [typed],
+            "AltGr"
+        );
         Ok(())
     }
 
@@ -7194,11 +7603,22 @@ mod tests {
             menu.add(list, Kind::MenuItem("Terminal".into()));
             // The click on the button opens the menu while its press is under way.
             app.shell.grab.pressed(7);
-            let popup = app.shell.show_popup(id, button, None, menu, Side::Bottom, true)?;
+            let popup = app
+                .shell
+                .show_popup(id, button, None, menu, Side::Bottom, true)?;
             app.shell.grab.released();
-            let quiet = |app: &App, s: SurfaceId| app.shell.ui(s).map(|ui| ui.quiet_focus.is_some());
-            assert_eq!(quiet(&app, id), Some(true), "the click left the button's ring hidden");
-            assert_eq!(quiet(&app, popup), Some(true), "and opened the menu without its ring");
+            let quiet =
+                |app: &App, s: SurfaceId| app.shell.ui(s).map(|ui| ui.quiet_focus.is_some());
+            assert_eq!(
+                quiet(&app, id),
+                Some(true),
+                "the click left the button's ring hidden"
+            );
+            assert_eq!(
+                quiet(&app, popup),
+                Some(true),
+                "and opened the menu without its ring"
+            );
             let event = KeyEvent {
                 time: 0,
                 raw_code,
@@ -7206,7 +7626,11 @@ mod tests {
                 utf8: None,
             };
             app.key(event, false);
-            assert_eq!(quiet(&app, id), Some(false), "{keysym:?} shows the button's ring");
+            assert_eq!(
+                quiet(&app, id),
+                Some(false),
+                "{keysym:?} shows the button's ring"
+            );
             if keysym == Keysym::Escape {
                 assert!(app.shell.popup.is_none(), "Escape closed the menu");
             } else {
@@ -7216,7 +7640,9 @@ mod tests {
             drop((app, receiver, event_loop, qh, queue, globals));
             conn.flush()?;
             drop(conn);
-            thread.join().map_err(|_| "the compositor's thread panicked")??;
+            thread
+                .join()
+                .map_err(|_| "the compositor's thread panicked")??;
         }
         Ok(())
     }
@@ -7244,7 +7670,10 @@ mod tests {
             Case::KeyedOther,
             Case::LineAfterClickedOther,
         ];
-        for (case, kept) in cases.into_iter().flat_map(|case| [(case, false), (case, true)]) {
+        for (case, kept) in cases
+            .into_iter()
+            .flat_map(|case| [(case, false), (case, true)])
+        {
             let (client, server) = UnixStream::pair()?;
             let offered = &[("wl_compositor", 4), ("wl_shm", 1), ("xdg_wm_base", 3)];
             let thread = compositor(server, offered);
@@ -7294,21 +7723,39 @@ mod tests {
                 menu.add(list, Kind::MenuItem("Lock".into()));
                 menu
             };
-            let first = app.shell.show_popup(id, anchor, None, menu(), Side::Bottom, true)?;
+            let first = app
+                .shell
+                .show_popup(id, anchor, None, menu(), Side::Bottom, true)?;
             app.shell.popup.as_mut().ok_or("the menu")?.grabs = kept;
             app.shell.get_mut(first).ok_or("the menu")?.drawn = true;
-            let second = app.shell.show_popup(id, anchor, None, menu(), Side::Bottom, true)?;
-            assert_eq!(first == second, kept, "{case:?}: the popup after the reopen");
+            let second = app
+                .shell
+                .show_popup(id, anchor, None, menu(), Side::Bottom, true)?;
+            assert_eq!(
+                first == second,
+                kept,
+                "{case:?}: the popup after the reopen"
+            );
             let ui = app.shell.ui(id).ok_or("the bar's surface")?;
-            assert_eq!(ui.focus(), Some(focus), "{case:?}, {kept}: the focus after the reopen");
+            assert_eq!(
+                ui.focus(),
+                Some(focus),
+                "{case:?}, {kept}: the focus after the reopen"
+            );
             let shown = ui.quiet_focus != Some(focus);
             assert_eq!(shown, ringed, "{case:?}, {kept}: the ring after the reopen");
-            assert_eq!(ui.is_expanded(button), anchor == button, "{case:?}, {kept}: expanded");
+            assert_eq!(
+                ui.is_expanded(button),
+                anchor == button,
+                "{case:?}, {kept}: expanded"
+            );
             queue.roundtrip(&mut app)?;
             drop((app, receiver, event_loop, qh, queue, globals));
             conn.flush()?;
             drop(conn);
-            thread.join().map_err(|_| "the compositor's thread panicked")??;
+            thread
+                .join()
+                .map_err(|_| "the compositor's thread panicked")??;
         }
         Ok(())
     }
@@ -7319,10 +7766,18 @@ mod tests {
     /// compositor cannot move a popup (xdg_wm_base before version 3).
     #[test]
     fn a_replaced_menu_keeps_the_grab_of_the_press_that_opened_it() -> Result<(), Error> {
-        const OLD: &[(&str, u32)] =
-            &[("wl_compositor", 4), ("wl_shm", 1), ("xdg_wm_base", 2), ("wl_seat", 1)];
-        const NEW: &[(&str, u32)] =
-            &[("wl_compositor", 4), ("wl_shm", 1), ("xdg_wm_base", 3), ("wl_seat", 1)];
+        const OLD: &[(&str, u32)] = &[
+            ("wl_compositor", 4),
+            ("wl_shm", 1),
+            ("xdg_wm_base", 2),
+            ("wl_seat", 1),
+        ];
+        const NEW: &[(&str, u32)] = &[
+            ("wl_compositor", 4),
+            ("wl_shm", 1),
+            ("xdg_wm_base", 3),
+            ("wl_seat", 1),
+        ];
         // The requests on the first popup: destroy 0, grab 1, reposition 2.
         for (offered, pressed, drawn, asked) in [
             (NEW, true, true, &[1, 2, 2, 0][..]),
@@ -7362,7 +7817,9 @@ mod tests {
             if pressed {
                 app.shell.grab.pressed(7);
             }
-            let first = app.shell.open_popup(id, button, menu("first"), Side::Bottom)?;
+            let first = app
+                .shell
+                .open_popup(id, button, menu("first"), Side::Bottom)?;
             app.shell.grab.released();
             let menu_surface = app.shell.get_mut(first).ok_or("the menu")?;
             (menu_surface.configured, menu_surface.drawn) = (drawn, drawn);
@@ -7371,8 +7828,14 @@ mod tests {
             };
             let popup = popup.xdg_popup().id().protocol_id();
             for title in ["second", "third"] {
-                let next = app.shell.open_popup(id, button, menu(title), Side::Bottom)?;
-                assert_eq!(next == first, kept, "{offered:?}, {pressed}, {drawn}: {title}");
+                let next = app
+                    .shell
+                    .open_popup(id, button, menu(title), Side::Bottom)?;
+                assert_eq!(
+                    next == first,
+                    kept,
+                    "{offered:?}, {pressed}, {drawn}: {title}"
+                );
                 let open = app.shell.get_mut(next).ok_or("the menu")?;
                 assert_eq!(open.ui.title, title);
                 assert!(!open.configured, "{title} waits for its place");
@@ -7383,7 +7846,9 @@ mod tests {
             drop((app, receiver, event_loop, qh, queue, globals));
             conn.flush()?;
             drop(conn);
-            let requests = thread.join().map_err(|_| "the compositor's thread panicked")??;
+            let requests = thread
+                .join()
+                .map_err(|_| "the compositor's thread panicked")??;
             let on_popup = requests.iter().filter(|(object, ..)| *object == popup);
             let on_popup: Vec<u16> = on_popup.map(|(_, opcode, _)| *opcode).collect();
             assert_eq!(on_popup, asked, "{offered:?}, {pressed}, {drawn}");
@@ -7420,7 +7885,12 @@ mod tests {
             let rect = match on {
                 Some("Power") => bar.widget(power).rect,
                 Some(_) => bar.widget(sound).rect,
-                None => Rect { x: -9.0, y: -9.0, w: 0.0, h: 0.0 },
+                None => Rect {
+                    x: -9.0,
+                    y: -9.0,
+                    w: 0.0,
+                    h: 0.0,
+                },
             };
             let at = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
             let id = app.shell.open_window(bar, "bar")?;
@@ -7429,7 +7899,10 @@ mod tests {
             menu.add(list, Kind::MenuItem("Lock".into()));
             app.shell.open_popup(id, power, menu, Side::Bottom)?;
             app.pointer_pressed(id, at, BTN_LEFT, 7);
-            assert!(app.shell.popup.is_none(), "{menu_bar}, {on:?}: the menu closes");
+            assert!(
+                app.shell.popup.is_none(),
+                "{menu_bar}, {on:?}: the menu closes"
+            );
             let ui = app.shell.ui_mut(id).ok_or("the bar")?;
             let clicked = ui.pointer_release(at.0, at.1, PointerButton::Primary);
             let expected = clicks.then_some(Event::Clicked(sound));
@@ -7438,7 +7911,9 @@ mod tests {
             drop((app, receiver, event_loop, qh, queue, globals));
             conn.flush()?;
             drop(conn);
-            thread.join().map_err(|_| "the compositor's thread panicked")??;
+            thread
+                .join()
+                .map_err(|_| "the compositor's thread panicked")??;
         }
         Ok(())
     }
@@ -7449,8 +7924,11 @@ mod tests {
     /// keyboard's mode, waits for nothing: no configure answers it.
     #[test]
     fn a_layer_surface_newly_stretched_waits_for_its_length() -> Result<(), Error> {
-        const OFFERED: &[(&str, u32)] =
-            &[("wl_compositor", 4), ("wl_shm", 1), ("zwlr_layer_shell_v1", 4)];
+        const OFFERED: &[(&str, u32)] = &[
+            ("wl_compositor", 4),
+            ("wl_shm", 1),
+            ("zwlr_layer_shell_v1", 4),
+        ];
         let (client, server) = UnixStream::pair()?;
         let thread = compositor(server, OFFERED);
         let conn = Connection::from_socket(client)?;
@@ -7473,7 +7951,10 @@ mod tests {
         app.shell.set_layer(id, &shown)?;
         app.changed(id, None);
         let panel = app.shell.get_mut(id).ok_or("the panel")?;
-        assert!(!panel.configured && !panel.drawn, "drawn before its length came");
+        assert!(
+            !panel.configured && !panel.drawn,
+            "drawn before its length came"
+        );
 
         panel.configured = true;
         app.changed(id, None);
@@ -7484,12 +7965,17 @@ mod tests {
         assert!(panel.configured, "waits for a configure that does not come");
         app.shell.set_layer(id, &hidden())?;
         let panel = app.shell.get_mut(id).ok_or("the panel")?;
-        assert!(panel.configured, "a surface no longer stretched has its own size");
+        assert!(
+            panel.configured,
+            "a surface no longer stretched has its own size"
+        );
 
         drop((app, receiver, event_loop, qh, queue, globals));
         conn.flush()?;
         drop(conn);
-        thread.join().map_err(|_| "the compositor's thread panicked")??;
+        thread
+            .join()
+            .map_err(|_| "the compositor's thread panicked")??;
         Ok(())
     }
 
@@ -7537,9 +8023,14 @@ mod tests {
         let mut formats = Formats::default();
         let read = application.dispatch_pending(&mut formats)?;
         assert_eq!(read, 0, "the application reads none");
-        assert_eq!(handed, keyboard, "the application names the driver's keyboard");
+        assert_eq!(
+            handed, keyboard,
+            "the application names the driver's keyboard"
+        );
         drop((handed, keyboard, seat, application, globals, driver, conn));
-        thread.join().map_err(|_| "the compositor's thread panicked")??;
+        thread
+            .join()
+            .map_err(|_| "the compositor's thread panicked")??;
         Ok(())
     }
 

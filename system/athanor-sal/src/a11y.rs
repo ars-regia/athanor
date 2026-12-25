@@ -79,9 +79,7 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
         | Kind::Island { .. }
         | Kind::Inline { .. }
         | Kind::CenterBox
-        | Kind::Fixed { .. } => {
-            Node::new(Role::GenericContainer)
-        }
+        | Kind::Fixed { .. } => Node::new(Role::GenericContainer),
         // GTK's calendar reaches AT-SPI as an unnamed panel, which AccessKit's Group is; a
         // GenericContainer would leave no node at all (accesskit_consumer, filters.rs).
         Kind::Calendar(_) => Node::new(Role::Group),
@@ -791,8 +789,9 @@ impl Ui {
         let Some(id) = widget_of(self, request.target_node) else {
             let slot = request.target_node.0 & ((1 << SLOT_BITS) - 1);
             if request.target_node.0 >> WIDGET_BITS == 0 && (slot as usize) < self.len() {
-                self.widgets
-                    .warn(format_args!("no action on slot {slot}: its widget was removed"));
+                self.widgets.warn(format_args!(
+                    "no action on slot {slot}: its widget was removed"
+                ));
             }
             return None;
         };
@@ -875,7 +874,10 @@ mod tests {
         let named = ui.picture(Ui::ROOT, pixel()?, "Hearth");
         ui.layout();
         let (decorates, named) = (node(&ui, decorates, 1.0), node(&ui, named, 1.0));
-        assert_eq!((decorates.role(), decorates.is_hidden()), (Role::Image, true));
+        assert_eq!(
+            (decorates.role(), decorates.is_hidden()),
+            (Role::Image, true)
+        );
         assert_eq!((named.role(), named.is_hidden()), (Role::Image, false));
         assert_eq!(named.label(), Some("Hearth"));
         Ok(())
@@ -963,8 +965,14 @@ mod tests {
             )
         };
         let (checked, off) = (Some(Toggled::True), Some(Toggled::False));
-        assert_eq!(read(check), (Role::CheckBox, Some("Check".into()), checked, true));
-        assert_eq!(read(switch), (Role::Switch, Some("Switch".into()), off, true));
+        assert_eq!(
+            read(check),
+            (Role::CheckBox, Some("Check".into()), checked, true)
+        );
+        assert_eq!(
+            read(switch),
+            (Role::Switch, Some("Switch".into()), off, true)
+        );
         assert_eq!(missing(&ui, &update), Vec::<WidgetId>::new());
         let click = ActionRequest {
             action: Action::Click,
@@ -1064,7 +1072,10 @@ mod tests {
         let old = ui.add(column, Kind::Button("Old".into()));
         ui.layout();
         let cached = node_id(old);
-        assert!(tree_update(&ui, 1.0).nodes.iter().any(|(n, _)| *n == cached));
+        assert!(tree_update(&ui, 1.0)
+            .nodes
+            .iter()
+            .any(|(n, _)| *n == cached));
         let click = |node| ActionRequest {
             action: Action::Click,
             target_tree: TreeId::ROOT,
@@ -1083,7 +1094,10 @@ mod tests {
         assert_eq!(ui.do_action(&click(cached)), None);
         assert_ne!(ui.focus(), Some(new));
         // A request on the node published for the new button acts on it.
-        assert_eq!(ui.do_action(&click(node_id(new))), Some(Event::Clicked(new)));
+        assert_eq!(
+            ui.do_action(&click(node_id(new))),
+            Some(Event::Clicked(new))
+        );
         // A text run's node names no widget, whatever its slot.
         assert_eq!(ui.do_action(&click(text_run_id(new, 0))), None);
     }
@@ -1105,7 +1119,11 @@ mod tests {
         // The next removal would bring them back to the first widget's: the slot is retired.
         ui.remove_children(column);
         let next = ui.add(column, Kind::Button("Next".into()));
-        assert_ne!(next.index(), first.index(), "a retired slot holds no widget again");
+        assert_ne!(
+            next.index(),
+            first.index(),
+            "a retired slot holds no widget again"
+        );
         assert_eq!(widget_of(&ui, cached), None);
         ui.layout();
         let click = ActionRequest {
@@ -1233,22 +1251,43 @@ mod tests {
         ui.layout();
         let read = |ui: &Ui, id: WidgetId| {
             let n = node(ui, id, 1.0);
-            (n.role(), n.label().map(str::to_owned), n.toggled(), n.is_expanded())
+            (
+                n.role(),
+                n.label().map(str::to_owned),
+                n.toggled(),
+                n.is_expanded(),
+            )
         };
         assert_eq!(
             read(&ui, check),
-            (Role::MenuItemCheckBox, Some("Mute".into()), Some(Toggled::True), None)
+            (
+                Role::MenuItemCheckBox,
+                Some("Mute".into()),
+                Some(Toggled::True),
+                None
+            )
         );
         assert_eq!(
             read(&ui, radio),
-            (Role::MenuItemRadio, Some("Low".into()), Some(Toggled::False), None)
+            (
+                Role::MenuItemRadio,
+                Some("Low".into()),
+                Some(Toggled::False),
+                None
+            )
         );
-        assert_eq!(read(&ui, item), (Role::MenuItem, Some("More".into()), None, Some(false)));
+        assert_eq!(
+            read(&ui, item),
+            (Role::MenuItem, Some("More".into()), None, Some(false))
+        );
         assert_eq!(node(&ui, item, 1.0).has_popup(), Some(HasPopup::Menu));
         assert_eq!(ui.activate(item), None);
         let title = ui.widget(page).children[0];
         assert_eq!(read(&ui, item).3, Some(true));
-        assert_eq!(read(&ui, title), (Role::MenuItem, Some("More".into()), None, Some(true)));
+        assert_eq!(
+            read(&ui, title),
+            (Role::MenuItem, Some("More".into()), None, Some(true))
+        );
     }
 
     #[test]
@@ -1423,20 +1462,46 @@ mod tests {
             node.text(0, -1).expect("the Text interface")
         };
         let mut ui = Ui::new("Schedule", Theme::default(), false);
-        let id = ui.time_entry(Ui::ROOT, &text, true, crate::Time { hour: 19, minute: 59 });
+        let id = ui.time_entry(
+            Ui::ROOT,
+            &text,
+            true,
+            crate::Time {
+                hour: 19,
+                minute: 59,
+            },
+        );
         ui.layout();
         assert_eq!(read(&ui, "Start"), (AtspiRole::Panel, None));
-        assert_eq!(read(&ui, "Hours"), (AtspiRole::SpinButton, Some((7.0, 1.0, 12.0))));
-        assert_eq!(read(&ui, "Minutes"), (AtspiRole::SpinButton, Some((59.0, 0.0, 59.0))));
+        assert_eq!(
+            read(&ui, "Hours"),
+            (AtspiRole::SpinButton, Some((7.0, 1.0, 12.0)))
+        );
+        assert_eq!(
+            read(&ui, "Minutes"),
+            (AtspiRole::SpinButton, Some((59.0, 0.0, 59.0)))
+        );
         assert_eq!(read(&ui, "PM").0, AtspiRole::Button);
         assert_eq!(shown(&ui, "Hours"), "7");
         assert_eq!(missing(&ui, &tree_update(&ui, 1.0)), Vec::<WidgetId>::new());
         ui.set_twelve_hour(id, false);
         ui.set_time(id, crate::Time { hour: 7, minute: 5 });
         ui.layout();
-        assert_eq!(read(&ui, "Hours"), (AtspiRole::SpinButton, Some((7.0, 0.0, 23.0))));
-        assert_eq!((shown(&ui, "Hours"), shown(&ui, "Minutes")), ("07".into(), "05".into()));
-        ui.set_time(id, crate::Time { hour: 19, minute: 59 });
+        assert_eq!(
+            read(&ui, "Hours"),
+            (AtspiRole::SpinButton, Some((7.0, 0.0, 23.0)))
+        );
+        assert_eq!(
+            (shown(&ui, "Hours"), shown(&ui, "Minutes")),
+            ("07".into(), "05".into())
+        );
+        ui.set_time(
+            id,
+            crate::Time {
+                hour: 19,
+                minute: 59,
+            },
+        );
         ui.layout();
 
         // The hours, the colon, the minutes, then AM/PM.
@@ -1450,16 +1515,41 @@ mod tests {
         };
         let changed = Some(Event::Changed(id));
         assert_eq!(ui.do_action(&request(Action::Increment, None)), changed);
-        assert_eq!(ui.time(id), Some(crate::Time { hour: 19, minute: 0 }), "wraps, no carry");
+        assert_eq!(
+            ui.time(id),
+            Some(crate::Time {
+                hour: 19,
+                minute: 0
+            }),
+            "wraps, no carry"
+        );
         assert_eq!(ui.do_action(&request(Action::Decrement, None)), changed);
-        assert_eq!(ui.time(id), Some(crate::Time { hour: 19, minute: 59 }));
+        assert_eq!(
+            ui.time(id),
+            Some(crate::Time {
+                hour: 19,
+                minute: 59
+            })
+        );
         let set = |v| request(Action::SetValue, Some(ActionData::NumericValue(v)));
         assert_eq!(ui.do_action(&set(30.0)), changed);
-        assert_eq!(ui.time(id), Some(crate::Time { hour: 19, minute: 30 }));
+        assert_eq!(
+            ui.time(id),
+            Some(crate::Time {
+                hour: 19,
+                minute: 30
+            })
+        );
         for refused in [60.0, -1.0, 2.5, f64::NAN] {
             assert_eq!(ui.do_action(&set(refused)), None, "{refused}");
         }
-        assert_eq!(ui.time(id), Some(crate::Time { hour: 19, minute: 30 }));
+        assert_eq!(
+            ui.time(id),
+            Some(crate::Time {
+                hour: 19,
+                minute: 30
+            })
+        );
     }
 
     #[test]
@@ -1567,7 +1657,10 @@ mod tests {
         let content: f32 = rows.iter().map(|&r| ui.widget(r).rect.h).sum();
         let offset = f64::from(content - 100.0);
         assert_eq!(n(scroll).role(), Role::ScrollView);
-        assert!(n(scroll).clips_children(), "a hit test finds no row out of view");
+        assert!(
+            n(scroll).clips_children(),
+            "a hit test finds no row out of view"
+        );
         let scrolled = (
             n(scroll).scroll_y(),
             n(scroll).scroll_y_min(),
@@ -1673,9 +1766,7 @@ mod tests {
         assert_eq!(node.and_then(Node::value), Some(value.as_str()));
 
         // One run per line as it is seen, in order, their text the whole value.
-        let runs: Vec<&Node> = (0..)
-            .map_while(|n| find(text_run_id(area, n)))
-            .collect();
+        let runs: Vec<&Node> = (0..).map_while(|n| find(text_run_id(area, n))).collect();
         assert!(runs.len() > 2, "{} runs: the long line wraps", runs.len());
         assert_eq!(runs[0].value(), Some("first\n"));
         let joined: String = runs.iter().filter_map(|r| r.value()).collect();
@@ -1687,7 +1778,10 @@ mod tests {
 
         // A single-line field keeps its one run at `id | 1 << 40`.
         assert_eq!(text_run_id(field, 0), NodeId(node_id(field).0 | 1 << 40));
-        assert_eq!(find(text_run_id(field, 0)).and_then(Node::value), Some("one"));
+        assert_eq!(
+            find(text_run_id(field, 0)).and_then(Node::value),
+            Some("one")
+        );
         assert!(find(text_run_id(field, 1)).is_none());
     }
 
@@ -1731,7 +1825,9 @@ mod tests {
         ui.layout();
         let update = tree_update(&ui, 1.0);
         let find = |id| update.nodes.iter().find(|(n, _)| *n == id).map(|(_, n)| n);
-        let selection = find(node_id(area)).and_then(|n| n.text_selection()).copied();
+        let selection = find(node_id(area))
+            .and_then(|n| n.text_selection())
+            .copied();
         assert_eq!(selection, Some(caret(at(text_run_id(area, 1), 0))));
         assert_eq!(find(text_run_id(area, 1)).and_then(Node::value), Some(""));
     }
@@ -1843,16 +1939,25 @@ mod tests {
         let n = node(&ui, field, 1.0);
         assert!(n.children().contains(&aid_id(field, 0)));
         assert_eq!(n.placeholder(), Some("Password"));
-        assert!(tree_update(&ui, 1.0).nodes.iter().any(|(id, _)| *id == aid_id(field, 0)));
+        assert!(tree_update(&ui, 1.0)
+            .nodes
+            .iter()
+            .any(|(id, _)| *id == aid_id(field, 0)));
         let toggled = |ui: &Ui| aids(ui, field, 1.0)[0].1.toggled();
         assert_eq!(toggled(&ui), Some(Toggled::False));
         ui.set_peek(field, true);
         assert_eq!(named(&ui)[0].2.as_deref(), Some("Hide Text"));
         assert_eq!(toggled(&ui), Some(Toggled::True));
-        assert_eq!(node(&ui, field, 1.0).value(), Some("\u{25CF}".repeat(3).as_str()));
+        assert_eq!(
+            node(&ui, field, 1.0).value(),
+            Some("\u{25CF}".repeat(3).as_str())
+        );
         ui.set_caps_lock(true, true);
         let names: Vec<_> = named(&ui).into_iter().map(|(_, _, name)| name).collect();
-        assert_eq!(names, [Some("Hide Text".into()), Some("Caps Lock is on".into())]);
+        assert_eq!(
+            names,
+            [Some("Hide Text".into()), Some("Caps Lock is on".into())]
+        );
         assert!(node(&ui, field, 1.0).children().contains(&aid_id(field, 1)));
         // A plain field has none.
         let plain = ui.password(Ui::ROOT, "Other");
@@ -1878,7 +1983,10 @@ mod tests {
             aids.map(|(_, n)| n.label().map(str::to_owned)).collect()
         };
         let name = |text: &str| Some(text.to_owned());
-        assert_eq!(names(&ui), [name("Mostra il testo"), name("Bloc Maiusc attivo")]);
+        assert_eq!(
+            names(&ui),
+            [name("Mostra il testo"), name("Bloc Maiusc attivo")]
+        );
         ui.key(crate::Key::Text("pin".into()));
         ui.set_peek(field, true);
         assert_eq!(names(&ui)[0], name("Nascondi il testo"));
@@ -1899,7 +2007,10 @@ mod tests {
         };
         let eye = &aids(&ui, field, 1.0)[0].1;
         assert!(eye.supports_action(Action::Click));
-        assert!(!eye.supports_action(Action::Focus), "no stop of the Tab key, as GTK's");
+        assert!(
+            !eye.supports_action(Action::Focus),
+            "no stop of the Tab key, as GTK's"
+        );
         assert_eq!(ui.do_action(&click(aid_id(field, 0))), None);
         assert!(ui.is_peeking(field), "the click showed the characters");
         ui.do_action(&click(aid_id(field, 0)));
@@ -1907,7 +2018,10 @@ mod tests {
         // Not the Caps Lock warning, nor another action.
         ui.set_caps_lock(true, true);
         ui.do_action(&click(aid_id(field, 1)));
-        let focus = ActionRequest { action: Action::Focus, ..click(aid_id(field, 0)) };
+        let focus = ActionRequest {
+            action: Action::Focus,
+            ..click(aid_id(field, 0))
+        };
         ui.do_action(&focus);
         assert!(!ui.is_peeking(field));
         // Nor the eye of a field that is not sensitive.
@@ -2051,11 +2165,16 @@ mod tests {
         let mut strings = Vec::new();
         for granularity in [Granularity::Char, Granularity::Word, Granularity::Line] {
             for offset in 0..5 {
-                let (said, ..) = node.string_at_offset(offset, granularity).expect("a string");
+                let (said, ..) = node
+                    .string_at_offset(offset, granularity)
+                    .expect("a string");
                 strings.push(said);
             }
         }
-        assert!(strings.iter().any(|said| said == "●"), "a character is a mask");
+        assert!(
+            strings.iter().any(|said| said == "●"),
+            "a character is a mask"
+        );
         let labels: Vec<String> = tree_update(&ui, 1.0)
             .nodes
             .iter()
@@ -2188,9 +2307,7 @@ mod tests {
                     Event::Object {
                         event: ObjectEvent::Announcement(text, politeness),
                         ..
-                    } => heard
-                        .announcements
-                        .push((text, format!("{politeness:?}"))),
+                    } => heard.announcements.push((text, format!("{politeness:?}"))),
                     Event::Window {
                         name,
                         event: WindowEvent::Deactivated,
@@ -2249,7 +2366,10 @@ mod tests {
         ui.layout();
         assert_eq!(root(&ui), (AtspiRole::Frame, "Volume 45 percent".into()));
         ui.root_role = RootRole::Status;
-        assert_eq!(root(&ui), (AtspiRole::StatusBar, "Volume 45 percent".into()));
+        assert_eq!(
+            root(&ui),
+            (AtspiRole::StatusBar, "Volume 45 percent".into())
+        );
         ui.root_role = RootRole::AlertDialog;
         ui.title = "Shut down now?".into();
         assert_eq!(root(&ui), (AtspiRole::Alert, "Shut down now?".into()));
@@ -2303,17 +2423,26 @@ mod tests {
                 .expect("the node reaches AT-SPI");
             let state = node.state();
             let states = [State::Checkable, State::Checked, State::Pressed];
-            (node.role().expect("a role"), states.map(|s| state.contains(s)))
+            (
+                node.role().expect("a role"),
+                states.map(|s| state.contains(s)),
+            )
         };
         let radio = AtspiRole::RadioButton;
         assert_eq!(read(&ui, "Headphones"), (radio, [true, true, false]));
-        assert_eq!(read(&ui, "Headset with microphone"), (radio, [true, false, false]));
+        assert_eq!(
+            read(&ui, "Headset with microphone"),
+            (radio, [true, false, false])
+        );
         let toggle = (AtspiRole::ToggleButton, [false, false, true]);
         assert_eq!(read(&ui, "Island"), toggle);
         assert_eq!(ui.activate(headset), Some(Event::Selected(headset)));
         assert!(!ui.is_active(headphones));
         assert_eq!(read(&ui, "Headphones"), (radio, [true, false, false]));
-        assert_eq!(read(&ui, "Headset with microphone"), (radio, [true, true, false]));
+        assert_eq!(
+            read(&ui, "Headset with microphone"),
+            (radio, [true, true, false])
+        );
     }
 
     /// A drop-down reaches AT-SPI as GTK's DropDown with the name and the tooltip the panels set:
@@ -2439,7 +2568,10 @@ mod tests {
             }
         }
         let heard = heard.lock().expect("not poisoned");
-        let expected = [("The action did not complete.".to_owned(), "Polite".to_owned())];
+        let expected = [(
+            "The action did not complete.".to_owned(),
+            "Polite".to_owned(),
+        )];
         assert_eq!(heard.announcements, expected);
     }
 
@@ -2463,7 +2595,10 @@ mod tests {
             }
         }
         let heard = heard.lock().expect("not poisoned");
-        let expected = [("The action did not complete.".to_owned(), "Polite".to_owned())];
+        let expected = [(
+            "The action did not complete.".to_owned(),
+            "Polite".to_owned(),
+        )];
         assert_eq!(heard.announcements, expected);
     }
 
@@ -2493,7 +2628,11 @@ mod tests {
         let root = adapter.platform_node(adapter.root_id());
         let line = find(&root, "A second line").expect("the label reaches AT-SPI");
         assert_eq!(line.supports_text().ok(), Some(true));
-        assert_eq!(line.child_count().ok(), Some(0), "its run is not a node of AT-SPI");
+        assert_eq!(
+            line.child_count().ok(),
+            Some(0),
+            "its run is not a node of AT-SPI"
+        );
     }
 
     /// A list's heading reads as a heading named by its text, which Orca's heading navigation
@@ -2575,7 +2714,10 @@ mod tests {
         let (adapter, _) = at_spi(&ui);
         let root = adapter.platform_node(adapter.root_id());
         let child = |node: &accesskit_atspi_common::PlatformNode| {
-            node.child_at_index(0).ok().flatten().map(|c| node.relative(c))
+            node.child_at_index(0)
+                .ok()
+                .flatten()
+                .map(|c| node.relative(c))
         };
         let pane = child(&root).expect("the scroll reaches AT-SPI");
         assert_eq!(pane.role().expect("a role"), AtspiRole::ScrollPane);
@@ -2613,7 +2755,11 @@ mod tests {
                 adapter.update(update);
             }
         }
-        assert_eq!(heard.lock().expect("not poisoned").expanded, [false], "once");
+        assert_eq!(
+            heard.lock().expect("not poisoned").expanded,
+            [false],
+            "once"
+        );
     }
 
     /// An announcement asked for before a surface leaves the accessibility tree and not yet
@@ -2626,7 +2772,10 @@ mod tests {
         let (mut adapter, heard) = at_spi(&ui);
         ui.announce("Volume 45 percent", Priority::Polite);
         leave(&mut adapter, &Mutex::new(None), &mut ui, 1.0, false);
-        assert!(ui.announcement.is_none(), "the next adapter would announce it");
+        assert!(
+            ui.announcement.is_none(),
+            "the next adapter would announce it"
+        );
         ui.announce("Volume 50 percent", Priority::Polite);
         let tree = rejoining(&mut ui, 1.0);
         assert!(tree.nodes.iter().all(|(id, _)| *id != ANNOUNCEMENT));
@@ -2659,7 +2808,10 @@ mod tests {
         assert_eq!(heard.deactivated, ["What did you plug in?"]);
         assert!(heard.registered.is_empty(), "{:?}", heard.registered);
         let initial = initial.lock().expect("not poisoned");
-        assert!(initial.is_none(), "an adapter not active yet would register the whole tree");
+        assert!(
+            initial.is_none(),
+            "an adapter not active yet would register the whole tree"
+        );
     }
 
     #[test]

@@ -736,10 +736,18 @@ mod tests {
         let rows = ((400.0 / (ui.widget(tiles[0]).rect.h + ui.theme.gap)).floor() as usize).max(1);
         // A page is the rows the viewport holds, whatever the columns; the last tile ends it.
         let page = |columns: usize| tiles.get(rows * columns).or(tiles.last()).copied();
-        assert_eq!(ui.grid_target(grid, &Key::PageDown), page(wide), "{rows} rows of {wide}");
+        assert_eq!(
+            ui.grid_target(grid, &Key::PageDown),
+            page(wide),
+            "{rows} rows of {wide}"
+        );
         ui.min_width = 300.0;
         ui.layout();
-        assert_eq!(ui.grid_target(grid, &Key::PageDown), page(cols), "{rows} rows of {cols}");
+        assert_eq!(
+            ui.grid_target(grid, &Key::PageDown),
+            page(cols),
+            "{rows} rows of {cols}"
+        );
     }
 
     #[test]

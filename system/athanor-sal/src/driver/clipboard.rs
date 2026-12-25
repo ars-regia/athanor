@@ -27,7 +27,6 @@ use smithay_client_toolkit::reexports::protocols::wp::primary_selection::zv1::cl
 use std::cell::Cell;
 use std::io::{self, Read, Write};
 use std::rc::Rc;
-use zeroize::{Zeroize, Zeroizing};
 use std::time::Duration;
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::{
@@ -35,6 +34,7 @@ use wayland_client::protocol::{
     wl_seat::WlSeat, wl_surface::WlSurface,
 };
 use wayland_client::{Connection, QueueHandle};
+use zeroize::{Zeroize, Zeroizing};
 
 /// The types of text offered and read, best first: UTF-8 text by its MIME name and by the name
 /// X11 clients know it by, then plain text.

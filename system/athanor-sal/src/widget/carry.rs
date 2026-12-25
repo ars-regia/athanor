@@ -131,8 +131,9 @@ impl Map {
             let opener = ui.opener(id);
             let above = opener.map_or(parent, |item| items.iter().position(|i| i.id == item));
             let above = above.and_then(|above| items.get(above));
-            let (mut path, inside) =
-                above.map_or((Vec::new(), false), |above| (above.path.clone(), above.keyed));
+            let (mut path, inside) = above.map_or((Vec::new(), false), |above| {
+                (above.path.clone(), above.keyed)
+            });
             // The root's key names the view: see `Ui::carry`.
             let key = widget.key.as_deref().filter(|_| id != Ui::ROOT);
             let step = match key {
@@ -192,17 +193,25 @@ impl Map {
             return None;
         };
         let kind = item.kind;
-        Some(format!("a {kind} in use {why} and counts as gone: give it a key (Ui::set_key)"))
+        Some(format!(
+            "a {kind} in use {why} and counts as gone: give it a key (Ui::set_key)"
+        ))
     }
 
     /// The place in `now` of the gap before item `gap` of these: after the nearest item before
     /// it that is still there, else before the nearest one after it.
     fn place(&self, gap: usize, now: &Self) -> Place {
         if let Some(item) = (0..gap).rev().find_map(|at| self.find(at, now)) {
-            return Place { by: item.id, after: true };
+            return Place {
+                by: item.id,
+                after: true,
+            };
         }
         let next = (gap..self.items.len()).find_map(|at| self.find(at, now));
-        Place { by: next.map_or(Ui::ROOT, |item| item.id), after: false }
+        Place {
+            by: next.map_or(Ui::ROOT, |item| item.id),
+            after: false,
+        }
     }
 }
 
@@ -252,7 +261,12 @@ pub(super) struct Left {
 
 impl Left {
     fn is_empty(&self) -> bool {
-        let at = [self.focus, self.gap, self.press.map(|(at, _)| at), self.opener];
+        let at = [
+            self.focus,
+            self.gap,
+            self.press.map(|(at, _)| at),
+            self.opener,
+        ];
         at.iter().all(Option::is_none) && self.scrolls.is_empty()
     }
 }
@@ -330,7 +344,10 @@ impl Ui {
             return None;
         }
         match self.widgets[*widget.children.first()?].kind {
-            Kind::MenuEntry { mark: Mark::Back(item), .. } => Some(item),
+            Kind::MenuEntry {
+                mark: Mark::Back(item),
+                ..
+            } => Some(item),
             _ => None,
         }
     }
@@ -343,9 +360,11 @@ impl Ui {
         let focus = self.focus.filter(|&focus| gone(focus));
         let place = self.place.filter(|place| gone(place.by));
         let press = self.press.filter(|press| gone(press.widget));
-        let page = map.items.iter().map(|item| item.id).find(|&id| {
-            gone(id) && self.opener(id).is_some() && self.is_visible(id)
-        });
+        let page = map
+            .items
+            .iter()
+            .map(|item| item.id)
+            .find(|&id| gone(id) && self.opener(id).is_some() && self.is_visible(id));
         Left {
             focus: focus.and_then(|focus| map.at(focus)),
             quiet: self.quiet_focus.is_some(),
@@ -353,7 +372,11 @@ impl Ui {
             gap: place.and_then(|place| Some(map.at(place.by)? + usize::from(place.after))),
             press: press.and_then(|press| Some((map.at(press.widget)?, press))),
             opener: page.and_then(|page| map.at(self.opener(page)?)),
-            scrolls: if self.left.is_empty() { self.scrolled(&map) } else { Vec::new() },
+            scrolls: if self.left.is_empty() {
+                self.scrolled(&map)
+            } else {
+                Vec::new()
+            },
             map,
         }
     }
@@ -378,8 +401,14 @@ impl Ui {
                 (inside && self.is_visible(id) && r.bottom() > view.y && r.y < view.bottom())
                     .then_some(r.y - view.y)
             };
-            let focused = self.focus.and_then(|focus| Some((map.at(focus)?, seen(focus)?)));
-            let keyed = map.items.iter().enumerate().filter(|(_, i)| i.keyed && i.named);
+            let focused = self
+                .focus
+                .and_then(|focus| Some((map.at(focus)?, seen(focus)?)));
+            let keyed = map
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, i)| i.keyed && i.named);
             let same = self.scrolls(map, &item.path);
             out.push(Scrolled {
                 path: item.path.clone(),
@@ -450,14 +479,16 @@ impl Ui {
             }
             let mut seen = was.seen.iter();
             let item = seen.find_map(|&(at, y)| Some((left.map.find(at, &now)?.id, y)));
-            self.rescrolls.extend(item.map(|(item, y)| Rescroll { scroll, item, y }));
+            self.rescrolls
+                .extend(item.map(|(item, y)| Rescroll { scroll, item, y }));
         }
         if let Some((at, press)) = left.press {
             // A press in a field selects its text, which is not taken over.
-            let acts = |id: WidgetId| {
-                !matches!(self.widgets[id].kind, Kind::Field(_) | Kind::TextArea(_))
-            };
-            let to = self.same(left, at, &now).filter(|&(id, keyed)| keyed && acts(id));
+            let acts =
+                |id: WidgetId| !matches!(self.widgets[id].kind, Kind::Field(_) | Kind::TextArea(_));
+            let to = self
+                .same(left, at, &now)
+                .filter(|&(id, keyed)| keyed && acts(id));
             self.press = to.map(|(widget, _)| Press { widget, ..press });
         }
         if let Some(gap) = left.gap {
@@ -520,7 +551,11 @@ impl Ui {
         let Some(item) = left.opener.and_then(|at| left.map.find(at, now)) else {
             return;
         };
-        let Kind::MenuEntry { mark: Mark::Submenu(page), .. } = self.widgets[item.id].kind else {
+        let Kind::MenuEntry {
+            mark: Mark::Submenu(page),
+            ..
+        } = self.widgets[item.id].kind
+        else {
             return;
         };
         let Some(parent) = self.widgets[page].parent else {
@@ -551,9 +586,8 @@ impl Ui {
         let tree: Vec<WidgetId> = self.ids().collect();
         let position = |id: WidgetId| tree.iter().position(|&w| w == id);
         let by = position(place.by)?;
-        let past = |id: &&WidgetId| {
-            position(**id).is_some_and(|at| at > by || (at == by && !place.after))
-        };
+        let past =
+            |id: &&WidgetId| position(**id).is_some_and(|at| at > by || (at == by && !place.after));
         let stop = if backwards {
             chain.iter().rev().find(|id| !past(id)).or(chain.last())
         } else {

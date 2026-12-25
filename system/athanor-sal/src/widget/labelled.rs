@@ -150,8 +150,16 @@ mod tests {
         let (b, t) = (ui.widget(both).rect, ui.widget(text).rect);
         let shown = |id| ui.widget(id).text.as_ref().map_or(0.0, |l| l.width());
         assert!(16.0 + 4.0 + shown(both) > 32.0, "wider than the minimum");
-        assert_eq!(b.w, 16.0 + 4.0 + shown(both) + 2.0 * 8.0, "image, gap, text, padding");
-        assert_eq!(t.w, shown(text).max(32.0) + 2.0 * 8.0, "no gap without an image");
+        assert_eq!(
+            b.w,
+            16.0 + 4.0 + shown(both) + 2.0 * 8.0,
+            "image, gap, text, padding"
+        );
+        assert_eq!(
+            t.w,
+            shown(text).max(32.0) + 2.0 * 8.0,
+            "no gap without an image"
+        );
         assert_eq!(b.h, 32.0);
         assert!(ui.is_flat(both));
     }
@@ -159,7 +167,10 @@ mod tests {
     #[test]
     fn its_image_and_its_text_are_centred_together_and_mirrored() {
         let places = super::places;
-        assert_eq!(places((0.0, 100.0), Some(16.0), Some(40.0), 4.0, false), (20.0, 40.0));
+        assert_eq!(
+            places((0.0, 100.0), Some(16.0), Some(40.0), 4.0, false),
+            (20.0, 40.0)
+        );
         assert_eq!(
             places((0.0, 100.0), Some(16.0), Some(40.0), 4.0, true),
             (64.0, 20.0),
@@ -198,7 +209,10 @@ mod tests {
         ui.layout();
         assert_eq!(crate::focus::chain(&ui), [battery, clock]);
         let r = ui.widget(clock).rect;
-        assert_eq!(ui.click(r.center_x(), r.y + 1.0), Some(Event::Clicked(clock)));
+        assert_eq!(
+            ui.click(r.center_x(), r.y + 1.0),
+            Some(Event::Clicked(clock))
+        );
         assert_eq!(ui.focus(), Some(clock));
         assert_eq!(ui.key(Key::Enter), Some(Event::Clicked(clock)));
     }
@@ -281,7 +295,11 @@ mod tests {
         assert_eq!(node.description(), Some("50 %, charging"));
         let update = crate::a11y::tree_update(&ui, 1.0);
         let label = crate::a11y::row_label_id(button);
-        assert_eq!(node.children(), [label], "the text it shows, as a label inside it");
+        assert_eq!(
+            node.children(),
+            [label],
+            "the text it shows, as a label inside it"
+        );
         let shown = update.nodes.iter().find(|(id, _)| *id == label);
         assert_eq!(shown.map(|(_, n)| n.value()), Some(Some("50 %")));
         ui.set_shown_text(button, "");

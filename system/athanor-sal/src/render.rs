@@ -1,17 +1,17 @@
 //! Drawing: the whole window as one scene, at any scale. [`render`] rasterises it with vello_cpu
 //! into a premultiplied RGBA pixmap; `gpu.rs` hands the same scene to vello_gpu.
 
-use crate::text::{Brush, TextStyle};
 use crate::driver::Side;
+use crate::text::{Brush, TextStyle};
 use crate::theme::{Backdrop, Rgba, Theme, TitleBarStyle};
 use crate::widget::{
-    knob_rect, label_x, mark_rect, mark_size, slider_knob, slider_knob_x, Kind, Mark, Rect as WRect,
-    Ui, WidgetId, WindowButton,
+    knob_rect, label_x, mark_rect, mark_size, slider_knob, slider_knob_x, Kind, Mark,
+    Rect as WRect, Ui, WidgetId, WindowButton,
 };
 use parley::{Layout, PositionedLayoutItem};
+use std::sync::Arc;
 use vello_cpu::kurbo::{Affine, BezPath, Circle, Line, Rect, RoundedRect, Shape, Stroke};
 use vello_cpu::peniko::{Color, FontData, Gradient, ImageSampler};
-use std::sync::Arc;
 use vello_cpu::{Glyph, Image, ImageSource, Pixmap, PixmapMut, RenderContext};
 
 /// The error of drawing and of the GPU renderer: any error that can cross threads.
@@ -37,7 +37,12 @@ pub trait Canvas {
     fn stroke_path(&mut self, path: &BezPath);
     /// Fills `rect` with an image, scaled to it on each axis: the caller keeps the aspect ratio.
     fn fill_image(&mut self, resources: &Self::Resources, rect: &Rect, pixmap: &Arc<Pixmap>) {
-        let whole = Rect::new(0.0, 0.0, f64::from(pixmap.width()), f64::from(pixmap.height()));
+        let whole = Rect::new(
+            0.0,
+            0.0,
+            f64::from(pixmap.width()),
+            f64::from(pixmap.height()),
+        );
         self.fill_image_part(resources, rect, pixmap, &whole);
     }
     /// Fills `rect` with the part `source` of an image, in its pixels, scaled to it on each axis.
@@ -222,7 +227,11 @@ fn fitted(image: &crate::icon::Image, r: crate::widget::Rect) -> Rect {
 /// round the tile's first widget, its disc or its picture, which holds against an accent swatch
 /// where the accent fill does not.
 fn draw_selection_ring<C: Canvas>(ctx: &mut C, ui: &Ui, tile: WidgetId, t: &Theme) {
-    let Some(first) = ui.visible_children(tile).first().and_then(|&c| ui.widgets.get(c)) else {
+    let Some(first) = ui
+        .visible_children(tile)
+        .first()
+        .and_then(|&c| ui.widgets.get(c))
+    else {
         return;
     };
     // A text tile of the same grid has nothing to ring.
@@ -257,7 +266,8 @@ fn color(c: Rgba) -> Color {
 /// `base` with `part` of `ink` mixed in: a hovered control's fill, darker or lighter toward its
 /// text as libadwaita's, whose buttons go from 10 to 15 percent of the text colour on hover.
 pub(crate) fn mix(base: Rgba, ink: Rgba, part: f32) -> Rgba {
-    let channel = |b: u8, i: u8| (f32::from(b) + (f32::from(i) - f32::from(b)) * part).round() as u8;
+    let channel =
+        |b: u8, i: u8| (f32::from(b) + (f32::from(i) - f32::from(b)) * part).round() as u8;
     let ([r, g, b, a], [ri, gi, bi, _]) = (base.0, ink.0);
     Rgba([channel(r, ri), channel(g, gi), channel(b, bi), a])
 }
@@ -299,7 +309,10 @@ fn draw_tick<C: Canvas>(ctx: &mut C, ink: Rgba, mark: WRect) {
     ctx.set_paint(color(ink));
     ctx.set_stroke(Stroke::new(1.8));
     for (from, to) in [((0.24, 0.52), (0.42, 0.70)), ((0.42, 0.70), (0.76, 0.30))] {
-        let line = Line::new((x + from.0 * s, y + from.1 * s), (x + to.0 * s, y + to.1 * s));
+        let line = Line::new(
+            (x + from.0 * s, y + from.1 * s),
+            (x + to.0 * s, y + to.1 * s),
+        );
         ctx.stroke_path(&line.to_path(0.1));
     }
 }
@@ -309,7 +322,10 @@ fn draw_tick<C: Canvas>(ctx: &mut C, ink: Rgba, mark: WRect) {
 /// `view-conceal-symbolic`). Drawn, not taken from an icon theme, so that every program with
 /// the field has it.
 fn draw_eye<C: Canvas>(ctx: &mut C, t: &Theme, square: WRect, struck: bool) {
-    let (x, y) = (f64::from(square.center_x()), f64::from(square.y + square.h / 2.0));
+    let (x, y) = (
+        f64::from(square.center_x()),
+        f64::from(square.y + square.h / 2.0),
+    );
     let s = f64::from(t.font_size);
     let (half_w, half_h) = (s * 0.5, s * 0.3);
     let mut lids = BezPath::new();
@@ -330,7 +346,10 @@ fn draw_eye<C: Canvas>(ctx: &mut C, t: &Theme, square: WRect, struck: bool) {
 /// The Caps Lock warning of a trusted password field in `square`, as GTK's PasswordEntry's
 /// `caps-lock-symbolic`, which Adwaita does not have: an upward arrow over a bar.
 fn draw_caps_lock<C: Canvas>(ctx: &mut C, t: &Theme, square: WRect) {
-    let (x, y) = (f64::from(square.center_x()), f64::from(square.y + square.h / 2.0));
+    let (x, y) = (
+        f64::from(square.center_x()),
+        f64::from(square.y + square.h / 2.0),
+    );
     let s = f64::from(t.font_size);
     let (head, stem) = (s * 0.4, s * 0.18);
     let mut arrow = BezPath::new();
@@ -673,16 +692,18 @@ pub fn paint<C: Canvas>(
         };
         // A menu entry's label starts past the marks of its menu, as GTK's indicator size group.
         let indent = match ui.widgets[id].kind {
-            Kind::MenuItem(_) | Kind::MenuEntry { .. } => {
-                ui.widgets[id].parent.map_or(0.0, |menu| ui.menu_indent(menu))
-            }
+            Kind::MenuItem(_) | Kind::MenuEntry { .. } => ui.widgets[id]
+                .parent
+                .map_or(0.0, |menu| ui.menu_indent(menu)),
             _ => 0.0,
         };
         // The top of a preference row's second line, which its title sits on (Ui::switch_row).
         let second_line = ui
             .switch_line(id)
             .and_then(|_| ui.visible_children(id).first().copied());
-        let second_line = second_line.and_then(|line| ui.widgets.get(line)).map(|w| w.rect.y);
+        let second_line = second_line
+            .and_then(|line| ui.widgets.get(line))
+            .map(|w| w.rect.y);
         // A trusted password field's eye and Caps Lock warning (Ui::field_aids).
         let aids = ui.field_aids(id);
         let widget = &mut ui.widgets[id];
@@ -735,12 +756,7 @@ pub fn paint<C: Canvas>(
                 if let Some(h) = heading {
                     let y = f64::from((h.bottom() + t.gap / 2.0).floor());
                     ctx.set_paint(color(t.border));
-                    ctx.fill_rect(&Rect::new(
-                        f64::from(r.x),
-                        y,
-                        f64::from(r.x + r.w),
-                        y + 1.0,
-                    ));
+                    ctx.fill_rect(&Rect::new(f64::from(r.x), y, f64::from(r.x + r.w), y + 1.0));
                 }
             }
             Kind::Arrangement(_) => {}
@@ -774,12 +790,7 @@ pub fn paint<C: Canvas>(
                 if mark.today && !mark.selected {
                     ctx.set_paint(color(t.accent));
                     let y = f64::from(r.bottom()) - 2.0;
-                    ctx.fill_rect(&Rect::new(
-                        f64::from(r.x),
-                        y,
-                        f64::from(r.x + r.w),
-                        y + 2.0,
-                    ));
+                    ctx.fill_rect(&Rect::new(f64::from(r.x), y, f64::from(r.x + r.w), y + 2.0));
                 }
                 if let Some(layout) = &widget.text {
                     let at = (
@@ -899,12 +910,7 @@ pub fn paint<C: Canvas>(
             Kind::Separator => {
                 let y = f64::from((r.y + r.h / 2.0).floor());
                 ctx.set_paint(color(t.border));
-                ctx.fill_rect(&Rect::new(
-                    f64::from(r.x),
-                    y,
-                    f64::from(r.x + r.w),
-                    y + 1.0,
-                ));
+                ctx.fill_rect(&Rect::new(f64::from(r.x), y, f64::from(r.x + r.w), y + 1.0));
             }
             // A flat row with its label at the start edge, after the room its menu leaves for
             // the marks, filled only under the pointer; a check, a radio or the way back from a
@@ -1305,7 +1311,9 @@ pub fn paint<C: Canvas>(
                 let empty = field.shown().is_empty() && !field.is_composing();
                 if empty && !field.placeholder.is_empty() {
                     let style = TextStyle::default();
-                    let hint = ui.text.layout(&field.placeholder, t.font_size, ui.rtl, &style);
+                    let hint = ui
+                        .text
+                        .layout(&field.placeholder, t.font_size, ui.rtl, &style);
                     let hint_x = if ui.rtl {
                         r.x + r.w - t.padding - hint.width()
                     } else {
@@ -1416,7 +1424,11 @@ fn scroll_indicator(ui: &Ui, id: crate::widget::WidgetId) -> Option<crate::widge
     let (r, w) = (ui.widgets[id].rect, crate::widget::SCROLL_BAR_WIDTH);
     let inset = crate::widget::SCROLL_BAR_INSET;
     let h = (height * height / content).max(16.0).min(height);
-    let x = if ui.rtl { r.x + inset } else { r.x + r.w - inset - w };
+    let x = if ui.rtl {
+        r.x + inset
+    } else {
+        r.x + r.w - inset - w
+    };
     let y = r.y + (height - h) * offset / (content - height);
     Some(crate::widget::Rect { x, y, w, h })
 }
@@ -1436,7 +1448,10 @@ mod tests {
     #[test]
     fn a_window_without_widgets_draws_one_pixel_at_least() -> Result<(), Error> {
         // Without a margin, as a surface whose widgets place themselves by their own margins.
-        let theme = crate::Theme { margin: 0.0, ..crate::Theme::default() };
+        let theme = crate::Theme {
+            margin: 0.0,
+            ..crate::Theme::default()
+        };
         let mut ui = crate::Ui::new("Hidden", theme, false);
         assert_eq!(ui.layout(), (0.0, 0.0));
         assert_eq!(layout(&mut ui, 1.0)?, (1, 1));
@@ -1469,7 +1484,10 @@ mod tests {
         scale: f32,
     ) -> Result<Vec<[u8; 3]>, Error> {
         let height = pixels.len() as u32 / width;
-        let rgba = pixels.iter().flat_map(|&[r, g, b]| [r, g, b, 255]).collect();
+        let rgba = pixels
+            .iter()
+            .flat_map(|&[r, g, b]| [r, g, b, 255])
+            .collect();
         let image = crate::Image::from_rgba8(width, height, rgba)?;
         let theme = crate::Theme {
             margin: 0.0,
@@ -1492,7 +1510,10 @@ mod tests {
     fn zoom_crops_as_the_wallpapers_library_does() {
         // athanor-wallpaper's zoom.rs tests, case by case.
         assert_eq!(zoom((1920, 1080), (960, 540)), Some((0, 0, 1920, 1080)));
-        assert_eq!(zoom((4000, 1000), (1000, 1000)), Some((1500, 0, 1000, 1000)));
+        assert_eq!(
+            zoom((4000, 1000), (1000, 1000)),
+            Some((1500, 0, 1000, 1000))
+        );
         assert_eq!(zoom((1000, 4000), (2000, 1000)), Some((0, 1750, 1000, 500)));
         assert_eq!(zoom((101, 100), (100, 100)), Some((0, 0, 100, 100)));
         assert_eq!(zoom((0, 10), (10, 10)), None);
@@ -1616,11 +1637,17 @@ mod tests {
             } else {
                 (t.surface, t.text)
             };
-            let (fill, m) = (mix(fill, ink, HOVER).0, mark_rect(r, false, (w, h), is_switch));
+            let (fill, m) = (
+                mix(fill, ink, HOVER).0,
+                mark_rect(r, false, (w, h), is_switch),
+            );
             let knob = t.switch_colours(active, true).knob.0;
             let outline = t.check_colours(active, true).outline.0;
             // A corner of the mark's fill, clear of the knob and the tick.
-            let (x, y) = (m.x + m.w * if active { 0.25 } else { 0.75 }, m.y + m.h * 0.8);
+            let (x, y) = (
+                m.x + m.w * if active { 0.25 } else { 0.75 },
+                m.y + m.h * 0.8,
+            );
             let hovered = render(&mut ui, 1.0)?;
             let i = 4 * (usize::from(hovered.width()) * y as usize + x as usize);
             assert_eq!(hovered.data_as_u8_slice()[i..i + 4].to_vec(), fill.to_vec());
@@ -1634,7 +1661,10 @@ mod tests {
                 // The box's start edge, in the outline the theme gives it in both states (#1909).
                 let (x, y) = (m.x, m.y + m.h / 2.0);
                 let i = 4 * (usize::from(hovered.width()) * y as usize + x as usize);
-                assert_eq!(hovered.data_as_u8_slice()[i..i + 4].to_vec(), outline.to_vec());
+                assert_eq!(
+                    hovered.data_as_u8_slice()[i..i + 4].to_vec(),
+                    outline.to_vec()
+                );
             }
             ui.pointer_leave();
             assert_eq!(hash(&render(&mut ui, 1.0)?), hash(&plain));
@@ -1709,13 +1739,20 @@ mod tests {
         let ring = ui.theme.focus.0.to_vec();
         let has_ring = |ui: &mut crate::Ui| -> Result<bool, Error> {
             let pixmap = render(ui, 1.0)?;
-            Ok(pixmap.data_as_u8_slice().chunks(4).any(|px| px == ring.as_slice()))
+            Ok(pixmap
+                .data_as_u8_slice()
+                .chunks(4)
+                .any(|px| px == ring.as_slice()))
         };
         ui.focus_quietly(button);
         assert_eq!(ui.focus(), Some(button));
         assert!(!has_ring(&mut ui)?, "no ring before a key");
         ui.key(crate::widget::Key::Tab);
-        assert_eq!(ui.focus(), Some(button), "Tab comes back round to the one control");
+        assert_eq!(
+            ui.focus(),
+            Some(button),
+            "Tab comes back round to the one control"
+        );
         assert!(has_ring(&mut ui)?, "the ring once a key is pressed");
         Ok(())
     }
@@ -1797,8 +1834,16 @@ mod tests {
         let at = backdrop_pixel(black_to_white(90.0), (200.0, 100.0))?;
         assert!(at(0.0, 50.0)[0] < 4, "{:?}", at(0.0, 50.0));
         assert!(at(199.0, 50.0)[0] > 251, "{:?}", at(199.0, 50.0));
-        assert!(at(100.0, 10.0)[0].abs_diff(128) < 3, "{:?}", at(100.0, 10.0));
-        assert_eq!(at(100.0, 10.0)[1], at(100.0, 10.0)[0], "no background shows");
+        assert!(
+            at(100.0, 10.0)[0].abs_diff(128) < 3,
+            "{:?}",
+            at(100.0, 10.0)
+        );
+        assert_eq!(
+            at(100.0, 10.0)[1],
+            at(100.0, 10.0)[0],
+            "no background shows"
+        );
         // To the top: light at the top edge, dark at the bottom.
         let at = backdrop_pixel(black_to_white(0.0), (200.0, 100.0))?;
         assert!(at(100.0, 0.0)[0] > 251, "{:?}", at(100.0, 0.0));
@@ -1807,7 +1852,11 @@ mod tests {
         let at = backdrop_pixel_at(black_to_white(90.0), (200.0, 100.0), 1.5)?;
         assert!(at(0.0, 75.0)[0] < 4, "{:?}", at(0.0, 75.0));
         assert!(at(299.0, 75.0)[0] > 251, "{:?}", at(299.0, 75.0));
-        assert!(at(150.0, 15.0)[0].abs_diff(128) < 3, "{:?}", at(150.0, 15.0));
+        assert!(
+            at(150.0, 15.0)[0].abs_diff(128) < 3,
+            "{:?}",
+            at(150.0, 15.0)
+        );
         Ok(())
     }
 
@@ -1828,7 +1877,11 @@ mod tests {
         // Pixel centres: (0.5, 99.5) gives t = 0.1275, (199.5, 0.5) 0.8725, the middle 0.5.
         assert!(at(0.0, 99.0)[0].abs_diff(33) < 4, "{:?}", at(0.0, 99.0));
         assert!(at(199.0, 0.0)[0].abs_diff(222) < 4, "{:?}", at(199.0, 0.0));
-        assert!(at(100.0, 50.0)[0].abs_diff(128) < 4, "{:?}", at(100.0, 50.0));
+        assert!(
+            at(100.0, 50.0)[0].abs_diff(128) < 4,
+            "{:?}",
+            at(100.0, 50.0)
+        );
         Ok(())
     }
 
@@ -1845,7 +1898,11 @@ mod tests {
                 },
                 (200.0, 100.0),
             )?;
-            assert_eq!(at(100.0, 50.0), [0, 0xff, 0, 0xff], "the background, {angle}");
+            assert_eq!(
+                at(100.0, 50.0),
+                [0, 0xff, 0, 0xff],
+                "the background, {angle}"
+            );
         }
         Ok(())
     }
@@ -1868,9 +1925,20 @@ mod tests {
         let nested = discs([0.5, 0.5], vec![(0.5, red), (0.25, blue)]);
         let at = backdrop_pixel(nested, (200.0, 100.0))?;
         let reach = 100.0 * std::f32::consts::SQRT_2;
-        assert_eq!(at(100.0, 50.0), [0, 0, 0xff, 0xff], "the smaller disc, drawn last");
-        assert_eq!(at(100.0 + 0.25 * reach + 3.0, 50.0), [0xff, 0, 0, 0xff], "the larger");
-        assert_eq!(at(100.0 + 0.5 * reach + 3.0, 50.0), [0x40, 0x40, 0x40, 0xff]);
+        assert_eq!(
+            at(100.0, 50.0),
+            [0, 0, 0xff, 0xff],
+            "the smaller disc, drawn last"
+        );
+        assert_eq!(
+            at(100.0 + 0.25 * reach + 3.0, 50.0),
+            [0xff, 0, 0, 0xff],
+            "the larger"
+        );
+        assert_eq!(
+            at(100.0 + 0.5 * reach + 3.0, 50.0),
+            [0x40, 0x40, 0x40, 0xff]
+        );
         // Cropped, not squeezed: a disc about the canvas's top middle, 50 above the surface,
         // whose reach is sqrt(100^2 + 200^2) = 223.6, so a quarter of it, 55.9, ends 5.9 into
         // the surface. A canvas squeezed to the surface would put it 35.4 into it.
@@ -1910,10 +1978,26 @@ mod tests {
         let arrow = ui.arrow.as_mut().expect("marked");
         (arrow.side, arrow.at) = (Some(Side::Bottom), Some(fill.x + 40.0));
         let placed = render(&mut ui, 1.0)?;
-        assert_eq!(pixel(&placed, x, top - 3.0), island_fill, "the arrow, above the fill");
-        assert_eq!(pixel(&placed, x, top + 0.5), island_fill, "no outline under the arrow");
-        assert_eq!(pixel(&placed, x + 20.0, top + 0.5), border, "the outline beside it");
-        assert_eq!(pixel(&placed, x + 12.0, top - 3.0), background, "beside the arrow");
+        assert_eq!(
+            pixel(&placed, x, top - 3.0),
+            island_fill,
+            "the arrow, above the fill"
+        );
+        assert_eq!(
+            pixel(&placed, x, top + 0.5),
+            island_fill,
+            "no outline under the arrow"
+        );
+        assert_eq!(
+            pixel(&placed, x + 20.0, top + 0.5),
+            border,
+            "the outline beside it"
+        );
+        assert_eq!(
+            pixel(&placed, x + 12.0, top - 3.0),
+            background,
+            "beside the arrow"
+        );
         // A widget past the island's end: the arrow stays clear of the corner.
         let arrow = ui.arrow.as_mut().expect("marked");
         arrow.at = Some(fill.x + fill.w + 50.0);
@@ -1925,7 +2009,11 @@ mod tests {
         assert!(ui.set_ink(island, Some(warning)));
         let inked = render(&mut ui, 1.0)?;
         assert_eq!(pixel(&inked, x + 20.0, top + 0.5), warning.0.to_vec());
-        assert_eq!(pixel(&inked, clear, top - 3.0), island_fill, "the arrow keeps its fill");
+        assert_eq!(
+            pixel(&inked, clear, top - 3.0),
+            island_fill,
+            "the arrow keeps its fill"
+        );
         Ok(())
     }
 
@@ -2022,7 +2110,8 @@ mod tests {
         let t = &ui.theme;
         let fill = mix(t.surface, t.text, HOVER).0;
         let at = |p: &Pixmap| {
-            let i = 4 * (usize::from(p.width()) * (r.y + r.h / 2.0) as usize + (r.x + 4.0) as usize);
+            let i =
+                4 * (usize::from(p.width()) * (r.y + r.h / 2.0) as usize + (r.x + 4.0) as usize);
             p.data_as_u8_slice()[i..i + 4].to_vec()
         };
         assert_eq!(at(&plain), t.surface.0.to_vec());
@@ -2141,7 +2230,9 @@ mod tests {
             let mut ui = crate::Ui::new("Scroll", theme, rtl);
             let scroll = ui.scroll(crate::Ui::ROOT, 100.0);
             let list = ui.list(scroll, "Rows");
-            let rows: Vec<_> = (1..=50).map(|n| ui.list_row(list, &format!("Row {n}"))).collect();
+            let rows: Vec<_> = (1..=50)
+                .map(|n| ui.list_row(list, &format!("Row {n}")))
+                .collect();
             ui.add(crate::Ui::ROOT, crate::Kind::Button("After".into()));
             let pixmap = render(&mut ui, 1.0)?;
             let at = |x: f32, y: f32| {
@@ -2154,13 +2245,29 @@ mod tests {
             let middle = view.x + view.w / 2.0;
             assert_eq!(at(middle, view.y + 4.0), t.view.0.to_vec(), "rtl {rtl}");
             assert!(ui.widget(rows[49]).rect.y > view.bottom() + t.margin);
-            assert_eq!(at(middle, view.bottom() + 2.0), t.background.0.to_vec(), "rtl {rtl}");
+            assert_eq!(
+                at(middle, view.bottom() + 2.0),
+                t.background.0.to_vec(),
+                "rtl {rtl}"
+            );
             // The indicator sits at the top of the end edge: the right in LTR, the left in RTL.
-            let edge = if rtl { view.x + 3.5 } else { view.x + view.w - 3.5 };
-            let far = if rtl { view.x + view.w - 3.5 } else { view.x + 3.5 };
+            let edge = if rtl {
+                view.x + 3.5
+            } else {
+                view.x + view.w - 3.5
+            };
+            let far = if rtl {
+                view.x + view.w - 3.5
+            } else {
+                view.x + 3.5
+            };
             assert_eq!(at(edge, view.y + 8.0), t.border.0.to_vec(), "rtl {rtl}");
             assert_ne!(at(far, view.y + 8.0), t.border.0.to_vec(), "rtl {rtl}");
-            assert_ne!(at(edge, view.bottom() - 8.0), t.border.0.to_vec(), "rtl {rtl}");
+            assert_ne!(
+                at(edge, view.bottom() - 8.0),
+                t.border.0.to_vec(),
+                "rtl {rtl}"
+            );
         }
         Ok(())
     }
@@ -2183,10 +2290,14 @@ mod tests {
             let (ui, scroll, column, switches, natural) = page(rtl, 300.0);
             let bar = scroll_indicator(&ui, scroll).expect("the switches overflow the scroll");
             let size = mark_size(true, ui.theme.font_size);
-            let marks: Vec<_> =
-                switches.iter().map(|&id| mark_rect(ui.widget(id).rect, rtl, size, true)).collect();
+            let marks: Vec<_> = switches
+                .iter()
+                .map(|&id| mark_rect(ui.widget(id).rect, rtl, size, true))
+                .collect();
             // Some tracks lie level with the indicator, and none under it.
-            assert!(marks.iter().any(|m| m.y < bar.bottom() && bar.y < m.bottom()));
+            assert!(marks
+                .iter()
+                .any(|m| m.y < bar.bottom() && bar.y < m.bottom()));
             for mark in marks {
                 assert!(!overlaps(bar, mark), "rtl {rtl}: {bar:?} over {mark:?}");
             }
@@ -2194,8 +2305,15 @@ mod tests {
             // only while the indicator shows.
             let (tall, tall_scroll, tall_column, _, roomy) = page(rtl, 10_000.0);
             assert!(scroll_indicator(&tall, tall_scroll).is_none());
-            assert_eq!(tall.widget(tall_column).rect.w, tall.widget(tall_scroll).rect.w);
-            assert_eq!(ui.widget(column).rect.w, tall.widget(tall_column).rect.w, "rtl {rtl}");
+            assert_eq!(
+                tall.widget(tall_column).rect.w,
+                tall.widget(tall_scroll).rect.w
+            );
+            assert_eq!(
+                ui.widget(column).rect.w,
+                tall.widget(tall_column).rect.w,
+                "rtl {rtl}"
+            );
             assert!(natural > roomy, "rtl {rtl}");
         }
     }
@@ -2211,10 +2329,18 @@ mod tests {
         let children = ui.widget(center).children.clone();
         let (three, fourth) = (&children[..3], children[3]);
         let tree = crate::a11y::tree_update(&ui, 1.0);
-        let node = |id| tree.nodes.iter().find(|(n, _)| *n == crate::a11y::node_id(id));
+        let node = |id| {
+            tree.nodes
+                .iter()
+                .find(|(n, _)| *n == crate::a11y::node_id(id))
+        };
         let read = node(center).map(|(_, n)| n.children().to_vec());
         let three_read: Vec<_> = three.iter().map(|&c| crate::a11y::node_id(c)).collect();
-        assert_eq!(read, Some(three_read), "the centre box reads its first three children");
+        assert_eq!(
+            read,
+            Some(three_read),
+            "the centre box reads its first three children"
+        );
         assert!(node(fourth).is_none(), "no node of its own");
         let drawn: Vec<_> = paint_order(&ui).into_iter().map(|(id, _)| id).collect();
         assert!(three.iter().all(|c| drawn.contains(c)));
@@ -2285,7 +2411,10 @@ mod tests {
         assert_eq!(pixel(&plain, x, y), t.title_bar.0.to_vec());
         ui.pointer_motion(x, y);
         let hovered = render(&mut ui, 1.0)?;
-        assert_eq!(pixel(&hovered, x, y), mix(t.title_bar, t.text, HOVER).0.to_vec());
+        assert_eq!(
+            pixel(&hovered, x, y),
+            mix(t.title_bar, t.text, HOVER).0.to_vec()
+        );
         Ok(())
     }
 
@@ -2308,8 +2437,16 @@ mod tests {
         let after = render(&mut ui, 1.0)?;
         let ink = ui.theme.text.0.to_vec();
         let at = |y: f32| pixel(&after, c, y);
-        assert_eq!(at(top - 3.0), ink, "the ring hugs the image, 3 pixels off its top");
-        assert_ne!(at(cell.y + 1.0), ink, "and not the cell's edge, 14 pixels off");
+        assert_eq!(
+            at(top - 3.0),
+            ink,
+            "the ring hugs the image, 3 pixels off its top"
+        );
+        assert_ne!(
+            at(cell.y + 1.0),
+            ink,
+            "and not the cell's edge, 14 pixels off"
+        );
         assert_eq!(at(top + 2.0), vec![10, 200, 30, 255], "the image");
         Ok(())
     }
@@ -2327,18 +2464,35 @@ mod tests {
         let before = render(&mut ui, 1.0)?;
         let ink = ui.theme.text.0;
         let inked = |p: &Pixmap| {
-            p.data_as_u8_slice().as_chunks::<4>().0.iter().filter(|&&px| px == ink).count()
+            p.data_as_u8_slice()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|&&px| px == ink)
+                .count()
         };
         ui.select_row(swatch);
         let after = render(&mut ui, 1.0)?;
         // A ring of two pixels at a radius of about 19: well over a hundred pixels of ink.
-        assert!(inked(&after) >= inked(&before) + 100, "{} then {}", inked(&before), inked(&after));
+        assert!(
+            inked(&after) >= inked(&before) + 100,
+            "{} then {}",
+            inked(&before),
+            inked(&after)
+        );
         let r = ui.widget(swatch).rect;
         let c = r.center_x();
-        assert_eq!(pixel(&after, c, r.y + r.h / 2.0), accent.0.to_vec(), "the disc");
+        assert_eq!(
+            pixel(&after, c, r.y + r.h / 2.0),
+            accent.0.to_vec(),
+            "the disc"
+        );
         ui.select_row(text);
         let moved = render(&mut ui, 1.0)?;
-        assert!(inked(&moved) < inked(&after), "the ring went with the selection");
+        assert!(
+            inked(&moved) < inked(&after),
+            "the ring went with the selection"
+        );
         Ok(())
     }
 }

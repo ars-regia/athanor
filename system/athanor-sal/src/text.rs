@@ -122,7 +122,9 @@ impl TextContext {
         let first = family.and_then(|name| {
             let id = collection.family_id(name);
             if id.is_none() {
-                eprintln!("athanor-sal: no font family {name:?}; text keeps the system's sans-serif");
+                eprintln!(
+                    "athanor-sal: no font family {name:?}; text keeps the system's sans-serif"
+                );
             }
             id
         });
@@ -146,7 +148,15 @@ impl TextContext {
         style: &TextStyle,
         width: Option<f32>,
     ) -> Layout<Brush> {
-        shape(&mut self.layouts, &mut self.fonts, text, size, rtl, style, width)
+        shape(
+            &mut self.layouts,
+            &mut self.fonts,
+            text,
+            size,
+            rtl,
+            style,
+            width,
+        )
     }
 
     /// Shapes the characters a trusted password field shows, at `size`, into their one layout,
@@ -161,7 +171,15 @@ impl TextContext {
         self.shown_at = Some((size, rtl));
         let style = TextStyle::default();
         let layout = &mut *self.shown_layout;
-        shape_into(&mut self.shown, &mut self.fonts, layout, text, size, rtl, &style);
+        shape_into(
+            &mut self.shown,
+            &mut self.fonts,
+            layout,
+            text,
+            size,
+            rtl,
+            &style,
+        );
         finish(layout, None);
         layout
     }
@@ -186,10 +204,20 @@ impl TextContext {
     /// by one. Masks alone leave its record of brackets as it was.
     fn fill_shown(&mut self, size: f32, rtl: bool) {
         let pairs = crate::Ui::FIELD_MAX_CHARS / 2;
-        let fill: String = std::iter::once('\u{5D0}').chain("()".chars().cycle().take(pairs * 2)).collect();
+        let fill: String = std::iter::once('\u{5D0}')
+            .chain("()".chars().cycle().take(pairs * 2))
+            .collect();
         let style = TextStyle::default();
         let layout = &mut *self.shown_layout;
-        shape_into(&mut self.shown, &mut self.fonts, layout, &fill, size, rtl, &style);
+        shape_into(
+            &mut self.shown,
+            &mut self.fonts,
+            layout,
+            &fill,
+            size,
+            rtl,
+            &style,
+        );
         finish(layout, None);
     }
 }
@@ -436,7 +464,10 @@ impl TextField {
     /// overwritten as they hide ([`TextContext::forget_shown`]); none while it shows its masks,
     /// or holds nothing.
     fn peek_layout<'a>(&self, cx: &'a mut TextContext) -> Option<&'a Layout<Brush>> {
-        let shown = self.hidden.as_ref().filter(|s| self.peek && !s.as_str().is_empty())?;
+        let shown = self
+            .hidden
+            .as_ref()
+            .filter(|s| self.peek && !s.as_str().is_empty())?;
         let size = self.size;
         Some(cx.layout_shown(shown.as_str(), size, self.rtl))
     }
@@ -445,8 +476,15 @@ impl TextField {
     fn peek_caret_byte(&self) -> usize {
         let shown = self.password_text().unwrap_or_default();
         let caret = self.editor.raw_selection().focus().index();
-        let chars = self.editor.raw_text().get(..caret).map_or(0, |masks| masks.chars().count());
-        shown.char_indices().nth(chars).map_or(shown.len(), |(byte, _)| byte)
+        let chars = self
+            .editor
+            .raw_text()
+            .get(..caret)
+            .map_or(0, |masks| masks.chars().count());
+        shown
+            .char_indices()
+            .nth(chars)
+            .map_or(shown.len(), |(byte, _)| byte)
     }
 
     /// The layout drawn in the field: the characters while a trusted field shows them
@@ -604,7 +642,8 @@ impl TextField {
 
     /// Whether the selection is more than the caret; never while the input method composes.
     pub(crate) fn has_selection(&self) -> bool {
-        self.selection().is_some_and(|(anchor, focus)| anchor != focus)
+        self.selection()
+            .is_some_and(|(anchor, focus)| anchor != focus)
     }
 
     /// Whether an input method's composition is in progress.
@@ -841,7 +880,9 @@ impl TextField {
             let byte = parley::Cursor::from_point(layout, x, y).index();
             let shown = self.password_text().unwrap_or_default();
             let chars = shown.get(..byte).map_or(0, |s| s.chars().count());
-            return self.driver(cx).move_to_byte(chars.saturating_mul(MASK.len_utf8()));
+            return self
+                .driver(cx)
+                .move_to_byte(chars.saturating_mul(MASK.len_utf8()));
         }
         self.driver(cx).move_to_point(x, y);
     }
@@ -972,7 +1013,10 @@ mod tests {
         field.insert(&mut cx, "abc");
         assert!(!field.set_peek(true));
         assert!(!field.is_peeking());
-        assert_eq!(field.drawn_layout(&mut cx).width(), field.layout(&mut cx).width());
+        assert_eq!(
+            field.drawn_layout(&mut cx).width(),
+            field.layout(&mut cx).width()
+        );
     }
 
     /// An edit the masks and the hidden text cannot agree on, here one that leaves the caret
@@ -1245,7 +1289,9 @@ mod tests {
     fn first_sans(cx: &mut TextContext) -> Option<String> {
         let collection = &mut cx.fonts.collection;
         let first = collection.generic_families(GenericFamily::SansSerif).next();
-        first.and_then(|id| collection.family_name(id)).map(str::to_owned)
+        first
+            .and_then(|id| collection.family_name(id))
+            .map(str::to_owned)
     }
 
     #[test]
@@ -1256,7 +1302,10 @@ mod tests {
         // name such as "Noto Sans Arabic SemCond ExtLt" finds the id of "Noto Sans Arabic".
         let collection = &mut cx.fonts.collection;
         let names: Vec<String> = collection.family_names().map(str::to_owned).collect();
-        let ids: Vec<_> = names.iter().filter_map(|name| collection.family_id(name)).collect();
+        let ids: Vec<_> = names
+            .iter()
+            .filter_map(|name| collection.family_id(name))
+            .collect();
         let other = ids
             .into_iter()
             .filter_map(|id| collection.family_name(id).map(str::to_owned))

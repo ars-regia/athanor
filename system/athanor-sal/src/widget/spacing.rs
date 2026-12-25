@@ -43,14 +43,22 @@ mod tests {
         assert!(!ui.set_spacing(column, Some(2.0)), "unchanged");
         ui.layout();
         assert_eq!(pitch(&ui), height + 2.0);
-        assert_eq!(ui.widget(column).rect.h, 2.0 * height + 2.0, "measured with it");
+        assert_eq!(
+            ui.widget(column).rect.h,
+            2.0 * height + 2.0,
+            "measured with it"
+        );
 
         ui.set_spacing(column, Some(f32::NAN));
         ui.layout();
         assert_eq!(pitch(&ui), height, "not a length: none");
         ui.set_spacing(column, None);
         ui.layout();
-        assert_eq!(pitch(&ui), height + ui.theme.section_gap, "the theme's again");
+        assert_eq!(
+            pitch(&ui),
+            height + ui.theme.section_gap,
+            "the theme's again"
+        );
     }
 
     #[test]

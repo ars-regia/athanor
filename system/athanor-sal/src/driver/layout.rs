@@ -85,9 +85,11 @@ impl Layouts {
     pub(crate) fn latin(&self, raw_code: u32) -> Option<char> {
         let keymap = self.keymap.as_ref()?;
         let key = xkb::Keycode::new(raw_code.saturating_add(8));
-        (0..keymap.num_layouts()).find_map(|group| match keymap.key_get_syms_by_level(key, group, 0) {
-            [one] => one.key_char().filter(char::is_ascii_graphic),
-            _ => None,
+        (0..keymap.num_layouts()).find_map(|group| {
+            match keymap.key_get_syms_by_level(key, group, 0) {
+                [one] => one.key_char().filter(char::is_ascii_graphic),
+                _ => None,
+            }
         })
     }
 
@@ -213,7 +215,10 @@ mod tests {
         };
         assert!(super::super::navigates(&held(&[37, 133])), "Ctrl and Meta");
         assert!(!super::super::navigates(&held(&[133])), "Meta alone");
-        assert!(!super::super::navigates(&held(&[37, 134])), "Ctrl and Super");
+        assert!(
+            !super::super::navigates(&held(&[37, 134])),
+            "Ctrl and Super"
+        );
     }
 
     /// #1504: a shortcut names its key by the first layout that gives it a Latin character,
@@ -338,7 +343,10 @@ mod tests {
         assert_eq!(state.locked, held(true, false, false, false, true));
         // Caps Lock counts only as a lock: pressed or latched, it is not reported.
         assert!(!shifted().split([lock, lock, 0]).depressed.caps_lock);
-        assert_eq!(Layouts::default().split([alt, alt, alt]), ModifierState::default());
+        assert_eq!(
+            Layouts::default().split([alt, alt, alt]),
+            ModifierState::default()
+        );
     }
 
     fn us_it() -> Layouts {
@@ -372,7 +380,10 @@ mod tests {
     fn modifiers_without_a_group_change_change_nothing() {
         let mut layouts = us_it();
         assert!(!layouts.group(0));
-        assert!(!layouts.keymap(&keymap("English (US)", "German")), "the active one kept its name");
+        assert!(
+            !layouts.keymap(&keymap("English (US)", "German")),
+            "the active one kept its name"
+        );
     }
 
     #[test]
@@ -391,6 +402,10 @@ mod tests {
         assert_eq!(layouts.active(), None);
         assert!(!layouts.clear(), "nothing was named the second time");
         assert!(layouts.keymap(&keymap("English (US)", "Italian")));
-        assert_eq!(layouts.active(), Some((0, "English (US)".to_owned())), "a new keyboard starts at group 0");
+        assert_eq!(
+            layouts.active(),
+            Some((0, "English (US)".to_owned())),
+            "a new keyboard starts at group 0"
+        );
     }
 }

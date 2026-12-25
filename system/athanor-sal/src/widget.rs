@@ -18,13 +18,13 @@ mod exact_value;
 mod fixed;
 mod grid;
 mod horizontal;
-mod spacing;
-mod natural;
 pub(crate) mod labelled;
+mod natural;
 mod rows;
+mod spacing;
 mod strip;
-pub(crate) mod wheel;
 mod time;
+pub(crate) mod wheel;
 
 pub use arrangement::{Arrangement, ArrangementText, OutputRect};
 pub use calendar::{Calendar, CalendarText, Cell, Date};
@@ -144,7 +144,10 @@ impl Widgets {
 
     /// The generation of the slot at `index`, `None` past the arena and for a retired slot.
     pub(crate) fn generation(&self, index: usize) -> Option<u32> {
-        self.generations.get(index).copied().filter(|&g| g != RETIRED)
+        self.generations
+            .get(index)
+            .copied()
+            .filter(|&g| g != RETIRED)
     }
 
     /// Adds `widget` in a new slot, of generation 0.
@@ -1300,8 +1303,9 @@ impl Ui {
     /// When `parent` is past the widgets of this `Ui`.
     pub fn add(&mut self, parent: WidgetId, kind: Kind) -> WidgetId {
         if parent.index() < self.widgets.len() && !self.widgets.contains(parent) {
-            self.widgets
-                .warn(format_args!("nothing added under {parent:?}, a removed widget"));
+            self.widgets.warn(format_args!(
+                "nothing added under {parent:?}, a removed widget"
+            ));
             return parent;
         }
         if let Some(id) = self.reuse(parent) {
@@ -1313,8 +1317,9 @@ impl Ui {
         // The parent first: an id past the arena panics before the arena changes.
         let parent_children = &mut self.widgets[parent].children;
         if next >= MAX_WIDGETS {
-            self.widgets
-                .warn(format_args!("nothing added under {parent:?}: the Ui is full"));
+            self.widgets.warn(format_args!(
+                "nothing added under {parent:?}: the Ui is full"
+            ));
             return REFUSED;
         }
         let id = WidgetId(next as u32, 0);
@@ -1421,14 +1426,21 @@ impl Ui {
                 } else {
                     r.x + r.w - r.h - inward
                 };
-                Rect { x, y: r.y, w: r.h, h: r.h }
+                Rect {
+                    x,
+                    y: r.y,
+                    w: r.h,
+                    h: r.h,
+                }
             })
             .collect()
     }
 
     /// Whether `(x, y)` falls on the eye of trusted password field `id`.
     fn on_peek(&self, id: WidgetId, x: f32, y: f32) -> bool {
-        self.field_aids(id).first().is_some_and(|eye| eye.contains(x, y))
+        self.field_aids(id)
+            .first()
+            .is_some_and(|eye| eye.contains(x, y))
     }
 
     /// Whether trusted password field `id` shows its characters ([`Ui::trusted_password`]).
@@ -1456,7 +1468,10 @@ impl Ui {
     /// whether it showed them.
     pub(crate) fn hide_peek(&mut self) -> bool {
         let hidden = match self.focus.and_then(|id| self.widgets.get_mut(id)) {
-            Some(Widget { kind: Kind::Field(field), .. }) => field.set_peek(false),
+            Some(Widget {
+                kind: Kind::Field(field),
+                ..
+            }) => field.set_peek(false),
             _ => false,
         };
         self.settle_shown();
@@ -1536,7 +1551,13 @@ impl Ui {
     /// # Panics
     ///
     /// When `parent` names no widget of this `Ui`.
-    pub fn text_area(&mut self, parent: WidgetId, name: &str, text: &str, lines: usize) -> WidgetId {
+    pub fn text_area(
+        &mut self,
+        parent: WidgetId,
+        name: &str,
+        text: &str,
+        lines: usize,
+    ) -> WidgetId {
         let t = &self.theme;
         let width = t.field_width - 2.0 * t.padding;
         let mut area = TextField::area(name, text, (t.font_size, self.rtl), width, lines);
@@ -1554,7 +1575,14 @@ impl Ui {
     pub fn toggle(&mut self, parent: WidgetId, label: &str, active: bool) -> WidgetId {
         let label = label.to_owned();
         let radio = false;
-        self.add(parent, Kind::Toggle { label, active, radio })
+        self.add(
+            parent,
+            Kind::Toggle {
+                label,
+                active,
+                radio,
+            },
+        )
     }
 
     /// Adds a radio button showing `label`, the chosen one of its group when `active`: a
@@ -1567,7 +1595,14 @@ impl Ui {
     pub fn radio(&mut self, parent: WidgetId, label: &str, active: bool) -> WidgetId {
         let label = label.to_owned();
         let radio = true;
-        self.add(parent, Kind::Toggle { label, active, radio })
+        self.add(
+            parent,
+            Kind::Toggle {
+                label,
+                active,
+                radio,
+            },
+        )
     }
 
     /// Announces `text` to assistive technologies at `priority`, once, as a live region of the
@@ -1606,7 +1641,13 @@ impl Ui {
     /// When `menu` names no widget of this `Ui`.
     pub fn menu_check(&mut self, menu: WidgetId, label: &str, active: bool) -> WidgetId {
         let label = label.to_owned();
-        self.add(menu, Kind::MenuEntry { label, mark: Mark::Check(active) })
+        self.add(
+            menu,
+            Kind::MenuEntry {
+                label,
+                mark: Mark::Check(active),
+            },
+        )
     }
 
     /// Adds to `menu` an item showing `label` and a radio ring, filled when `active`. See
@@ -1617,7 +1658,13 @@ impl Ui {
     /// When `menu` names no widget of this `Ui`.
     pub fn menu_radio(&mut self, menu: WidgetId, label: &str, active: bool) -> WidgetId {
         let label = label.to_owned();
-        self.add(menu, Kind::MenuEntry { label, mark: Mark::Radio(active) })
+        self.add(
+            menu,
+            Kind::MenuEntry {
+                label,
+                mark: Mark::Radio(active),
+            },
+        )
     }
 
     /// Adds to `menu` an item showing `label` that opens a submenu, and the submenu's page: a
@@ -1635,8 +1682,20 @@ impl Ui {
         self.widgets[page].visible = false;
         let label = label.to_owned();
         let mark = Mark::Submenu(page);
-        let item = self.add(menu, Kind::MenuEntry { label: label.clone(), mark });
-        self.add(page, Kind::MenuEntry { label, mark: Mark::Back(item) });
+        let item = self.add(
+            menu,
+            Kind::MenuEntry {
+                label: label.clone(),
+                mark,
+            },
+        );
+        self.add(
+            page,
+            Kind::MenuEntry {
+                label,
+                mark: Mark::Back(item),
+            },
+        );
         (item, page)
     }
 
@@ -2137,7 +2196,14 @@ impl Ui {
     /// When `parent` names no widget of this `Ui`.
     pub fn list(&mut self, parent: WidgetId, name: &str) -> WidgetId {
         let name = name.to_owned();
-        self.add(parent, Kind::List { name, selected: None, grid: None })
+        self.add(
+            parent,
+            Kind::List {
+                name,
+                selected: None,
+                grid: None,
+            },
+        )
     }
 
     /// Adds a row showing `text` at the end of the list `list`.
@@ -2267,13 +2333,14 @@ impl Ui {
     /// or when its content fits.
     pub(crate) fn scroll_under(&self, x: f32, y: f32) -> Option<WidgetId> {
         let under = self.ids().filter(|&id| {
-            matches!(self.widgets[id].kind, Kind::Scroll { .. } | Kind::TextArea(_))
-                && self.points_at(id, x, y)
+            matches!(
+                self.widgets[id].kind,
+                Kind::Scroll { .. } | Kind::TextArea(_)
+            ) && self.points_at(id, x, y)
         });
         // The innermost: the one with the most ancestors.
-        let depth = |id: WidgetId| {
-            std::iter::successors(Some(id), |&w| self.widgets[w].parent).count()
-        };
+        let depth =
+            |id: WidgetId| std::iter::successors(Some(id), |&w| self.widgets[w].parent).count();
         under.max_by_key(|&id| depth(id))
     }
 
@@ -2613,7 +2680,10 @@ impl Ui {
             Some(id)
                 if !self.widgets[id].is_focusable()
                     || !self.is_visible(id)
-                    || !self.is_sensitive(id) => return,
+                    || !self.is_sensitive(id) =>
+            {
+                return
+            }
             Some(id) if self.focus != Some(id) => {
                 self.move_focus(Some(id));
                 self.reveal(id);
@@ -2799,10 +2869,18 @@ impl Ui {
             return None;
         }
         let pad = self.theme.island_padding;
-        let rects = self.visible_children(id).into_iter().map(|c| self.widgets[c].rect);
+        let rects = self
+            .visible_children(id)
+            .into_iter()
+            .map(|c| self.widgets[c].rect);
         let (x0, y0, x1, y1) = rects.fold(None, |acc: Option<(f32, f32, f32, f32)>, r| {
             let (x0, y0, x1, y1) = acc.unwrap_or((r.x, r.y, r.x + r.w, r.bottom()));
-            Some((x0.min(r.x), y0.min(r.y), x1.max(r.x + r.w), y1.max(r.bottom())))
+            Some((
+                x0.min(r.x),
+                y0.min(r.y),
+                x1.max(r.x + r.w),
+                y1.max(r.bottom()),
+            ))
         })?;
         Some(Rect {
             x: x0 - pad,
@@ -2874,7 +2952,9 @@ impl Ui {
             let w = Some(widget.rect.w);
             let given = match &mut widget.kind {
                 Kind::Tile(tile) => Some(&mut tile.placed),
-                Kind::List { grid: Some(grid), .. } => Some(&mut grid.placed),
+                Kind::List {
+                    grid: Some(grid), ..
+                } => Some(&mut grid.placed),
                 _ => widget.wrap.as_mut().map(|(_, given, _)| given),
             };
             if let Some(given) = given.filter(|given| **given != w) {
@@ -2922,7 +3002,9 @@ impl Ui {
         let style = widget.style.clone();
         let (w, h) = match &mut widget.kind {
             Kind::Menu => (pages, sizes.iter().map(|s| s.1).sum::<f32>()),
-            Kind::List { grid: Some(grid), .. } => grid::measure(&sizes, grid.placed, gap),
+            Kind::List {
+                grid: Some(grid), ..
+            } => grid::measure(&sizes, grid.placed, gap),
             Kind::List { .. } => {
                 let w = sizes.iter().map(|s| s.0).fold(0.0, f32::max);
                 (w, sizes.iter().map(|s| s.1).sum::<f32>())
@@ -2934,8 +3016,19 @@ impl Ui {
                 *height = length(*height);
                 *offset = offset.min(content - *height).max(0.0);
                 // The indicator's room, beside the content's width, while it shows (#1910).
-                let room = if content > *height { SCROLL_BAR_ROOM } else { 0.0 };
-                (w + room, if natural { content.min(*height) } else { *height })
+                let room = if content > *height {
+                    SCROLL_BAR_ROOM
+                } else {
+                    0.0
+                };
+                (
+                    w + room,
+                    if natural {
+                        content.min(*height)
+                    } else {
+                        *height
+                    },
+                )
             }
             // A line in the middle of a gap.
             Kind::Separator => (0.0, gap + 1.0),
@@ -2943,7 +3036,9 @@ impl Ui {
             // Its place gives it its size.
             Kind::Picture { .. } => (0.0, 0.0),
             // GTK's box: the padding outside the minimum, across the line of text only.
-            Kind::IconButton { size, .. } => (size.max(button_min) + 2.0 * pad, size.max(button_min)),
+            Kind::IconButton { size, .. } => {
+                (size.max(button_min) + 2.0 * pad, size.max(button_min))
+            }
             Kind::Tile(tile) => crate::tile::measure(
                 tile,
                 &mut self.text,
@@ -3002,7 +3097,10 @@ impl Ui {
                 let title = sizes.first().map_or(0.0, |s| s.0);
                 let buttons = sizes.iter().skip(1).map(|s| s.0 + gap).sum::<f32>();
                 let h = sizes.iter().map(|s| s.1).fold(0.0, f32::max);
-                let bar = self.theme.title_bar_height.map_or(h + pad, |bar| bar.max(h));
+                let bar = self
+                    .theme
+                    .title_bar_height
+                    .map_or(h + pad, |bar| bar.max(h));
                 (title + 2.0 * buttons + 2.0 * pad, bar)
             }
             Kind::WindowButton(_) => (size + pad, size + pad),
@@ -3011,7 +3109,10 @@ impl Ui {
             Kind::CenterBox => strip::measure_center(&sizes),
             Kind::Fixed { frames } => fixed::measure(&children, &sizes, frames),
             Kind::LabelledButton {
-                image, size: side, text, ..
+                image,
+                size: side,
+                text,
+                ..
             } => {
                 let shown = (!text.is_empty()).then(|| self.text.layout(text, size, rtl, &style));
                 let wh = labelled::measure(
@@ -3039,7 +3140,10 @@ impl Ui {
                         // Before its first place, at the width it asks for.
                         let at = given.unwrap_or(asked);
                         let shaped = (size, rtl);
-                        (wrap::layout(&mut self.text, text, shaped, &style, wrap, at), asked)
+                        (
+                            wrap::layout(&mut self.text, text, shaped, &style, wrap, at),
+                            asked,
+                        )
                     }
                     None => {
                         let layout = self.text.layout(text, size, rtl, &style);
@@ -3074,7 +3178,11 @@ impl Ui {
             }
             // A shortcut capture shows its prompt while it records.
             Kind::Button(text)
-            | Kind::Toggle { label: text, radio: false, .. }
+            | Kind::Toggle {
+                label: text,
+                radio: false,
+                ..
+            }
             | Kind::Shortcut(crate::shortcut::ShortcutCapture {
                 label: text,
                 recording: None,
@@ -3097,13 +3205,19 @@ impl Ui {
             Kind::ListRow(_) if tile && !sizes.is_empty() => {
                 widget.text = None;
                 let w = sizes.iter().map(|s| s.0).fold(0.0, f32::max);
-                (w + 2.0 * pad, sizes.iter().map(|s| s.1).sum::<f32>() + spacing + 2.0 * pad)
+                (
+                    w + 2.0 * pad,
+                    sizes.iter().map(|s| s.1).sum::<f32>() + spacing + 2.0 * pad,
+                )
             }
             // Its widgets side by side, inside the padding a row of text has.
             Kind::ListRow(_) if !sizes.is_empty() => {
                 widget.text = None;
                 let w = sizes.iter().map(|s| s.0).sum::<f32>() + spacing;
-                (w + 2.0 * pad, sizes.iter().map(|s| s.1).fold(0.0, f32::max) + pad)
+                (
+                    w + 2.0 * pad,
+                    sizes.iter().map(|s| s.1).fold(0.0, f32::max) + pad,
+                )
             }
             Kind::ListRow(text) | Kind::ListHeading(text) => {
                 let layout = self.text.layout(text, size, rtl, &style);
@@ -3150,7 +3264,9 @@ impl Ui {
             }
             Kind::Check { label, .. }
             | Kind::Switch { label, .. }
-            | Kind::Toggle { label, radio: true, .. } => {
+            | Kind::Toggle {
+                label, radio: true, ..
+            } => {
                 let (mark_w, mark_h) = mark_size(is_switch, size);
                 let layout = self.text.layout(label, size, rtl, &style);
                 // A preference row's second line, under the label (Ui::switch_row); a blank
@@ -3277,7 +3393,10 @@ impl Ui {
                     let fills = matches!(self.widgets[last].kind, Kind::Column | Kind::Group(_))
                         || self.widgets[last].wrap.is_some();
                     if fills {
-                        let used = rest.iter().map(|&c| self.widgets[c].rect.w + gap).sum::<f32>();
+                        let used = rest
+                            .iter()
+                            .map(|&c| self.widgets[c].rect.w + gap)
+                            .sum::<f32>();
                         self.widgets[last].rect.w = (outer.w - 2.0 * pad - used).max(0.0);
                     }
                 }
@@ -3332,7 +3451,10 @@ impl Ui {
                     .copied()
                     .filter(|&c| self.widgets[c].align[1] == crate::Align::End)
                     .collect();
-                let tail = bottom.iter().map(|&c| self.widgets[c].rect.h + gap).sum::<f32>();
+                let tail = bottom
+                    .iter()
+                    .map(|&c| self.widgets[c].rect.h + gap)
+                    .sum::<f32>();
                 // Where the next widget would go after the ones in the flow: the widgets at the
                 // bottom start no higher, so a column too short for both overflows at its end
                 // and never draws them over the flow.
@@ -3363,25 +3485,25 @@ impl Ui {
                     }
                     if across == crate::Align::Fill
                         && (matches!(
-                        self.widgets[c].kind,
-                        Kind::Row
-                            | Kind::CenterBox
-                            | Kind::Group(_)
-                            | Kind::Alert(_)
-                            | Kind::Calendar(_)
-                            | Kind::Arrangement(_)
-                            | Kind::Menu
-                            | Kind::Switch { .. }
-                            | Kind::Tile(_)
-                            | Kind::Slider(_)
-                            | Kind::Level(_)
-                            | Kind::Scroll { .. }
-                            | Kind::List { .. }
-                            | Kind::Island { .. }
-                            | Kind::Picture { .. }
-                    ) || self.widgets[c].wrap.is_some()
-                        || self.widgets[c].fill
-                        || self.inline_fills(c))
+                            self.widgets[c].kind,
+                            Kind::Row
+                                | Kind::CenterBox
+                                | Kind::Group(_)
+                                | Kind::Alert(_)
+                                | Kind::Calendar(_)
+                                | Kind::Arrangement(_)
+                                | Kind::Menu
+                                | Kind::Switch { .. }
+                                | Kind::Tile(_)
+                                | Kind::Slider(_)
+                                | Kind::Level(_)
+                                | Kind::Scroll { .. }
+                                | Kind::List { .. }
+                                | Kind::Island { .. }
+                                | Kind::Picture { .. }
+                        ) || self.widgets[c].wrap.is_some()
+                            || self.widgets[c].fill
+                            || self.inline_fills(c))
                     {
                         // Never below its least width (Ui::set_min_width), as GTK's width-request.
                         self.widgets[c].rect.w = inner.max(self.widgets[c].min_w);
@@ -3392,7 +3514,10 @@ impl Ui {
                     // for the widgets of the flow after it; without one they overflow below the
                     // column, as they always have.
                     if along == crate::Align::Fill
-                        && matches!(self.widgets[c].kind, Kind::Island { .. } | Kind::Picture { .. })
+                        && matches!(
+                            self.widgets[c].kind,
+                            Kind::Island { .. } | Kind::Picture { .. }
+                        )
                     {
                         let after = if bottom.is_empty() {
                             0.0
@@ -3439,10 +3564,15 @@ impl Ui {
                     .iter()
                     .map(|&c| {
                         let r = self.widgets[c].rect;
-                        if vertical { r.h } else { r.w }
+                        if vertical {
+                            r.h
+                        } else {
+                            r.w
+                        }
                     })
                     .collect();
-                let content = lengths.iter().sum::<f32>() + gap * lengths.len().saturating_sub(1) as f32;
+                let content =
+                    lengths.iter().sum::<f32>() + gap * lengths.len().saturating_sub(1) as f32;
                 let free = |line: f32| ((line - content) / 2.0).max(0.0);
                 // In reading order: right to left mirrors a horizontal island.
                 let mut ordered = children.clone();
@@ -3559,7 +3689,8 @@ impl Ui {
     /// The focusable widget under the point, in logical pixels; a widget scrolled out of its
     /// scroll's viewport, or insensitive, is not under any.
     pub fn hit(&self, x: f32, y: f32) -> Option<WidgetId> {
-        self.ids().find(|&id| self.widgets[id].is_focusable() && self.points_at(id, x, y))
+        self.ids()
+            .find(|&id| self.widgets[id].is_focusable() && self.points_at(id, x, y))
     }
 
     /// Presses and releases the primary button at the point, in logical pixels, and returns the
@@ -3794,13 +3925,8 @@ impl Ui {
     /// but the composition's. A trusted password field's menu ends, as GTK's PasswordEntry's, in
     /// the check item Show Text, given apart with the state choosing it asks for
     /// ([`Ui::set_peek`]).
-    pub(crate) fn field_menu(
-        &self,
-        id: WidgetId,
-        can_paste: bool,
-    ) -> Option<FieldMenu> {
-        let (Kind::Field(field) | Kind::TextArea(field)) = &self.widgets.get(id)?.kind
-        else {
+    pub(crate) fn field_menu(&self, id: WidgetId, can_paste: bool) -> Option<FieldMenu> {
+        let (Kind::Field(field) | Kind::TextArea(field)) = &self.widgets.get(id)?.kind else {
             return None;
         };
         let composing = field.is_composing();
@@ -3829,7 +3955,10 @@ impl Ui {
         let peek = field.is_trusted().then(|| {
             menu.add(list, Kind::Separator);
             let shown = field.is_peeking();
-            (menu.menu_check(list, &self.aid_names.show_item, shown), !shown)
+            (
+                menu.menu_check(list, &self.aid_names.show_item, shown),
+                !shown,
+            )
         });
         Some((menu, items, peek))
     }
@@ -3838,8 +3967,7 @@ impl Ui {
     /// back from the menu. The menu's Delete deletes the selection only, never the character
     /// after the caret.
     pub(crate) fn field_edit(&mut self, id: WidgetId, key: Key) -> Option<Event> {
-        let (Kind::Field(field) | Kind::TextArea(field)) = &self.widgets.get(id)?.kind
-        else {
+        let (Kind::Field(field) | Kind::TextArea(field)) = &self.widgets.get(id)?.kind else {
             return None;
         };
         if key == Key::Delete && !field.has_selection() {
@@ -3856,7 +3984,10 @@ impl Ui {
     /// release.
     pub(crate) fn selecting(&self) -> bool {
         self.press.is_some_and(|p| {
-            matches!(self.widgets[p.widget].kind, Kind::Field(_) | Kind::TextArea(_))
+            matches!(
+                self.widgets[p.widget].kind,
+                Kind::Field(_) | Kind::TextArea(_)
+            )
         })
     }
 
@@ -3948,7 +4079,9 @@ impl Ui {
             return None;
         }
         let id = self.space_held.take()?;
-        (self.focus == Some(id)).then(|| self.activate(id)).flatten()
+        (self.focus == Some(id))
+            .then(|| self.activate(id))
+            .flatten()
     }
 
     /// Handles a key press with its [`Accelerator`] (if any): offers `key` to the focused widget
@@ -3956,7 +4089,11 @@ impl Ui {
     /// (doc_own_stack.md SR11).
     ///
     /// Tests call this directly without a compositor.
-    pub fn press_key(&mut self, key: Option<Key>, accelerator: Option<Accelerator>) -> Option<Event> {
+    pub fn press_key(
+        &mut self,
+        key: Option<Key>,
+        accelerator: Option<Accelerator>,
+    ) -> Option<Event> {
         self.quiet_focus = None;
         // Another key pressed while Space is held cancels its activation; Space arms it again.
         self.space_held = None;
@@ -4081,7 +4218,8 @@ impl Ui {
                         false
                     }
                     Key::Cut => {
-                        self.clips.extend(field.selected_text().map(|t| Clip::Cut(id, t)));
+                        self.clips
+                            .extend(field.selected_text().map(|t| Clip::Cut(id, t)));
                         false
                     }
                     Key::Paste => {
@@ -4130,7 +4268,11 @@ impl Ui {
             if let (Some(forward), false) = (forward, group.is_empty()) {
                 let n = group.len();
                 let at = group.iter().position(|&r| r == id).unwrap_or(0);
-                let to = group[if forward { (at + 1) % n } else { (at + n - 1) % n }];
+                let to = group[if forward {
+                    (at + 1) % n
+                } else {
+                    (at + n - 1) % n
+                }];
                 let event = if to == id && self.is_active(to) {
                     None
                 } else {
@@ -4157,7 +4299,10 @@ impl Ui {
                 };
             }
         }
-        if let Some((grid, id)) = focused.and_then(|id| Some((self.list_of(id)?, id))).filter(|&(l, _)| self.is_grid(l)) {
+        if let Some((grid, id)) = focused
+            .and_then(|id| Some((self.list_of(id)?, id)))
+            .filter(|&(l, _)| self.is_grid(l))
+        {
             return self.grid_key(grid, id, key);
         }
         if let Some((list, id)) = focused.and_then(|id| Some((self.list_of(id)?, id))) {
@@ -4179,7 +4324,11 @@ impl Ui {
                 key => return self.list_key_outcome(Some(id), key),
             };
             let unmoved = to == at && self.selected(list) == Some(id);
-            let event = if unmoved { None } else { self.activate(rows[to]) };
+            let event = if unmoved {
+                None
+            } else {
+                self.activate(rows[to])
+            };
             return KeyOutcome::taken(event);
         }
         self.list_key_outcome(focused, key)
@@ -4199,21 +4348,27 @@ impl Ui {
         }
         let r = self.widgets[rows[at]].rect;
         let y = r.y + r.h / 2.0 + if down { viewport } else { -viewport };
-        let past = rows.iter().take_while(|&&row| self.widgets[row].rect.y <= y);
-        past.count().saturating_sub(1).min(rows.len().saturating_sub(1))
+        let past = rows
+            .iter()
+            .take_while(|&&row| self.widgets[row].rect.y <= y);
+        past.count()
+            .saturating_sub(1)
+            .min(rows.len().saturating_sub(1))
     }
 
     /// Whether a widget took a key press and the event it raised, if any.
     pub(super) fn list_key_outcome(&mut self, focused: Option<WidgetId>, key: Key) -> KeyOutcome {
         match key {
-            Key::Enter => focused
-                .map_or(KeyOutcome::ignored(), |id| KeyOutcome::taken(self.activate(id))),
+            Key::Enter => focused.map_or(KeyOutcome::ignored(), |id| {
+                KeyOutcome::taken(self.activate(id))
+            }),
             Key::Text(s) if s == " " => focused.map_or(KeyOutcome::ignored(), |id| {
                 self.space_held = Some(id);
                 KeyOutcome::taken(None)
             }),
-            Key::Menu => focused
-                .map_or(KeyOutcome::ignored(), |id| KeyOutcome::taken(Some(Event::ContextMenu(id)))),
+            Key::Menu => focused.map_or(KeyOutcome::ignored(), |id| {
+                KeyOutcome::taken(Some(Event::ContextMenu(id)))
+            }),
             key => self.navigate_key(key),
         }
     }
@@ -4441,7 +4596,14 @@ pub(crate) fn mark_rect(r: Rect, rtl: bool, (w, h): (f32, f32), at_end: bool) ->
 /// The x of the label of a check button or a switch of width `width`, given its `mark`: a check's
 /// label follows its box by `gap`, wherever the widget's rectangle `r` ends; a switch's label
 /// takes the far edge, opposite its track.
-pub(crate) fn label_x(r: Rect, mark: Rect, rtl: bool, is_switch: bool, gap: f32, width: f32) -> f32 {
+pub(crate) fn label_x(
+    r: Rect,
+    mark: Rect,
+    rtl: bool,
+    is_switch: bool,
+    gap: f32,
+    width: f32,
+) -> f32 {
     match (is_switch, rtl) {
         (false, false) => mark.x + mark.w + gap,
         (false, true) => mark.x - gap - width,
@@ -4489,7 +4651,10 @@ pub(crate) fn slider_knob_x(r: Rect, rtl: bool, font: f32, fraction: f64) -> f32
 
 /// The inverse of [`slider_knob_x`]: how far from min to max the pointer at `x` is, from 0 to 1.
 fn slider_fraction(r: Rect, rtl: bool, font: f32, x: f32) -> f32 {
-    let (at_min, at_max) = (slider_knob_x(r, rtl, font, 0.0), slider_knob_x(r, rtl, font, 1.0));
+    let (at_min, at_max) = (
+        slider_knob_x(r, rtl, font, 0.0),
+        slider_knob_x(r, rtl, font, 1.0),
+    );
     if at_min == at_max {
         return 0.0;
     }
@@ -4649,7 +4814,11 @@ mod tests {
     /// Space pressed and released on the focused widget: what the release raises, once the
     /// press raised nothing.
     fn space(ui: &mut Ui) -> Option<Event> {
-        assert_eq!(ui.key(Key::Text(" ".into())), None, "Space activates nothing at its press");
+        assert_eq!(
+            ui.key(Key::Text(" ".into())),
+            None,
+            "Space activates nothing at its press"
+        );
         ui.release_key(Key::Text(" ".into()))
     }
 
@@ -4678,12 +4847,20 @@ mod tests {
         assert_eq!(ui.key(Key::Enter), Some(Event::Clicked(button)));
         assert_eq!(ui.key(Key::Text(" ".into())), None);
         assert_eq!(ui.space_held, Some(button), "the press holds the button");
-        assert_eq!(ui.release_key(Key::Enter), None, "another key's release does nothing");
+        assert_eq!(
+            ui.release_key(Key::Enter),
+            None,
+            "another key's release does nothing"
+        );
         assert_eq!(
             ui.release_key(Key::Text(" ".into())),
             Some(Event::Clicked(button))
         );
-        assert_eq!(ui.release_key(Key::Text(" ".into())), None, "one press, one activation");
+        assert_eq!(
+            ui.release_key(Key::Text(" ".into())),
+            None,
+            "one press, one activation"
+        );
 
         // A check changes, and a list row is chosen, only at the release.
         ui.set_focus(Some(check));
@@ -4706,7 +4883,11 @@ mod tests {
         ui.key(Key::Text(" ".into()));
         ui.key(Key::Tab);
         assert_eq!(ui.focus(), Some(check));
-        assert_eq!(ui.release_key(Key::Text(" ".into())), None, "neither the button nor the check");
+        assert_eq!(
+            ui.release_key(Key::Text(" ".into())),
+            None,
+            "neither the button nor the check"
+        );
         assert!(!ui.is_active(check));
 
         // Moved away and back before the release, the focus holds no press either.
@@ -4751,7 +4932,11 @@ mod tests {
         ui.key(Key::Text(" ".into()));
         let r = ui.widget(check).rect;
         assert_eq!(ui.click(r.x + 1.0, r.y + 1.0), Some(Event::Toggled(check)));
-        assert_eq!(ui.release_key(Key::Text(" ".into())), None, "toggled once, not twice");
+        assert_eq!(
+            ui.release_key(Key::Text(" ".into())),
+            None,
+            "toggled once, not twice"
+        );
         assert!(ui.is_active(check));
     }
 
@@ -4805,7 +4990,11 @@ mod tests {
         for on_control in [true, false] {
             let (mut old, sound) = build(&[]);
             let r = old.widget(sound).rect;
-            let (x, y) = if on_control { (r.x + r.w / 2.0, r.y + r.h / 2.0) } else { (-9.0, -9.0) };
+            let (x, y) = if on_control {
+                (r.x + r.w / 2.0, r.y + r.h / 2.0)
+            } else {
+                (-9.0, -9.0)
+            };
             old.set_focus(Some(sound));
             old.pointer_press(x, y, PointerButton::Primary);
             let (mut new, rebuilt) = build(&["Clock"]);
@@ -4814,7 +5003,11 @@ mod tests {
             let r = new.widget(rebuilt).rect;
             let released =
                 new.pointer_release(r.x + r.w / 2.0, r.y + r.h / 2.0, PointerButton::Primary);
-            assert_eq!(released, on_control.then_some(Event::Clicked(rebuilt)), "{on_control}");
+            assert_eq!(
+                released,
+                on_control.then_some(Event::Clicked(rebuilt)),
+                "{on_control}"
+            );
         }
     }
 
@@ -4946,9 +5139,16 @@ mod tests {
             let row = ui.switch_row(Ui::ROOT, "Wi-Fi", detail, true);
             let plain = ui.switch(Ui::ROOT, "Wi-Fi", true);
             ui.layout();
-            assert!(ui.widget(row).children.is_empty(), "{detail:?}: no second line");
+            assert!(
+                ui.widget(row).children.is_empty(),
+                "{detail:?}: no second line"
+            );
             assert_eq!(ui.switch_line(row), None);
-            assert_eq!(ui.measure(row), ui.measure(plain), "{detail:?}: a plain switch's size");
+            assert_eq!(
+                ui.measure(row),
+                ui.measure(plain),
+                "{detail:?}: a plain switch's size"
+            );
             let (r, p) = (ui.widget(row).rect, ui.widget(plain).rect);
             assert_eq!((r.w, r.h), (p.w, p.h));
         }
@@ -4965,7 +5165,11 @@ mod tests {
             ui.set_text(line, blank);
             ui.layout();
             assert_eq!(ui.switch_line(row), None, "{blank:?}");
-            assert_eq!(ui.measure(row), ui.measure(plain), "{blank:?}: a plain switch's size");
+            assert_eq!(
+                ui.measure(row),
+                ui.measure(plain),
+                "{blank:?}: a plain switch's size"
+            );
             let (r, p) = (ui.widget(row).rect, ui.widget(plain).rect);
             assert_eq!((r.w, r.h), (p.w, p.h));
         }
@@ -4982,7 +5186,10 @@ mod tests {
             assert!(least > 0.0, "the longest word has a width");
             // The row measures room for its track, the gap and the line's longest word.
             let (mark_w, _) = mark_size(true, ui.theme.font_size);
-            assert!(ui.measure(row).0 >= mark_w + ui.theme.gap + least, "rtl {rtl}");
+            assert!(
+                ui.measure(row).0 >= mark_w + ui.theme.gap + least,
+                "rtl {rtl}"
+            );
             // Placed at a width of 0, the line keeps its longest word, as in a column.
             ui.widgets[row].rect.w = 0.0;
             ui.place(row, 0.0, 0.0);
@@ -5040,17 +5247,29 @@ mod tests {
             assert!(width > 0.0);
             let (r, gap) = (widget.rect, ui.theme.gap);
             let mark = mark_rect(r, rtl, mark_size(false, ui.theme.font_size), false);
-            assert!(r.w > mark.w + gap + width, "the cell is wider than its content");
+            assert!(
+                r.w > mark.w + gap + width,
+                "the cell is wider than its content"
+            );
             let x = label_x(r, mark, rtl, false, gap, width);
             if rtl {
-                assert!((x + width + gap - mark.x).abs() < 1e-3, "the label ends a gap before the box");
+                assert!(
+                    (x + width + gap - mark.x).abs() < 1e-3,
+                    "the label ends a gap before the box"
+                );
             } else {
-                assert!((x - (mark.x + mark.w + gap)).abs() < 1e-3, "the label starts a gap after the box");
+                assert!(
+                    (x - (mark.x + mark.w + gap)).abs() < 1e-3,
+                    "the label starts a gap after the box"
+                );
             }
             // A switch keeps the far edge.
             let track = mark_rect(r, rtl, mark_size(true, ui.theme.font_size), true);
             let x = label_x(r, track, rtl, true, gap, width);
-            assert_eq!(if rtl { x + width } else { x }, if rtl { r.x + r.w } else { r.x });
+            assert_eq!(
+                if rtl { x + width } else { x },
+                if rtl { r.x + r.w } else { r.x }
+            );
         }
     }
 
@@ -5233,14 +5452,26 @@ mod tests {
             assert!(!ui.is_visible(page), "rtl {rtl}: the page starts hidden");
             ui.set_focus(Some(first));
             assert_eq!(ui.key(Key::Right), None);
-            assert_eq!(ui.focus(), Some(first), "rtl {rtl}: a plain item opens nothing");
+            assert_eq!(
+                ui.focus(),
+                Some(first),
+                "rtl {rtl}: a plain item opens nothing"
+            );
             ui.set_focus(Some(item));
             assert_eq!(ui.key(Key::Right), None);
             let title = ui.widget(page).children[0];
-            assert_eq!(ui.focus(), Some(title), "rtl {rtl}: the title takes the focus");
+            assert_eq!(
+                ui.focus(),
+                Some(title),
+                "rtl {rtl}: the title takes the focus"
+            );
             assert!(ui.is_visible(page) && !ui.is_visible(menu), "rtl {rtl}");
             assert_eq!(ui.key(Key::Down), None);
-            assert_eq!(ui.focus(), Some(low), "rtl {rtl}: the arrows stay on the page");
+            assert_eq!(
+                ui.focus(),
+                Some(low),
+                "rtl {rtl}: the arrows stay on the page"
+            );
             assert_eq!(ui.key(Key::Left), None);
             assert_eq!(ui.focus(), Some(low), "rtl {rtl}: only the title leaves");
             ui.set_focus(Some(title));
@@ -5250,7 +5481,11 @@ mod tests {
             assert_eq!(ui.key(Key::Enter), None);
             assert_eq!(ui.focus(), Some(title), "rtl {rtl}: Enter opens it too");
             assert_eq!(ui.activate(title), None);
-            assert_eq!(ui.focus(), Some(item), "rtl {rtl}: activating the title returns");
+            assert_eq!(
+                ui.focus(),
+                Some(item),
+                "rtl {rtl}: activating the title returns"
+            );
         }
     }
 
@@ -5262,7 +5497,11 @@ mod tests {
         let (item, page) = ui.submenu(menu, "More");
         let long = ui.menu_check(page, "A much longer row than the others", false);
         ui.layout();
-        assert_eq!(ui.menu_indent(menu), 0.0, "no check or radio on the main page");
+        assert_eq!(
+            ui.menu_indent(menu),
+            0.0,
+            "no check or radio on the main page"
+        );
         assert!(ui.menu_indent(page) > 0.0);
         let width = ui.widget(plain).rect.w;
         assert_eq!(width, ui.widget(item).rect.w);
@@ -5317,14 +5556,19 @@ mod tests {
         let mut walk = |key: Key| {
             assert_eq!(popup.key(key), None);
             popup.layout();
-            popup.focus().and_then(|f| items.iter().position(|&i| i == f))
+            popup
+                .focus()
+                .and_then(|f| items.iter().position(|&i| i == f))
         };
         assert_eq!(walk(Key::End), Some(39));
         assert_eq!(walk(Key::Home), Some(0));
         let Some(down) = walk(Key::PageDown) else {
             unreachable!("the focus stays in the menu");
         };
-        assert!(down > 1 && down < 39, "a viewport down, not one item and not the end: {down}");
+        assert!(
+            down > 1 && down < 39,
+            "a viewport down, not one item and not the end: {down}"
+        );
         assert_eq!(walk(Key::PageUp), Some(0), "and back up");
         assert_eq!(walk(Key::PageUp), Some(0), "no wrap at the top");
         assert_eq!(walk(Key::End), Some(39));
@@ -5649,7 +5893,10 @@ mod tests {
             assert_eq!(ui.layout(), (142.0, 60.0));
             let (first, second) = if rtl { (b, a) } else { (a, b) };
             let (first, second) = (ui.widget(first).rect, ui.widget(second).rect);
-            assert_eq!((first.x, first.y, first.w, first.h), (22.0, 18.0, 48.0, 32.0));
+            assert_eq!(
+                (first.x, first.y, first.w, first.h),
+                (22.0, 18.0, 48.0, 32.0)
+            );
             assert_eq!((second.x, second.y), (22.0 + first.w + 2.0, 18.0));
         }
     }
@@ -5744,7 +5991,10 @@ mod tests {
         assert!(id.is_some());
         let id = id.unwrap_or(Ui::ROOT);
         assert_eq!(ui.step_value(id, i64::MAX), None);
-        assert_eq!(ui.step_value(id, i64::MAX).or(ui.step_value(id, -1)), Some(Event::Changed(id)));
+        assert_eq!(
+            ui.step_value(id, i64::MAX).or(ui.step_value(id, -1)),
+            Some(Event::Changed(id))
+        );
         assert_eq!(ui.value(id), Some(2e9 - 1.0));
     }
 
@@ -6066,7 +6316,11 @@ mod tests {
         assert!(!in_view(&ui, scroll, rows[39]));
         ui.set_focus(Some(before));
         ui.key(Key::Down);
-        assert_eq!(ui.focus(), Some(rows[39]), "Down from above enters the list");
+        assert_eq!(
+            ui.focus(),
+            Some(rows[39]),
+            "Down from above enters the list"
+        );
         assert!(in_view(&ui, scroll, rows[39]));
 
         // And from below, with the first row selected and the list scrolled to its end.
@@ -6122,13 +6376,19 @@ mod tests {
                 "rtl {rtl}"
             );
             assert_eq!(ui.widget(rows[0]).rect.y, view.y - 40.0, "rtl {rtl}");
-            assert!(ui.pointer_axis(view.x + 1.0, view.y + 1.0, -100.0), "rtl {rtl}");
+            assert!(
+                ui.pointer_axis(view.x + 1.0, view.y + 1.0, -100.0),
+                "rtl {rtl}"
+            );
             assert_eq!(
                 ui.widget(rows[0]).rect.y,
                 view.y,
                 "rtl {rtl}: not above the top"
             );
-            assert!(!ui.pointer_axis(view.x + 1.0, view.y + 1.0, -1.0), "rtl {rtl}");
+            assert!(
+                !ui.pointer_axis(view.x + 1.0, view.y + 1.0, -1.0),
+                "rtl {rtl}"
+            );
             assert!(ui.pointer_axis(view.x + 1.0, view.y + 1.0, 1e6));
             let last = ui.widget(rows[49]).rect;
             assert_eq!(
@@ -6159,7 +6419,10 @@ mod tests {
         let Kind::TextArea(area) = &mut ui.widgets[id].kind else {
             return (false, -1);
         };
-        let (view, line) = (area.view_height(&mut ui.text), area.line_height(&mut ui.text));
+        let (view, line) = (
+            area.view_height(&mut ui.text),
+            area.line_height(&mut ui.text),
+        );
         let offset = area.offset;
         let Some(c) = area.caret(&mut ui.text, 1.5) else {
             return (false, -1);
@@ -6192,7 +6455,10 @@ mod tests {
         };
         let most = field.layout(&mut ui.text).height() - field.view_height(&mut ui.text);
         let offset = field.offset;
-        assert!(most > 0.0 && (offset - most).abs() < 0.5, "offset {offset} of {most}");
+        assert!(
+            most > 0.0 && (offset - most).abs() < 0.5,
+            "offset {offset} of {most}"
+        );
     }
 
     #[test]
@@ -6390,7 +6656,11 @@ mod tests {
         ui.layout();
         ui.set_focus(Some(name));
         assert_eq!(ui.key(Key::Enter), Some(Event::Activated(name)));
-        assert_eq!(ui.field_text(name).as_deref(), Some("abc"), "Enter types nothing");
+        assert_eq!(
+            ui.field_text(name).as_deref(),
+            Some("abc"),
+            "Enter types nothing"
+        );
         ui.set_focus(Some(secret));
         ui.commit("hunter2");
         assert_eq!(ui.key(Key::Enter), Some(Event::Activated(secret)));
@@ -6401,7 +6671,10 @@ mod tests {
         // A press activates nothing: only Enter submits, as in GTK's entries.
         let r = ui.widget(name).rect;
         ui.pointer_press(r.x + 1.0, r.y + 1.0, PointerButton::Primary);
-        assert_eq!(ui.pointer_release(r.x + 1.0, r.y + 1.0, PointerButton::Primary), None);
+        assert_eq!(
+            ui.pointer_release(r.x + 1.0, r.y + 1.0, PointerButton::Primary),
+            None
+        );
     }
 
     #[test]
@@ -6469,7 +6742,10 @@ mod tests {
         ui.layout();
         let p = ui.widget(panel).rect;
         let (inside, outside) = ((p.x + 1.0, p.y + 1.0), (p.x + 1.0, p.y + p.h + 10.0));
-        assert!(ui.hit(inside.0, inside.1).is_none(), "on the group, not on a widget");
+        assert!(
+            ui.hit(inside.0, inside.1).is_none(),
+            "on the group, not on a widget"
+        );
         assert!(outside.1 < 300.0 && !p.contains(outside.0, outside.1));
         for (at, raised) in [(inside, None), (outside, Some(Event::PressedOutside))] {
             assert_eq!(ui.pointer_press(at.0, at.1, PointerButton::Primary), raised);
@@ -6501,7 +6777,9 @@ mod tests {
             ui.min_width = 400.0;
             ui.min_height = 300.0;
             let island = ui.island(Ui::ROOT, true, [8.0; 4]);
-            assert!(ui.set_align(island, [crate::Align::End, crate::Align::Start]).is_some());
+            assert!(ui
+                .set_align(island, [crate::Align::End, crate::Align::Start])
+                .is_some());
             ui.add(island, Kind::Label("Wi-Fi".into()));
             let old = ui.add(Ui::ROOT, Kind::Group("Old".into()));
             ui.add(old, Kind::Label("Gone".into()));
@@ -6515,14 +6793,26 @@ mod tests {
             assert!(outer.contains(margin.0, margin.1) && !fill.contains(margin.0, margin.1));
             let on_fill = (fill.x + 1.0, fill.y + 1.0);
             assert_eq!(press(&mut ui, on_fill), None, "rtl {rtl}");
-            assert_eq!(press(&mut ui, margin), Some(Event::PressedOutside), "rtl {rtl}");
+            assert_eq!(
+                press(&mut ui, margin),
+                Some(Event::PressedOutside),
+                "rtl {rtl}"
+            );
             let o = ui.widget(old).rect;
             let was = (o.x + 1.0, o.y + 1.0);
             assert!(!fill.contains(was.0, was.1));
             assert_eq!(press(&mut ui, was), None, "on a shown group, rtl {rtl}");
             ui.set_visible(old, false);
-            assert_eq!(ui.widget(old).rect, o, "the hidden group keeps its rectangle");
-            assert_eq!(press(&mut ui, was), Some(Event::PressedOutside), "rtl {rtl}");
+            assert_eq!(
+                ui.widget(old).rect,
+                o,
+                "the hidden group keeps its rectangle"
+            );
+            assert_eq!(
+                press(&mut ui, was),
+                Some(Event::PressedOutside),
+                "rtl {rtl}"
+            );
         }
     }
 
@@ -6548,7 +6838,10 @@ mod tests {
             let Kind::Field(text) = &ui.widget(field).kind else {
                 unreachable!("a password field is a field");
             };
-            assert!(text.has_selection(), "the drag selected the masks, rtl {rtl}");
+            assert!(
+                text.has_selection(),
+                "the drag selected the masks, rtl {rtl}"
+            );
             assert_eq!(ui.offered, None, "rtl {rtl}");
             assert!(ui.take_clips().is_empty(), "rtl {rtl}");
             assert_eq!(ui.password_text(field), Some("Zq7#é"));
@@ -6716,7 +7009,11 @@ mod tests {
             ui.pointer_release(x, y, PointerButton::Primary);
             assert!(ui.is_peeking(field), "rtl {rtl}: shown");
             assert_eq!(ui.field_range(field), caret, "rtl {rtl}: the caret stays");
-            assert_eq!(ui.field_text(field), Some("\u{25CF}".repeat(3)), "the masks stay");
+            assert_eq!(
+                ui.field_text(field),
+                Some("\u{25CF}".repeat(3)),
+                "the masks stay"
+            );
             ui.pointer_press(x, y, PointerButton::Primary);
             ui.pointer_release(x, y, PointerButton::Primary);
             assert!(!ui.is_peeking(field), "rtl {rtl}: hidden again");
@@ -6782,7 +7079,13 @@ mod tests {
         let (item, on) = peek.expect("a Show Text item");
         assert!(!on, "choosing it hides them");
         let entry = &menu.widget(item).kind;
-        assert!(matches!(entry, Kind::MenuEntry { mark: Mark::Check(true), .. }));
+        assert!(matches!(
+            entry,
+            Kind::MenuEntry {
+                mark: Mark::Check(true),
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -6793,12 +7096,18 @@ mod tests {
         assert!(ui.caps_lock_shown(field));
         let aids = ui.field_aids(field);
         assert_eq!(aids.len(), 2);
-        assert!(aids[1].x + aids[1].w <= aids[0].x, "the warning is inward of the eye");
+        assert!(
+            aids[1].x + aids[1].w <= aids[0].x,
+            "the warning is inward of the eye"
+        );
         assert!(!ui.set_caps_lock(true, true), "no change");
         ui.set_focus(Some(other));
         assert!(!ui.caps_lock_shown(field), "only with the focus");
         assert_eq!(ui.field_aids(field).len(), 1);
-        assert!(!ui.set_caps_lock(false, true), "no trusted field has the focus");
+        assert!(
+            !ui.set_caps_lock(false, true),
+            "no trusted field has the focus"
+        );
         ui.set_focus(Some(field));
         assert!(ui.set_caps_lock(true, true));
         assert!(ui.set_caps_lock(false, true), "the warning hides");
@@ -6809,18 +7118,35 @@ mod tests {
     fn the_caps_lock_warning_is_announced_as_it_appears() {
         let (mut ui, field, other) = trusted("ab");
         ui.set_focus(Some(other));
-        let announced = |ui: &Ui| (ui.announced, ui.announcement().map(|(t, p)| (t.to_owned(), p)));
+        let announced = |ui: &Ui| {
+            (
+                ui.announced,
+                ui.announcement().map(|(t, p)| (t.to_owned(), p)),
+            )
+        };
         let warning = Some(("Caps Lock is on".to_owned(), Priority::Polite));
         assert!(!ui.set_caps_lock(true, true));
-        assert_eq!(announced(&ui), (0, None), "no warning outside a trusted field");
+        assert_eq!(
+            announced(&ui),
+            (0, None),
+            "no warning outside a trusted field"
+        );
         ui.set_focus(Some(field));
-        assert_eq!(announced(&ui), (1, warning.clone()), "it appears with the focus");
+        assert_eq!(
+            announced(&ui),
+            (1, warning.clone()),
+            "it appears with the focus"
+        );
         ui.set_focus(Some(field));
         assert!(!ui.set_caps_lock(true, true));
         assert!(ui.set_caps_lock(false, true));
         assert_eq!(announced(&ui).0, 1, "nor again, nor as it hides");
         assert!(ui.set_caps_lock(true, true));
-        assert_eq!(announced(&ui), (2, warning.clone()), "it appears with Caps Lock");
+        assert_eq!(
+            announced(&ui),
+            (2, warning.clone()),
+            "it appears with Caps Lock"
+        );
         // A window without the keyboard shows the warning without announcing it, until the
         // keyboard comes to it: each window hears of Caps Lock, one is typed in.
         let (mut away, field, _) = trusted("ab");
@@ -6841,7 +7167,10 @@ mod tests {
             show_item: "_Mostra testo".into(),
         });
         ui.set_caps_lock(true, true);
-        assert_eq!(ui.announcement(), Some(("Bloc Maiusc attivo", Priority::Polite)));
+        assert_eq!(
+            ui.announcement(),
+            Some(("Bloc Maiusc attivo", Priority::Polite))
+        );
         let (menu, _, peek) = ui.field_menu(field, true).expect("a field's menu");
         let (item, _) = peek.expect("a Show Text item");
         let entry = &menu.widget(item).kind;
@@ -6905,7 +7234,10 @@ mod tests {
         assert_eq!(ui.commit("x"), None, "a late or unasked commit is dropped");
         ui.compose("y", Some((1, 1)));
         assert_eq!(ui.password_text(field), Some("abc"));
-        assert_eq!(ui.field_text(field).as_deref(), Some("\u{25CF}\u{25CF}\u{25CF}"));
+        assert_eq!(
+            ui.field_text(field).as_deref(),
+            Some("\u{25CF}\u{25CF}\u{25CF}")
+        );
     }
 
     #[test]
@@ -6949,7 +7281,11 @@ mod tests {
         assert_eq!(ui.key(Key::Cut), None);
         assert_eq!(ui.take_clips(), [Clip::Cut(name, "bc".into())]);
         assert_eq!(ui.field_text(name).as_deref(), Some("abc"));
-        assert_eq!(ui.cut(name, "b"), None, "a text that is not the selection stays");
+        assert_eq!(
+            ui.cut(name, "b"),
+            None,
+            "a text that is not the selection stays"
+        );
         assert_eq!(ui.cut(Ui::ROOT, "bc"), None);
         assert_eq!(ui.cut(name, "bc"), Some(Event::Edited(name)));
         assert_eq!(ui.field_text(name).as_deref(), Some("a"));
@@ -6989,7 +7325,11 @@ mod tests {
             assert_eq!(ui.paste(name, text), None, "{text:?}");
             assert_eq!(ui.field_text(name).as_deref(), Some("abc"));
             ui.key(Key::Copy);
-            assert_eq!(ui.take_clips(), [Clip::Copy("c".into())], "the selection stays");
+            assert_eq!(
+                ui.take_clips(),
+                [Clip::Copy("c".into())],
+                "the selection stays"
+            );
         }
     }
 
@@ -7062,7 +7402,10 @@ mod tests {
         let (start, end, y) = (r.x + 1.0, r.x + r.w - 1.0, r.y + r.h / 2.0);
         ui.pointer_press(start, y, PointerButton::Primary);
         ui.pointer_motion(end, y);
-        assert!(ui.take_clips().is_empty(), "the selection is offered at the release");
+        assert!(
+            ui.take_clips().is_empty(),
+            "the selection is offered at the release"
+        );
         ui.pointer_release(end, y, PointerButton::Primary);
         assert_eq!(ui.take_clips(), [Clip::Select("abc".into())]);
         // A click selects nothing, and ends the offer of the selection it collapses.
@@ -7407,13 +7750,27 @@ mod tests {
         let button = ui.add(button_row, Kind::Button("Go".into()));
         ui.layout();
         let t = Theme::default();
-        let (r, i, c) = (ui.widget(row).rect, ui.widget(icon).rect, ui.widget(text).rect);
+        let (r, i, c) = (
+            ui.widget(row).rect,
+            ui.widget(icon).rect,
+            ui.widget(text).rect,
+        );
         assert!(ui.widget(wide).rect.w > 200.0, "the list is wide");
-        assert_eq!(c.x + c.w, r.x + r.w - t.padding, "the column reaches the end padding");
+        assert_eq!(
+            c.x + c.w,
+            r.x + r.w - t.padding,
+            "the column reaches the end padding"
+        );
         assert_eq!(c.x, i.x + i.w + t.gap);
-        assert_eq!(ui.widget(title).rect.w, c.w, "its label is given the whole column");
+        assert_eq!(
+            ui.widget(title).rect.w,
+            c.w,
+            "its label is given the whole column"
+        );
         let full = ui.widget(title).text.as_ref().map(|l| l.width());
-        let one_line = ui.text.layout("CC Window", t.font_size, false, &TextStyle::default());
+        let one_line = ui
+            .text
+            .layout("CC Window", t.font_size, false, &TextStyle::default());
         assert_eq!(full, Some(one_line.width()), "and shows its whole text");
         let b = ui.widget(button).rect;
         assert!(b.w < 100.0, "a button keeps its own width: {}", b.w);
@@ -7619,7 +7976,11 @@ mod tests {
         assert_eq!((b.y, b.h, root.h), (0.0, 39.0, 300.0));
         assert_eq!(l.y, b.h + margin, "the flow starts under the bar");
         assert_eq!(d.y + d.h, root.h - margin, "the bottom is the window's");
-        assert_eq!(ui.widget(title).style.weight, 700, "a bare bar's title stays bold");
+        assert_eq!(
+            ui.widget(title).style.weight,
+            700,
+            "a bare bar's title stays bold"
+        );
     }
 
     #[test]
@@ -7656,12 +8017,19 @@ mod tests {
         let first = ui.add(group, Kind::Button("First".into()));
         let second = ui.add(group, Kind::Button("Second".into()));
         let done = ui.add(group, Kind::Button("Done".into()));
-        assert_eq!(ui.set_align(done, [crate::Align::Fill, crate::Align::End]), Some(true));
+        assert_eq!(
+            ui.set_align(done, [crate::Align::Fill, crate::Align::End]),
+            Some(true)
+        );
         ui.layout();
         let r = ui.widget(group).rect;
         ui.widgets[group].rect.h = r.h / 3.0;
         ui.place(group, r.x, r.y);
-        let (f, s, d) = (ui.widget(first).rect, ui.widget(second).rect, ui.widget(done).rect);
+        let (f, s, d) = (
+            ui.widget(first).rect,
+            ui.widget(second).rect,
+            ui.widget(done).rect,
+        );
         assert_eq!(s.y, f.y + f.h + 6.0);
         assert_eq!(d.y, s.y + s.h + 6.0, "after the flow, not over it");
     }
@@ -7673,7 +8041,10 @@ mod tests {
             let mut ui = Ui::new("Align", Theme::default(), rtl);
             let group = ui.add(Ui::ROOT, Kind::Group("Narrow".into()));
             let wide = ui.add(group, Kind::Button("A button wider than the group".into()));
-            assert_eq!(ui.set_align(wide, [crate::Align::End, crate::Align::Fill]), Some(true));
+            assert_eq!(
+                ui.set_align(wide, [crate::Align::End, crate::Align::Fill]),
+                Some(true)
+            );
             ui.layout();
             let r = ui.widget(group).rect;
             let w = ui.widget(wide).rect.w;
@@ -7703,7 +8074,10 @@ mod tests {
                 lines: None,
             };
             assert!(ui.set_wrap(label, Some(wrap)));
-            assert_eq!(ui.set_align(label, [crate::Align::Start, crate::Align::Fill]), Some(true));
+            assert_eq!(
+                ui.set_align(label, [crate::Align::Start, crate::Align::Fill]),
+                Some(true)
+            );
             ui.layout();
             let lines = |ui: &Ui| ui.widget(label).text.as_ref().map_or(0, |l| l.len());
             let (r, wide, before) = (ui.widget(group).rect, ui.widget(label).rect, lines(&ui));
@@ -7714,8 +8088,15 @@ mod tests {
             ui.measure(label);
             ui.place(group, r.x, r.y);
             let (c, l) = (ui.widget(group).rect, ui.widget(label).rect);
-            assert!(l.w <= c.w && l.x >= c.x && l.x + l.w <= c.x + c.w, "{rtl}: {l:?} in {c:?}");
-            assert!(lines(&ui) > before, "{rtl}: {} lines, from {before}", lines(&ui));
+            assert!(
+                l.w <= c.w && l.x >= c.x && l.x + l.w <= c.x + c.w,
+                "{rtl}: {l:?} in {c:?}"
+            );
+            assert!(
+                lines(&ui) > before,
+                "{rtl}: {} lines, from {before}",
+                lines(&ui)
+            );
             assert!(l.h > wide.h, "{rtl}: the height follows");
             // Narrower than its longest word, it keeps that width and overflows at the end.
             ui.widgets[group].rect.w = 1.0;
@@ -7735,7 +8116,10 @@ mod tests {
             let group = ui.add(Ui::ROOT, Kind::Group("Narrow".into()));
             let label = ui.add(group, Kind::Label("A sentence long enough to wrap".into()));
             assert!(ui.set_wrap(label, Some(Wrap::default())));
-            assert_eq!(ui.set_align(label, [crate::Align::Start, crate::Align::Fill]), Some(true));
+            assert_eq!(
+                ui.set_align(label, [crate::Align::Start, crate::Align::Fill]),
+                Some(true)
+            );
             assert!(ui.set_min_width(label, 400.0));
             ui.layout();
             let r = ui.widget(group).rect;
@@ -7757,7 +8141,10 @@ mod tests {
                 panic!("{rtl}: a slider");
             };
             assert!(ui.set_wrap(label, Some(Wrap::default())));
-            assert_eq!(ui.set_align(label, [crate::Align::Fill, crate::Align::Fill]), Some(false));
+            assert_eq!(
+                ui.set_align(label, [crate::Align::Fill, crate::Align::Fill]),
+                Some(false)
+            );
             for id in [label, slider] {
                 assert!(ui.set_min_width(id, 400.0));
             }
@@ -7791,7 +8178,11 @@ mod tests {
             ui.press_key(Some(Key::Up), Some(Accelerator::up().alt())),
             Some(Event::Accelerator(parent))
         );
-        assert_eq!(ui.selected(list), Some(rows[2]), "the chord moved no selection");
+        assert_eq!(
+            ui.selected(list),
+            Some(rows[2]),
+            "the chord moved no selection"
+        );
         // Held, the chord repeats nothing (the driver asks before passing the bare key).
         assert!(ui.accelerator_takes_first(&Accelerator::up().alt()));
         assert!(!ui.accelerator_takes_first(&Accelerator::down().alt()));
@@ -7930,8 +8321,10 @@ mod tests {
         ui.layout();
 
         let win_r = ui.add_accelerator(AcceleratorScope::Window, Accelerator::char('r').ctrl());
-        let pane_a_r =
-            ui.add_accelerator(AcceleratorScope::Subtree(pane_a), Accelerator::char('r').ctrl());
+        let pane_a_r = ui.add_accelerator(
+            AcceleratorScope::Subtree(pane_a),
+            Accelerator::char('r').ctrl(),
+        );
         let pane_b_space = ui.add_accelerator(
             AcceleratorScope::Subtree(pane_b),
             Accelerator::space().ctrl(),

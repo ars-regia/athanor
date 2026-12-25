@@ -61,14 +61,17 @@ impl Tile {
     /// The glyph as the disc draws it: in the theme's text colour while off, in the colour on
     /// the accent while on. `None` before the first layout.
     pub(crate) fn glyph(&self) -> Option<&Image> {
-        self.glyphs.as_ref().map(|g| &g.tinted[usize::from(self.active)])
+        self.glyphs
+            .as_ref()
+            .map(|g| &g.tinted[usize::from(self.active)])
     }
 
     /// Tints the glyph again when its image or the inks changed since the last time.
     fn tint(&mut self, inks: [Rgba; 2]) {
-        let same = self.glyphs.as_ref().is_some_and(|g| {
-            g.inks == inks && Arc::ptr_eq(g.from.pixmap(), self.image.pixmap())
-        });
+        let same = self
+            .glyphs
+            .as_ref()
+            .is_some_and(|g| g.inks == inks && Arc::ptr_eq(g.from.pixmap(), self.image.pixmap()));
         if !same {
             self.glyphs = Some(Glyphs {
                 from: self.image.clone(),
@@ -202,7 +205,10 @@ pub(crate) fn line_x(r: Rect, pad: f32, gap: f32, rtl: bool, width: f32) -> f32 
 /// room is aligned to the start edge of that room, which in right-to-left moves its glyphs by
 /// the room it leaves: that offset is taken back, so that the line ends at the disc's gap.
 pub(crate) fn line_origin(r: Rect, pad: f32, gap: f32, rtl: bool, line: &Layout<Brush>) -> f32 {
-    let lead = line.lines().next().map_or(0.0, |first| first.metrics().offset);
+    let lead = line
+        .lines()
+        .next()
+        .map_or(0.0, |first| first.metrics().offset);
     line_x(r, pad, gap, rtl, line.width()) - lead
 }
 
@@ -253,20 +259,33 @@ mod tests {
         let first = tinted(&ui).expect("a layout tints it");
         let ink = ui.theme.on_accent.0;
         let pixel = first.data()[0];
-        assert_eq!([pixel.r, pixel.g, pixel.b], [ink[0], ink[1], ink[2]], "on: on the accent");
+        assert_eq!(
+            [pixel.r, pixel.g, pixel.b],
+            [ink[0], ink[1], ink[2]],
+            "on: on the accent"
+        );
         ui.layout();
         let again = tinted(&ui).expect("still tinted");
-        assert!(std::sync::Arc::ptr_eq(&first, &again), "the same theme and image: kept");
+        assert!(
+            std::sync::Arc::ptr_eq(&first, &again),
+            "the same theme and image: kept"
+        );
         ui.theme.on_accent = crate::Rgba([1, 2, 3, 255]);
         ui.layout();
         let other = tinted(&ui).expect("tinted again");
-        assert!(!std::sync::Arc::ptr_eq(&first, &other), "a new theme: tinted again");
+        assert!(
+            !std::sync::Arc::ptr_eq(&first, &other),
+            "a new theme: tinted again"
+        );
         if let Kind::Tile(tile) = &mut ui.widgets[wifi].kind {
             tile.image = glyph();
         }
         ui.layout();
         let image = tinted(&ui).expect("tinted again");
-        assert!(!std::sync::Arc::ptr_eq(&other, &image), "a new image: tinted again");
+        assert!(
+            !std::sync::Arc::ptr_eq(&other, &image),
+            "a new image: tinted again"
+        );
     }
 
     /// GTK's tile ellipsizes its second line at the end: a network's long name ends in an
@@ -285,7 +304,11 @@ mod tests {
         };
         let (longer, _) = lay(&format!("{long}, and longer still"));
         let (ui, wifi) = lay(long);
-        assert_eq!(ui.size(), longer.size(), "past the cap, a longer name widens nothing");
+        assert_eq!(
+            ui.size(),
+            longer.size(),
+            "past the cap, a longer name widens nothing"
+        );
         let r = ui.widget(wifi).rect;
         let room = r.w - 2.0 * ui.theme.padding - super::DISC - ui.theme.gap;
         let Kind::Tile(tile) = &ui.widget(wifi).kind else {
@@ -295,7 +318,10 @@ mod tests {
         let second = tile.second.as_deref().expect("laid out");
         assert_eq!(second.len(), 1, "one line");
         assert!(second.width() <= room + 0.5, "{} in {room}", second.width());
-        assert!(second.width() > 0.0, "the start of the name and the ellipsis");
+        assert!(
+            second.width() > 0.0,
+            "the start of the name and the ellipsis"
+        );
     }
 
     /// The second line asks for its width up to thirteen characters (maintainer decision,
@@ -339,7 +365,11 @@ mod tests {
         let size = capped.theme.font_size;
         let cap = super::SECOND_CHARS * crate::wrap::char_width(&mut capped.text, size, &caption);
         let chrome = 2.0 * capped.theme.padding + super::DISC + capped.theme.gap;
-        assert!((r.w - (chrome + cap)).abs() < 0.5, "{} = {chrome} + {cap}", r.w);
+        assert!(
+            (r.w - (chrome + cap)).abs() < 0.5,
+            "{} = {chrome} + {cap}",
+            r.w
+        );
         let cut = second(&capped, id).expect("laid out");
         assert_eq!(cut.0, 1, "one line");
         assert!(cut.1 <= cap + 0.5, "inside the cap: {cut:?}");
@@ -377,15 +407,27 @@ mod tests {
         ui.layout();
         let labels = |ui: &Ui| {
             let update = tree_update(ui, 1.0);
-            let find = |id| update.nodes.iter().find(|(n, _)| *n == id).map(|(_, node)| node);
-            let tile = find(node_id(wifi)).map(|n| n.children().to_vec()).unwrap_or_default();
+            let find = |id| {
+                update
+                    .nodes
+                    .iter()
+                    .find(|(n, _)| *n == id)
+                    .map(|(_, node)| node)
+            };
+            let tile = find(node_id(wifi))
+                .map(|n| n.children().to_vec())
+                .unwrap_or_default();
             tile.into_iter()
                 .filter_map(|id| find(id).map(|n| (n.role(), n.value().map(str::to_owned))))
                 .collect::<Vec<_>>()
         };
         let label = |text: &str| (accesskit::Role::Label, Some(text.to_owned()));
         assert_eq!(labels(&ui), [label("Wi-Fi"), label("On")]);
-        assert_eq!(text_run_id(wifi, 1).0 >> 40, 2, "the second line's own node");
+        assert_eq!(
+            text_run_id(wifi, 1).0 >> 40,
+            2,
+            "the second line's own node"
+        );
         assert!(ui.set_tile_subtitle(wifi, ""));
         assert_eq!(labels(&ui), [label("Wi-Fi")]);
     }
@@ -403,14 +445,23 @@ mod tests {
         let Kind::Tile(tile) = &widget.kind else {
             unreachable!("a tile")
         };
-        assert!(tile.placed.is_some(), "the second line is broken at the tile's room");
+        assert!(
+            tile.placed.is_some(),
+            "the second line is broken at the tile's room"
+        );
         let end = r.x + r.w - t.padding - super::DISC - t.gap;
         for line in [widget.text.as_ref(), tile.second.as_deref()] {
             let line = line.expect("laid out");
             let x = super::line_origin(r, t.padding, t.gap, true, line);
-            let lead = line.lines().next().map_or(0.0, |first| first.metrics().offset);
+            let lead = line
+                .lines()
+                .next()
+                .map_or(0.0, |first| first.metrics().offset);
             let right = x + lead + line.width();
-            assert!((right - end).abs() < 0.5, "ends at {right}, the disc's gap at {end}");
+            assert!(
+                (right - end).abs() < 0.5,
+                "ends at {right}, the disc's gap at {end}"
+            );
         }
     }
 

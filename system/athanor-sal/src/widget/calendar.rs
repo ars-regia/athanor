@@ -733,7 +733,10 @@ mod tests {
             panic!("a calendar");
         };
         // GTK's calendar is an unnamed panel over AT-SPI; a GenericContainer would leave no node.
-        assert_eq!(crate::a11y::node(&ui, id, 1.0).role(), accesskit::Role::Group);
+        assert_eq!(
+            crate::a11y::node(&ui, id, 1.0).role(),
+            accesskit::Role::Group
+        );
         let day = crate::a11y::node(&ui, c.days[19], 1.0);
         assert_eq!(day.role(), accesskit::Role::Label);
         assert_eq!(day.value(), Some("18"));
