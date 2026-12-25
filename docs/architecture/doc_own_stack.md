@@ -377,7 +377,11 @@ own compositor provides what the shell and the components 1.0 keeps take from co
   carries it yet, so for a real prompt this silence does not hold until one does: cosmic-osd's
   polkit prompt and gcr-prompter's keyring prompt have no mark, and `athanor-polkit-agent`, which
   gets its own with its line, is not built (proposed with revision 3 of `doc_accessibility.md` and
-  approved with it, AX11; amended on 2026-10-30, #865). *Amended on 2026-11-16 by decision 37:*
+  approved with it, AX11; amended on 2026-10-30, #865). *Amended on 2026-12-25 (proposed, to be
+  approved by the maintainer with the pull request that records it; maintainer decision,
+  2026-12-25):* since LP18 step 5 the line of `athanor-polkit-agent` carries the mark, so the
+  silence holds while one of its dialogs has the keyboard; gcr-prompter's keyring prompt has no
+  mark through 1.0 (`doc_lock_and_prompts.md` D15). *Amended on 2026-11-16 by decision 37:*
   version 2 adds the reduced-motion request, and version 3 the night-light temperature, its
   request and its event, granted to the same lines. *Amended on 2026-12-04 by `doc_osd.md` OD17
   step 3, as revision 3 of that document owes it (its section 3) (proposed, to be approved by
