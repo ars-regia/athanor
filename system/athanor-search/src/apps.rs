@@ -51,6 +51,8 @@ impl Catalog {
 fn entry(info: &gio::AppInfo, id: String) -> Option<Entry> {
     let mut secondary = Vec::new();
     if let Some(desktop) = info.downcast_ref::<gio_unix::DesktopAppInfo>() {
+        // The entry's own name, which the shown one, translated, may not resemble.
+        secondary.extend(desktop.string("Name").map(|name| name.to_string()));
         secondary.extend(desktop.generic_name().map(|name| name.to_string()));
         secondary.extend(desktop.keywords().iter().take(MAX_KEYWORDS).map(|keyword| keyword.to_string()));
     }
