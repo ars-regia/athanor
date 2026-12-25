@@ -936,11 +936,7 @@ impl Application for Osd {
     }
 
     fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event) {
-        if let Some((_, choices)) = self
-            .headset_ui
-            .as_ref()
-            .filter(|(open, _)| *open == surface)
-        {
+        if let Some((_, choices)) = self.headset_ui.as_ref().filter(|(open, _)| *open == surface) {
             let (apply, cancel) = (choices.apply, choices.cancel);
             self.headset_input(Instant::now());
             match event {
@@ -987,11 +983,7 @@ impl Application for Osd {
         pressed: &Key,
         _modifiers: KeyModifiers,
     ) -> bool {
-        if let Some((_, choices)) = self
-            .headset_ui
-            .as_ref()
-            .filter(|(open, _)| *open == surface)
-        {
+        if let Some((_, choices)) = self.headset_ui.as_ref().filter(|(open, _)| *open == surface) {
             let radios = [choices.headphones, choices.headset];
             let on_choice = shell
                 .ui(surface)
@@ -1103,18 +1095,11 @@ impl Application for Osd {
             .find(|(_, id)| **id == surface)
             .map(|(output, _)| output.clone())
         {
-            tracing::warn!(
-                output,
-                "an output's number was closed; it shows nothing there"
-            );
+            tracing::warn!(output, "an output's number was closed; it shows nothing there");
             self.numbers.remove(&output);
             self.refused.insert(output);
         }
-        if self
-            .dialog
-            .as_ref()
-            .is_some_and(|(open, _)| *open == surface)
-        {
+        if self.dialog.as_ref().is_some_and(|(open, _)| *open == surface) {
             // Its output left: the dialog is cancelled, so nothing acts unseen.
             self.dialog = None;
             self.answer(Answer::Cancel);
@@ -1123,11 +1108,7 @@ impl Application for Osd {
             // Its output left: the prompt is answered no, so nothing pairs unseen.
             self.answer_pairing(prompt.id, false);
         }
-        if self
-            .headset_ui
-            .take_if(|(open, _)| *open == surface)
-            .is_some()
-        {
+        if self.headset_ui.take_if(|(open, _)| *open == surface).is_some() {
             // Its output left: nothing is applied unseen.
             self.headset.answer(Reply::Cancel);
         }
@@ -1410,9 +1391,10 @@ impl Wake {
     fn set(&mut self, after: Duration) {
         self.cancel();
         let pending = self.0.clone();
-        self.0.set(Some(glib::timeout_add_local_once(after, move || {
-            pending.set(None)
-        })));
+        self.0
+            .set(Some(glib::timeout_add_local_once(after, move || {
+                pending.set(None)
+            })));
     }
 
     fn cancel(&mut self) {
@@ -1633,6 +1615,21 @@ mod tests {
         carry_dialog(Some((&shown, &open)), &mut drawn, &buttons);
         let (x, y) = centre(&drawn, buttons.confirm);
         assert_eq!(drawn.pointer_release(x, y, PointerButton::Primary), None);
+    }
+
+    /// M25f: the same for a Space held on the focused button.
+    #[test]
+    fn a_space_held_across_the_second_clicks_its_button() {
+        let appearance = Appearance::default();
+        let (mut shown, open) = dialog_ui(&appearance, &power_off(10, true));
+        shown.set_focus(Some(open.confirm));
+        shown.key(Key::Text(" ".into()));
+        let (mut drawn, buttons) = dialog_ui(&appearance, &power_off(9, true));
+        carry_dialog(Some((&shown, &open)), &mut drawn, &buttons);
+        assert_eq!(
+            drawn.release_key(Key::Text(" ".into())),
+            Some(Event::Clicked(buttons.confirm))
+        );
     }
 
     #[test]
