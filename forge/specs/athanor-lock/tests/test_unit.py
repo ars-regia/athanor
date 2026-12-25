@@ -16,22 +16,30 @@ UNIT = (
 UNSET = {"ATHANOR_I18N_CATALOG", "ATHANOR_SAL_RENDERER", "ATHANOR_TOOLKIT_RENDERER"}
 
 
-def unset(text):
-    """Every name of every UnsetEnvironment= line of [Service], comments and other sections
-    aside; systemd accumulates the lines."""
-    names, section = set(), None
+def service(text, key):
+    """The value of every `key`= line of [Service], comments and other sections aside."""
+    values, section = [], None
     for line in text.splitlines():
         line = line.strip()
         if line.startswith("[") and line.endswith("]"):
             section = line
-        elif section == "[Service]" and line.startswith("UnsetEnvironment="):
-            names.update(line.removeprefix("UnsetEnvironment=").split())
-    return names
+        elif section == "[Service]" and line.startswith(f"{key}="):
+            values.append(line.removeprefix(f"{key}="))
+    return values
+
+
+def unset(text):
+    """Every name of every UnsetEnvironment= line: systemd accumulates them."""
+    return {name for value in service(text, "UnsetEnvironment") for name in value.split()}
 
 
 class LockUnit(unittest.TestCase):
     def test_the_overrides_of_the_screen_are_unset(self):
         self.assertEqual(UNSET - unset(UNIT.read_text()), set())
+
+    def test_a_lock_that_hangs_is_ended_after_a_minute(self):
+        """doc_session.md, SN6. The pings are tests/watchdog.rs' to prove."""
+        self.assertEqual(service(UNIT.read_text(), "WatchdogSec"), ["60s"])
 
     def test_the_reader_takes_every_line_of_service_only(self):
         text = (

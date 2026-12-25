@@ -28,6 +28,10 @@
 //! fourth, through `athanor-services`' read-only watchers, on this thread's runtime: no command
 //! channel exists, and no text but the level and the state reaches the main loop. A watcher ends
 //! only with its connection: the status then stops changing, and ends nothing else.
+//!
+//! The manager's watchdog is pinged from here (doc_session.md, SN6), by `athanor-unit`'s helper:
+//! each `WATCHDOG=1` waits for an answer of the bus on the connection the signals arrive on, and
+//! for a [`Report::Probe`] that this thread's loop sent and the main loop answered.
 
 use std::future::{poll_fn, Future};
 use std::io;
@@ -40,10 +44,11 @@ use athanor_trust_state::{
     state_reply, Badge, STATE_METHOD, UPDATE_INTERFACE, UPDATE_NAME, UPDATE_PATH,
 };
 use athanor_unit::logind::{our_session, session, SessionProxy};
+use athanor_unit::watchdog;
 use calloop::ping::Ping;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use zbus::export::futures_core::Stream;
 use zbus::export::ordered_stream::{self, OrderedStreamExt};
 use zbus::proxy::CacheProperties;
@@ -105,6 +110,9 @@ pub enum Report {
     Seal(Badge),
     /// The battery and the network, at each change (LP6).
     Status(Status),
+    /// Whether the main loop turns: it answers with [`Call::Alive`] of the same number, which
+    /// the next `WATCHDOG=1` waits for (doc_session.md, SN6).
+    Probe(u32),
 }
 
 /// What the lock shows of the battery and the network: the level and how far the network
@@ -143,6 +151,8 @@ pub enum Call {
     Power(Power),
     /// Ask the update service for the trust state.
     AskSeal,
+    /// The answer to [`Report::Probe`] of the same number.
+    Alive(u32),
 }
 
 impl Call {
@@ -301,8 +311,30 @@ async fn run(
     let mut inhibitor: Option<OwnedFd> = None;
     // The trust state asked last, until it answers; a later ask replaces it.
     let mut seal: Option<Pin<Box<dyn Future<Output = Badge> + '_>>> = None;
+    // SN6: the watchdog's task asks this loop, which asks the main loop. Without a watchdog the
+    // helper drops `ask`, and the branch below is off.
+    let (ask, mut asked) = unbounded_channel::<oneshot::Sender<()>>();
+    watchdog::spawn_with(&watch, move || {
+        let (alive, answered) = oneshot::channel();
+        // A loop that has ended drops `alive`, which `answered` reports.
+        drop(ask.send(alive));
+        answered
+    });
+    // The question the main loop has not answered yet, and its number.
+    let mut unanswered: Option<oneshot::Sender<()>> = None;
+    let mut probe = 0u32;
     loop {
         let event = tokio::select! {
+            Some(alive) = asked.recv() => {
+                if unanswered.replace(alive).is_some() {
+                    eprintln!("<4>athanor-lock: the main loop did not answer in time: no WATCHDOG=1");
+                }
+                probe = probe.wrapping_add(1);
+                if !main.send(Report::Probe(probe)) {
+                    return Ok(None);
+                }
+                continue;
+            }
             signal = next(&mut signals) => match signal {
                 Some(message) => match event(&message)? {
                     Some(event) => Some(event),
@@ -353,6 +385,15 @@ async fn run(
                         }
                     }
                     Some(Call::AskSeal) => seal = Some(Box::pin(ask_seal(trust.as_ref()))),
+                    // An answer to an older question proves nothing about now.
+                    Some(Call::Alive(number)) if number == probe => {
+                        if let Some(alive) = unanswered.take() {
+                            if alive.send(()).is_err() {
+                                eprintln!("<4>athanor-lock: the main loop answered late: no WATCHDOG=1");
+                            }
+                        }
+                    }
+                    Some(Call::Alive(_)) => {}
                     None => return Ok(None),
                 }
                 continue;

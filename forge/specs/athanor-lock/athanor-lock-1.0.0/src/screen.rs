@@ -397,6 +397,11 @@ impl<S: Copy + Eq> Screen<S> {
                     self.fit(shell, surface);
                 }
             }
+            Report::Probe(number) => {
+                if self.calls.send(Call::Alive(number)).is_err() {
+                    shell.fail("the logind thread has ended".into());
+                }
+            }
         }
     }
 
@@ -1523,6 +1528,14 @@ mod tests {
         rig.report(Report::Event(Event::PrepareForSleep(false)));
         rig.type_and_submit("h");
         assert_eq!(sent_after_the_prompt(&mut rig, &listener), "athanor-lock\nh\n");
+    }
+
+    #[test]
+    fn a_probe_is_answered_with_its_own_number() {
+        let mut rig = Rig::new("/nonexistent".into());
+        rig.report(Report::Probe(7));
+        assert_eq!(rig.calls(), [Call::Alive(7)]);
+        assert_eq!(rig.shell.failed, None);
     }
 
     /// logind's first report, with no sleep in progress.

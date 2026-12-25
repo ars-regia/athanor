@@ -6378,7 +6378,8 @@ SEPARATED_USER_UNITS = ("athanor-lock.service", "athanor-polkit-agent.service")
 # UserNamespacePath= kept the unit from running, and JoinsNamespaceOf= joins another unit's
 # namespaces. Those three kept the host's, and are left out as no separated unit sets them.
 # WantedBy= acts only when the unit is enabled. TimeoutStartSec= was measured the same way on
-# systemd 262 on 2026-12-14 (#1592, LP18 step 3) and kept the host's.
+# systemd 262 on 2026-12-14 (#1592, LP18 step 3) and kept the host's. WatchdogSec= was measured
+# the same way on systemd 262 on 2026-12-25 (doc_session.md SN6) and kept the host's.
 SEPARATED_UNIT_KEYS = {
     "Unit": frozenset({
         "Description", "Documentation", "After", "Before", "Wants", "Requires", "Requisite",
@@ -6386,7 +6387,7 @@ SEPARATED_UNIT_KEYS = {
     }),
     "Service": frozenset({
         "ExecStart", "Type", "Environment", "UnsetEnvironment", "NotifyAccess", "Restart",
-        "RestartSec", "RestartSteps", "RestartMaxDelaySec", "TimeoutStartSec", "Slice", "MemoryMax", "UMask",
+        "RestartSec", "RestartSteps", "RestartMaxDelaySec", "TimeoutStartSec", "WatchdogSec", "Slice", "MemoryMax", "UMask",
         "KeyringMode", "RemoveIPC", "NoNewPrivileges", "SystemCallArchitectures",
         "SystemCallFilter", "SystemCallErrorNumber", "RestrictAddressFamilies", "LockPersonality",
         "RestrictRealtime", "RestrictSUIDSGID", "RestrictNamespaces", "MemoryDenyWriteExecute",
