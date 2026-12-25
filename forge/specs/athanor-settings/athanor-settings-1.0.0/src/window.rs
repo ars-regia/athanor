@@ -97,6 +97,7 @@ fn frame(look: &Look, rtl: bool) -> (Ui, WidgetId, WidgetId, WidgetId) {
     // SL3's split: the sidebar at its own width, the page taking the rest.
     // ponytail: no collapse into one column below 600 px, the window keeps its widgets' size.
     let body = ui.inline(Ui::ROOT, [0.0, 0.0]);
+    ui.set_spacing(body, Some(look.theme.section_gap));
     let side = ui.add(body, Kind::Column);
     let search = ui.field(side, &tr("Search settings"), "");
     ui.set_placeholder(search, &tr("Search settings"));

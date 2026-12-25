@@ -63,6 +63,7 @@ class CompareTest(unittest.TestCase):
             "ui.min_width = WIDTH;",
             "ui.min_height = 560.0;",
             "let body = ui.inline(Ui::ROOT, [0.0, 0.0]);",
+            "ui.set_spacing(body, Some(look.theme.section_gap));",
             "let side = ui.add(body, Kind::Column);",
             'let search = ui.field(side, &tr("Search settings"), "");',
             'ui.set_placeholder(search, &tr("Search settings"));',
