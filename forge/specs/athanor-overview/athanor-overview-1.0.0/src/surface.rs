@@ -1451,7 +1451,12 @@ fn draw<W: Copy + Eq + Hash, S: Copy + Eq + Hash>(
         );
         let indicator = (i == selected).then_some(Side::Bottom);
         let button = ui.icon_button(fixed, &name, look.clear.clone(), 1.0, indicator);
-        ui.set_frame(button, rect(mini.frame));
+        // Taller than the picture, which would cover the indicator along its bottom (OV5).
+        let below = Frame {
+            height: mini.frame.height + f64::from(sal::space::XS),
+            ..mini.frame
+        };
+        ui.set_frame(button, rect(below));
         drawn.miniatures.push(button);
         drawn
             .minis
@@ -2010,6 +2015,7 @@ mod tests {
         let clear = Image::from_rgba8(1, 1, vec![0; 4]).expect("a transparent pixel");
         let opening = thumbs.open().expect("unlocked");
         assert!(thumbs.take(opening, Thumb::Window(1), clear.clone()));
+        assert!(thumbs.take(opening, Thumb::Workspace(1), clear.clone()));
         let appearance = Appearance::default();
         let mut icons = Icons::new(ICON_THEME, ink(&appearance));
         let describe = |_: &str| ("Notes".to_owned(), "org.example.Notes".to_owned());
@@ -2020,6 +2026,7 @@ mod tests {
             appearance: &appearance,
         };
         let (mut ui, drawn) = draw(look, &thumbs, &strip, 0, (1280.0, 800.0), 1);
+        ui.layout();
         let named = |ids: Vec<WidgetId>| -> Vec<(bool, String)> {
             ids.into_iter()
                 .map(|id| {
@@ -2033,6 +2040,14 @@ mod tests {
                 })
                 .collect()
         };
+        // The picture leaves the selected miniature's indicator, the button's bottom side, seen.
+        let button = ui.widget(drawn.miniatures[0]).rect;
+        let (picture, _) = drawn.pictures[&Thumb::Workspace(1)];
+        let picture = ui.widget(picture).rect;
+        assert!(
+            button.y + button.h >= picture.y + picture.h + sal::space::XS,
+            "{button:?} {picture:?}"
+        );
         assert_eq!(
             named(drawn.miniatures.clone()),
             [
