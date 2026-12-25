@@ -621,8 +621,8 @@ back or on, with no wrap, and Super+Shift+Ctrl with the same keys carries the fo
 step (OV13); Ctrl+Alt+Tab gives the keyboard to the next surface of
 the top layer that takes it on demand, those anchored to the top edge first and then the
 others, in the order their layer surfaces were created within each group, and after the last to the window, never
-from an exclusive surface or while locked, skipping an identity Super+Escape took the keyboard
-from (a bar along the top comes before a dock along the bottom, but a side dock that hides
+from an exclusive surface or while locked, skipping the surfaces that wait for a click since
+Super+Escape (a bar along the top comes before a dock along the bottom, but a side dock that hides
 itself is anchored to the top too, and a bottom bar falls in the second group; from a window
 the cycle reads the first output, and a popup of a layer surface restarts it); and **Super+Escape takes the keyboard back and locks
 the session** (LP5), with Super alone. While the session is locked only the terminal switches,
@@ -666,7 +666,12 @@ never refused. The escape holds for the identity the grant went to (executable a
 the connection: none of its exclusive surfaces, on any connection, mapped again or new, takes the
 keyboard until the user clicks on one of its layer surfaces that takes the keyboard (not on its
 windows, nor on a surface that takes none). It does not end when the identity's connections
-go, so a client that exits and restarts does not take the keyboard again. A lock taken by
+go, so a client that exits and restarts does not take the keyboard again. Of an identity marked
+`trusted-prompt`, the password agent's, only the surfaces open at the press are escaped, until the
+same click, whether or not a lock follows: a request it opens later, as the one that comes back
+after the unlock (`doc_lock_and_prompts.md` LP11), has the keyboard. Until its click a surface's
+menus take the pointer alone; those of the client's windows take the keyboard as any window's
+(`src/fixture/escaped_prompt.rs`). A lock taken by
 anyone else (idle, before sleep, an administrator's) escapes nobody. Locked, the key is the lock
 surface's like any other. The release of a kept key is kept too, and a pause of the session
 forgets the keys kept before it.

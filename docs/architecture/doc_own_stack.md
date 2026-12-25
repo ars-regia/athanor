@@ -270,7 +270,14 @@ own compositor, and what stays is the imitation inside a bordered window that de
   OS9 plan, question 3). Until a locker holds it, Super+Escape takes the keyboard back and asks
   logind to lock (C1 results, section 5, item 9). While the session is locked, an input method's
   grab is dropped, a virtual keyboard's keys aimed at the lock surface are dropped (question 12),
-  and no capture is served.
+  and no capture is served. *Amended on 2026-12-25 (proposed, to be approved by the maintainer with
+  the pull request that records it; maintainer decision, 2026-12-25):* taken back, the keyboard
+  goes to no exclusive layer surface of the program that held it, one it opens later included,
+  until a click on one of its layer surfaces that takes the keyboard; its windows are focused as
+  any other program's. The program marked `trusted-prompt` is the exception: only its surfaces open
+  at the press wait for the click, whether or not a lock follows, and a password request it opens
+  later has the keyboard at once
+  (`forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/layer.rs#State::escape_exclusive`).
 - **The keyboard monitor answers Orca** (AX4): it admits only a client whose cgroup is
   `orca.service`'s, at every call; an integrity check, as AX4 says, not a barrier against
   unconfined code. It

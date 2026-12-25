@@ -6,9 +6,10 @@ polkit_agent_e2e.py uses its parts.
 
 The agent talks to the real paths, never overridden. On the dbus-daemon that session.sh runs at
 /run/dbus/system_bus_socket, one connection owns org.freedesktop.login1, a Wayland session of
-this uid whose LockedHint is false, and org.freedesktop.PolicyKit1, whose Authority accepts the
-agent's registration and then calls the agent's BeginAuthentication, as polkitd does. A fake
-of polkit's helper listens at /run/polkit/agent-helper.socket: it reads the user and the cookie,
+this uid whose LockedHint is false until `lock` changes it, and org.freedesktop.PolicyKit1, whose Authority accepts the
+agent's registration and then calls the agent's BeginAuthentication, as polkitd does; from
+`ask` on it owns org.freedesktop.NetworkManager too, takes the agent's registration there and
+calls its GetSecrets. A fake of polkit's helper listens at /run/polkit/agent-helper.socket: it reads the user and the cookie,
 asks for a password, after its `preface` when one is set, and answers SUCCESS for PASSWORD, a
 test value; FAILURE after PAM's information LOCKOUT alone, as pam_faillock reports a lockout,
 for LOCKED; FAILURE alone for QUIET; else FAILURE after PAM's error REFUSAL.
@@ -38,6 +39,8 @@ SESSION = "/org/freedesktop/login1/session/c1"
 AUTHORITY = "/org/freedesktop/PolicyKit1/Authority"
 AGENT_PATH = "/org/athanor/PolkitAgent"
 AGENT_INTERFACE = "org.freedesktop.PolicyKit1.AuthenticationAgent"
+NM = "org.freedesktop.NetworkManager"
+SECURITY = "802-11-wireless-security"
 HELPER = Path("/run/polkit/agent-helper.socket")
 PASSWORD = "rigtest"
 REFUSAL = "Authentication failure"
@@ -71,6 +74,11 @@ NODE = Gio.DBusNodeInfo.new_for_xml("""
       <arg type="(sa{sv})" direction="in"/><arg type="s" direction="in"/>
     </method>
   </interface>
+  <interface name="org.freedesktop.NetworkManager.AgentManager">
+    <method name="RegisterWithCapabilities">
+      <arg type="s" direction="in"/><arg type="u" direction="in"/>
+    </method>
+  </interface>
 </node>
 """)
 
@@ -97,7 +105,9 @@ class System:
         # (time of the call, time of the answer, sender, locale, object path)
         self.registrations = []
         self.unregistrations = []
-        # cookie -> None while in flight, then "ok" or the error's name
+        # The agents registered with NetworkManager, by their unique names.
+        self.network_agents = []
+        # cookie -> None while in flight, then "ok", the reply's values or the error's name
         self.results = {}
         ready = threading.Event()
         threading.Thread(target=self.serve, args=(ready,), daemon=True).start()
@@ -115,7 +125,7 @@ class System:
             None,
         )
         uid = os.getuid()
-        properties = {
+        self.properties = {
             "Display": GLib.Variant("(so)", ("c1", SESSION)),
             "Id": GLib.Variant("s", "c1"),
             "Type": GLib.Variant("s", "wayland"),
@@ -124,13 +134,17 @@ class System:
         }
 
         def get(_connection, _sender, _path, _interface, name):
-            return properties[name]
+            return self.properties[name]
 
         def call(
             _connection, sender, _path, _interface, method, parameters, invocation
         ):
             if method == "UnregisterAuthenticationAgent":
                 self.unregistrations.append(sender)
+                invocation.return_value(None)
+                return
+            if method == "RegisterWithCapabilities":
+                self.network_agents.append(sender)
                 invocation.return_value(None)
                 return
             _subject, locale, path, _options = parameters.unpack()
@@ -154,26 +168,45 @@ class System:
             ("/org/freedesktop/login1/user/self", "org.freedesktop.login1.User"),
             (SESSION, "org.freedesktop.login1.Session"),
             (AUTHORITY, "org.freedesktop.PolicyKit1.Authority"),
+            ("/org/freedesktop/NetworkManager/AgentManager", f"{NM}.AgentManager"),
         ):
             self.bus.register_object(
                 path, NODE.lookup_interface(interface), call, get, None
             )
         for name in ("org.freedesktop.login1", "org.freedesktop.PolicyKit1"):
-            (owned,) = self.bus.call_sync(
-                "org.freedesktop.DBus",
-                "/org/freedesktop/DBus",
-                "org.freedesktop.DBus",
-                "RequestName",
-                GLib.Variant("(su)", (name, 4)),
-                GLib.VariantType("(u)"),
-                Gio.DBusCallFlags.NONE,
-                -1,
-                None,
-            ).unpack()
-            if owned != 1:
+            if not self.own(name):
                 return
         ready.set()
         GLib.MainLoop.new(context, False).run()
+
+    def own(self, name):
+        (owned,) = self.bus.call_sync(
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "RequestName",
+            GLib.Variant("(su)", (name, 4)),
+            GLib.VariantType("(u)"),
+            Gio.DBusCallFlags.NONE,
+            -1,
+            None,
+        ).unpack()
+        return owned == 1
+
+    def lock(self, locked):
+        """logind's LockedHint becomes `locked`, with its PropertiesChanged."""
+        hint = GLib.Variant("b", locked)
+        self.properties["LockedHint"] = hint
+        self.bus.emit_signal(
+            None,
+            SESSION,
+            "org.freedesktop.DBus.Properties",
+            "PropertiesChanged",
+            GLib.Variant(
+                "(sa{sv}as)",
+                ("org.freedesktop.login1.Session", {"LockedHint": hint}, []),
+            ),
+        )
 
     def registered(self, count=1):
         """Waits for the `count`th accepted registration; returns its agent's unique name."""
@@ -186,7 +219,6 @@ class System:
     def begin(self, agent, cookie, details, identities):
         """polkitd's BeginAuthentication to `agent`, in flight in a thread of its own;
         `identities` are uids."""
-        self.results[cookie] = None
         arguments = GLib.Variant(
             "(sssa{ss}sa(sa{sv}))",
             (
@@ -198,21 +230,49 @@ class System:
                 [("unix-user", {"uid": GLib.Variant("u", uid)}) for uid in identities],
             ),
         )
+        method = (AGENT_PATH, AGENT_INTERFACE, "BeginAuthentication")
+        self.call(cookie, agent, method, arguments)
+
+    def ask(self, agent, cookie, network):
+        """NetworkManager's GetSecrets to `agent` for the WPA password of `network`, in flight
+        under `cookie`, once the agent has registered with the name's new owner."""
+        if not self.own(NM):
+            fail("the fake NetworkManager could not own its name")
+        until(
+            "the agent did not register with NetworkManager",
+            lambda: agent in self.network_agents,
+        )
+        settings = {
+            "connection": {"id": GLib.Variant("s", network)},
+            "802-11-wireless": {"ssid": GLib.Variant("ay", network.encode())},
+            SECURITY: {"key-mgmt": GLib.Variant("s", "wpa-psk")},
+        }
+        path = "/org/freedesktop/NetworkManager/Settings/1"
+        # ALLOW_INTERACTION
+        arguments = GLib.Variant("(a{sa{sv}}osasu)", (settings, path, SECURITY, [], 1))
+        method = (
+            "/org/freedesktop/NetworkManager/SecretAgent",
+            f"{NM}.SecretAgent",
+            "GetSecrets",
+        )
+        self.call(cookie, agent, method, arguments)
+
+    def call(self, cookie, agent, method, arguments):
+        """Calls `method`, its path, interface and name, in a thread of its own."""
+        self.results[cookie] = None
 
         def run():
             try:
-                self.bus.call_sync(
+                reply = self.bus.call_sync(
                     agent,
-                    AGENT_PATH,
-                    AGENT_INTERFACE,
-                    "BeginAuthentication",
+                    *method,
                     arguments,
                     None,
                     Gio.DBusCallFlags.NONE,
                     GLib.MAXINT32,
                     None,
                 )
-                self.results[cookie] = "ok"
+                self.results[cookie] = reply.unpack() or "ok"
             except GLib.Error as error:
                 self.results[cookie] = (
                     Gio.DBusError.get_remote_error(error) or error.message

@@ -1434,8 +1434,9 @@ impl XdgShellHandler for State {
     /// (`GrabSerials`, as mutter checks them). A client cannot take the keyboard from another
     /// by opening a popup. The grab's end hands the keyboard to the popups' root, so the grab
     /// takes the keyboard only when that root can keep it: never for a layer surface whose
-    /// interactivity is `none`, a bar, and while a layer surface holds the keyboard
-    /// exclusively only for its own popups; any other grab takes the pointer only. A grab
+    /// interactivity is `none`, a bar, nor for one that waits for a click since Super+Escape,
+    /// and while a layer surface holds the keyboard exclusively only for its own popups; any
+    /// other grab takes the pointer only. A grab
     /// refused leaves the popup shown without it, as a popover a client opens at start is,
     /// except one of a window the user cannot see, minimised, on an inactive workspace, not
     /// placed yet or drawing nothing, whose popup is dismissed.

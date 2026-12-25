@@ -74,7 +74,8 @@ pub enum Privilege {
     WlrDataControl,
     /// `trusted-prompt`, a mark and no global: the client's surfaces are trusted prompts, while
     /// one of which has the keyboard focus the keyboard aids tell nothing of the keys typed
-    /// (doc_own_stack.md OS4 and OS5, doc_accessibility.md AX11).
+    /// (doc_own_stack.md OS4 and OS5, doc_accessibility.md AX11), and those it opens after
+    /// Super+Escape have the keyboard (`State::escape_exclusive`).
     TrustedPrompt,
 }
 
