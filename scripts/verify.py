@@ -2307,7 +2307,7 @@ REMOVED_PACKAGES = {
     "antigravity", "astro-toolchain", "cargo-tools", "ide-bootstrap", "qa",
     "cosmic-term", "cosmic-files", "cosmic-edit", "cosmic-player", "cosmic-store",
     "foot", "swaybg", "swaylock", "Thunar", "thunar-archive-plugin", "thunar-volman",
-    "virt-manager", "qemu-kvm", "compiler-rt",
+    "virt-manager", "qemu-kvm", "compiler-rt", "cliphist",
 }
 REMOVED_PACKAGES |= {f"athanor-{n}" for n in ("antigravity", "astro-toolchain", "cargo-tools", "ide-bootstrap", "qa")}
 # Units and authselect features the image must not enable: accounts stay classic. Keylime
@@ -5226,7 +5226,6 @@ OWN_LICENCE = "GPL-3.0-or-later"
 # must say OWN_LICENCE.
 UPSTREAM_SPECS = {
     "forge/specs/athanor-bazaar/athanor-bazaar.spec",
-    "forge/specs/athanor-cliphist/athanor-cliphist.spec",
     "forge/specs/athanor-dart-sass/athanor-dart-sass.spec",
     "forge/specs/athanor-matugen/athanor-matugen.spec",
     "forge/specs/athanor-tetragon/athanor-tetragon.spec",
@@ -7422,8 +7421,6 @@ def section_lines(rows, ident):
 # n) with the reason: one entry covers one citation, the n-th (from 1) of the document that has the
 # same path, lines and token. An entry that matches no finding fails, so the list only shrinks.
 CITATION_FINDINGS_KEPT = {
-    ("doc_tetragon.md", "system/Containerfile", "247", "tmpfiles.d", 1):
-        "the sentence lists several changes; the citation belongs to `systemctl enable tetragon.service`",
     ("doc_languages.md", "system/athanor-sulphur-client/src/connection.rs", "#set_keyboard_group",
      "zcosmic_keyboard_layout_manager_v1", 1):
         "the sentence names the protocol, which the file names only in a `use` line; the function switches through it",

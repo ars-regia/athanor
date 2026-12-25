@@ -5,7 +5,7 @@
 #
 # Run it from anywhere with skopeo available:
 #   bash forge/scripts/check_idempotency_test.sh
-# The probed image is $REGISTRY_HOST/$GITHUB_REPOSITORY_OWNER/athanor-forge-tetragon (defaults
+# The probed image is $REGISTRY_HOST/$GITHUB_REPOSITORY_OWNER/athanor-forge-base-config (defaults
 # ghcr.io and ars-regia), the variables the workflows and clean_ghcr.sh read.
 #
 # The case that matters is the first one. The probe used to pass --creds whenever a token
@@ -16,7 +16,7 @@
 # answer at all is an error rather than a silent rebuild.
 set -u
 owner=${GITHUB_REPOSITORY_OWNER:-ars-regia}
-image=${REGISTRY_HOST:-ghcr.io}/${owner,,}/athanor-forge-tetragon
+image=${REGISTRY_HOST:-ghcr.io}/${owner,,}/athanor-forge-base-config
 # A tag every kept package carries; the hash tags of a package change on each rebuild.
 h_present=latest
 h_absent=0000000000000000000000000000000000000000000000000000000000000000

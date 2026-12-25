@@ -80,7 +80,6 @@ FROM quay.io/fedora-ostree-desktops/base-atomic:45@sha256:916c59c2929804d8f823d6
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ARG FEDORA_VERSION=45
 ENV FEDORA_VERSION=$FEDORA_VERSION
-ARG TETRAGON_VERSION=v1.3.0
 ARG ATHANOR_OWNED_EXCLUDES
 ARG SOURCE_DATE_EPOCH
 
@@ -138,8 +137,6 @@ RUN --mount=type=bind,from=signed-kernel,source=/kver,target=/tmp/azoth-boot-kve
     signed=$(cat /tmp/azoth-boot-kver) && \
     if [ "$signed" != "${AZOTH_NVR}.x86_64" ]; then echo "azoth-boot signed the vmlinuz of $signed, not of ${AZOTH_NVR}.x86_64" >&2; exit 1; fi
 COPY --chmod=0755 --from=signed-kernel /vmlinuz /usr/lib/modules/${AZOTH_NVR}.x86_64/vmlinuz
-
-# Tier 0: Install Cilium Tetragon eBPF Runtime Security is now delegated to athanor-tetragon RPM
 
 # TIER 1: CORE USERSERVICE, DBUS & POLICYKIT
 RUN --mount=type=bind,from=tier1-repo,source=/,target=/tmp/tier1-repo \
@@ -244,7 +241,7 @@ RUN case $(rpm -q --qf '%{RELEASE}' polkit) in *.athanor*) ;; \
         *) echo "polkit is not Athanor's build: $(rpm -q polkit)" >&2; exit 1;; esac && \
     test -x /usr/lib/polkit-1/polkit-agent-helper-1 && ! test -u /usr/lib/polkit-1/polkit-agent-helper-1 \
         || { echo "polkit-agent-helper-1 is missing or setuid" >&2; exit 1; } && \
-    systemctl enable tetragon.service systemd-sysext.service && systemd-sysusers && systemctl preset-all && systemctl --global preset-all
+    systemctl enable systemd-sysext.service && systemd-sysusers && systemctl preset-all && systemctl --global preset-all
 
 # Keylime is installed and stays disabled: no verifier exists for its agent to report to
 # (scripts/verify.py shipped forbids enabling it in the sources; this is the image check).

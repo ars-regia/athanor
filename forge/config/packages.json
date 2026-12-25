@@ -29,13 +29,11 @@
     "control-center",
     "sulphur",
     "bazaar",
-    "cliphist",
     "backup",
     "update",
     "resolver",
     "sessiond",
     "xdg-desktop-portal-athanor",
-    "tetragon",
     "keylime",
     "recovery",
     "kernel-forge",
@@ -49,11 +47,9 @@
   "custom_tier0": [
     "base-config",
     "selinux",
-    "nix-support",
-    "tetragon"
+    "nix-support"
   ],
   "custom_tier1": [
-    "cliphist",
     "system-tweaks",
     "kernel-profile",
     "polkit"

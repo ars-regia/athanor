@@ -18,8 +18,8 @@ pipeline and installation; the image is specified in
   `Containerfile` runs `systemctl preset-all` after it and again in the GPU stages, and
   Fedora's `99-default-disable.preset` (`disable *`) then disables every unit no preset
   names (`docs/architecture/doc_tetragon.md`). One line of the `Containerfile` still enables
-  two units that way (`grep -n 'systemctl enable' system/Containerfile`): known debt, tracked
-  in `doc_tetragon.md`, not a pattern to copy.
+  a unit that way (`grep -n 'systemctl enable' system/Containerfile`): known debt,
+  not a pattern to copy.
 - **A workspace crate ships in a package** or is listed in `experimental/EXEMPT`
   (`verify.py shipped`).
 - **No runtime path into the build tree or `/tmp`.** Load artefacts from installed paths,

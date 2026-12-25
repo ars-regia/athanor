@@ -878,7 +878,9 @@ domain through SELinux; services also set `RestrictNamespaces=`.
 
 **Network:** per-service `IPAddressAllow=`/`IPAddressDeny=`, `RestrictNetworkInterfaces=`,
 `SocketBindAllow=`, and host nftables. Tetragon leaves the image. Superseded by maintainer
-decision A2-10b (#153): Tetragon stays and does real work, see `doc_tetragon.md`.
+decision A2-10b (#153): Tetragon stays and does real work, see `doc_tetragon.md`. *Amended on 2026-12-25
+(proposed, to be approved by the maintainer with the pull request that records it):* it is out of the image until it
+does, in 1.1 (#153).
 
 **Residual risks, stated:**
 
@@ -1136,7 +1138,9 @@ Found on the running system and in the repository (2026-09-14):
   2026-10-05.
 - **Units** (P3): `athanor-journal-seal.service` fails on every boot because Fedora's
   systemd lacks forward-secure sealing: the unit, `Seal=yes` in `99-immutable.conf` and
-  its preset line leave the image. `system/Containerfile` enables `tetragon.service`, and `preset-all` disables it again.
+  its preset line leave the image. `system/Containerfile` enabled `tetragon.service`, and `preset-all` disabled it again. *Amended on 2026-12-25
+  (proposed, to be approved by the maintainer with the pull request that records it):* `athanor-tetragon` is out of the
+  image until 1.1 (`doc_tetragon.md`, section 7, step 1).
   `athanor-tpm-luks-seal.service` and the two `athanor-tpm-rollback-*` units, which the
   Containerfile also enabled, were removed (issue #148, decision A2-10), and `verify.py shipped`
   fails if any of them is shipped again. Shipped disabled and reviewed in a dedicated

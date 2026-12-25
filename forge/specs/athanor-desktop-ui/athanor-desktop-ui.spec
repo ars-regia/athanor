@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 Name:           athanor-desktop-ui
 Version:        1.0.0
-Release:        16%{?athanor_content}%{?dist}
+Release:        17%{?athanor_content}%{?dist}
 Summary:        Athanor OS Desktop UI configurations
 License:        GPL-3.0-or-later
 URL:            https://github.com/ars-regia/athanor
@@ -10,7 +10,6 @@ BuildArch:      noarch
 Provides:       athanor-ags-config = 1.0.1-3
 Obsoletes:      athanor-ags-config < 1.0.1-3
 
-Requires: cliphist
 Requires: ddcutil
 Requires: grim
 Requires: slurp
@@ -57,6 +56,9 @@ cp -p %{_sourcedir}/usr/share/xdg-terminal-exec/athanor-xdg-terminals.list %{bui
 /usr/share/xdg-terminal-exec/athanor-xdg-terminals.list
 
 %changelog
+* Fri Dec 25 2026 Athanor Forge <forge@athanor.os> - 1.0.0-17
+- Drop the requirement on cliphist, which nothing runs (ADR-0073)
+
 * Tue Dec 08 2026 Athanor Forge <forge@athanor.os> - 1.0.0-16
 - Require the RPM default applications of doc_software.md decision 7, and ship
   athanor-mimeapps.list and athanor-xdg-terminals.list (SWe, #1647)
