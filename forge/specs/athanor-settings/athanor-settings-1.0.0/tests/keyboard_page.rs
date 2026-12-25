@@ -371,7 +371,7 @@ fn collision_is_checked_against_the_bindings_the_client_lists() {
     );
     assert_eq!(
         taken("custom", "alt+f4"),
-        Err(Refusal::Taken("Close".into()))
+        Err(Refusal::Taken("Close the window".into()))
     );
     assert_eq!(
         taken("custom", "Super+Space"),
