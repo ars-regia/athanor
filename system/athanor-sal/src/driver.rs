@@ -3670,10 +3670,19 @@ impl App {
         let in_field = focused.is_some_and(|(ui, id)| ui.field_text(id).is_some());
         let in_area =
             focused.is_some_and(|(ui, id)| matches!(ui.widget(id).kind, Kind::TextArea(_)));
-        if !once_per_press(event.keysym, self.modifiers.ctrl, in_field, in_area) {
+        if !once_per_press(self.named(&event), self.modifiers.ctrl, in_field, in_area) {
             self.shell.grab.repeat();
             self.key(event, true);
             self.shell.grab.key(None);
+        }
+    }
+
+    /// The keysym that names the key of `event` for a widget ([`named_key`], [`once_per_press`]).
+    fn named(&self, event: &KeyEvent) -> Keysym {
+        if self.modifiers.ctrl {
+            self.shell.layouts.command(event.raw_code, event.keysym)
+        } else {
+            event.keysym
         }
     }
 
@@ -3717,7 +3726,8 @@ impl App {
             .map(|k| crate::Accelerator::new(modifiers, k));
         // Alt and Super leave a named key what it is, for a widget when no accelerator takes the
         // chord (`Ui::press_key`).
-        let mut key = match named_key(event.keysym, self.modifiers.ctrl, self.modifiers.shift) {
+        let named = self.named(&event);
+        let mut key = match named_key(named, self.modifiers.ctrl, self.modifiers.shift) {
             Some(key) => Some(key),
             None => match event.utf8 {
                 Some(text) if !self.modifiers.ctrl && !text.chars().any(char::is_control) => {
@@ -7461,7 +7471,13 @@ mod tests {
     /// focus, is handed for `event` on [`US_RU`] with Russian active, through the driver's own
     /// key handling: Alt held when `alt`, Super when `logo`, a shortcut taken when `take`, and
     /// the key pressed, or repeated as it is held down when `repeat`.
-    fn handed(
+    fn handed(held: (bool, bool, bool, bool), event: KeyEvent) -> Result<Vec<String>, Error> {
+        handed_with(false, held, event)
+    }
+
+    /// [`handed`], with Ctrl held too when `ctrl`.
+    fn handed_with(
+        ctrl: bool,
         (alt, logo, take, repeat): (bool, bool, bool, bool),
         event: KeyEvent,
     ) -> Result<Vec<String>, Error> {
@@ -7492,6 +7508,7 @@ mod tests {
         app.keyboard_focus = Some(id);
         assert!(app.shell.layouts.keymap(US_RU), "the keymap read");
         app.shell.layouts.group(1);
+        app.modifiers.ctrl = ctrl;
         app.modifiers.alt = alt;
         app.modifiers.logo = logo;
         if repeat {
@@ -7534,6 +7551,20 @@ mod tests {
             ["shortcut a".to_owned(), typed.clone()]
         );
         assert_eq!(handed((false, false, true, false), ef())?, [typed]);
+        Ok(())
+    }
+
+    /// With Russian active, Ctrl with the key that types `ф` is Ctrl+A for a widget, at its press
+    /// and as it is held down.
+    #[test]
+    fn ctrl_with_a_letter_is_its_command_with_a_layout_that_is_not_latin() -> Result<(), Error> {
+        for repeat in [false, true] {
+            assert_eq!(
+                handed_with(true, (false, false, false, repeat), ef())?,
+                [format!("key {:?}", Key::SelectAll)],
+                "repeat: {repeat}"
+            );
+        }
         Ok(())
     }
 

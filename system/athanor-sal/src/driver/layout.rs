@@ -93,6 +93,16 @@ impl Layouts {
         })
     }
 
+    /// The keysym that names the key `raw_code` with Ctrl held, which gave `keysym`: under a layout
+    /// that types no Latin letters it is the key's [`Layouts::latin`] one, so that Ctrl+C copies
+    /// with a Russian layout too, as in GTK. A key no layout gives a Latin character keeps its own.
+    pub(crate) fn command(&self, raw_code: u32, keysym: xkb::Keysym) -> xkb::Keysym {
+        if keysym.key_char().is_none_or(|c| c.is_ascii()) {
+            return keysym;
+        }
+        self.latin(raw_code).map_or(keysym, xkb::Keysym::from_char)
+    }
+
     /// The masks of a `wl_keyboard.modifiers` event, `[depressed, latched, locked]`, read through
     /// the keymap's indices of the real modifiers: Mod1 is Alt and Mod4 Super, as xkbcommon names
     /// them. Before a keymap, none is held.
@@ -237,6 +247,34 @@ mod tests {
         assert_eq!(groups(&["Cyrillic_ef", "Greek_alpha"]).latin(30), None);
         assert_eq!(Layouts::default().latin(30), None, "no keymap");
         assert_eq!(us_ru.latin(31), None, "a key the keymap lacks");
+    }
+
+    /// With Ctrl, a key that types no Latin letter in the active layout is named by the first
+    /// layout that gives it one: Ctrl+A selects all with Russian, Greek, Arabic or Hebrew active
+    /// too. A Latin layout names its own keys, whatever another one makes of them: Ctrl with the
+    /// key that types `q` in French is Ctrl+Q.
+    #[test]
+    fn with_ctrl_a_key_is_named_by_a_latin_layout_if_the_active_one_types_no_latin() {
+        use xkb::Keysym;
+        let other = [
+            ("Cyrillic_ef", Keysym::Cyrillic_ef),
+            ("Greek_alpha", Keysym::Greek_alpha),
+            ("Arabic_sheen", Keysym::Arabic_sheen),
+            ("hebrew_shin", Keysym::hebrew_shin),
+        ];
+        for (name, typed) in other {
+            for layout in [["a", name], [name, "a"]] {
+                assert_eq!(groups(&layout).command(30, typed), Keysym::a, "{name}");
+            }
+        }
+        let french = groups(&["a", "q"]);
+        assert_eq!(french.command(30, Keysym::q), Keysym::q);
+        for named in [Keysym::Left, Keysym::Return, Keysym::BackSpace, Keysym::F10] {
+            assert_eq!(groups(&["a", "Cyrillic_ef"]).command(30, named), named);
+        }
+        // No layout names it: it stays what it is.
+        let none = groups(&["Cyrillic_ef"]);
+        assert_eq!(none.command(30, Keysym::Cyrillic_ef), Keysym::Cyrillic_ef);
     }
 
     /// A keymap of two layouts whose keys give another symbol with Shift, as a compositor sends
