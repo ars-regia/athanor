@@ -24,7 +24,16 @@ with NOTIFY_SOCKET at a datagram socket of this script's. It must show, in order
 - the right one, after Enter starts a new attempt: the helper's SUCCESS and polkitd's call
   answered;
 - a second request dismissed with Escape: polkitd's call answered Cancelled, and the helper's
-  connection closed with no answer.
+  connection closed with no answer;
+- a third request open at Super+Escape: its password field, focused and drawn with its ring and
+  its caret until then, is neither, and the keys typed do not reach it; the session locks and the
+  dialog closes; unlocked, it is shown again with its field focused and drawn so, and the right
+  password typed with no click answers polkitd;
+- NetworkManager's request for a Wi-Fi password, taken through the same steps: its answer is the
+  password typed after the unlock;
+- a fourth request: Show Text, chosen in the field's own menu, shows the text and the field keeps
+  it shown; at Super+Escape with the menu open again the field is not focused, its text is hidden
+  and the keys typed do not reach it; shown again after the unlock, Escape cancels it.
 
 Then the same binary runs from rig-other-polkit-agent.service, a unit no allow-list line names:
 the compositor refuses its dialog the overlay layer and closes it, and polkitd's call is
@@ -42,7 +51,14 @@ from pathlib import Path
 import gi
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from atspi_check import find_application, walk
+from atspi_check import (
+    afresh,
+    collect,
+    extents_of,
+    find_application,
+    value_of,
+    walk,
+)
 from polkit_agent_session import (
     LOCKED,
     LOCKOUT,
@@ -50,6 +66,7 @@ from polkit_agent_session import (
     PASSWORD,
     QUIET,
     REFUSAL,
+    SECURITY,
     TIMED_OUT,
     TIMEOUT,
     Helper,
@@ -58,6 +75,7 @@ from polkit_agent_session import (
     start_agent,
     until,
 )
+from ring_check import MINIMUM, luminance, read_png
 
 TAG = os.environ.get("RIG_TAG", "polkit-agent-e2e")
 LOG = Path(f"/out/{TAG}-check.log")
@@ -65,9 +83,12 @@ NOTIFY = "/run/polkit-agent-notify.socket"
 # Under the agent's 2 s timeout for a call of its own (bus.rs, ASK).
 HOLD = 1.5
 WTYPE = ["/repo/forge/test/shell/in-unit.sh", "rig-wtype.service", "/usr/bin/wtype"]
+GRIM = ["/repo/forge/test/shell/in-unit.sh", "rig-grim.service", "/usr/bin/grim"]
 CANCELLED = "org.freedesktop.PolicyKit1.Error.Cancelled"
 FAILED = "org.freedesktop.PolicyKit1.Error.Failed"
 GENERIC = "Sorry, that did not work. Try again."
+# A test value, long enough for WPA.
+WIFI_PASSWORD = "rigwifitest"
 # Run as a separate process, a sibling of the agent rather than its ancestor, as an unconfined
 # process of the same user would be: Yama's scope 1 lets an ancestor attach.
 PROBE = r"""
@@ -292,6 +313,164 @@ def dismiss(system, helper, name, Atspi):
     )
 
 
+def field(Atspi):
+    """The password field's (focused, characters), or None with no dialog on the bus."""
+    app = find_application(Atspi, "athanor-polkit-agent")
+    if app is None:
+        return None
+
+    def read():
+        for entry in collect(app, lambda node: node.get_role_name() == "password text"):
+            states = entry.get_state_set()
+            if states.contains(Atspi.StateType.SHOWING):
+                focused = states.contains(Atspi.StateType.FOCUSED)
+                return focused, len(value_of(entry, Atspi))
+        return None
+
+    return afresh(read)
+
+
+def marks(Atspi):
+    """Whether the empty password field is drawn with its (ring, caret). Its focus on the bus says
+    nothing of that: a surface without the keyboard has none there, whatever it draws. Read on
+    the row through the field's middle, in a capture of the output, on which the compositor
+    centres the dialog."""
+    app = find_application(Atspi, "athanor-polkit-agent")
+    entry = collect(app, lambda node: node.get_role_name() == "password text")[0]
+    x, y, _, height = extents_of(entry, Atspi)
+    # In tree order: the application, then its one window.
+    _, _, *window = extents_of(collect(app, lambda _: True)[1], Atspi)
+    shot = Path(f"/out/{TAG}-field.png")
+    subprocess.run([*GRIM, str(shot)], check=True, timeout=TIMEOUT)
+    *output, rows = read_png(shot.read_bytes())
+    x += (output[0] - window[0]) // 2
+    row = rows[y + (output[1] - window[1]) // 2 + height // 2]
+
+    def line(pixels, beside):
+        for pixel in pixels:
+            dark, light = sorted((luminance(pixel), luminance(beside)))
+            if (light + 0.05) / (dark + 0.05) >= MINIMUM:
+                return True
+        return False
+
+    return line(row[x - 5 : x], row[x - 8]), line(row[x + 3 : x + 20], row[x + 30])
+
+
+def escaped_then_locked(system, cookie, Atspi):
+    """The request `cookie`, just made: Super+Escape, the lock and the unlock; its dialog is then
+    open with its field empty and focused."""
+    until(f"{cookie}: the field is not focused", lambda: field(Atspi) == (True, 0))
+    until(
+        f"{cookie}: the field has no ring or no caret",
+        lambda: marks(Atspi) == (True, True),
+    )
+    press("-M", "logo", "-k", "Escape", "-m", "logo")
+    until(
+        "the field is still focused after Super+Escape",
+        lambda: field(Atspi) == (False, 0),
+    )
+    press("away")
+    time.sleep(1)
+    if field(Atspi) != (False, 0):
+        fail(f"after Super+Escape the field is {field(Atspi)}, not unfocused and empty")
+    if (drawn := marks(Atspi)) != (False, False):
+        fail(f"after Super+Escape the field is drawn with its (ring, caret) {drawn}")
+    if system.results[cookie] is not None:
+        fail(f"Super+Escape answered {cookie}")
+    note(
+        f"{cookie}, Super+Escape: the field is not focused, has no ring and no caret, and the"
+        " keys typed do not reach it"
+    )
+
+    system.lock(True)
+    until("the dialog is still open while locked", lambda: field(Atspi) is None)
+    system.lock(False)
+    until(
+        "the dialog shown again after the unlock is not focused",
+        lambda: field(Atspi) == (True, 0),
+    )
+    until(
+        "the field shown again after the unlock has no ring or no caret",
+        lambda: marks(Atspi) == (True, True),
+    )
+
+
+def system_password(system, helper, name, Atspi):
+    system.begin(name, "rig-cookie-4", {}, [0])
+    escaped_then_locked(system, "rig-cookie-4", Atspi)
+    press(PASSWORD)
+    press("-k", "Return")
+    result = system.answered("rig-cookie-4")
+    if helper.verdicts[-1] != "SUCCESS" or result != "ok":
+        fail(f"after the unlock: helper {helper.verdicts}, polkitd {result}")
+    note(
+        "locked and unlocked: the dialog is back with its field focused, and the password typed"
+        " with no click answers polkitd"
+    )
+
+
+def wifi_password(system, name, Atspi):
+    system.ask(name, "rig-network", "Rig network")
+    escaped_then_locked(system, "rig-network", Atspi)
+    press(WIFI_PASSWORD)
+    press("-k", "Return")
+    result = system.answered("rig-network")
+    if result != ({SECURITY: {"psk": WIFI_PASSWORD}},):
+        fail(f"after the unlock NetworkManager got {result}")
+    note(
+        "the Wi-Fi dialog, locked and unlocked: the password typed with no click answers"
+    )
+
+
+def field_menu(system, helper, name, Atspi):
+    """The field's own menu takes the keyboard and hands it back as it closes. Super+Escape
+    takes the keyboard from the menu, which stays open, and the dialog does not get it."""
+    system.begin(name, "rig-cookie-5", {}, [0])
+    until(
+        "the fourth request's field is not focused", lambda: field(Atspi) == (True, 0)
+    )
+    app = dialog(Atspi)
+    press("half")
+    press("-k", "Menu")
+    until("the field's menu is not shown", lambda: shown(app, Atspi, "Select All"))
+    press("-k", "End")
+    press("-k", "Return")
+    until("Show Text did not show the text", lambda: shown(app, Atspi, "Hide Text"))
+    time.sleep(1)
+    if not shown(app, Atspi, "Hide Text"):
+        fail("the text Show Text showed is hidden again once the menu closed")
+    note("the field's menu: Show Text shows the text, and the field keeps it shown")
+
+    press("-k", "Menu")
+    until(
+        "the field's menu is not shown again", lambda: shown(app, Atspi, "Select All")
+    )
+    press("-M", "logo", "-k", "Escape", "-m", "logo")
+    until(
+        "Super+Escape from the field's menu left the field focused",
+        lambda: field(Atspi) == (False, 4),
+    )
+    # With the keyboard still, the menu would take these for Show Text, and close.
+    press("-k", "End")
+    press("-k", "Return")
+    time.sleep(1)
+    if not shown(app, Atspi, "Select All") or shown(app, Atspi, "Hide Text"):
+        fail("after Super+Escape the field's menu still takes the keys")
+    if field(Atspi) != (False, 4):
+        fail(f"after Super+Escape from the menu the field is {field(Atspi)}")
+    note("Super+Escape from the field's menu: no focus, no keys, the text hidden")
+    system.lock(True)
+    until("the dialog is still open while locked", lambda: field(Atspi) is None)
+    system.lock(False)
+    until(
+        "the dialog is not back with its field focused",
+        lambda: field(Atspi) == (True, 0),
+    )
+    press("-k", "Escape")
+    if system.answered("rig-cookie-5") != CANCELLED:
+        fail("Escape did not cancel the request")
+
+
 def refused_from_another_unit(system):
     other = start_agent("rig-other-polkit-agent.service")
     try:
@@ -342,6 +521,9 @@ def main():
         not_attachable(agent)
         authenticate(system, helper, name, Atspi)
         dismiss(system, helper, name, Atspi)
+        system_password(system, helper, name, Atspi)
+        wifi_password(system, name, Atspi)
+        field_menu(system, helper, name, Atspi)
         if agent.poll() is not None:
             fail(f"the agent ended with {agent.returncode}")
     finally:

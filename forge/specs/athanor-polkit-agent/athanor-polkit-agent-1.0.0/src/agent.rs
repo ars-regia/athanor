@@ -32,11 +32,15 @@
 //! network accepts what it holds, sends the password to the bus thread in a `Zeroizing` buffer
 //! and clears the field; Escape or Cancel answers `UserCanceled`. A request the bus thread
 //! withdraws leaves the queue wherever it is, and its prompt closes if it was shown.
+//!
+//! **The keyboard.** Either dialog shows a control active, with its ring and its caret, only while
+//! the agent has the keyboard ([`show_focus`]): Super+Escape leaves an open one without it until a
+//! click.
 
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
-use athanor_sal::{Application, Event, IconTheme, Image, Shell, SurfaceId, Ui};
+use athanor_sal::{Application, Event, IconTheme, Image, Shell, SurfaceId, Ui, WidgetId};
 use athanor_unit::notify;
 use calloop::ping::Ping;
 
@@ -146,6 +150,10 @@ pub struct Agent {
     network_replies: Vec<(u64, network::Reply)>,
     shown: Option<Shown>,
     asked: Option<Asked>,
+    /// The surface the keyboard entered last and has not left: the dialog, or its menu.
+    keyboard: Option<SurfaceId>,
+    /// The control the open dialog shows active once the agent has the keyboard (`show_focus`).
+    resting: Option<WidgetId>,
     registered: bool,
     /// The session's user, preselected among the identities.
     uid: u32,
@@ -171,6 +179,8 @@ impl Agent {
             network_replies: Vec::new(),
             shown: None,
             asked: None,
+            keyboard: None,
+            resting: None,
             registered: false,
             uid: nix::unistd::getuid().as_raw(),
             socket: PathBuf::from(helper::SOCKET),
@@ -310,6 +320,9 @@ impl Agent {
 
     /// Closes the dialog or the network prompt, their overlays, and the dialog's attempt.
     fn close(&mut self, shell: &mut Shell) {
+        // No `leave` comes for a closed surface: the next dialog waits for its own `enter`.
+        self.keyboard = None;
+        self.resting = None;
         if let Some(asked) = self.asked.take() {
             if let Some(dialog) = asked.dialog {
                 shell.close(dialog);
@@ -603,6 +616,35 @@ impl Agent {
         self.start_attempt(shell);
     }
 
+    /// The open dialog shows a control active while the agent has the keyboard, and none without
+    /// it.
+    fn follow_keyboard(&mut self, shell: &mut Shell) {
+        let shown = self.shown.as_ref().and_then(|shown| shown.dialog);
+        let asked = self.asked.as_ref().and_then(|asked| asked.dialog);
+        let Some(dialog) = shown.or(asked) else {
+            return;
+        };
+        // The dialog's menu closed with the keyboard: it is the dialog's again at once, as Sal has
+        // it, before the compositor's `enter`. Shown without a control until then, the dialog
+        // would hide the text its menu's Show Text has just shown.
+        if self.keyboard.is_some_and(|on| shell.ui(on).is_none()) {
+            self.keyboard = Some(dialog);
+        }
+        let keyboard = self.keyboard.is_some();
+        // `ui_mut` has the dialog drawn again: only when what it shows changes.
+        let changes = if keyboard {
+            self.resting.is_some()
+        } else {
+            shell.ui(dialog).is_some_and(|ui| ui.focus().is_some())
+        };
+        if !changes {
+            return;
+        }
+        if let Some(ui) = shell.ui_mut(dialog) {
+            show_focus(ui, &mut self.resting, keyboard);
+        }
+    }
+
     /// Escape or Cancel.
     fn dismiss(&mut self, shell: &mut Shell) {
         let answer = match &self.shown {
@@ -627,6 +669,20 @@ fn failed(ui: &mut Ui, widgets: &Widgets, outcome: Outcome) {
         tr("The authentication did not finish. Try again.")
     };
     widgets.error(ui, &said);
+}
+
+/// Without the `keyboard` a dialog shows no control active, and `resting` keeps the one that was,
+/// a field PAM asked for meanwhile included; with it that control is active again.
+fn show_focus(ui: &mut Ui, resting: &mut Option<WidgetId>, keyboard: bool) {
+    if !keyboard {
+        *resting = ui.focus().or(*resting);
+        ui.set_focus(None);
+    } else if let Some(control) = resting.take() {
+        // Cleared first: Sal focuses a surface's first control as the keyboard enters it, with
+        // no ring until a key, and setting the focus it already has would leave it so.
+        ui.set_focus(None);
+        ui.set_focus(Some(control));
+    }
 }
 
 /// A dimmed overlay on each named output: a solid layer, one pixel scaled to the output, so that
@@ -707,6 +763,18 @@ impl Application for Agent {
         }
         self.step(shell);
         self.show(shell);
+        self.follow_keyboard(shell);
+    }
+
+    /// The control is active again as the keyboard enters, before Sal draws it. That it left is
+    /// shown at the turn's end: it may have gone to the dialog's own menu.
+    fn keyboard(&mut self, shell: &mut Shell, surface: SurfaceId, focused: bool) {
+        if focused {
+            self.keyboard = Some(surface);
+            self.follow_keyboard(shell);
+        } else if self.keyboard == Some(surface) {
+            self.keyboard = None;
+        }
     }
 
     /// The compositor closed the dialog, as Sulphur does for a client its allow-list does not
@@ -782,6 +850,53 @@ mod tests {
         helper.write_all(line).expect("prompt");
         assert!(matches!(a.step(), Some(HelperEvent::SecretPrompt(_))));
         turn.secret_prompt(ui, w, a);
+    }
+
+    /// Opens without the keyboard, gets it, loses it as at Super+Escape and has it back: only
+    /// with it is `field` active, and what was typed in it stays.
+    fn follows_the_keyboard(ui: &mut Ui, field: WidgetId) {
+        let mut resting = None;
+        show_focus(ui, &mut resting, false);
+        assert_eq!(ui.focus(), None, "opened, without the keyboard");
+        show_focus(ui, &mut resting, true);
+        assert_eq!(ui.focus(), Some(field), "the keyboard entered");
+        ui.set_field_text(field, "half");
+        for _ in 0..2 {
+            show_focus(ui, &mut resting, false);
+            assert_eq!(ui.focus(), None, "the keyboard left");
+        }
+        assert_eq!(ui.password_text(field), Some("half"), "the text stays");
+        show_focus(ui, &mut resting, true);
+        assert_eq!(ui.focus(), Some(field), "the keyboard is back");
+        assert_eq!(resting, None);
+    }
+
+    #[test]
+    fn the_system_password_dialog_shows_its_field_active_only_with_the_keyboard() {
+        let view = View::new("m", "a", None, None, &["ada"], 0);
+        let (mut ui, w) = dialog::dialog(&view, None);
+        follows_the_keyboard(&mut ui, w.secret);
+
+        // PAM asks for a visible answer while the keyboard is away: its field waits for it.
+        let mut resting = None;
+        show_focus(&mut ui, &mut resting, false);
+        w.prompt(&mut ui, Prompt::Visible, "Code:");
+        show_focus(&mut ui, &mut resting, false);
+        assert_eq!(ui.focus(), None, "asked without the keyboard");
+        show_focus(&mut ui, &mut resting, true);
+        assert_eq!(ui.focus(), Some(w.visible), "the field PAM asked for");
+    }
+
+    #[test]
+    fn the_wifi_password_dialog_shows_its_field_active_only_with_the_keyboard() {
+        let request = Secrets {
+            id: 1,
+            network: "Home".to_owned(),
+            security: Security::Wpa,
+            retry: false,
+        };
+        let (mut ui, w) = dialog::network(&request, None);
+        follows_the_keyboard(&mut ui, w.secret);
     }
 
     #[test]
