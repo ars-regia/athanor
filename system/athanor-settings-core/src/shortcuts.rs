@@ -381,7 +381,10 @@ mod tests {
         assert_eq!((mute.holder.as_str(), mute.protected), ("Mute", true));
         // A default's holder comes from its action; a user's, from its action and argument.
         let close = holder("Alt+F4");
-        assert_eq!((close.holder.as_str(), close.protected), ("Close", false));
+        assert_eq!(
+            (close.holder.as_str(), close.protected),
+            ("Close the window", false)
+        );
         let workspace = holder("Super+q");
         assert_eq!(workspace.holder, "Workspace 3");
         assert_eq!(holder("Super+t").holder, "Run foot");
