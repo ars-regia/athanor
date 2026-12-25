@@ -1673,6 +1673,10 @@ msgstr "Questo dispositivo"
 msgid "Groups"
 msgstr "Gruppi"
 
+#: src/window.rs
+msgid "No results"
+msgstr "Nessun risultato"
+
 #~ msgid "The password was not accepted. Try again."
 #~ msgstr "La password non è stata accettata. Riprova."
 

@@ -98,6 +98,7 @@ fn frame(look: &Look, rtl: bool) -> (Ui, WidgetId, WidgetId, WidgetId) {
     let body = ui.add(Ui::ROOT, Kind::Row);
     let side = ui.add(body, Kind::Column);
     let search = ui.field(side, &tr("Search settings"), "");
+    ui.set_placeholder(search, &tr("Search settings"));
     let nav = ui.list(side, &tr("Pages"));
     let page = ui.add(body, Kind::Column);
     (ui, search, nav, page)
@@ -276,6 +277,12 @@ impl Settings {
                 };
                 let row = ui.list_row(self.nav, &text);
                 self.nav_rows.push((row, target));
+            }
+            if self.nav_rows.is_empty() {
+                let none = tr("No results");
+                ui.announce(&none, Priority::Polite);
+                let label = ui.add(self.nav, Kind::Label(none));
+                self.look.note(ui, label);
             }
         }
         ui.layout();
@@ -1275,5 +1282,33 @@ Group(\"Hardware\") 400@1.000
         let wanted = crate::look::look(&dark).theme;
         assert_eq!(format!("{:?}", ui.theme), format!("{wanted:?}"));
         assert_eq!(ui.field_text(settings.search).as_deref(), Some("theme"));
+    }
+
+    fn children_labels(ui: &Ui, parent: WidgetId) -> Vec<String> {
+        let mut all = vec![parent];
+        let mut at = 0;
+        while let Some(&id) = all.get(at) {
+            all.extend(&ui.widget(id).children);
+            at += 1;
+        }
+        all.into_iter()
+            .filter_map(|id| match &ui.widget(id).kind {
+                Kind::Label(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// M19f: the search says when nothing is found. Its placeholder is checked by the scene.
+    #[test]
+    fn a_search_that_finds_nothing_says_so() {
+        let mut settings = settings(Target::Landing);
+        let mut ui = settings.ui.take().expect("the window's widgets");
+        settings.fill_nav(&mut ui, "zzzz");
+        assert_eq!(children_labels(&ui, settings.nav), ["No results"]);
+        assert_eq!(
+            ui.announcement().map(|(text, _)| text),
+            Some("No results")
+        );
     }
 }
