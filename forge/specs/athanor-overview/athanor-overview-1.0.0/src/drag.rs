@@ -71,6 +71,79 @@ pub fn dropped<W: Copy + Eq, S: Copy + Eq>(
     }
 }
 
+impl<W: Copy + Eq, S: Copy + Eq> Drop<W, S> {
+    /// Whether the compositor's strips show that it happened: the requests have no reply and a
+    /// refused one changes nothing, so the state is the only answer.
+    pub fn shown_by(&self, strips: &[Strip<W, S>]) -> bool {
+        match *self {
+            Drop::MoveWindow { window, to } => {
+                let mut on = strips
+                    .iter()
+                    .flat_map(|strip| &strip.workspaces)
+                    .filter(|space| space.cards.iter().any(|card| card.window == window))
+                    .map(|space| space.id);
+                on.next() == Some(to) && on.next().is_none()
+            }
+            Drop::MoveWorkspace {
+                workspace,
+                other,
+                before,
+            } => strips.iter().any(|strip| {
+                let at = |id| strip.workspaces.iter().position(|space| space.id == id);
+                let (first, second) = if before {
+                    (at(workspace), at(other))
+                } else {
+                    (at(other), at(workspace))
+                };
+                first.zip(second).is_some_and(|(a, b)| b == a + 1)
+            }),
+        }
+    }
+}
+
+/// The moves sent and not yet seen in the strips, each with what to say about it.
+pub struct Pending<W, S, T> {
+    moves: Vec<(Drop<W, S>, u64, T)>,
+}
+
+impl<W, S, T> Default for Pending<W, S, T> {
+    fn default() -> Self {
+        Self { moves: Vec::new() }
+    }
+}
+
+impl<W: Copy + Eq, S: Copy + Eq, T> Pending<W, S, T> {
+    /// `drop` was sent, numbered `serial`. An earlier move of the same window or workspace
+    /// is forgotten: it can no longer be shown, and it did not fail.
+    pub fn send(&mut self, drop: Drop<W, S>, serial: u64, what: T) {
+        self.moves.retain(|(old, ..)| match (*old, drop) {
+            (Drop::MoveWindow { window: a, .. }, Drop::MoveWindow { window: b, .. }) => a != b,
+            (
+                Drop::MoveWorkspace { workspace: a, .. },
+                Drop::MoveWorkspace { workspace: b, .. },
+            ) => a != b,
+            _ => true,
+        });
+        self.moves.push((drop, serial, what));
+    }
+
+    /// Takes the moves the strips now show.
+    pub fn shown(&mut self, strips: &[Strip<W, S>]) -> Vec<T> {
+        let (done, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.moves)
+            .into_iter()
+            .partition(|(drop, ..)| drop.shown_by(strips));
+        self.moves = waiting;
+        done.into_iter().map(|(.., what)| what).collect()
+    }
+
+    /// Takes the move numbered `serial`, whose time is up, unless it is no longer pending.
+    pub fn due(&mut self, serial: u64) -> Option<(Drop<W, S>, T)> {
+        let at = self.moves.iter().position(|(_, s, _)| *s == serial)?;
+        let (drop, _, what) = self.moves.remove(at);
+        Some((drop, what))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,6 +161,51 @@ mod tests {
             space.capabilities.reorder = reorder;
         }
         strips(&windows, &spaces).remove(0)
+    }
+
+    #[test]
+    fn a_later_move_of_the_same_thing_replaces_the_pending_one() {
+        let before = [strip([true; 3])];
+        let after = [strips(&[window(1, &[12])], &[workspace(12, &[0])]).remove(0)];
+        let to = |window, to| Drop::MoveWindow { window, to };
+        let reorder = |other| Drop::MoveWorkspace {
+            workspace: 10,
+            other,
+            before: false,
+        };
+        let mut pending = Pending::default();
+        pending.send(to(1, 11), 1, "first");
+        pending.send(to(1, 12), 2, "second");
+        pending.send(to(2, 12), 3, "another window");
+        pending.send(reorder(11), 4, "first order");
+        pending.send(reorder(12), 5, "second order");
+        assert_eq!(pending.due(1), None, "replaced, so it cannot fail");
+        assert_eq!(pending.due(4), None, "replaced, so it cannot fail");
+        assert!(pending.shown(&before).is_empty());
+        assert_eq!(pending.shown(&after), ["second"]);
+        assert_eq!(pending.due(2), None, "said already");
+        assert_eq!(pending.due(3), Some((to(2, 12), "another window")));
+        assert_eq!(pending.due(5), Some((reorder(12), "second order")));
+    }
+
+    #[test]
+    fn a_move_happened_only_once_the_strips_show_it() {
+        let strips = [strip([true; 3])];
+        let window = |window, to| Drop::MoveWindow { window, to };
+        assert!(window(1, 10).shown_by(&strips), "on it alone");
+        assert!(!window(1, 12).shown_by(&strips), "not yet there");
+        assert!(!window(2, 10).shown_by(&strips), "still on another too");
+        assert!(!window(3, 10).shown_by(&strips), "gone");
+        let moved = |workspace, other, before| Drop::MoveWorkspace {
+            workspace,
+            other,
+            before,
+        };
+        assert!(moved(10, 11, true).shown_by(&strips));
+        assert!(moved(12, 11, false).shown_by(&strips));
+        assert!(!moved(12, 10, true).shown_by(&strips));
+        assert!(!moved(10, 11, false).shown_by(&strips));
+        assert!(!moved(13, 10, true).shown_by(&strips), "gone");
     }
 
     #[test]

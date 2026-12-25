@@ -50,6 +50,8 @@ const NAMESPACE: &str = "athanor-overview";
 /// The layer shell's namespace of the hot corners (OV14).
 const CORNER_NAMESPACE: &str = "athanor-overview-corner";
 const ICON_THEME: &str = "Adwaita";
+/// How long a move sent to the compositor may take to show before it is said to have failed.
+const MOVE_BOUND: Duration = Duration::from_secs(2);
 /// How often a shown window is captured again at most (OV6).
 const REFRESH: Duration = Duration::from_millis(250);
 /// The least time between two switches by the wheel over the strip (OV7).
@@ -99,6 +101,10 @@ pub enum Input {
         opening: u64,
         workspace: WorkspaceId,
         captured: Vec<WindowId>,
+    },
+    /// The move numbered so has had [`MOVE_BOUND`] to show.
+    MoveDue {
+        serial: u64,
     },
     /// The indicator numbered so on the surface has stayed its second.
     IndicatorDone {
@@ -325,7 +331,16 @@ pub struct Overview {
     last_click: Option<(WidgetId, Instant)>,
     last_wheel: Option<Instant>,
     menu: Option<OpenMenu>,
+    /// The moves sent and not yet seen in the strips.
+    moving: drag::Pending<WindowId, WorkspaceId, Moving>,
     epoch: Instant,
+}
+
+/// What to say about a move sent to the compositor, once the strips show it or too late.
+struct Moving {
+    surface: SurfaceId,
+    moved: String,
+    failed: String,
 }
 
 impl Overview {
@@ -381,6 +396,7 @@ impl Overview {
             last_click: None,
             last_wheel: None,
             menu: None,
+            moving: drag::Pending::default(),
             epoch: Instant::now(),
             clear,
         };
@@ -778,9 +794,9 @@ impl Overview {
         self.leave(shell);
     }
 
-    /// Selects and activates the workspace at `index` of the strip of `surface` (OV7), which
-    /// shows no indicator.
-    /// `false` when the workspace could not be opened, which the surface then says.
+    /// Selects and activates the workspace at `index` of the strip of `surface` (OV7). A
+    /// switch made here shows no indicator. Returns `false` when the workspace could not be
+    /// opened, which the surface then says.
     fn activate_workspace(&mut self, shell: &mut Shell, surface: SurfaceId, index: usize) -> bool {
         let Some(strip) = self.strip_of(surface) else {
             return false;
@@ -821,10 +837,7 @@ impl Overview {
 
     /// Says what an action did, and takes away what an earlier one could not do.
     fn did(&mut self, shell: &mut Shell, surface: SurfaceId, message: &str) {
-        let cleared = self
-            .outputs
-            .get_mut(&surface)
-            .and_then(|o| o.notice.take());
+        let cleared = self.outputs.get_mut(&surface).and_then(|o| o.notice.take());
         if cleared.is_some() {
             self.rebuild(shell, surface);
         }
@@ -984,13 +997,56 @@ impl Overview {
         match done {
             Ok(()) => {
                 if let Some(moved) = moved {
-                    self.did(shell, surface, &moved);
+                    self.await_move(shell, surface, drop, moved, failed);
                 }
             }
             Err(error) => {
                 tracing::warn!(%error, ?drop, "the drop did nothing");
                 self.tell(shell, surface, failed);
             }
+        }
+    }
+
+    /// Says `moved` once the strips show `drop`, or `failed` after [`MOVE_BOUND`]: `Ok` from
+    /// the client means only that the request was sent.
+    fn await_move(
+        &mut self,
+        shell: &mut Shell,
+        surface: SurfaceId,
+        drop: drag::Drop<WindowId, WorkspaceId>,
+        moved: String,
+        failed: String,
+    ) {
+        self.serials = self.serials.wrapping_add(1);
+        let serial = self.serials;
+        let what = Moving {
+            surface,
+            moved,
+            failed,
+        };
+        self.moving.send(drop, serial, what);
+        let inputs = self.inputs.clone();
+        glib::timeout_add_local_once(MOVE_BOUND, move || {
+            inputs.borrow_mut().push(Input::MoveDue { serial });
+        });
+        self.say_moves(shell);
+    }
+
+    /// The pending moves the strips now show are said.
+    fn say_moves(&mut self, shell: &mut Shell) {
+        for m in self.moving.shown(&self.strips) {
+            self.did(shell, m.surface, &m.moved);
+        }
+    }
+
+    /// The bound of the move numbered `serial` passed: unless said or replaced, it failed.
+    fn move_due(&mut self, shell: &mut Shell, serial: u64) {
+        let Some((drop, m)) = self.moving.due(serial) else {
+            return;
+        };
+        tracing::warn!(?drop, "the move did not show in time");
+        if self.shown() {
+            self.tell(shell, m.surface, m.failed);
         }
     }
 
@@ -1096,13 +1152,16 @@ impl Overview {
         match done {
             Ok(()) => {
                 let moved = match &item {
-                    menu::Item::ToWorkspace(n, _) => Some(a11y::moved_to_workspace(*n)),
-                    menu::Item::ToNewWorkspace(_) => Some(a11y::moved_to_new_workspace()),
-                    menu::Item::ToOutput(connector, _) => Some(a11y::moved_to_display(connector)),
+                    menu::Item::ToWorkspace(n, to) => Some((a11y::moved_to_workspace(*n), *to)),
+                    menu::Item::ToNewWorkspace(to) => Some((a11y::moved_to_new_workspace(), *to)),
+                    menu::Item::ToOutput(connector, to) => {
+                        Some((a11y::moved_to_display(connector), *to))
+                    }
                     _ => None,
                 };
-                if let Some(moved) = moved {
-                    self.did(shell, open.on, &moved);
+                if let (Some((moved, to)), Some(window)) = (moved, open.window) {
+                    let drop = drag::Drop::MoveWindow { window, to };
+                    self.await_move(shell, open.on, drop, moved, a11y::not_moved());
                 }
             }
             Err(error) => {
@@ -1139,6 +1198,8 @@ impl Overview {
         if shown {
             self.rebuild_all(shell);
         }
+        // After the rebuild, so the words reach the surface as it now is.
+        self.say_moves(shell);
         self.update_corners(shell);
     }
 
@@ -1335,9 +1396,7 @@ impl Application for Overview {
         }
         match event {
             Event::Clicked(widget) => match self.grab(surface, widget) {
-                Some(drag::Grab::Window(window)) => {
-                    self.activate_window(shell, surface, window)
-                }
+                Some(drag::Grab::Window(window)) => self.activate_window(shell, surface, window),
                 Some(drag::Grab::Workspace(index)) => {
                     let now = Instant::now();
                     let double = self.last_click.is_some_and(|(w, at)| {
@@ -1496,6 +1555,7 @@ impl Application for Overview {
                 Input::IndicatorDone { surface, serial } => {
                     self.indicator_done(shell, surface, serial)
                 }
+                Input::MoveDue { serial } => self.move_due(shell, serial),
             }
         }
         if changed {
@@ -2127,7 +2187,10 @@ mod tests {
         assert!(owed(Some(&indicator), Duration::from_millis(200)));
         assert!(!owed(Some(&indicator), Duration::from_secs(2)));
         indicator.hide();
-        assert!(!owed(Some(&indicator), Duration::ZERO), "nothing changed since");
+        assert!(
+            !owed(Some(&indicator), Duration::ZERO),
+            "nothing changed since"
+        );
         assert!(!owed(None, Duration::ZERO));
     }
 
