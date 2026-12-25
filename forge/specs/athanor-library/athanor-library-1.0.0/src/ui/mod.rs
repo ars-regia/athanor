@@ -95,6 +95,8 @@ enum Open {
         items: Vec<(WidgetId, athanor_library::menu::Choice)>,
     },
     Rename {
+        /// The sidebar row the popup opens from.
+        row: WidgetId,
         group: String,
         field: WidgetId,
         button: WidgetId,
@@ -109,6 +111,10 @@ pub struct Library {
     apps: Vec<App>,
     groups: Vec<Group>,
     groups_file: Option<PathBuf>,
+    /// The groups file is there and could not be read.
+    unread: bool,
+    /// The change the user asked for last and that failed, until they go on.
+    failure: Option<String>,
     /// The dock's favourites (BR7); `None` after the crash loop gave up (SH8).
     favorites_file: Option<PathBuf>,
     usage_path: PathBuf,
@@ -177,12 +183,18 @@ fn origin_label(origin: Origin) -> Option<String> {
     }
 }
 
-fn read_groups(file: Option<&PathBuf>) -> Vec<Group> {
-    let Some(file) = file else { return Vec::new() };
-    groups::read(file).unwrap_or_else(|err| {
-        tracing::error!(error = %err, file = %file.display(), "the groups are unavailable; the file is left as it is");
-        Vec::new()
-    })
+/// The groups of `file`, and whether it could not be read.
+fn read_groups(file: Option<&PathBuf>) -> (Vec<Group>, bool) {
+    let Some(file) = file else {
+        return (Vec::new(), false);
+    };
+    match groups::read(file) {
+        Ok(groups) => (groups, false),
+        Err(err) => {
+            tracing::error!(error = %err, file = %file.display(), "the groups are unavailable; the file is left as it is");
+            (Vec::new(), true)
+        }
+    }
 }
 
 /// The size of `output` in logical pixels: the panel's first layout, until the compositor
@@ -266,13 +278,16 @@ fn skeleton(look: &Look, rtl: bool, size: (f32, f32), scroll: f32) -> (Ui, Panel
     (ui, panel)
 }
 
-/// What the line under the field says of a grid with nothing to show.
-fn note_text(empty: bool) -> String {
-    if empty {
-        tr("No applications found")
-    } else {
-        String::new()
-    }
+/// What the line under the field says: what just failed, that the groups are missing and why,
+/// and that the grid has nothing to show.
+fn note_text(failure: Option<&str>, unread: bool, empty: bool) -> String {
+    let unread = unread.then(|| tr("Your groups could not be read; the file is left as it is"));
+    let empty = empty.then(|| tr("No applications found"));
+    [failure.map(str::to_owned), unread, empty]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn put_note(ui: &mut Ui, note: WidgetId, text: &str) {
@@ -329,7 +344,9 @@ impl Library {
             look,
             rtl: is_rtl(),
             apps: read_apps(),
-            groups: read_groups(options.groups_file.as_ref()),
+            groups: Vec::new(),
+            unread: false,
+            failure: None,
             groups_file: options.groups_file,
             favorites_file: options.favorites_file,
             usage: Usage::load(&options.usage_path),
@@ -384,6 +401,8 @@ impl Library {
             }
         });
         self.usage = Usage::load(&self.usage_path);
+        (self.groups, self.unread) = read_groups(self.groups_file.as_ref());
+        self.failure = None;
         self.view = View::All;
         let (mut ui, panel) = panel(&self.look, self.rtl, guess);
         ui.set_focus(Some(panel.field));
@@ -398,6 +417,9 @@ impl Library {
         self.panel = Some(panel);
         self.fill_sidebar(shell);
         self.set_query(shell, query);
+        if self.unread {
+            self.say(shell);
+        }
         shell.report_next_frame(surface);
         self.asked = Some(asked);
     }
@@ -497,6 +519,7 @@ impl Library {
         let scale = shell.outputs().map(scale).max().unwrap_or(1);
         let images: Vec<_> = shown.iter().map(|&i| self.image(i, scale)).collect();
         self.close_menu(shell);
+        let note = note_text(self.failure.as_deref(), self.unread, shown.is_empty());
         let Some((ui, panel)) = self.shown_ui(shell) else {
             return;
         };
@@ -521,7 +544,6 @@ impl Library {
                 (tile, i)
             })
             .collect();
-        let note = note_text(self.tiles.is_empty());
         put_note(ui, panel.note, &note);
         ui.layout();
         let typing = !query.trim().is_empty();
@@ -529,8 +551,8 @@ impl Library {
         if let (true, Some(&(first, _))) = (typing, self.tiles.first()) {
             ui.select_row(first);
         }
-        if !note.is_empty() {
-            ui.announce(&note, Priority::Polite);
+        if self.tiles.is_empty() {
+            ui.announce(&tr("No applications found"), Priority::Polite);
         } else if typing {
             let count = self.tiles.len().to_string();
             ui.announce(
@@ -538,6 +560,24 @@ impl Library {
                 Priority::Polite,
             );
         }
+    }
+
+    /// Shows the note as it is now, and speaks it.
+    fn say(&mut self, shell: &mut Shell) {
+        let note = note_text(self.failure.as_deref(), self.unread, self.tiles.is_empty());
+        if let Some((ui, panel)) = self.shown_ui(shell) {
+            put_note(ui, panel.note, &note);
+            ui.layout();
+            if !note.is_empty() {
+                ui.announce(&note, Priority::Assertive);
+            }
+        }
+    }
+
+    /// A change the user asked for failed: `message` says so under the field.
+    pub(super) fn fail(&mut self, shell: &mut Shell, message: String) {
+        self.failure = Some(message);
+        self.say(shell);
     }
 
     /// The image of application `app`'s themed icon, or the theme's fallback (LA9: no file or
@@ -649,7 +689,10 @@ impl Application for Library {
             return;
         }
         match event {
-            Event::Edited(field) if field == panel.field => self.fill_grid(shell),
+            Event::Edited(field) if field == panel.field => {
+                self.failure = None;
+                self.fill_grid(shell);
+            }
             Event::Selected(row) => {
                 if let Some(view) = self
                     .views
@@ -658,6 +701,7 @@ impl Application for Library {
                     .map(|(_, v)| v.clone())
                 {
                     self.view = view;
+                    self.failure = None;
                     self.fill_grid(shell);
                 } else if let Some(app) = self.app_of(row) {
                     // A click on a tile opens it, as a click on the launcher's row.
@@ -848,12 +892,30 @@ mod tests {
         let look = look::look(&Appearance::default());
         let (mut ui, panel) = panel(&look, false, (1280.0, 800.0));
         assert!(!ui.is_visible(panel.note), "nothing to say at first");
-        put_note(&mut ui, panel.note, &note_text(true));
+        put_note(&mut ui, panel.note, &note_text(None, false, true));
         ui.layout();
         assert!(ui.is_visible(panel.note));
         assert!(matches!(&ui.widget(panel.note).kind, Kind::Label(t) if t == "No applications found"));
         assert!(ui.widget(panel.note).rect.h > 0.0);
-        put_note(&mut ui, panel.note, &note_text(false));
+        put_note(&mut ui, panel.note, &note_text(None, false, false));
         assert!(!ui.is_visible(panel.note));
+    }
+
+    #[test]
+    fn a_groups_file_that_cannot_be_read_is_said_and_one_that_is_absent_is_not() {
+        let file = std::env::temp_dir().join(format!("library-groups-{}", std::process::id()));
+        std::fs::write(&file, "not a groups file").expect("a scratch file");
+        let (groups, unread) = read_groups(Some(&file));
+        std::fs::remove_file(&file).expect("removed");
+        assert!(groups.is_empty());
+        assert_eq!(
+            note_text(None, unread, false),
+            "Your groups could not be read; the file is left as it is"
+        );
+        assert_eq!(note_text(None, read_groups(Some(&file)).1, false), "");
+        assert_eq!(
+            note_text(Some("It failed"), false, true),
+            "It failed\nNo applications found"
+        );
     }
 }

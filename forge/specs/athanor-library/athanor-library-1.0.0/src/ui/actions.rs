@@ -3,19 +3,24 @@
 //! fails closed: a notification names it and the error is logged at err priority (LA10).
 
 use std::collections::HashMap;
+use std::num::NonZeroU32;
+use std::path::Path;
 use std::rc::Rc;
 
 use athanor_layout::favorites;
 use athanor_library::groups::{self, Unchanged};
 use athanor_library::menu::{self, Choice};
 use athanor_library::view::View;
-use athanor_sal::driver::Shell;
-use athanor_sal::{Kind, Priority, Side, Ui, WidgetId};
+use athanor_sal::driver::{Shell, SurfaceId};
+use athanor_sal::{Kind, Priority, Side, Ui, WidgetId, Wrap};
 use athanor_sulphur_client::Client;
 use gio::glib;
 use gio::prelude::*;
 
-use super::{Change, Library, Menu, Open};
+use super::{Change, Library, Look, Menu, Open};
+
+/// The most characters a popup's message asks room for before it wraps.
+const SAID_CHARS: u32 = 30;
 use crate::i18n::{tr, tr_with};
 
 impl Library {
@@ -145,12 +150,12 @@ impl Library {
             Choice::Open => self.start(shell, app, None),
             Choice::Action(action) => self.start(shell, app, Some(action)),
             Choice::Pin => {
-                let pinned = self
+                let failed = self
                     .favorites_file
                     .as_deref()
-                    .map(|file| favorites::update(file, |ids| favorites::pinned(ids, &id)));
-                if let Some(Err(err)) = pinned {
-                    tracing::error!(error = %err, "the application was not added to the favourites");
+                    .and_then(|file| pin(file, &id));
+                if let Some(message) = failed {
+                    self.fail(shell, message);
                 }
             }
             Choice::AddTo(name) => self.add_to_group(shell, app, &name),
@@ -171,7 +176,9 @@ impl Library {
         match groups::add_in(file, name, id) {
             Ok(next) => {
                 self.groups = next;
+                (self.unread, self.failure) = (false, None);
                 self.fill_sidebar(shell);
+                self.say(shell);
             }
             Err(unchanged) => {
                 tracing::error!(error = ?unchanged, group = name, "the application was not added to the group");
@@ -179,9 +186,7 @@ impl Library {
                     &unchanged,
                     tr("The application could not be added to the group"),
                 );
-                if let Some((ui, _)) = self.shown_ui(shell) {
-                    ui.announce(&said, Priority::Assertive);
-                }
+                self.fail(shell, said);
             }
         }
     }
@@ -194,17 +199,29 @@ impl Library {
             return;
         }
         self.close_menu(shell);
-        let mut ui = Ui::new(&group, self.look.menu.clone(), self.rtl);
-        let field = ui.field(Ui::ROOT, &tr("Group name"), &group);
-        ui.set_field_range(field, (0, group.len()));
-        ui.set_focus(Some(field));
-        let button = ui.add(Ui::ROOT, Kind::Button(tr("Rename")));
+        let typed = group.clone();
+        self.rename_popup(shell, surface, row, group, &typed, None);
+    }
+
+    /// The popup of [`Library::open_rename`], with `typed` in the field. Opened again over the
+    /// one shown to say why a name was refused: a popup keeps the size it was opened with.
+    fn rename_popup(
+        &mut self,
+        shell: &mut Shell,
+        surface: SurfaceId,
+        row: WidgetId,
+        group: String,
+        typed: &str,
+        said: Option<&str>,
+    ) {
+        let (ui, field, button, _) = rename_ui(&self.look, self.rtl, &group, typed, said);
         let side = if self.rtl { Side::Left } else { Side::Right };
         match shell.open_popup(surface, row, ui, side) {
             Ok(popup) => {
                 self.menu = Some(Menu {
                     popup,
                     open: Open::Rename {
+                        row,
                         group,
                         field,
                         button,
@@ -220,12 +237,15 @@ impl Library {
     pub(super) fn rename(&mut self, shell: &mut Shell) {
         let Some(Menu {
             popup,
-            open: Open::Rename { group, field, .. },
+            open:
+                Open::Rename {
+                    row, group, field, ..
+                },
         }) = &self.menu
         else {
             return;
         };
-        let (popup, field, old) = (*popup, *field, group.clone());
+        let (popup, row, field, old) = (*popup, *row, *field, group.clone());
         let Some(file) = self.groups_file.clone() else {
             return;
         };
@@ -245,8 +265,8 @@ impl Library {
             Err(unchanged) => {
                 tracing::warn!(error = ?unchanged, group = old, "the group was not renamed");
                 let said = failure(&unchanged, tr("The name is empty or another group's"));
-                if let Some(ui) = shell.ui_mut(popup) {
-                    ui.announce(&said, Priority::Assertive);
+                if let Some(surface) = self.shown {
+                    self.rename_popup(shell, surface, row, old, &new, Some(&said));
                 }
             }
         }
@@ -275,6 +295,40 @@ fn failure(unchanged: &Unchanged, refused: String) -> String {
         Unchanged::Refused(_) => refused,
         Unchanged::Unsaved(_) => tr("The groups could not be saved"),
     }
+}
+
+/// Adds `id` to the dock's favourites in `file`; what to tell the user when it was not.
+fn pin(file: &Path, id: &str) -> Option<String> {
+    let err = favorites::update(file, |ids| favorites::pinned(ids, id)).err()?;
+    tracing::error!(error = %err, "the application was not added to the favourites");
+    Some(tr(
+        "The application could not be added to the dock favourites",
+    ))
+}
+
+/// The widgets of a group's popup: the field that renames it, the button, and `said`, why the
+/// last name was refused, shown and spoken.
+fn rename_ui(
+    look: &Look,
+    rtl: bool,
+    group: &str,
+    typed: &str,
+    said: Option<&str>,
+) -> (Ui, WidgetId, WidgetId, Option<WidgetId>) {
+    let mut ui = Ui::new(group, look.menu.clone(), rtl);
+    let field = ui.field(Ui::ROOT, &tr("Group name"), typed);
+    ui.set_field_range(field, (0, typed.len()));
+    ui.set_focus(Some(field));
+    let button = ui.add(Ui::ROOT, Kind::Button(tr("Rename")));
+    let line = said.map(|said| {
+        let line = ui.add(Ui::ROOT, Kind::Label(said.to_owned()));
+        let mut wrap = Wrap::default();
+        wrap.max_width_chars = NonZeroU32::new(SAID_CHARS);
+        ui.set_wrap(line, Some(wrap));
+        ui.announce(said, Priority::Assertive);
+        line
+    });
+    (ui, field, button, line)
 }
 
 /// Starts `info`, or its desktop action `action`, behind a security context of its own (BR2),
@@ -353,6 +407,30 @@ fn label(choice: &Choice, info: Option<&gio_unix::DesktopAppInfo>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_application_that_cannot_be_pinned_is_said() {
+        let file = std::env::temp_dir().join(format!("library-pin-{}", std::process::id()));
+        std::fs::write(&file, "not a favourites file").expect("a scratch file");
+        let said = pin(&file, "org.example.App.desktop");
+        std::fs::remove_file(&file).expect("removed");
+        assert_eq!(
+            said.as_deref(),
+            Some("The application could not be added to the dock favourites")
+        );
+    }
+
+    #[test]
+    fn a_refused_name_is_written_in_the_popup_that_keeps_it() {
+        let look = super::super::look::look(&athanor_style::appearance::Appearance::default());
+        let refused = "The name is empty or another group's";
+        let (mut ui, field, _, line) = rename_ui(&look, false, "Work", "Games", Some(refused));
+        ui.layout();
+        assert_eq!(ui.field_text(field).as_deref(), Some("Games"));
+        let line = line.expect("a line that says why");
+        assert!(matches!(&ui.widget(line).kind, Kind::Label(t) if t == refused));
+        assert!(ui.widget(line).rect.h > 0.0);
+    }
 
     #[test]
     fn a_refusal_keeps_its_message_and_a_failed_read_or_write_says_the_groups_were_not_saved() {
