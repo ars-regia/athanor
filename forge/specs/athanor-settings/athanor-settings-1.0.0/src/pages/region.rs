@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use athanor_bus_api::osd1;
-use athanor_i18n::{Catalog, offered_languages, Offered};
+use athanor_i18n::{offered_languages, Catalog, Offered};
 use athanor_sal::{Event, Kind, Ui, WidgetId};
 use athanor_settings_core::writes::handle;
 use glib::variant::ToVariant;
@@ -530,7 +530,12 @@ fn sorted<'a>(
     names: &HashMap<String, String>,
 ) -> impl Iterator<Item = &'a Offered> {
     let mut sorted: Vec<&Offered> = offered.iter().collect();
-    sorted.sort_by_key(|each| (!each.complete, names.get(&normalised(&each.locale)).cloned()));
+    sorted.sort_by_key(|each| {
+        (
+            !each.complete,
+            names.get(&normalised(&each.locale)).cloned(),
+        )
+    });
     sorted.into_iter()
 }
 
@@ -1037,6 +1042,9 @@ mod tests {
         assert_eq!(name("it_IT.utf8"), Some("Italiano (Italia)"));
         assert_eq!(name("de_CH.utf8"), Some("Tedesco (Svizzera)"));
         assert_eq!(name("ca_ES.utf8"), Some("Catalano (Spagna)"));
-        assert_eq!(name("ca_ES.utf8@valencia"), Some("Catalano (Spagna, valencia)"));
+        assert_eq!(
+            name("ca_ES.utf8@valencia"),
+            Some("Catalano (Spagna, valencia)")
+        );
     }
 }

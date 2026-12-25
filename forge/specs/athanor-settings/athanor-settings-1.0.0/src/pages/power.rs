@@ -215,7 +215,9 @@ impl Page for Power {
     }
 
     fn section(&self, id: &str) -> Option<WidgetId> {
-        (id == "idle").then(|| self.bound.widget(BLANK_AFTER)).flatten()
+        (id == "idle")
+            .then(|| self.bound.widget(BLANK_AFTER))
+            .flatten()
     }
 
     fn leave(&mut self) {

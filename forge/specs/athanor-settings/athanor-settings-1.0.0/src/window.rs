@@ -18,9 +18,9 @@ use athanor_settings_core::target::{self, Target};
 use athanor_settings_core::window_state;
 use athanor_style::appearance::Appearance;
 
+use crate::gsettings::{Store, Watched};
 use crate::i18n::tr;
 use crate::info::{self, Info};
-use crate::gsettings::{Store, Watched};
 use crate::look::{self, Look};
 use crate::pages::{self, Ctx, Notifier};
 
@@ -1388,10 +1388,7 @@ Group(\"Hardware\") 400@1.000
         let mut ui = settings.ui.take().expect("the window's widgets");
         settings.fill_nav(&mut ui, "zzzz");
         assert_eq!(children_labels(&ui, settings.nav), ["No results"]);
-        assert_eq!(
-            ui.announcement().map(|(text, _)| text),
-            Some("No results")
-        );
+        assert_eq!(ui.announcement().map(|(text, _)| text), Some("No results"));
     }
 
     /// M21f: the user's card names the user before, or without, AccountsService's answer.
@@ -1410,7 +1407,8 @@ Group(\"Hardware\") 400@1.000
         impl pages::Page for Fake {
             fn draw(&mut self, _: &Ctx, ui: &mut Ui, column: WidgetId) {
                 let _first = ui.add(column, Kind::Button("other".to_owned()));
-                self.0.set(Some(ui.add(column, Kind::Button("idle".to_owned()))));
+                self.0
+                    .set(Some(ui.add(column, Kind::Button("idle".to_owned()))));
             }
             fn section(&self, id: &str) -> Option<WidgetId> {
                 (id == "idle").then(|| self.0.get()).flatten()

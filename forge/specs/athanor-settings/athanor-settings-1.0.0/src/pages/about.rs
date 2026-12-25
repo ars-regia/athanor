@@ -192,7 +192,11 @@ mod tests {
         ] {
             assert_eq!(trust_text(Some(&read), NOW), not_verified, "{read:?}");
         }
-        assert_eq!(trust_text(None, NOW), tr("Checking\u{2026}"), "not yet read");
+        assert_eq!(
+            trust_text(None, NOW),
+            tr("Checking\u{2026}"),
+            "not yet read"
+        );
     }
 
     #[test]

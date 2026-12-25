@@ -628,7 +628,6 @@ mod tests {
     use crate::gsettings::testing::{self, gnome_schema, TempDir};
     use crate::pages::test_harness::Harness;
 
-
     /// The page on a private store whose keyfile writes beneath `root` alone.
     fn page(name: &str, root: &str) -> (Accessibility, TempDir) {
         let schemas = [
