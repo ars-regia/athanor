@@ -93,14 +93,15 @@ fn frame(look: &Look, rtl: bool) -> (Ui, WidgetId, WidgetId, WidgetId) {
     let mut ui = Ui::new(&tr("Settings"), look.theme.clone(), rtl);
     ui.min_width = WIDTH;
     ui.min_height = 560.0;
-    // ponytail: equal halves until Sal's split view (SL3) gives the sidebar its own width
-    // and collapses the two below 600 px.
-    let body = ui.add(Ui::ROOT, Kind::Row);
+    // SL3's split: the sidebar at its own width, the page taking the rest.
+    // ponytail: no collapse into one column below 600 px, the window keeps its widgets' size.
+    let body = ui.inline(Ui::ROOT, [0.0, 0.0]);
     let side = ui.add(body, Kind::Column);
     let search = ui.field(side, &tr("Search settings"), "");
     ui.set_placeholder(search, &tr("Search settings"));
     let nav = ui.list(side, &tr("Pages"));
     let page = ui.add(body, Kind::Column);
+    ui.set_fill(page, true);
     (ui, search, nav, page)
 }
 
@@ -1358,5 +1359,17 @@ Group(\"Hardware\") 400@1.000
         settings.navigate(&mut ui, Target::Section("power", "idle"));
         assert!(button.get().is_some());
         assert_eq!(ui.focus(), button.get());
+    }
+
+    /// M18f: the sidebar keeps a width of its own, narrower than the page.
+    #[test]
+    fn the_sidebar_is_narrower_than_the_page() {
+        for first in [Target::Landing, Target::Page("about")] {
+            let settings = settings(first);
+            let ui = settings.ui().expect("the window's widgets");
+            let side = ui.widget(settings.nav).rect.w;
+            let page = ui.widget(settings.page).rect.w;
+            assert!(side < page / 2.0, "sidebar {side}, page {page}");
+        }
     }
 }
