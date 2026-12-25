@@ -12,7 +12,8 @@
 //! for the same thing, in the old tree or in the new, stand for nothing.
 
 use super::{Hush, Kind, Mark, Press, Ui, WidgetId};
-use std::collections::HashMap;
+use accesskit::NodeId;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::time::Instant;
 
@@ -106,6 +107,8 @@ struct Item {
     /// Whether it is an item of a collection, a list's or a menu's or one with a key of its own,
     /// that takes the focus: the focus passes from one that went to the next.
     member: bool,
+    /// Its accessibility node.
+    node: NodeId,
 }
 
 /// The widgets of a tree in its order, by what they stand for.
@@ -162,6 +165,7 @@ impl Map {
                 named: step.is_some(),
                 keyed: key.is_some() || inside,
                 member: widget.is_focusable() && (key.is_some() || row),
+                node: widget.node,
             });
         }
         Self { items, once }
@@ -310,10 +314,13 @@ impl Ui {
             return;
         }
         self.settle();
+        let last = old.leave(|_| true);
+        let published = old.left.first().unwrap_or(&last);
+        self.take_nodes(&published.map, &HashSet::new());
         for left in &old.left {
             self.take_up(left);
         }
-        self.take_up(&old.leave(|_| true));
+        self.take_up(&last);
     }
 
     /// [`Ui::carry`] for a menu opened where `old` was open, which may be that menu drawn again
@@ -444,16 +451,37 @@ impl Ui {
         if left.press.is_some() {
             self.press = None;
         }
-        // One removal after another with no layout between must not pile up.
-        if !left.is_empty() {
+        // The first holds the nodes of the last tree published. The others must not pile up when
+        // one removal follows another with no layout between.
+        if self.left.is_empty() || !left.is_empty() {
             self.left.push(left);
         }
     }
 
     /// Gives the widgets added since [`Ui::remove_children`] what those it removed left.
     pub(super) fn settle(&mut self) {
-        for left in std::mem::take(&mut self.left) {
-            self.take_up(&left);
+        let all = std::mem::take(&mut self.left);
+        if let Some(Left { map, .. }) = all.first() {
+            let ids = map.items.iter().map(|item| item.id);
+            let stay = ids.filter(|&id| self.widgets.contains(id)).collect();
+            self.take_nodes(map, &stay);
+        }
+        for left in &all {
+            self.take_up(left);
+        }
+    }
+
+    /// Gives each widget that stands for an item of `was`, the last tree published, that item's
+    /// accessibility node, so that an assistive technology follows it. The widgets of `was` in
+    /// `stay` are still here, and keep their own.
+    fn take_nodes(&mut self, was: &Map, stay: &HashSet<WidgetId>) {
+        let now = Map::of(self);
+        for (at, old) in was.items.iter().enumerate() {
+            let new = was.find(at, &now);
+            if let Some(new) = new.filter(|new| !stay.contains(&old.id) && !stay.contains(&new.id))
+            {
+                self.widgets[new.id].node = old.node;
+            }
         }
     }
 

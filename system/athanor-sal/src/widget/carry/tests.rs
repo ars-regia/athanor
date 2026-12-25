@@ -1,7 +1,10 @@
 use super::*;
+use crate::a11y::{node, node_id, tree_update};
 use crate::accelerator::{Accelerator, AcceleratorScope};
 use crate::theme::Theme;
 use crate::widget::{Event, Key, PointerButton};
+use accesskit::{Action, ActionRequest, NodeId, TreeId};
+use std::collections::HashSet;
 
 /// Whether a list's items have keys.
 #[derive(Clone, Copy, PartialEq)]
@@ -495,7 +498,7 @@ fn a_surface_whose_focus_went_still_takes_its_keys() {
         assert_eq!(new.key(Key::Escape), Some(Event::Escape), "{way}");
         // Assistive technologies hear the surface, and no node of the tree that went.
         let update = crate::a11y::tree_update(&new, 1.0);
-        assert_eq!(update.focus, crate::a11y::node_id(Ui::ROOT), "{way}");
+        assert_eq!(update.focus, crate::a11y::node_id(&new, Ui::ROOT), "{way}");
         assert!(crate::a11y::missing(&new, &update).is_empty());
         // The keyboard that comes back, or a click beside every control, does not move it.
         assert_eq!(crate::focus::on_enter(&new), None, "{way}");
@@ -594,4 +597,188 @@ fn items_shuffled_and_removed_at_random_never_hand_the_focus_to_another() {
         }
         assert!(lost > 20, "the rounds lose items: {lost}");
     }
+}
+
+/// The accessibility nodes published for `ui`: each once.
+fn nodes(ui: &Ui) -> HashSet<NodeId> {
+    let update = tree_update(ui, 1.0);
+    let ids: HashSet<NodeId> = update.nodes.iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids.len(), update.nodes.len(), "a node published twice");
+    assert_eq!(update.focus, node_id(ui, ui.focus().unwrap_or(Ui::ROOT)));
+    ids
+}
+
+fn click(target_node: NodeId) -> ActionRequest {
+    ActionRequest {
+        action: Action::Click,
+        target_tree: TreeId::ROOT,
+        target_node,
+        data: None,
+    }
+}
+
+/// An item that is still there keeps its accessibility node, wherever it went; one that comes,
+/// or comes back, has a node nothing had.
+#[test]
+fn an_item_keeps_its_node_and_none_takes_anothers() {
+    let names: Vec<String> = (0..8).map(|n| format!("n{n}")).collect();
+    let mut random = Random(20_261_226);
+    for way in WAYS {
+        let mut shown: Vec<&str> = vec![&names[0], &names[1]];
+        let mut ui = page(&shown, Keys::Set);
+        let mut used = nodes(&ui);
+        for round in 0..200 {
+            let mut items: Vec<&str> = names.iter().map(String::as_str).collect();
+            for i in (1..items.len()).rev() {
+                items.swap(i, random.below(i + 1));
+            }
+            items.truncate(random.below(names.len() + 1));
+            let of = |ui: &Ui, item: &str| {
+                let connect = button(ui, item, "Connect");
+                let row = ui.widget(connect).parent.expect("a row");
+                [row, connect, button(ui, item, "Forget")].map(|id| node_id(ui, id))
+            };
+            let before: Vec<_> = shown.iter().map(|item| (*item, of(&ui, item))).collect();
+            ui = again(way, ui, &items, Keys::Set);
+            for item in &items {
+                let now = of(&ui, item);
+                match before.iter().find(|(was, _)| was == item) {
+                    Some((_, was)) => assert_eq!(*was, now, "{way}, round {round}, {item}"),
+                    None => assert!(
+                        now.iter().all(|node| !used.contains(node)),
+                        "{way}, round {round}: {item} came with a node already used"
+                    ),
+                }
+            }
+            used.extend(nodes(&ui));
+            shown = items;
+        }
+    }
+}
+
+/// Two widgets that stand for the same thing have nodes of their own each time, also when one
+/// is removed before the other and only one comes back.
+#[test]
+fn twins_never_have_each_others_nodes() {
+    for way in WAYS {
+        for (items, keys) in [(["a", "b"], Keys::Unset), (["a", "a"], Keys::Set)] {
+            let old = page(&items, keys);
+            let rows = old.widget(list_of(&old)).children.clone();
+            let was: Vec<NodeId> = rows
+                .iter()
+                .map(|&row| node_id(&old, old.widget(row).children[1]))
+                .collect();
+            let new = again(way, old, &[items[1], items[0]], keys);
+            for &row in &new.widget(list_of(&new)).children {
+                let connect = node_id(&new, new.widget(row).children[1]);
+                assert!(!was.contains(&connect), "{way}: a twin's node");
+            }
+        }
+    }
+    let mut ui = Ui::new("Twins", Theme::default(), false);
+    let columns = [(); 2].map(|()| ui.add(Ui::ROOT, Kind::Column));
+    let twins = columns.map(|column| ui.add(column, Kind::Button("Connect".into())));
+    ui.layout();
+    let was = twins.map(|id| node_id(&ui, id));
+    ui.remove_children(columns[0]);
+    ui.remove_children(columns[1]);
+    let one = ui.add(columns[0], Kind::Button("Connect".into()));
+    ui.layout();
+    assert!(!was.contains(&node_id(&ui, one)), "which of the two is it");
+}
+
+/// Two refills with no layout between are one change: the item keeps the node that was
+/// published. A widget that stays keeps its own, whatever comes with the name it had.
+#[test]
+fn a_node_is_never_on_two_widgets_and_two_refills_are_one_change() {
+    let mut ui = page(&["a", "b"], Keys::Set);
+    let was = node_id(&ui, button(&ui, "b", "Connect"));
+    for items in [&["b"][..], &["c", "b"]] {
+        let list = list_of(&ui);
+        ui.remove_children(list);
+        fill(&mut ui, list, items, Keys::Set);
+    }
+    ui.layout();
+    assert_eq!(node_id(&ui, button(&ui, "b", "Connect")), was);
+
+    let mut ui = Ui::new("Network", Theme::default(), false);
+    let above = ui.add(Ui::ROOT, Kind::Button("Connect".into()));
+    let column = ui.add(Ui::ROOT, Kind::Column);
+    let gone = ui.add(column, Kind::Button("Cancel".into()));
+    ui.layout();
+    let was = [above, gone].map(|id| node_id(&ui, id));
+    ui.remove_children(column);
+    ui.set_accessible_name(above, Some("Cancel"));
+    let new = ui.add(column, Kind::Button("Connect".into()));
+    ui.layout();
+    assert_eq!(node_id(&ui, above), was[0], "it stayed");
+    assert!(!was.contains(&node_id(&ui, new)), "it is new");
+    nodes(&ui);
+}
+
+/// An assistive technology that acts on a node it cached reaches the same item, or nothing when
+/// that item went or another view took the place of its own.
+#[test]
+fn an_action_on_a_cached_node_reaches_the_same_item_or_none() {
+    for way in WAYS {
+        let old = page(&["a", "b", "c"], Keys::Set);
+        let cached = |item| node_id(&old, button(&old, item, "Connect"));
+        let (gone, moved) = (cached("a"), cached("b"));
+        let mut new = again(way, old, &["x", "c", "b"], Keys::Set);
+        assert_eq!(new.do_action(&click(gone)), None, "{way}");
+        assert_eq!(new.focus(), None, "{way}");
+        let b = button(&new, "b", "Connect");
+        assert_eq!(
+            new.do_action(&click(moved)),
+            Some(Event::Clicked(b)),
+            "{way}"
+        );
+    }
+    // Another view, put in place without `Ui::carry` or with the key of another.
+    let mut old = page(&["a", "b"], Keys::Set);
+    old.set_key(Ui::ROOT, "networks");
+    let mut question = page(&["a", "b"], Keys::Set);
+    question.set_key(Ui::ROOT, "question");
+    question.carry(&old);
+    question.layout();
+    for mut new in [page(&["a", "b"], Keys::Set), question] {
+        for (id, _) in tree_update(&old, 1.0).nodes {
+            assert_eq!(new.do_action(&click(id)), None);
+        }
+        assert_eq!(new.focus(), None);
+        let shared: Vec<NodeId> = nodes(&old).intersection(&nodes(&new)).copied().collect();
+        assert_eq!(shared, [node_id(&new, Ui::ROOT)], "the window alone");
+    }
+}
+
+/// The nodes under a widget go with it: a field's text and the eye of a password, and the label
+/// of a row. No node holds a character of the password.
+#[test]
+fn the_parts_of_a_widget_follow_its_node() {
+    let build = |first: bool| {
+        let mut ui = Ui::new("Sign in", Theme::default(), false);
+        if first {
+            ui.add(Ui::ROOT, Kind::Button("New above".into()));
+        }
+        let secret = ui.trusted_password(Ui::ROOT, "Password");
+        let name = ui.field(Ui::ROOT, "Name", "ada");
+        let list = ui.list(Ui::ROOT, "People");
+        let row = ui.list_row(list, "Ada");
+        ui.set_field_text(secret, "hunter2");
+        ui.layout();
+        (ui, [secret, name, row])
+    };
+    let parts = |ui: &Ui, ids: [WidgetId; 3]| ids.map(|id| node(ui, id, 1.0).children().to_vec());
+    let (old, ids) = build(false);
+    let was = parts(&old, ids);
+    assert_eq!(was.clone().map(|parts| parts.len()), [2, 1, 1]);
+    let (mut new, ids) = build(true);
+    new.carry(&old);
+    new.layout();
+    assert_eq!(parts(&new, ids), was);
+    assert!(was.iter().flatten().all(|part| nodes(&new).contains(part)));
+    new.do_action(&click(was[0][1]));
+    assert!(new.is_peeking(ids[0]), "the eye cached before the change");
+    let tree = format!("{:?}", tree_update(&new, 1.0));
+    assert!(!tree.contains("hunter2"));
 }

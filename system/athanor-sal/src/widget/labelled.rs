@@ -294,7 +294,7 @@ mod tests {
         assert_eq!(node.label(), Some("Battery"));
         assert_eq!(node.description(), Some("50 %, charging"));
         let update = crate::a11y::tree_update(&ui, 1.0);
-        let label = crate::a11y::row_label_id(button);
+        let label = crate::a11y::row_label_id(&ui, button);
         assert_eq!(
             node.children(),
             [label],

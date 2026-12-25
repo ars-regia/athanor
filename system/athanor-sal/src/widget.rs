@@ -6,8 +6,10 @@ use crate::focus;
 use crate::text::{keeps, printable, Brush, TextContext, TextField, TextStyle};
 use crate::theme::{Rgba, Theme, TitleBarStyle};
 use crate::wrap::{self, Wrap};
+use accesskit::NodeId;
 use parley::Layout;
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 mod alert;
@@ -95,15 +97,14 @@ impl Hush {
     }
 }
 
-/// The generation of a retired slot, which holds no widget again: the first whose low 16 bits,
-/// all an accessibility node carries of it (`a11y::node_id`), are those of generation 0.
+/// The generation of a retired slot, which holds no widget again: a generation never comes back.
 const RETIRED: u32 = 1 << 16;
 
 /// The id [`Ui::add`] returns when the `Ui` is full: the root's slot, whose generation is always
 /// 0, since the root is never removed, under the last generation, so that it is always stale.
 pub(crate) const REFUSED: WidgetId = WidgetId(0, u32::MAX);
 
-/// The most widgets a `Ui` holds, as many as an accessibility node of a widget names.
+/// The most widgets a `Ui` holds.
 const MAX_WIDGETS: usize = 1 << 24;
 
 /// A hidden column without children: the widget of a freed slot, and of a stale id.
@@ -114,7 +115,8 @@ fn dead() -> Widget {
 }
 
 impl Widgets {
-    fn new(root: Widget) -> Self {
+    fn new(mut root: Widget) -> Self {
+        root.node = NodeId(0);
         Self {
             slots: vec![root],
             generations: vec![0],
@@ -142,14 +144,6 @@ impl Widgets {
         self.slots.get_mut(id.index())
     }
 
-    /// The generation of the slot at `index`, `None` past the arena and for a retired slot.
-    pub(crate) fn generation(&self, index: usize) -> Option<u32> {
-        self.generations
-            .get(index)
-            .copied()
-            .filter(|&g| g != RETIRED)
-    }
-
     /// Adds `widget` in a new slot, of generation 0.
     fn push(&mut self, widget: Widget) {
         self.slots.push(widget);
@@ -157,10 +151,8 @@ impl Widgets {
     }
 
     /// Empties the slot of `id` and advances its generation, so that `id` is stale: returns the
-    /// id of the slot's next widget, or `None` when the slot is retired. A node carries only the
-    /// low 16 bits of the generation, so a slot freed 65,536 times holds no widget again: a node
-    /// an assistive technology cached for any of its widgets never names another. A retired slot
-    /// is in no tree, so it is never freed again.
+    /// id of the slot's next widget, or `None` when the slot is retired, as one freed 65,536
+    /// times is. A retired slot is in no tree, so it is never freed again.
     fn free(&mut self, id: WidgetId) -> Option<WidgetId> {
         self.slots[id.index()] = dead();
         let generation = self.generations[id.index()] + 1;
@@ -769,11 +761,19 @@ pub struct Widget {
     pub(crate) accelerator: Option<Accelerator>,
     /// The laid-out label of `accelerator`, drawn at the end edge of a menu item.
     pub(crate) accel_text: Option<Layout<Brush>>,
+    /// Its accessibility node: see `a11y::node_id`.
+    pub(crate) node: NodeId,
 }
+
+/// The number of the next widget's node. All the views of the program share it, since one that
+/// takes the place of another publishes on the same surface.
+// shortcut: 40 bits of number (`a11y::WIDGET_BITS`), 34 years at a thousand widgets a second.
+static NEXT_NODE: AtomicU64 = AtomicU64::new(1);
 
 impl Widget {
     fn new(kind: Kind, parent: Option<WidgetId>) -> Self {
         Self {
+            node: NodeId(NEXT_NODE.fetch_add(1, Ordering::Relaxed)),
             kind,
             parent,
             children: Vec::new(),
@@ -1294,9 +1294,8 @@ impl Ui {
     /// Under a widget that [`Ui::remove_children`] removed, as an icon loaded late for a row
     /// removed since, nothing is added: the refusal is logged, and the id returned is `parent`,
     /// stale, so that nothing done with it reaches the widget that takes its slot. In a `Ui`
-    /// that already holds 2²⁴ widgets, as many as an accessibility node of a widget names, with
-    /// no removed widget's slot to fill, nothing is added either: the refusal is logged, and the
-    /// id returned is stale.
+    /// that already holds 2²⁴ widgets, with no removed widget's slot to fill, nothing is added
+    /// either: the refusal is logged, and the id returned is stale.
     ///
     /// # Panics
     ///
@@ -5365,7 +5364,7 @@ mod tests {
         assert!(![Some(a), Some(b)].contains(&ui.hit(old.x + 1.0, old.y + 1.0)));
         let has = |ui: &Ui, id| {
             let update = tree_update(ui, 1.0);
-            update.nodes.iter().any(|(n, _)| *n == node_id(id))
+            update.nodes.iter().any(|(n, _)| *n == node_id(ui, id))
         };
         assert!(![row, a, b].iter().any(|&id| has(&ui, id)));
         assert!(!ui.is_visible(a) && ui.widget(a).visible);
@@ -5388,7 +5387,7 @@ mod tests {
         assert_eq!(ui.focus(), Some(field));
         let update = tree_update(&ui, 1.0);
         assert!(update.nodes.iter().any(|(n, _)| *n == update.focus));
-        assert_eq!(update.focus, node_id(field));
+        assert_eq!(update.focus, node_id(&ui, field));
 
         ui.set_focus(Some(b));
         assert_eq!(ui.focus(), Some(field), "a hidden button takes no focus");
@@ -5396,7 +5395,7 @@ mod tests {
         let click = ActionRequest {
             action: Action::Click,
             target_tree: TreeId::ROOT,
-            target_node: node_id(b),
+            target_node: node_id(&ui, b),
             data: None,
         };
         assert_eq!(ui.do_action(&click), None);

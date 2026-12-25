@@ -414,7 +414,7 @@ mod tests {
                     .find(|(n, _)| *n == id)
                     .map(|(_, node)| node)
             };
-            let tile = find(node_id(wifi))
+            let tile = find(node_id(ui, wifi))
                 .map(|n| n.children().to_vec())
                 .unwrap_or_default();
             tile.into_iter()
@@ -424,7 +424,7 @@ mod tests {
         let label = |text: &str| (accesskit::Role::Label, Some(text.to_owned()));
         assert_eq!(labels(&ui), [label("Wi-Fi"), label("On")]);
         assert_eq!(
-            text_run_id(wifi, 1).0 >> 40,
+            text_run_id(&ui, wifi, 1).0 >> 40,
             2,
             "the second line's own node"
         );

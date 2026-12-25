@@ -545,7 +545,7 @@ mod tests {
             update
                 .nodes
                 .iter()
-                .find(|(n, _)| *n == node_id(id))
+                .find(|(n, _)| *n == node_id(&ui, id))
                 .map(|(_, node)| node.clone())
         };
         let Some(list) = node(grid) else {
@@ -612,7 +612,7 @@ mod tests {
             update
                 .nodes
                 .into_iter()
-                .find(|(n, _)| *n == node_id(id))
+                .find(|(n, _)| *n == node_id(ui, id))
                 .map(|(_, n)| n)
         };
         for (i, &tile) in tiles.iter().enumerate() {

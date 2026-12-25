@@ -2332,10 +2332,13 @@ mod tests {
         let node = |id| {
             tree.nodes
                 .iter()
-                .find(|(n, _)| *n == crate::a11y::node_id(id))
+                .find(|(n, _)| *n == crate::a11y::node_id(&ui, id))
         };
         let read = node(center).map(|(_, n)| n.children().to_vec());
-        let three_read: Vec<_> = three.iter().map(|&c| crate::a11y::node_id(c)).collect();
+        let three_read: Vec<_> = three
+            .iter()
+            .map(|&c| crate::a11y::node_id(&ui, c))
+            .collect();
         assert_eq!(
             read,
             Some(three_read),
