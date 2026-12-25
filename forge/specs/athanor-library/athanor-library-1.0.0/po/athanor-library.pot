@@ -150,11 +150,11 @@ msgstr ""
 msgid "Your groups could not be read; the file is left as it is"
 msgstr ""
 
-#: src/ui/mod.rs:285 src/ui/mod.rs:555
+#: src/ui/mod.rs:285 src/ui/mod.rs:551
 msgid "No applications found"
 msgstr ""
 
-#: src/ui/mod.rs:559
+#: src/ui/mod.rs:555
 #, rust-format
 msgid "Applications: {count}"
 msgstr ""

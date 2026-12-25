@@ -142,11 +142,11 @@ msgstr "Applicazioni"
 msgid "Your groups could not be read; the file is left as it is"
 msgstr "Impossibile leggere i tuoi gruppi; il file resta com'è"
 
-#: src/ui/mod.rs:285 src/ui/mod.rs:555
+#: src/ui/mod.rs:285 src/ui/mod.rs:551
 msgid "No applications found"
 msgstr "Nessuna applicazione trovata"
 
-#: src/ui/mod.rs:559
+#: src/ui/mod.rs:555
 #, rust-format
 msgid "Applications: {count}"
 msgstr "Applicazioni: {count}"

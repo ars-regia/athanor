@@ -320,6 +320,16 @@ fn panel(look: &Look, rtl: bool, size: (f32, f32)) -> (Ui, Panel) {
     skeleton(look, rtl, size, (panel_size(size).1 - around).max(0.0))
 }
 
+/// The panel of `old`, laid out again at `old`'s size, its field keeping the text and the caret.
+/// The grid is filled once, with the query in place.
+fn laid_again(look: &Look, rtl: bool, old: &Ui, field: WidgetId) -> (Ui, Panel) {
+    let (mut ui, panel) = panel(look, rtl, (old.min_width, old.min_height));
+    ui.set_field_text(panel.field, &old.field_text(field).unwrap_or_default());
+    ui.set_focus(Some(panel.field));
+    ui.set_field_range(panel.field, old.field_range(field).unwrap_or_default());
+    (ui, panel)
+}
+
 impl Library {
     pub fn new(options: Options, client: Option<Client>) -> Library {
         let queue: Queue = Rc::default();
@@ -422,20 +432,6 @@ impl Library {
         }
         shell.report_next_frame(surface);
         self.asked = Some(asked);
-    }
-
-    /// Lays the panel out on `surface`, `size` large, with the sidebar and the grid of now.
-    fn build(&mut self, shell: &mut Shell, surface: SurfaceId, size: (f32, f32)) {
-        self.close_menu(shell);
-        let (mut ui, panel) = panel(&self.look, self.rtl, size);
-        ui.set_focus(Some(panel.field));
-        let Some(current) = shell.ui_mut(surface) else {
-            return;
-        };
-        *current = ui;
-        self.panel = Some(panel);
-        self.fill_sidebar(shell);
-        self.fill_grid(shell);
     }
 
     pub(super) fn hide(&mut self, shell: &mut Shell) {
@@ -650,14 +646,17 @@ impl Library {
 
     /// Lays the shown panel out again, at the size of its surface, with its query.
     fn rebuild(&mut self, shell: &mut Shell) {
-        let Some(surface) = self.shown else { return };
-        let Some(ui) = shell.ui(surface) else { return };
-        let size = (ui.min_width, ui.min_height);
-        let query = self.query(shell);
-        self.build(shell, surface, size);
-        if let Some((ui, panel)) = self.shown_ui(shell) {
-            ui.set_field_text(panel.field, &query);
-        }
+        let (Some(surface), Some(old)) = (self.shown, self.panel) else {
+            return;
+        };
+        self.close_menu(shell);
+        let Some(current) = shell.ui_mut(surface) else {
+            return;
+        };
+        let (ui, panel) = laid_again(&self.look, self.rtl, current, old.field);
+        *current = ui;
+        self.panel = Some(panel);
+        self.fill_sidebar(shell);
         self.fill_grid(shell);
     }
 }
@@ -885,6 +884,18 @@ mod tests {
         assert!(fill.h <= HEIGHT + 1.0, "{fill:?}");
         let (sidebar, grid) = (ui.widget(panel.sidebar).rect, ui.widget(panel.grid).rect);
         assert!(grid.w > sidebar.w, "{} against {}", grid.w, sidebar.w);
+    }
+
+    #[test]
+    fn a_panel_laid_out_again_keeps_the_query_and_the_caret() {
+        let look = look::look(&Appearance::default());
+        let (mut old, was) = panel(&look, false, (1280.0, 800.0));
+        old.set_field_text(was.field, "files");
+        old.set_field_range(was.field, (2, 4));
+        let (ui, now) = laid_again(&look, false, &old, was.field);
+        assert_eq!(ui.field_text(now.field).as_deref(), Some("files"));
+        assert_eq!(ui.field_range(now.field), Some((2, 4)));
+        assert_eq!((ui.min_width, ui.min_height), (1280.0, 800.0));
     }
 
     #[test]
