@@ -53,11 +53,10 @@ import gi
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from atspi_check import (
     afresh,
-    children,
     collect,
     extents_of,
     find_application,
-    transcript,
+    value_of,
     walk,
 )
 from polkit_agent_session import (
@@ -319,10 +318,16 @@ def field(Atspi):
     app = find_application(Atspi, "athanor-polkit-agent")
     if app is None:
         return None
-    for node in afresh(lambda: transcript(app, Atspi)):
-        if node["role"] == "password text" and "showing" in node["states"]:
-            return "focused" in node["states"], len(node["value"])
-    return None
+
+    def read():
+        for entry in collect(app, lambda node: node.get_role_name() == "password text"):
+            states = entry.get_state_set()
+            if states.contains(Atspi.StateType.SHOWING):
+                focused = states.contains(Atspi.StateType.FOCUSED)
+                return focused, len(value_of(entry, Atspi))
+        return None
+
+    return afresh(read)
 
 
 def marks(Atspi):
@@ -333,7 +338,8 @@ def marks(Atspi):
     app = find_application(Atspi, "athanor-polkit-agent")
     entry = collect(app, lambda node: node.get_role_name() == "password text")[0]
     x, y, _, height = extents_of(entry, Atspi)
-    _, _, *window = extents_of(next(children(app)), Atspi)
+    # In tree order: the application, then its one window.
+    _, _, *window = extents_of(collect(app, lambda _: True)[1], Atspi)
     shot = Path(f"/out/{TAG}-field.png")
     subprocess.run([*GRIM, str(shot)], check=True, timeout=TIMEOUT)
     *output, rows = read_png(shot.read_bytes())
