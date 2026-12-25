@@ -11,7 +11,7 @@
 //! and names of its ancestors; a container without either does not count. Two widgets that stand
 //! for the same thing, in the old tree or in the new, stand for nothing.
 
-use super::{Hush, Kind, Mark, Press, Ui, WidgetId};
+use super::{Hush, Kind, Mark, Press, Ui, WidgetId, WindowButton};
 use accesskit::NodeId;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -57,7 +57,8 @@ fn called(kind: &Kind) -> (&'static str, &str) {
         Kind::List { name, .. } => ("list", name),
         Kind::ListRow(t) => ("list row", t),
         Kind::ListHeading(t) => ("list heading", t),
-        Kind::WindowButton(button) => ("window button", button.name()),
+        Kind::WindowButton(WindowButton::Minimize) => ("window button", "minimize"),
+        Kind::WindowButton(WindowButton::Close) => ("window button", "close"),
         Kind::MenuItem(t) => ("menu item", t),
         // The item that opens a submenu and the title that leaves it have the same label.
         Kind::MenuEntry { label, mark } => match mark {

@@ -694,16 +694,6 @@ pub enum WindowButton {
     Close,
 }
 
-impl WindowButton {
-    /// The name assistive technologies read: GTK's for the same buttons.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Minimize => "Minimize",
-            Self::Close => "Close",
-        }
-    }
-}
-
 /// One node of the tree: what it is, where it sits and where it was laid out.
 pub struct Widget {
     /// What the widget is and shows.
@@ -1140,6 +1130,48 @@ impl Default for FieldAidNames {
     }
 }
 
+/// The names of the controls the toolkit adds itself, in the application's language
+/// ([`Ui::set_control_names`]): the buttons of a title bar, which assistive technologies read
+/// with a description, and the items of a field's context menu. By default GTK's English names,
+/// which its catalog translates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ControlNames {
+    /// The button that minimizes the window: "Minimize".
+    pub minimize: String,
+    /// What it does: "Minimize the window".
+    pub minimize_description: String,
+    /// The button that closes the window: "Close".
+    pub close: String,
+    /// What it does: "Close the window".
+    pub close_description: String,
+    /// The menu's "Cut".
+    pub cut: String,
+    /// The menu's "Copy".
+    pub copy: String,
+    /// The menu's "Paste".
+    pub paste: String,
+    /// The menu's "Delete".
+    pub delete: String,
+    /// The menu's "Select All".
+    pub select_all: String,
+}
+
+impl Default for ControlNames {
+    fn default() -> Self {
+        Self {
+            minimize: "Minimize".into(),
+            minimize_description: "Minimize the window".into(),
+            close: "Close".into(),
+            close_description: "Close the window".into(),
+            cut: "Cut".into(),
+            copy: "Copy".into(),
+            paste: "Paste".into(),
+            delete: "Delete".into(),
+            select_all: "Select All".into(),
+        }
+    }
+}
+
 /// One window's widgets, theme, reading direction and keyboard focus.
 pub struct Ui {
     pub(crate) widgets: Widgets,
@@ -1195,6 +1227,9 @@ pub struct Ui {
     pub(crate) caps_lock: bool,
     /// What a trusted password field's aids are named: see [`Ui::set_field_aid_names`].
     pub(crate) aid_names: FieldAidNames,
+    /// What the title bar's buttons and a field's menu are named: see
+    /// [`Ui::set_control_names`].
+    pub(crate) control_names: ControlNames,
     /// Whether this window has the keyboard, as the driver last told [`Ui::set_caps_lock`].
     pub(crate) keyboard: bool,
     /// Whether the Caps Lock warning was announced and still shows: see
@@ -1293,6 +1328,7 @@ impl Ui {
             held_back: None,
             caps_lock: false,
             aid_names: FieldAidNames::default(),
+            control_names: ControlNames::default(),
             keyboard: false,
             caps_lock_announced: false,
             text: TextContext::default(),
@@ -1446,6 +1482,13 @@ impl Ui {
     /// English names ([`FieldAidNames`]).
     pub fn set_field_aid_names(&mut self, names: FieldAidNames) {
         self.aid_names = names;
+    }
+
+    /// Names the buttons of this `Ui`'s title bar and the items of its fields' context menus in
+    /// the application's language, as its catalog translates GTK's English names
+    /// ([`ControlNames`]). Set them on every `Ui` that has a title bar or a field.
+    pub fn set_control_names(&mut self, names: ControlNames) {
+        self.control_names = names;
     }
 
     /// The squares of trusted password field `id`'s aids, from its end edge in: the eye's, then
@@ -3945,17 +3988,6 @@ impl Ui {
         Some(Event::Edited(id))
     }
 
-    /// The items of a field's context menu, in order, with the key each one does: GTK 4's text
-    /// menu, but Insert Emoji, as the toolkit has no emoji chooser. A separator comes before
-    /// Select All.
-    const FIELD_MENU: [(&'static str, Key); 5] = [
-        ("Cut", Key::Cut),
-        ("Copy", Key::Copy),
-        ("Paste", Key::Paste),
-        ("Delete", Key::Delete),
-        ("Select All", Key::SelectAll),
-    ];
-
     /// The context menu of field `id`, in this window's theme and direction, and the key each
     /// of its items does in the field with [`Ui::field_edit`]; `None` if `id` is not a field.
     /// An item that does not apply is insensitive, as in GTK's: Cut, Copy and Delete without a
@@ -3976,7 +4008,15 @@ impl Ui {
         let mut menu = Ui::new(&self.title, self.theme.clone(), self.rtl);
         let list = menu.add(Ui::ROOT, Kind::Menu);
         let mut items = Vec::new();
-        for (label, key) in Self::FIELD_MENU {
+        // GTK 4's text menu, but Insert Emoji, as the toolkit has no emoji chooser.
+        let names = &self.control_names;
+        for (label, key) in [
+            (&names.cut, Key::Cut),
+            (&names.copy, Key::Copy),
+            (&names.paste, Key::Paste),
+            (&names.delete, Key::Delete),
+            (&names.select_all, Key::SelectAll),
+        ] {
             let applies = !composing
                 && match key {
                     Key::Paste => can_paste,
@@ -3987,7 +4027,7 @@ impl Ui {
             if key == Key::SelectAll {
                 menu.add(list, Kind::Separator);
             }
-            let item = menu.add(list, Kind::MenuItem(label.into()));
+            let item = menu.add(list, Kind::MenuItem(label.clone()));
             menu.set_sensitive(item, applies);
             items.push((item, key));
         }
@@ -4751,21 +4791,9 @@ pub fn is_invisible_format(c: char) -> bool {
     matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
-impl WindowButton {
-    /// The description assistive technologies read after the name: GTK 4.24's for the same
-    /// buttons, in English whatever the language, as the name.
-    pub fn description(self) -> &'static str {
-        match self {
-            Self::Minimize => "Minimize the window",
-            Self::Close => "Close the window",
-        }
-    }
-}
-
 impl Ui {
     fn add_window_button(&mut self, bar: WidgetId, button: WindowButton) {
-        let id = self.add(bar, Kind::WindowButton(button));
-        self.set_description(id, Some(button.description()));
+        self.add(bar, Kind::WindowButton(button));
     }
 }
 
@@ -7567,6 +7595,20 @@ mod tests {
             ("Select All", Key::SelectAll),
         ];
         assert_eq!(labels, gtk.map(|(label, key)| (label.to_owned(), key)));
+        // In the application's language.
+        ui.set_control_names(ControlNames {
+            cut: "Taglia".into(),
+            copy: "Copia".into(),
+            paste: "Incolla".into(),
+            delete: "Elimina".into(),
+            select_all: "Seleziona tutto".into(),
+            ..Default::default()
+        });
+        let labels = menu_items(&ui, name, true).into_iter().map(|(l, _, _)| l);
+        assert_eq!(
+            labels.collect::<Vec<_>>(),
+            ["Taglia", "Copia", "Incolla", "Elimina", "Seleziona tutto"]
+        );
         // An empty field: Paste only, and only with text on the clipboard.
         assert_eq!(applies(&ui, false), [false; 5]);
         assert_eq!(applies(&ui, true), [false, false, true, false, false]);

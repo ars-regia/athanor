@@ -2,7 +2,7 @@
 //! the same paths as the keyboard and the pointer.
 
 use crate::focus::list_stop;
-use crate::widget::{Event, Kind, Mark, Priority, RootRole, Ui, WidgetId};
+use crate::widget::{Event, Kind, Mark, Priority, RootRole, Ui, WidgetId, WindowButton};
 use accesskit::{
     Action, ActionData, ActionRequest, HasPopup, Live, Node, NodeId, Orientation, Rect, Role,
     TextPosition, TextSelection, Toggled, TreeId, TreeInfo, TreeUpdate,
@@ -141,7 +141,13 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
         }
         Kind::WindowButton(button) => {
             let mut node = Node::new(Role::Button);
-            node.set_label(button.name());
+            let names = &ui.control_names;
+            let (name, does) = match button {
+                WindowButton::Minimize => (&names.minimize, &names.minimize_description),
+                WindowButton::Close => (&names.close, &names.close_description),
+            };
+            node.set_label(name.as_str());
+            node.set_description(does.as_str());
             node.add_action(Action::Click);
             node
         }
@@ -1210,6 +1216,28 @@ mod tests {
         assert_eq!(
             described,
             [Some("Minimize the window"), Some("Close the window")]
+        );
+
+        // In the application's language, set before the title bar is added or after.
+        ui.set_control_names(crate::ControlNames {
+            minimize: "Minimizza".into(),
+            minimize_description: "Minimizza la finestra".into(),
+            close: "Chiudi".into(),
+            close_description: "Chiudi la finestra".into(),
+            ..Default::default()
+        });
+        let update = tree_update(&ui, 1.0);
+        let read: Vec<_> = ui.widget(bar).children[1..]
+            .iter()
+            .filter_map(|&id| update.nodes.iter().find(|(n, _)| *n == node_id(&ui, id)))
+            .map(|(_, node)| (node.label(), node.description()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (Some("Minimizza"), Some("Minimizza la finestra")),
+                (Some("Chiudi"), Some("Chiudi la finestra")),
+            ]
         );
     }
 
