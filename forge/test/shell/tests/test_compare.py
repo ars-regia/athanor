@@ -42,17 +42,17 @@ class CompareTest(unittest.TestCase):
         self.assertEqual(compare.tolerance(Path("golden/layout"), "layout-float-top-visible-2o-1.0-land"),
                          compare.TOLERANCE)
 
-    def test_the_sidebar_is_the_start_half_below_the_title_bar(self):
+    def test_the_sidebar_is_at_the_start_below_the_title_bar(self):
         box = (1257, 566, 332, 132)
-        self.assertEqual(compare.sidebar_rectangle(box, "settings-mouse-light-1.0-en"), (338, 168, 959, 691))
-        self.assertEqual(compare.sidebar_rectangle(box, "settings-mouse-light-1.0-rtl"), (961, 168, 1582, 691))
+        self.assertEqual(compare.sidebar_rectangle(box, "settings-mouse-light-1.0-en"), (338, 168, 596, 691))
+        self.assertEqual(compare.sidebar_rectangle(box, "settings-mouse-light-1.0-rtl"), (1324, 168, 1582, 691))
         self.assertEqual(compare.sidebar_rectangle((1886, 849, 18, 116), "settings-mouse-dark-1.5-de"),
-                         (27, 170, 960, 955))
+                         (27, 170, 415, 955))
 
-    def test_the_mask_takes_the_split_settings_draws(self):
-        # compare.py masks half the window because Settings' `frame` puts the sidebar and the page
-        # in one row, a column each, with nothing that sizes either. Any change to its code fails
-        # here, to be read against the mask (SL3's split view gives the sidebar its own width).
+    def test_the_mask_takes_the_sidebar_settings_draws(self):
+        # compare.py masks a fixed width: Settings' `frame` gives the sidebar its own, the width of
+        # its search field, and the page the rest (SL3). Any change to its code fails here, to be
+        # read against the mask.
         window = (Path(__file__).resolve().parents[4] / "forge/specs/athanor-settings"
                   / "athanor-settings-1.0.0/src/window.rs").read_text(encoding="utf-8")
         frame = window[window.index("\nfn frame("):]
@@ -62,11 +62,13 @@ class CompareTest(unittest.TestCase):
             'let mut ui = Ui::new(&tr("Settings"), look.theme.clone(), rtl);',
             "ui.min_width = WIDTH;",
             "ui.min_height = 560.0;",
-            "let body = ui.add(Ui::ROOT, Kind::Row);",
+            "let body = ui.inline(Ui::ROOT, [0.0, 0.0]);",
             "let side = ui.add(body, Kind::Column);",
             'let search = ui.field(side, &tr("Search settings"), "");',
+            'ui.set_placeholder(search, &tr("Search settings"));',
             'let nav = ui.list(side, &tr("Pages"));',
             "let page = ui.add(body, Kind::Column);",
+            "ui.set_fill(page, true);",
             "(ui, search, nav, page)",
         ])
 
@@ -77,10 +79,10 @@ class CompareTest(unittest.TestCase):
         self.assertFalse(compare.sidebar_masked(Path("golden/control-center")))
 
 
-# A 1.0 scene of 400x300: a 300x200 window at +50+40 on the backdrop, its title bar 36 px tall.
-BACKDROP, WINDOW = "#27292A", "rectangle 50,40 349,239"
-# 200 pixels in each half of the window below its title bar, and the window moved by 10 px.
-LEFT, RIGHT, MOVED = "rectangle 70,120 89,129", "rectangle 250,120 269,129", "rectangle 60,40 359,239"
+# A 1.0 scene of 800x300: a 600x200 window at +50+40 on the backdrop, its title bar 36 px tall.
+BACKDROP, WINDOW = "#27292A", "rectangle 50,40 649,239"
+# 200 pixels at each side of the window below its title bar, and the window moved by 10 px.
+LEFT, RIGHT, MOVED = "rectangle 70,120 89,129", "rectangle 550,120 569,129", "rectangle 60,40 659,239"
 
 
 # Required in the rig, where `rig.sh surface` runs them before every comparison: there a missing
@@ -89,7 +91,7 @@ LEFT, RIGHT, MOVED = "rectangle 70,120 89,129", "rectangle 250,120 269,129", "re
                      "compare.py runs ImageMagick 7's magick")
 class SidebarMaskTest(unittest.TestCase):
     def scene(self, path, *draws):
-        args = ["magick", "-size", "400x300", f"xc:{BACKDROP}", "-fill", "white", "-draw", draws[0]]
+        args = ["magick", "-size", "800x300", f"xc:{BACKDROP}", "-fill", "white", "-draw", draws[0]]
         for draw in draws[1:]:
             args += ["-fill", "red", "-draw", draw]
         subprocess.run([*args, str(path)], check=True)
@@ -119,9 +121,9 @@ class SidebarMaskTest(unittest.TestCase):
     def test_a_moved_window_fails(self):
         code, out = self.compare("settings-mouse", "settings-mouse-light-1.0-en", MOVED)
         self.assertEqual(code, 1, out)
-        self.assertIn("FAIL settings-mouse-light-1.0-en: the window is (300, 200, 60, 40)", out)
+        self.assertIn("FAIL settings-mouse-light-1.0-en: the window is (600, 200, 60, 40)", out)
 
-    def test_right_to_left_masks_the_right_half(self):
+    def test_right_to_left_masks_the_right_side(self):
         code, out = self.compare("settings-mouse", "settings-mouse-light-1.0-rtl", WINDOW, RIGHT)
         self.assertEqual(code, 0, out)
         code, out = self.compare("settings-mouse", "settings-mouse-light-1.0-rtl", WINDOW, LEFT)
