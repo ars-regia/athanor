@@ -8,11 +8,12 @@
 //! the languages already stored after it, with full reordering in #2126; the page makes no call
 //! of its own to end the session.
 
+use std::collections::HashMap;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use athanor_bus_api::osd1;
-use athanor_i18n::{offered_languages, Offered};
+use athanor_i18n::{Catalog, offered_languages, Offered};
 use athanor_sal::{Event, Kind, Ui, WidgetId};
 use athanor_settings_core::writes::handle;
 use glib::variant::ToVariant;
@@ -56,6 +57,8 @@ struct State {
     system: Option<String>,
     /// The languages `locale -a` lists, read off the main loop once.
     offered: Option<Result<Vec<Offered>, String>>,
+    /// What people call each locale, by its [`normalised`] name.
+    names: HashMap<String, String>,
     /// Why a read failed.
     unread: Option<String>,
     /// A language or a format changed: it applies at the next login.
@@ -78,6 +81,89 @@ pub struct Region {
     bound: Bound<Control>,
     /// The locales each drop-down was drawn with, in order.
     choices: Vec<(Control, Vec<String>)>,
+}
+
+/// The language and country of each locale as people call them, keyed by [`normalised`] name,
+/// from `listing`, what `locale -av` prints, each word as `translate` gives it from an
+/// iso-codes catalog.
+fn language_names(
+    listing: &str,
+    translate: impl Fn(&str, &str) -> String,
+) -> HashMap<String, String> {
+    let mut entries: Vec<(&str, &str, &str)> = Vec::new();
+    for line in listing.lines() {
+        if let Some(rest) = line.strip_prefix("locale: ") {
+            entries.push((rest.split_whitespace().next().unwrap_or_default(), "", ""));
+        } else if let (Some((key, value)), Some(entry)) = (line.split_once('|'), entries.last_mut())
+        {
+            match key.trim() {
+                "language" => entry.1 = value.trim(),
+                "territory" => entry.2 = value.trim(),
+                _ => {}
+            }
+        }
+    }
+    entries
+        .into_iter()
+        .filter(|(_, language, _)| !language.is_empty())
+        .map(|(locale, language, territory)| {
+            let mut name = translate("iso_639-3", language);
+            // glibc says "Swiss High German" or "British English"; iso-codes knows the last word.
+            if name == language {
+                if let Some(last) = language.rsplit(' ').next() {
+                    let word = translate("iso_639-3", last);
+                    if word != last {
+                        name = word;
+                    }
+                }
+            }
+            let first = name.split(';').next().unwrap_or_default();
+            let mut chars = first.chars();
+            let mut name: String = chars
+                .next()
+                .into_iter()
+                .flat_map(char::to_uppercase)
+                .chain(chars)
+                .collect();
+            let mut inside = Vec::new();
+            if !territory.is_empty() {
+                inside.push(translate("iso_3166-1", territory));
+            }
+            if let Some((_, modifier)) = locale.split_once('@') {
+                inside.push(modifier.to_owned());
+            }
+            if !inside.is_empty() {
+                name = format!("{name} ({})", inside.join(", "));
+            }
+            (normalised(locale), name)
+        })
+        .collect()
+}
+
+/// [`language_names`] of the image's locales, in the interface's language.
+fn read_language_names() -> Result<HashMap<String, String>, String> {
+    let listed = std::process::Command::new("/usr/bin/locale")
+        .arg("-av")
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !listed.status.success() {
+        return Err(format!("locale -av: {}", listed.status));
+    }
+    let catalogs = ["iso_639-3", "iso_3166-1"].map(|domain| {
+        let catalog = Catalog::load(domain).unwrap_or_else(|(path, error)| {
+            tracing::warn!(%error, path = %path.display(), "names stay in English");
+            Catalog::empty()
+        });
+        (domain, catalog)
+    });
+    let listing = String::from_utf8_lossy(&listed.stdout);
+    Ok(language_names(&listing, |domain, word| {
+        catalogs
+            .iter()
+            .find(|(each, _)| *each == domain)
+            .map_or(word, |(_, catalog)| catalog.tr(word))
+            .to_owned()
+    }))
 }
 
 /// The page, on the system and session buses and the default GSettings.
@@ -213,9 +299,9 @@ impl Region {
         note: String,
         current: &str,
     ) {
-        let mut locales: Vec<(String, String)> = match &self.state.borrow().offered {
-            Some(Ok(offered)) => offered
-                .iter()
+        let state = self.state.borrow();
+        let mut locales: Vec<(String, String)> = match &state.offered {
+            Some(Ok(offered)) => sorted(offered, &state.names)
                 .map(|each| (each.locale.clone(), mark(each.complete)))
                 .collect(),
             _ => Vec::new(),
@@ -225,8 +311,9 @@ impl Region {
         }
         let labels: Vec<String> = locales
             .iter()
-            .map(|(locale, mark)| format!("{locale} ({mark})"))
+            .map(|(locale, mark)| format!("{} — {mark}", called(&state.names, locale)))
             .collect();
+        drop(state);
         let items: Vec<&str> = labels.iter().map(String::as_str).collect();
         let selected = locales
             .iter()
@@ -376,6 +463,14 @@ impl Region {
     fn list_languages(&self, dirty: &Notifier) {
         let (state, notify) = (self.state.clone(), dirty.clone());
         glib::spawn_future_local(async move {
+            let names = gio::spawn_blocking(read_language_names)
+                .await
+                .map_err(|_| "the listing stopped".to_owned())
+                .and_then(|names| names);
+            match names {
+                Ok(names) => state.borrow_mut().names = names,
+                Err(error) => tracing::error!(%error, "languages are shown by their codes"),
+            }
             let listed = gio::spawn_blocking(offered_languages)
                 .await
                 .map_err(|_| "the listing stopped".to_owned())
@@ -420,6 +515,23 @@ impl Region {
             }
         });
     }
+}
+
+/// What `locale` is called, or its own name when the image does not list it.
+fn called(names: &HashMap<String, String>, locale: &str) -> String {
+    names
+        .get(&normalised(locale))
+        .map_or_else(|| locale.to_owned(), Clone::clone)
+}
+
+/// `offered`, the complete languages first (LN4), then by name.
+fn sorted<'a>(
+    offered: &'a [Offered],
+    names: &HashMap<String, String>,
+) -> impl Iterator<Item = &'a Offered> {
+    let mut sorted: Vec<&Offered> = offered.iter().collect();
+    sorted.sort_by_key(|each| (!each.complete, names.get(&normalised(&each.locale)).cloned()));
+    sorted.into_iter()
 }
 
 /// A property's list of strings, or why it is not one.
@@ -469,7 +581,11 @@ impl Page for Region {
     }
 
     fn refusal(&mut self) -> Option<String> {
-        self.bound.refusal()
+        let text = self.bound.refusal()?;
+        Some(match self.bound.error(Control::LogOut) {
+            Some(error) => tr("Cannot log out: {}").replacen("{}", error, 1),
+            None => text,
+        })
     }
 
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
@@ -558,8 +674,9 @@ impl Page for Region {
         if let Some(region) = region {
             let group = Self::group(ctx, ui, body, &tr("Formats"));
             let mut locales = vec![String::new()];
+            let names = self.state.borrow().names.clone();
             if let Some(Ok(offered)) = &offered {
-                locales.extend(offered.iter().map(|each| each.locale.clone()));
+                locales.extend(sorted(offered, &names).map(|each| each.locale.clone()));
             }
             if !locales.iter().any(|each| same_locale(each, &region)) {
                 locales.push(region.clone());
@@ -570,7 +687,7 @@ impl Page for Region {
                     if locale.is_empty() {
                         tr("Same as the language")
                     } else {
-                        locale.clone()
+                        called(&names, locale)
                     }
                 })
                 .collect();
@@ -889,5 +1006,37 @@ mod tests {
             .labels()
             .iter()
             .any(|label| label.contains("cannot be read")));
+    }
+
+    /// M17f: a locale is called by its language and country, in the interface's language.
+    #[test]
+    fn a_language_is_named_as_people_know_it() {
+        let entry = |locale: &str, language: &str, territory: &str| {
+            format!("locale: {locale}      archive: /usr/lib/locale/locale-archive\n-----\n    title | x\n language | {language}\nterritory | {territory}\n")
+        };
+        let listing = [
+            entry("it_IT.utf8", "Italian", "Italy"),
+            entry("de_CH.utf8", "Swiss High German", "Switzerland"),
+            entry("ca_ES.utf8", "Catalan", "Spain"),
+            entry("ca_ES.utf8@valencia", "Catalan", "Spain"),
+        ]
+        .join("\n");
+        let names = language_names(&listing, |domain, word| {
+            match (domain, word) {
+                ("iso_639-3", "Italian") => "italiano",
+                ("iso_639-3", "German") => "tedesco",
+                ("iso_639-3", "Catalan") => "catalano",
+                ("iso_3166-1", "Italy") => "Italia",
+                ("iso_3166-1", "Switzerland") => "Svizzera",
+                ("iso_3166-1", "Spain") => "Spagna",
+                _ => word,
+            }
+            .to_owned()
+        });
+        let name = |locale: &str| names.get(&normalised(locale)).map(String::as_str);
+        assert_eq!(name("it_IT.utf8"), Some("Italiano (Italia)"));
+        assert_eq!(name("de_CH.utf8"), Some("Tedesco (Svizzera)"));
+        assert_eq!(name("ca_ES.utf8"), Some("Catalano (Spagna)"));
+        assert_eq!(name("ca_ES.utf8@valencia"), Some("Catalano (Spagna, valencia)"));
     }
 }
