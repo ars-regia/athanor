@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 mod alert;
 mod arrangement;
 mod calendar;
+mod carry;
 mod exact_value;
 mod fixed;
 mod grid;
@@ -100,7 +101,7 @@ const RETIRED: u32 = 1 << 16;
 
 /// The id [`Ui::add`] returns when the `Ui` is full: the root's slot, whose generation is always
 /// 0, since the root is never removed, under the last generation, so that it is always stale.
-const REFUSED: WidgetId = WidgetId(0, u32::MAX);
+pub(crate) const REFUSED: WidgetId = WidgetId(0, u32::MAX);
 
 /// The most widgets a `Ui` holds, as many as an accessibility node of a widget names.
 const MAX_WIDGETS: usize = 1 << 24;
@@ -729,6 +730,8 @@ pub struct Widget {
     /// The name assistive technologies read in place of the one its kind gives: see
     /// [`Ui::set_accessible_name`].
     pub(crate) name: Option<String>,
+    /// What the widget stands for when its view is drawn again: see [`Ui::set_key`].
+    pub(crate) key: Option<Vec<u8>>,
     /// Whether the widget itself takes input, as GTK's `sensitive` property: see
     /// [`Ui::set_sensitive`].
     pub(crate) sensitive: bool,
@@ -779,6 +782,7 @@ impl Widget {
             tooltip: None,
             description: None,
             name: None,
+            key: None,
             sensitive: true,
             align: [crate::Align::Fill; 2],
             wrap: None,
@@ -1132,6 +1136,15 @@ pub struct Ui {
     pub(crate) focus: Option<WidgetId>,
     /// The focus given without its ring, until a key is pressed: see [`Ui::focus_quietly`].
     pub(crate) quiet_focus: Option<WidgetId>,
+    /// Where the focus was, while its item is gone and nothing has the focus.
+    pub(crate) place: Option<carry::Place>,
+    /// What [`Ui::remove_children`] left, until the next [`Ui::layout`].
+    left: Vec<carry::Left>,
+    /// The scrolls that the next [`Ui::layout`] puts back where they were.
+    rescrolls: Vec<carry::Rescroll>,
+    /// The item the focus passed to from one that went, which the next [`Ui::layout`] scrolls into
+    /// view.
+    revealed: Option<WidgetId>,
     /// The key that ended a shortcut capture's combination, by its raw code, while it is held:
     /// it does not repeat into the widgets ([`Ui::record_repeat`]).
     pub(crate) held_back: Option<u32>,
@@ -1230,6 +1243,10 @@ impl Ui {
             stale_popup: false,
             focus: None,
             quiet_focus: None,
+            place: None,
+            left: Vec::new(),
+            rescrolls: Vec::new(),
+            revealed: None,
             held_back: None,
             caps_lock: false,
             aid_names: FieldAidNames::default(),
@@ -2596,13 +2613,14 @@ impl Ui {
             Some(id)
                 if !self.widgets[id].is_focusable()
                     || !self.is_visible(id)
-                    || !self.is_sensitive(id) => {}
+                    || !self.is_sensitive(id) => return,
             Some(id) if self.focus != Some(id) => {
                 self.move_focus(Some(id));
                 self.reveal(id);
             }
             _ => self.move_focus(id),
         }
+        self.decide_focus();
     }
 
     /// Focuses `id` without drawing its ring until a key is pressed, as GTK focuses a window's
@@ -2638,6 +2656,7 @@ impl Ui {
     /// Moves the focus to `to`. A field that loses it ends its input method's composition: the
     /// input method sends a preedit only for the focused field, so another would stay shown.
     fn move_focus(&mut self, to: Option<WidgetId>) {
+        self.place = None;
         if to == self.focus {
             return;
         }
@@ -2710,12 +2729,7 @@ impl Ui {
             return;
         }
         // The order of the tree, which the chain follows, as `focus::chain` walks it.
-        let mut tree = Vec::with_capacity(self.widgets.len());
-        let mut stack = vec![Self::ROOT];
-        while let Some(w) = stack.pop() {
-            tree.push(w);
-            stack.extend(self.widgets[w].children.iter().rev());
-        }
+        let tree: Vec<WidgetId> = self.ids().collect();
         let place = |w: &WidgetId| tree.iter().position(|t| t == w);
         let here = place(&focused);
         let chain = focus::chain(self);
@@ -2821,6 +2835,7 @@ impl Ui {
 
     /// Shapes every text and places every widget; returns the window's size in logical pixels.
     pub fn layout(&mut self) -> (f32, f32) {
+        self.settle();
         self.text.set_family(self.theme.font_family.as_deref());
         // The theme's lengths of space and size, which measure and place add up, bounded.
         let t = &mut self.theme;
@@ -2848,6 +2863,7 @@ impl Ui {
             self.place(Self::ROOT, 0.0, 0.0);
         }
         self.size = (w, h);
+        self.rescroll();
         self.size
     }
 
@@ -3624,7 +3640,10 @@ impl Ui {
                     y,
                     dragging: false,
                 });
-                self.set_focus(id.or(self.focus));
+                // Beside every control the focus stays, and so does the place of one that is gone.
+                if let Some(focus) = id.or(self.focus) {
+                    self.set_focus(Some(focus));
+                }
                 // A click shows no ring, on the control the keyboard's was on too; a field's
                 // shows however it took the focus, one the keyboard's enter focused quietly
                 // included (AX8's `:focus-visible`, #2008).

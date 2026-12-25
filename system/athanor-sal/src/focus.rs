@@ -75,16 +75,18 @@ pub fn radio_group(ui: &Ui, id: WidgetId) -> Vec<WidgetId> {
     group
 }
 
-/// The next focusable widget after the focused one, or before it when `backwards`, wrapping
-/// around.
+/// The next focusable widget after the focused one, or after the place of one that is gone, or
+/// before it when `backwards`, wrapping around.
 pub fn step(ui: &Ui, backwards: bool) -> Option<WidgetId> {
     wrap(ui, chain(ui), backwards)
 }
 
 /// The control to focus when the keyboard enters a surface: its first, as GTK focuses a
-/// window's at map, if it has no focus yet; none if it kept one (AX7).
+/// window's at map, if it has no focus yet; none if it kept one (AX7), or the place of one whose
+/// item is gone, which only a key moves on from.
 pub fn on_enter(ui: &Ui) -> Option<WidgetId> {
-    ui.focus().is_none().then(|| step(ui, false)).flatten()
+    let new = ui.focus().is_none() && ui.place.is_none();
+    new.then(|| step(ui, false)).flatten()
 }
 
 /// The next item of `menu` after the focused one, or before it when `backwards`, wrapping
@@ -118,6 +120,9 @@ fn wrap(ui: &Ui, chain: Vec<WidgetId>, backwards: bool) -> Option<WidgetId> {
     if n == 0 {
         return None;
     }
+    if let Some(stop) = ui.from_place(&chain, backwards) {
+        return Some(stop);
+    }
     let at = ui
         .focus()
         .and_then(|f| chain.iter().position(|&id| id == f));
@@ -146,7 +151,7 @@ fn place(ui: &Ui, id: WidgetId) -> crate::widget::Rect {
 pub fn arrow(ui: &Ui, key: &Key) -> Option<WidgetId> {
     let chain = chain(ui);
     let Some(from) = ui.focus() else {
-        return chain.first().copied();
+        return step(ui, false);
     };
     let r = place(ui, from);
     let candidates = chain

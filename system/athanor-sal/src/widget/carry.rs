@@ -1,0 +1,567 @@
+//! What a view drawn again keeps: the focus, the press under way, the scrolled place and the open
+//! submenu, on the items they were on.
+//!
+//! An application draws a view again in one of two ways: a new [`Ui`] takes the place of the old
+//! one ([`crate::Shell::replace_ui`], a menu reopened by [`crate::Shell::open_popup`]), or
+//! [`Ui::remove_children`] empties a part of it and the application fills it again. Either way
+//! the widgets are new, and each is matched to the old one by what it stands for, never by its
+//! position: the row under the focus may be another network by then, and Enter would act on it.
+//!
+//! A widget stands for its key ([`Ui::set_key`]), or else for its kind and name, inside the keys
+//! and names of its ancestors; a container without either does not count. Two widgets that stand
+//! for the same thing, in the old tree or in the new, stand for nothing.
+
+use super::{Hush, Kind, Mark, Press, Ui, WidgetId};
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::time::Instant;
+
+thread_local! {
+    /// Of the whole process and not of one `Ui`: each rebuild makes a new one.
+    static AMBIGUOUS: Hush = Hush::default();
+}
+
+/// Keeps the bytes a value hashes, whole, so that two keys never collide.
+#[derive(Default)]
+struct Bytes(Vec<u8>);
+
+impl Hasher for Bytes {
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.extend_from_slice(bytes);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0.len() as u64
+    }
+}
+
+/// The word for a widget's kind, and the name it has without [`Ui::set_accessible_name`].
+fn called(kind: &Kind) -> (&'static str, &str) {
+    match kind {
+        Kind::Group(t) => ("group", t),
+        Kind::Alert(t) => ("alert", t),
+        Kind::Label(t) => ("label", t),
+        Kind::Button(t) => ("button", t),
+        Kind::Toggle { label, .. } => ("toggle", label),
+        Kind::Check { label, .. } => ("check", label),
+        Kind::Switch { label, .. } => ("switch", label),
+        Kind::Slider(slider) => ("slider", &slider.name),
+        Kind::Tile(tile) => ("tile", &tile.title),
+        Kind::DropDown(drop) => ("drop-down", &drop.name),
+        Kind::IconToggle(toggle) => ("icon toggle", &toggle.label),
+        Kind::Shortcut(capture) => ("shortcut", &capture.label),
+        Kind::Level(level) => ("level", &level.name),
+        Kind::Field(field) => ("field", &field.name),
+        Kind::TextArea(field) => ("text area", &field.name),
+        Kind::List { name, .. } => ("list", name),
+        Kind::ListRow(t) => ("list row", t),
+        Kind::ListHeading(t) => ("list heading", t),
+        Kind::WindowButton(button) => ("window button", button.name()),
+        Kind::MenuItem(t) => ("menu item", t),
+        // The item that opens a submenu and the title that leaves it have the same label.
+        Kind::MenuEntry { label, mark } => match mark {
+            Mark::Check(_) => ("menu check", label),
+            Mark::Radio(_) => ("menu radio", label),
+            Mark::Submenu(_) => ("submenu", label),
+            Mark::Back(_) => ("submenu title", label),
+        },
+        Kind::Tooltip(t) => ("tooltip", t),
+        Kind::Image { description, .. } => ("image", description),
+        Kind::Picture { description, .. } => ("picture", description),
+        Kind::IconButton { label, .. } => ("icon button", label),
+        Kind::LabelledButton { label, .. } => ("labelled button", label),
+        Kind::TimeEntry(entry) => ("time entry", &entry.label),
+        Kind::TimeField(field) => ("time field", &field.name),
+        Kind::Arrangement(arrangement) => ("arrangement", &arrangement.name),
+        Kind::Output(t) => ("output", t),
+        // A day's number stands twice in a month's grid.
+        Kind::CalendarCell(_) => ("calendar cell", ""),
+        Kind::Column
+        | Kind::Row
+        | Kind::Scroll { .. }
+        | Kind::TitleBar
+        | Kind::Menu
+        | Kind::Separator
+        | Kind::Swatch { .. }
+        | Kind::Island { .. }
+        | Kind::Inline { .. }
+        | Kind::CenterBox
+        | Kind::Fixed { .. }
+        | Kind::Calendar(_) => ("container", ""),
+    }
+}
+
+/// One widget of a tree, and what it stands for.
+#[derive(Clone)]
+struct Item {
+    id: WidgetId,
+    parent: Option<WidgetId>,
+    kind: &'static str,
+    /// The keys and names of its ancestors, then its own.
+    path: Vec<u8>,
+    /// Whether the last of them is its own: without it the path is its ancestor's.
+    named: bool,
+    /// Whether it, or an ancestor, has a key.
+    keyed: bool,
+    /// Whether it is an item of a collection, a list's or a menu's or one with a key of its own,
+    /// that takes the focus: the focus passes from one that went to the next.
+    member: bool,
+}
+
+/// The widgets of a tree in its order, by what they stand for.
+#[derive(Clone)]
+struct Map {
+    items: Vec<Item>,
+    /// The item of each path; `None` where several share it.
+    once: HashMap<Vec<u8>, Option<usize>>,
+}
+
+impl Map {
+    fn of(ui: &Ui) -> Self {
+        let mut items: Vec<Item> = Vec::with_capacity(ui.widgets.len());
+        let mut once = HashMap::new();
+        let mut stack = vec![(Ui::ROOT, None::<usize>)];
+        while let Some((id, parent)) = stack.pop() {
+            let widget = &ui.widgets[id];
+            let at = items.len();
+            stack.extend(widget.children.iter().rev().map(|&child| (child, Some(at))));
+            let (kind, name) = called(&widget.kind);
+            let name = widget.name.as_deref().unwrap_or(name);
+            // A submenu's page is inside the item that opens it, wherever the tree holds it.
+            let opener = ui.opener(id);
+            let above = opener.map_or(parent, |item| items.iter().position(|i| i.id == item));
+            let above = above.and_then(|above| items.get(above));
+            let (mut path, inside) =
+                above.map_or((Vec::new(), false), |above| (above.path.clone(), above.keyed));
+            // The root's key names the view: see `Ui::carry`.
+            let key = widget.key.as_deref().filter(|_| id != Ui::ROOT);
+            let step = match key {
+                Some(key) => Some(("key", key)),
+                None if opener.is_some() => Some(("page", [].as_slice())),
+                None => (!name.is_empty()).then_some((kind, name.as_bytes())),
+            };
+            if let Some((what, value)) = step {
+                for part in [what.as_bytes(), value] {
+                    // Its length first, so that two paths are equal only step by step.
+                    path.extend_from_slice(&part.len().to_ne_bytes());
+                    path.extend_from_slice(part);
+                }
+                let entry = once.entry(path.clone());
+                entry.and_modify(|one| *one = None).or_insert(Some(at));
+            }
+            let row = matches!(
+                widget.kind,
+                Kind::ListRow(_) | Kind::MenuItem(_) | Kind::MenuEntry { .. }
+            );
+            items.push(Item {
+                id,
+                parent: widget.parent,
+                kind,
+                path,
+                named: step.is_some(),
+                keyed: key.is_some() || inside,
+                member: widget.is_focusable() && (key.is_some() || row),
+            });
+        }
+        Self { items, once }
+    }
+
+    fn at(&self, id: WidgetId) -> Option<usize> {
+        self.items.iter().position(|item| item.id == id)
+    }
+
+    /// The item of `now` that item `at` of these is: the only one, here and there, that stands
+    /// for what it does.
+    fn find<'a>(&self, at: usize, now: &'a Self) -> Option<&'a Item> {
+        let item = self.items.get(at).filter(|item| item.named)?;
+        let only = |map: &Self| map.once.get(&item.path).copied().flatten();
+        only(self)?;
+        now.items.get(only(now)?)
+    }
+
+    /// Why item `at` of these cannot be told in `now`, whether or not it is there. It says the
+    /// widget's kind and never its name, which may be private, as a notification's.
+    fn ambiguous(&self, at: usize, now: &Self) -> Option<String> {
+        let item = self.items.get(at)?;
+        let twice = |map: &Self| map.once.get(&item.path) == Some(&None);
+        let why = if !item.named {
+            "has neither a key nor a name"
+        } else if twice(self) || twice(now) {
+            "stands for the same thing as another"
+        } else {
+            return None;
+        };
+        let kind = item.kind;
+        Some(format!("a {kind} in use {why} and counts as gone: give it a key (Ui::set_key)"))
+    }
+
+    /// The place in `now` of the gap before item `gap` of these: after the nearest item before
+    /// it that is still there, else before the nearest one after it.
+    fn place(&self, gap: usize, now: &Self) -> Place {
+        if let Some(item) = (0..gap).rev().find_map(|at| self.find(at, now)) {
+            return Place { by: item.id, after: true };
+        }
+        let next = (gap..self.items.len()).find_map(|at| self.find(at, now));
+        Place { by: next.map_or(Ui::ROOT, |item| item.id), after: false }
+    }
+}
+
+/// The place in the tree of a focus whose item is gone, while no control has the focus: Tab goes
+/// to the first stop past it, Shift+Tab to the last one before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Place {
+    by: WidgetId,
+    after: bool,
+}
+
+/// Where a scroll was: `nth` of the `of` scrolls that have its path.
+#[derive(Clone)]
+struct Scrolled {
+    path: Vec<u8>,
+    nth: usize,
+    of: usize,
+    offset: f32,
+    /// The items it had in view, the focused one first and then those with a key, each with its
+    /// distance from the top of the view.
+    seen: Vec<(usize, f32)>,
+}
+
+/// A scroll to put back once its content is placed: `item` at `y` from the top of its view.
+#[derive(Clone, Copy)]
+pub(super) struct Rescroll {
+    scroll: WidgetId,
+    item: WidgetId,
+    y: f32,
+}
+
+/// What the widgets that go leave to those that take their place, as places in `map`.
+#[derive(Clone)]
+pub(super) struct Left {
+    map: Map,
+    focus: Option<usize>,
+    quiet: bool,
+    /// Whether Space is held on the focus.
+    space: bool,
+    /// The item the remembered place is before.
+    gap: Option<usize>,
+    press: Option<(usize, Press)>,
+    /// The item whose submenu is open.
+    opener: Option<usize>,
+    scrolls: Vec<Scrolled>,
+}
+
+impl Left {
+    fn is_empty(&self) -> bool {
+        let at = [self.focus, self.gap, self.press.map(|(at, _)| at), self.opener];
+        at.iter().all(Option::is_none) && self.scrolls.is_empty()
+    }
+}
+
+impl Ui {
+    /// Says what widget `id` stands for among all of its view: the network a row shows, say, by
+    /// its SSID, the notification of a card, the window of a miniature. When the view is drawn
+    /// again ([`crate::Shell::replace_ui`], [`crate::Shell::open_popup`],
+    /// [`Ui::remove_children`]) the focus, a press under way and the scrolled place stay on the
+    /// widget with the same key, wherever it moved, and on the controls inside it.
+    ///
+    /// Set it on each item of a collection that changes while it is shown, on the widget that
+    /// holds the whole item. Without one a widget is known by its kind and its name: enough to
+    /// keep the focus on a control whose name is its own and stays, never a press or a held
+    /// Space, which act. Two widgets with the same key under the same ancestors count as gone, as
+    /// two with the same name do.
+    ///
+    /// The key of [`Ui::ROOT`] says which view this is: a list and the question that takes its
+    /// place are two, and nothing passes from one to the other.
+    ///
+    /// # Panics
+    ///
+    /// When `id` names no widget of this `Ui`.
+    pub fn set_key(&mut self, id: WidgetId, key: impl Hash) {
+        let mut bytes = Bytes::default();
+        key.hash(&mut bytes);
+        self.widgets[id].key = Some(bytes.0);
+    }
+
+    /// Takes over what the user was doing in `old`, this same view before it was drawn again, by
+    /// what its widgets stand for ([`Ui::set_key`]); nothing, when the roots' keys differ.
+    /// [`crate::Shell::replace_ui`] calls it.
+    ///
+    /// The focus stays on the same item while it is shown and sensitive. From an item of a
+    /// collection that went it passes to the next one, or else to the previous one. From a
+    /// control inside an item that went it goes nowhere: Enter does nothing, and Tab goes on from
+    /// that place. Only a focus that had no key gives way to the one these widgets were given. A
+    /// field's text, caret and selection are never taken over.
+    pub fn carry(&mut self, old: &Ui) {
+        if self.widgets[Self::ROOT].key != old.widgets[Self::ROOT].key {
+            return;
+        }
+        self.settle();
+        for left in &old.left {
+            self.take_up(left);
+        }
+        self.take_up(&old.leave(|_| true));
+    }
+
+    /// [`Ui::carry`] for a menu opened where `old` was open, which may be that menu drawn again
+    /// or another view, a question say: the roots' keys tell, and without them it is the same
+    /// when the focus, or an item that both have, has a key.
+    pub(crate) fn carry_menu(&mut self, old: &Ui) {
+        let (was, now) = (Map::of(old), Map::of(self));
+        let keyed = |at: usize| was.items.get(at).is_some_and(|item| item.keyed);
+        let same = old.widgets[Self::ROOT].key.is_some()
+            || old.place.is_some()
+            || old.focus.and_then(|focus| was.at(focus)).is_some_and(keyed)
+            || (0..was.items.len()).any(|at| keyed(at) && was.find(at, &now).is_some());
+        if same {
+            self.carry(old);
+        }
+    }
+
+    /// The widget of this view that `id` of `old` was before it was drawn again.
+    pub(crate) fn counterpart(&self, old: &Ui, id: WidgetId) -> Option<WidgetId> {
+        let was = Map::of(old);
+        was.find(was.at(id)?, &Map::of(self)).map(|item| item.id)
+    }
+
+    /// The item that opens the submenu whose page is `id`.
+    fn opener(&self, id: WidgetId) -> Option<WidgetId> {
+        let widget = &self.widgets[id];
+        if !matches!(widget.kind, Kind::Menu) {
+            return None;
+        }
+        match self.widgets[*widget.children.first()?].kind {
+            Kind::MenuEntry { mark: Mark::Back(item), .. } => Some(item),
+            _ => None,
+        }
+    }
+
+    /// What the widgets for which `gone` is true leave; the scrolls are all those of the tree,
+    /// since what changes may be the content of one that stays, as the last layout placed them:
+    /// the first removal after it records them.
+    fn leave(&self, gone: impl Fn(WidgetId) -> bool) -> Left {
+        let map = Map::of(self);
+        let focus = self.focus.filter(|&focus| gone(focus));
+        let place = self.place.filter(|place| gone(place.by));
+        let press = self.press.filter(|press| gone(press.widget));
+        let page = map.items.iter().map(|item| item.id).find(|&id| {
+            gone(id) && self.opener(id).is_some() && self.is_visible(id)
+        });
+        Left {
+            focus: focus.and_then(|focus| map.at(focus)),
+            quiet: self.quiet_focus.is_some(),
+            space: self.space_held.is_some() && self.space_held == self.focus,
+            gap: place.and_then(|place| Some(map.at(place.by)? + usize::from(place.after))),
+            press: press.and_then(|press| Some((map.at(press.widget)?, press))),
+            opener: page.and_then(|page| map.at(self.opener(page)?)),
+            scrolls: if self.left.is_empty() { self.scrolled(&map) } else { Vec::new() },
+            map,
+        }
+    }
+
+    fn scrolled(&self, map: &Map) -> Vec<Scrolled> {
+        let mut out = Vec::new();
+        for item in &map.items {
+            let Kind::Scroll { offset, .. } = self.widgets[item.id].kind else {
+                continue;
+            };
+            // One at the top stays at the top, whatever comes in there.
+            if offset <= 0.0 {
+                continue;
+            }
+            let view = self.widgets[item.id].rect;
+            // How far down the view `id` is, for a widget in view.
+            let seen = |id: WidgetId| {
+                let r = self.widgets[id].rect;
+                let inside = std::iter::successors(Some(id), |&w| self.widgets[w].parent)
+                    .skip(1)
+                    .any(|w| w == item.id);
+                (inside && self.is_visible(id) && r.bottom() > view.y && r.y < view.bottom())
+                    .then_some(r.y - view.y)
+            };
+            let focused = self.focus.and_then(|focus| Some((map.at(focus)?, seen(focus)?)));
+            let keyed = map.items.iter().enumerate().filter(|(_, i)| i.keyed && i.named);
+            let same = self.scrolls(map, &item.path);
+            out.push(Scrolled {
+                path: item.path.clone(),
+                nth: same.iter().take_while(|&&id| id != item.id).count(),
+                of: same.len(),
+                offset,
+                seen: focused
+                    .into_iter()
+                    .chain(keyed.filter_map(|(at, i)| Some((at, seen(i.id)?))))
+                    .collect(),
+            });
+        }
+        out
+    }
+
+    /// The scrolls whose path is `path`, in the order of the tree.
+    fn scrolls(&self, map: &Map, path: &[u8]) -> Vec<WidgetId> {
+        let items = map.items.iter().filter(|item| item.path == path);
+        let scrolls = items.filter(|i| matches!(self.widgets[i.id].kind, Kind::Scroll { .. }));
+        scrolls.map(|item| item.id).collect()
+    }
+
+    /// Records, for the next [`Ui::layout`], what the widgets that [`Ui::remove_children`] is
+    /// about to remove leave, and takes the focus and the press off them.
+    pub(super) fn part(&mut self, gone: impl Fn(WidgetId) -> bool) {
+        let left = self.leave(gone);
+        if left.focus.is_some() {
+            self.move_focus(None);
+        }
+        if left.gap.is_some() {
+            self.place = None;
+        }
+        if left.press.is_some() {
+            self.press = None;
+        }
+        // One removal after another with no layout between must not pile up.
+        if !left.is_empty() {
+            self.left.push(left);
+        }
+    }
+
+    /// Gives the widgets added since [`Ui::remove_children`] what those it removed left.
+    pub(super) fn settle(&mut self) {
+        for left in std::mem::take(&mut self.left) {
+            self.take_up(&left);
+        }
+    }
+
+    /// Forgets the remembered place and the focus and the press that [`Ui::remove_children`] left
+    /// to settle: the application or the user chose the focus.
+    pub(super) fn decide_focus(&mut self) {
+        self.place = None;
+        for left in &mut self.left {
+            (left.focus, left.gap, left.press) = (None, None, None);
+        }
+    }
+
+    fn take_up(&mut self, left: &Left) {
+        let now = Map::of(self);
+        self.reopen(left, &now);
+        for was in &left.scrolls {
+            let same = self.scrolls(&now, &was.path);
+            let Some(&scroll) = same.get(was.nth).filter(|_| same.len() == was.of) else {
+                continue;
+            };
+            if let Kind::Scroll { offset, .. } = &mut self.widgets[scroll].kind {
+                *offset = was.offset;
+            }
+            let mut seen = was.seen.iter();
+            let item = seen.find_map(|&(at, y)| Some((left.map.find(at, &now)?.id, y)));
+            self.rescrolls.extend(item.map(|(item, y)| Rescroll { scroll, item, y }));
+        }
+        if let Some((at, press)) = left.press {
+            // A press in a field selects its text, which is not taken over.
+            let acts = |id: WidgetId| {
+                !matches!(self.widgets[id].kind, Kind::Field(_) | Kind::TextArea(_))
+            };
+            let to = self.same(left, at, &now).filter(|&(id, keyed)| keyed && acts(id));
+            self.press = to.map(|(widget, _)| Press { widget, ..press });
+        }
+        if let Some(gap) = left.gap {
+            self.move_focus(None);
+            self.place = Some(left.map.place(gap, &now));
+        }
+        if let Some(at) = left.focus {
+            self.take_focus(left, at, &now);
+        }
+    }
+
+    fn take_focus(&mut self, left: &Left, at: usize, now: &Map) {
+        let Some(lost) = left.map.items.get(at) else {
+            return;
+        };
+        if let Some((id, keyed)) = self.same(left, at, now) {
+            self.move_focus(Some(id));
+            self.quiet_focus = left.quiet.then_some(id);
+            self.space_held = (left.space && keyed).then_some(id);
+            return;
+        }
+        // The next item of its collection, else the previous one.
+        let around = (at + 1..left.map.items.len()).chain((0..at).rev());
+        let next = around.filter(|_| lost.member).find_map(|at| {
+            let sibling = left.map.items.get(at)?;
+            let item = left.map.find(at, now)?;
+            let member = sibling.member && sibling.parent == lost.parent && item.member;
+            (member && self.takes_focus(item.id)).then_some(item.id)
+        });
+        if let Some(id) = next {
+            self.move_focus(Some(id));
+            self.quiet_focus = left.quiet.then_some(id);
+            self.revealed = Some(id);
+        } else if lost.keyed || !self.focus.is_some_and(|focus| self.takes_focus(focus)) {
+            self.move_focus(None);
+            self.place = Some(left.map.place(at, now));
+        }
+    }
+
+    /// The widget that item `at` of `left` is now, if it can be used, and whether a key says so.
+    fn same(&self, left: &Left, at: usize, now: &Map) -> Option<(WidgetId, bool)> {
+        if let Some(why) = left.map.ambiguous(at, now) {
+            AMBIGUOUS.with(|hush| {
+                if hush.due(Instant::now()).is_some() {
+                    // systemd reads the prefix of a line of standard error as its priority, debug.
+                    eprintln!("<7>athanor-sal: {why}");
+                }
+            });
+        }
+        let item = left.map.find(at, now)?;
+        self.takes_focus(item.id).then_some((item.id, item.keyed))
+    }
+
+    fn takes_focus(&self, id: WidgetId) -> bool {
+        self.widgets[id].is_focusable() && self.is_visible(id) && self.is_sensitive(id)
+    }
+
+    /// Shows the page of the submenu that was open, if the item that opens it is still there.
+    fn reopen(&mut self, left: &Left, now: &Map) {
+        let Some(item) = left.opener.and_then(|at| left.map.find(at, now)) else {
+            return;
+        };
+        let Kind::MenuEntry { mark: Mark::Submenu(page), .. } = self.widgets[item.id].kind else {
+            return;
+        };
+        let Some(parent) = self.widgets[page].parent else {
+            return;
+        };
+        for menu in self.widgets[parent].children.clone() {
+            if matches!(self.widgets[menu].kind, Kind::Menu) {
+                self.widgets[menu].visible = menu == page;
+            }
+        }
+    }
+
+    /// Puts the scrolls back once the widgets are placed.
+    pub(super) fn rescroll(&mut self) {
+        for Rescroll { scroll, item, y } in std::mem::take(&mut self.rescrolls) {
+            let dy = self.widgets[item].rect.y - self.widgets[scroll].rect.y - y;
+            self.scroll_by(scroll, dy);
+        }
+        if let Some(id) = self.revealed.take().filter(|&id| self.focus == Some(id)) {
+            self.reveal(id);
+        }
+    }
+
+    /// The stop of `chain`, which follows the order of the tree, that Tab goes to from the
+    /// remembered place, or Shift+Tab when `backwards`; `None` when no place is remembered.
+    pub(crate) fn from_place(&self, chain: &[WidgetId], backwards: bool) -> Option<WidgetId> {
+        let place = self.place?;
+        let tree: Vec<WidgetId> = self.ids().collect();
+        let position = |id: WidgetId| tree.iter().position(|&w| w == id);
+        let by = position(place.by)?;
+        let past = |id: &&WidgetId| {
+            position(**id).is_some_and(|at| at > by || (at == by && !place.after))
+        };
+        let stop = if backwards {
+            chain.iter().rev().find(|id| !past(id)).or(chain.last())
+        } else {
+            chain.iter().find(past).or(chain.first())
+        };
+        stop.copied()
+    }
+}
+
+#[cfg(test)]
+mod tests;

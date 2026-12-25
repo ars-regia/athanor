@@ -943,6 +943,30 @@ impl Shell {
         Some(&mut surface.ui)
     }
 
+    /// Puts `ui` in place of the widgets of `id`: the same view drawn again. What the user was
+    /// doing stays on the item it was on, as [`Ui::carry`] says, with a menu open from it. The
+    /// widgets as they are now, to set the focus on another, say; `None`, and nothing changes,
+    /// when `id` is not open. Another view takes the place of this one through
+    /// [`Shell::ui_mut`], and starts afresh.
+    pub fn replace_ui(&mut self, id: SurfaceId, mut ui: Ui) -> Option<&mut Ui> {
+        let popup = self.popup.filter(|open| open.parent == id);
+        let surface = self.surfaces.iter_mut().find(|s| s.id == id)?;
+        ui.carry(&surface.ui);
+        ui.carry_offer(&surface.ui);
+        if let Some(open) = popup {
+            // Without a counterpart the menu closes on no widget, rather than on another one
+            // that took the slot.
+            let anchor = ui.counterpart(&surface.ui, open.anchor).unwrap_or(crate::widget::REFUSED);
+            if open.menu && ui.contains(anchor) {
+                ui.set_expanded(anchor, true);
+            }
+            self.popup = Some(OpenPopup { anchor, ..open });
+        }
+        surface.ui = ui;
+        surface.dirty = true;
+        Some(&mut surface.ui)
+    }
+
     /// The widgets of `id`, for a change that assistive technologies alone see, as an
     /// accessible name or a tooltip: after the event the driver publishes the accessibility
     /// tree, on the layout of the last frame, and commits no frame. A change that moves or
@@ -1423,6 +1447,13 @@ impl Shell {
             w: 0.0,
             h: 0.0,
         });
+        // A menu opened again from its widget is most often the same one, drawn again.
+        let again = self.popup.filter(|open| {
+            menu && at.is_none() && open.menu && open.parent == parent && open.anchor == anchor
+        });
+        if let Some(old) = again.and_then(|open| self.ui(open.surface)) {
+            ui.carry_menu(old);
+        }
         layout(&mut ui, 1.0)?;
         let (w, h) = logical_size(&ui);
         let positioner = XdgPositioner::new(xdg_shell)?;

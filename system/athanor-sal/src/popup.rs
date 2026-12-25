@@ -55,8 +55,8 @@ impl<S: Copy + PartialEq> OpenPopup<S> {
         popup.popup = true;
         if menu {
             parent.set_expanded(anchor, true);
-            if popup.focus().is_none() {
-                popup.set_focus(focus::step(popup, false));
+            if let Some(first) = focus::on_enter(popup) {
+                popup.set_focus(Some(first));
             }
         }
         Self {
