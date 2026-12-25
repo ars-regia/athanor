@@ -546,7 +546,7 @@ impl Ui {
 
     /// The stop of `chain`, which follows the order of the tree, that Tab goes to from the
     /// remembered place, or Shift+Tab when `backwards`; `None` when no place is remembered.
-    pub(crate) fn from_place(&self, chain: &[WidgetId], backwards: bool) -> Option<WidgetId> {
+    pub(crate) fn stop_at_place(&self, chain: &[WidgetId], backwards: bool) -> Option<WidgetId> {
         let place = self.place?;
         let tree: Vec<WidgetId> = self.ids().collect();
         let position = |id: WidgetId| tree.iter().position(|&w| w == id);

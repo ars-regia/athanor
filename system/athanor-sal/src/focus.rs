@@ -120,7 +120,7 @@ fn wrap(ui: &Ui, chain: Vec<WidgetId>, backwards: bool) -> Option<WidgetId> {
     if n == 0 {
         return None;
     }
-    if let Some(stop) = ui.from_place(&chain, backwards) {
+    if let Some(stop) = ui.stop_at_place(&chain, backwards) {
         return Some(stop);
     }
     let at = ui
