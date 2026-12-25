@@ -1680,6 +1680,10 @@ msgstr "No results"
 msgid "Checking…"
 msgstr "Checking…"
 
+#: src/pages/sound.rs
+msgid "the sound service stopped"
+msgstr "the sound service stopped"
+
 #~ msgid "The password was not accepted. Try again."
 #~ msgstr "The password was not accepted. Try again."
 

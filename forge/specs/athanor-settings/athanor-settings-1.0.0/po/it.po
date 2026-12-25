@@ -1681,6 +1681,10 @@ msgstr "Nessun risultato"
 msgid "Checking…"
 msgstr "Controllo in corso…"
 
+#: src/pages/sound.rs
+msgid "the sound service stopped"
+msgstr "il servizio audio si è interrotto"
+
 #~ msgid "The password was not accepted. Try again."
 #~ msgstr "La password non è stata accettata. Riprova."
 
