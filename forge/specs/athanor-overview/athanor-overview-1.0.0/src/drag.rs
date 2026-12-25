@@ -95,7 +95,9 @@ impl<W: Copy + Eq, S: Copy + Eq> Drop<W, S> {
                 } else {
                     (at(other), at(workspace))
                 };
-                first.zip(second).is_some_and(|(a, b)| b == a + 1)
+                first
+                    .zip(second)
+                    .is_some_and(|(a, b)| a.checked_add(1) == Some(b))
             }),
         }
     }
