@@ -10,7 +10,9 @@ use std::rc::Rc;
 use athanor_controls::sal::Turn;
 use athanor_controls::Services;
 use athanor_sal::driver::Role;
-use athanor_sal::{Application, Event, Kind, Shell, SurfaceId, Ui, WidgetId, WindowButton};
+use athanor_sal::{
+    Application, Event, Kind, Priority, Shell, SurfaceId, Ui, WidgetId, WindowButton,
+};
 use athanor_settings_core::registry::{Group, Page, Registry};
 use athanor_settings_core::target::{self, Target};
 use athanor_settings_core::window_state;
@@ -362,7 +364,13 @@ impl Settings {
         ui.remove_children(self.page);
         self.page_links.clear();
         let column = self.page;
-        if !self.on_page(|page, ctx| page.draw(ctx, ui, column)) {
+        let drawn = self.on_page(|page, ctx| {
+            page.draw(ctx, ui, column);
+            if let Some(refusal) = page.refusal() {
+                ui.announce(&refusal, Priority::Polite);
+            }
+        });
+        if !drawn {
             self.landing(ui);
         }
         ui.layout();
@@ -783,6 +791,10 @@ mod tests {
     struct Late(Rc<Cell<bool>>);
 
     impl pages::Page for Late {
+        fn refusal(&mut self) -> Option<String> {
+            None
+        }
+
         fn present(&self, _: &Ctx) -> bool {
             self.0.get()
         }

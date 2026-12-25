@@ -417,6 +417,10 @@ impl DateTime {
 }
 
 impl Page for DateTime {
+    fn refusal(&mut self) -> Option<String> {
+        self.bound.refusal()
+    }
+
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
         self.bound.clear_controls();
         if !self.started {

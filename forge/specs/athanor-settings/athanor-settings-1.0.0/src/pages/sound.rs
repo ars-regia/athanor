@@ -326,6 +326,10 @@ impl Sound {
 }
 
 impl Page for Sound {
+    fn refusal(&mut self) -> Option<String> {
+        self.bound.refusal()
+    }
+
     /// Listed once the sound server has answered with a device (SE3).
     fn present(&self, ctx: &Ctx) -> bool {
         let Some(services) = ctx.services else {

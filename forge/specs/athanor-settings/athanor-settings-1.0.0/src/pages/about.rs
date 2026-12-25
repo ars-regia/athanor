@@ -23,6 +23,10 @@ pub(crate) struct About {
 }
 
 impl Page for About {
+    fn refusal(&mut self) -> Option<String> {
+        None
+    }
+
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
         let hardware = self.hardware.get_or_insert_with(info::hardware);
         let info = ctx.info.borrow();

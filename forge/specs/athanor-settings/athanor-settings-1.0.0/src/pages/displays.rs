@@ -834,6 +834,10 @@ fn rect(head: &Head, label: String) -> Option<OutputRect> {
 }
 
 impl Page for Displays {
+    fn refusal(&mut self) -> Option<String> {
+        None
+    }
+
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
         self.controls.clear();
         self.countdown = None;

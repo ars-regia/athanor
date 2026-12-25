@@ -88,6 +88,10 @@ pub trait Page {
     /// Draws the page into `page`, the column beside the sidebar, which the window has emptied.
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, page: WidgetId);
 
+    /// A refusal not yet spoken, taken once after a draw. No default: a page that shows an
+    /// error must have it spoken.
+    fn refusal(&mut self) -> Option<String>;
+
     /// An event of the page's own widgets; the window keeps the search and the links. A
     /// read-only page has none.
     fn event(&mut self, _ctx: &Ctx, _ui: &mut Ui, _event: &Event) {}
@@ -129,6 +133,8 @@ pub(crate) struct RowSpec<'a, C> {
 pub(crate) struct Bound<C: Bind> {
     controls: Vec<(WidgetId, C)>,
     error: Option<(C::Slot, String)>,
+    /// The refusal has not been spoken yet.
+    fresh: bool,
 }
 
 impl<C: Bind> Default for Bound<C> {
@@ -136,6 +142,7 @@ impl<C: Bind> Default for Bound<C> {
         Self {
             controls: Vec::new(),
             error: None,
+            fresh: false,
         }
     }
 }
@@ -172,7 +179,17 @@ impl<C: Bind> Bound<C> {
     pub fn refuse(&mut self, control: C, error: String) {
         if let Some(slot) = control.slot() {
             self.error = Some((slot, error));
+            self.fresh = true;
         }
+    }
+
+    /// The refusal to speak, once: what the row shows.
+    pub fn refusal(&mut self) -> Option<String> {
+        let fresh = std::mem::take(&mut self.fresh);
+        self.error
+            .as_ref()
+            .filter(|_| fresh)
+            .map(|(_, error)| not_saved(error))
     }
 
     /// A write succeeded: the refusal goes, whatever its row. Whether there was one.
@@ -405,6 +422,9 @@ pub(crate) mod test_harness {
                 dirty: &self.dirty,
             };
             page.draw(&ctx, &mut self.ui, self.column);
+            if let Some(refusal) = page.refusal() {
+                self.ui.announce(&refusal, athanor_sal::Priority::Polite);
+            }
             self.ui.layout();
         }
 
