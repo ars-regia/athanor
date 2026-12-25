@@ -747,7 +747,12 @@ impl<S: Copy + Eq> Screen<S> {
         if !self.sensitive || self.held {
             return;
         }
-        if self.field().is_some_and(|field| field == (surface, widget)) {
+        if self.field() != Some((surface, widget)) {
+            return;
+        }
+        // Nor does an empty field: it holds no password to check (LP8).
+        let text = shell.ui(surface).and_then(|ui| ui.password_text(widget));
+        if text.is_some_and(|text| !text.is_empty()) {
             self.handle(shell, Event::Submit);
         }
     }
@@ -954,6 +959,9 @@ impl<S: Copy + Eq> Screen<S> {
                 self.deadline = Some(now.checked_add(ATTEMPT_LIMIT).ok_or(past)?);
                 self.start(shell, attempt);
             }
+            Action::CancelTransaction => {
+                self.drop_attempt();
+            }
             Action::ClearField => {
                 self.clear_field(shell);
                 self.show_notice(shell, "");
@@ -1003,18 +1011,23 @@ impl<S: Copy + Eq> Screen<S> {
         }
     }
 
+    /// Closes the connection of the attempt in flight, if any, and returns its number.
+    fn drop_attempt(&mut self) -> Option<u32> {
+        self.deadline = None;
+        let attempt = self.attempt.take()?.attempt();
+        self.watch.release(attempt);
+        Some(attempt)
+    }
+
     /// Gives up the attempt in flight, which the helper left unanswered past its deadline: the
     /// connection closes, and the attempt ends as an end of stream (LP10).
     fn give_up<C: Compositor<Surface = S>>(&mut self, shell: &mut C) {
-        self.deadline = None;
-        let Some(attempt) = self.attempt.take() else {
+        let Some(attempt) = self.drop_attempt() else {
             return;
         };
-        let attempt = attempt.attempt();
         eprintln!(
             "<4>athanor-lock: athanor-unlockd left attempt {attempt} unanswered; giving it up"
         );
-        self.watch.release(attempt);
         self.handle(
             shell,
             Event::Outcome {
@@ -1172,7 +1185,7 @@ fn set_label<C: Compositor>(shell: &mut C, surface: C::Surface, id: WidgetId, te
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
     use std::os::unix::net::UnixListener;
     use std::path::Path;
     use std::rc::Rc;
@@ -1392,6 +1405,89 @@ mod tests {
             read
         });
         (path, served)
+    }
+
+    /// A helper's socket whose connections the test takes itself.
+    fn listening() -> (PathBuf, UnixListener) {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "athanor-lock-listening-{}-{}",
+            std::process::id(),
+            COUNT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let path = dir.join("unlockd.socket");
+        let listener = UnixListener::bind(&path).expect("bind");
+        listener.set_nonblocking(true).expect("nonblocking");
+        (path, listener)
+    }
+
+    /// The helper asks for the password on the attempt `listener` holds, the screen turns, and
+    /// what the lock wrote on it until it closed it, or for half a second.
+    fn sent_after_the_prompt(rig: &mut Rig, listener: &UnixListener) -> String {
+        let (mut stream, _) = listener.accept().expect("an attempt");
+        stream.set_nonblocking(false).expect("blocking");
+        stream
+            .set_read_timeout(Some(Duration::from_millis(500)))
+            .expect("timeout");
+        // Refused where the lock has already closed its end.
+        stream.write_all(b"PAM_PROMPT_ECHO_OFF Password: \n").ok();
+        rig.screen.turn(&mut rig.shell, Instant::now());
+        let mut sent = Vec::new();
+        // The timeout, where the lock keeps the connection.
+        stream.read_to_end(&mut sent).ok();
+        String::from_utf8(sent).expect("text")
+    }
+
+    #[test]
+    fn enter_on_an_empty_field_starts_no_attempt() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        rig.type_and_submit("");
+        let refused = listener.accept().map(|_| ()).map_err(|error| error.kind());
+        assert_eq!(refused, Err(ErrorKind::WouldBlock), "no connection");
+        let (surface, field) = rig.field();
+        let ui = rig.shell.ui(surface).expect("ui");
+        assert!(ui.is_sensitive(field) && ui.focus() == Some(field), "as it was");
+        // The same Enter with a character in the field.
+        rig.type_and_submit("h");
+        assert_eq!(sent_after_the_prompt(&mut rig, &listener), "athanor-lock\nh\n");
+    }
+
+    #[test]
+    fn a_field_that_leaves_before_the_prompt_sends_nothing() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        rig.type_and_submit("hunter2");
+        rig.shell.uis.retain(|(surface, _)| *surface != 1);
+        rig.screen.closed(&mut rig.shell, 1);
+        assert_eq!(sent_after_the_prompt(&mut rig, &listener), "athanor-lock\n");
+        assert!(rig.screen.attempt.is_none(), "ended");
+        assert_eq!(rig.notice(), TRY_AGAIN);
+    }
+
+    #[test]
+    fn an_attempt_ends_with_its_lock() {
+        for unlocked in [true, false] {
+            let (socket, listener) = listening();
+            let mut rig = Rig::locked(socket);
+            rig.type_and_submit("hunter2");
+            if unlocked {
+                rig.report(Report::Event(Event::Unlock));
+                rig.report(Report::Event(Event::Lock));
+            } else {
+                rig.shell.uis.clear();
+                rig.screen.finished(&mut rig.shell);
+            }
+            rig.open(3);
+            rig.screen.locked(&mut rig.shell);
+            let (surface, field) = rig.field();
+            let ui = rig.shell.ui_mut(surface).expect("ui");
+            ui.set_field_text(field, "the next");
+            assert_eq!(sent_after_the_prompt(&mut rig, &listener), "athanor-lock\n");
+            let ui = rig.shell.ui(surface).expect("ui");
+            assert_eq!(ui.password_text(field), Some("the next"), "left alone");
+        }
     }
 
     fn unreachable() -> PathBuf {
@@ -1741,16 +1837,20 @@ mod tests {
 
     #[test]
     fn the_card_stays_while_a_password_is_checked_and_shows_the_refusal() {
-        let (socket, served) = helper(b"FAILURE\n");
+        let (socket, listener) = listening();
         let mut rig = Rig::locked(socket);
         rig.type_and_submit("hunter2");
+        let (mut helper, _) = listener.accept().expect("an attempt");
+        helper.write_all(b"PAM_PROMPT_ECHO_OFF Password: \n").expect("prompt");
+        rig.screen.turn(&mut rig.shell, Instant::now());
         assert!(rig.screen.attempt.is_some(), "a check under way");
-        let (_, field) = rig.field();
-        rig.shell.ui_mut(1).expect("ui").set_field_text(field, "");
+        let (surface, field) = rig.field();
+        let text = rig.shell.ui(surface).expect("ui").password_text(field);
+        assert_eq!(text, Some(""), "the answer took the text");
         point(&mut rig, 2);
         assert_eq!(card_on(&rig), 1, "with no text left in the field");
+        helper.write_all(b"FAILURE\n").expect("verdict");
         rig.until_answered();
-        served.join().expect("the helper");
         assert_eq!(card_on(&rig), 1, "the refusal stays in view");
         let refusal = rig.notice();
         assert!(!refusal.is_empty());

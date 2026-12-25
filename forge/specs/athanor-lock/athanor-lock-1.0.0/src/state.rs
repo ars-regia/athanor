@@ -130,6 +130,8 @@ pub enum Action {
     StartTransaction {
         attempt: u32,
     },
+    /// Close the connection of the transaction in flight, which its lock ends without a verdict.
+    CancelTransaction,
     ClearField,
     FieldSensitive(bool),
     Show(Notice),
@@ -216,7 +218,10 @@ impl Machine {
                 }
             }
             Event::Unlock => match self.state {
-                State::Locked | State::Authenticating => self.unlock(&mut out),
+                State::Locked | State::Authenticating => {
+                    self.cancel(&mut out);
+                    self.unlock(&mut out);
+                }
                 State::Locking { waiting: false } => self.state = State::Unlocking,
                 State::Locking { waiting: true } => {
                     out.push(Action::CancelRetry);
@@ -245,7 +250,10 @@ impl Machine {
                         out.push(Action::ArmRetry(RETRY));
                     }
                     // The compositor ended a lock it had confirmed: asked for again at once.
-                    State::Locked | State::Authenticating => self.ask(&mut out),
+                    State::Locked | State::Authenticating => {
+                        self.cancel(&mut out);
+                        self.ask(&mut out);
+                    }
                     State::Unlocked | State::Locking { waiting: true } => {}
                 }
             }
@@ -332,6 +340,15 @@ impl Machine {
         self.state = State::Locking { waiting: false };
         self.hint = true;
         out.extend([Action::SetLockedHint(true), Action::Lock]);
+    }
+
+    /// Ends the transaction in flight, if any, before what ends it: its connection closes, so
+    /// that it reads no later field and its verdict answers nothing.
+    fn cancel(&mut self, out: &mut Vec<Action>) {
+        if self.state == State::Authenticating {
+            self.state = State::Locked;
+            out.push(Action::CancelTransaction);
+        }
     }
 
     fn answered(&mut self, outcome: Outcome, out: &mut Vec<Action>) {
@@ -749,6 +766,15 @@ mod tests {
                         !(after.pending && after.state == State::Unlocked),
                         "{m:?} on {event:?}: a pending record outlived its lock"
                     );
+                    // A transaction left behind by its lock is cancelled before anything else.
+                    let left = m.state == State::Authenticating
+                        && after.state != State::Authenticating
+                        && !matches!(event, Event::Outcome { .. });
+                    assert_eq!(
+                        actions.iter().position(|a| *a == Action::CancelTransaction),
+                        left.then_some(0),
+                        "{m:?} on {event:?}: {actions:?}"
+                    );
                     if let Some(lock) = actions.iter().position(|a| *a == Action::Lock) {
                         assert_eq!(
                             actions[..lock].last(),
@@ -1066,7 +1092,11 @@ mod tests {
         let mut m = authenticating();
         assert_eq!(
             m.handle(Event::Finished),
-            vec![Action::SetLockedHint(true), Action::Lock]
+            vec![
+                Action::CancelTransaction,
+                Action::SetLockedHint(true),
+                Action::Lock
+            ]
         );
         assert_eq!(m.handle(outcome(&m, Outcome::Success)), vec![]);
         assert_eq!(m.state(), State::Locking { waiting: false });
@@ -1125,6 +1155,7 @@ mod tests {
                 | Action::TakeInhibitor
                 | Action::ReleaseInhibitor
                 | Action::CancelRetry
+                | Action::CancelTransaction
                 | Action::ClearField => {}
                 Action::SetLockedHint(b) | Action::FieldSensitive(b) => {
                     let _: bool = b;

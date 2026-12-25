@@ -32,6 +32,7 @@ decodes with its own keymap. A fake athanor-unlockd listens at the real
 /run/athanor/unlockd.socket, asks for the password and answers SUCCESS for PASSWORD, a test
 value, else PAM's text REFUSAL and FAILURE. There, after logind's Lock:
 
+- Enter pressed five times in the empty field: no connection to the helper (LP8);
 - a wrong password: PAM's text on the accessibility bus, and no unlock;
 - the right one: `unlock_and_destroy`, no lock surface, and LockedHint false. Halfway through it
   the screen shrinks to 320 by 180 (sway's output, which Sulphur's window fills): the lock keeps
@@ -305,7 +306,8 @@ class Logind:
 
 
 class Helper:
-    """The fake athanor-unlockd: one transaction per connection, as `Accept=yes` runs it."""
+    """The fake athanor-unlockd: one transaction per connection, as `Accept=yes` runs it. It
+    counts its `connections` and the `passwords` it read."""
 
     def __init__(self):
         HELPER.parent.mkdir(parents=True, exist_ok=True)
@@ -313,19 +315,23 @@ class Helper:
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.server.bind(str(HELPER))
         self.server.listen()
+        self.connections = 0
+        self.passwords = []
         self.verdicts = []
         threading.Thread(target=self.serve, daemon=True).start()
 
     def serve(self):
         while True:
             client, _ = self.server.accept()
+            self.connections += 1
             with client, client.makefile("rwb", buffering=0) as stream:
                 selector = stream.readline()
                 if selector != b"athanor-lock\n":
                     self.verdicts.append(f"selector {selector!r}")
                     continue
                 stream.write(b"PAM_PROMPT_ECHO_OFF Password: \n")
-                if stream.readline() == PASSWORD.encode() + b"\n":
+                self.passwords.append(stream.readline().decode().removesuffix("\n"))
+                if self.passwords[-1] == PASSWORD:
                     stream.write(b"SUCCESS\n")
                     self.verdicts.append("SUCCESS")
                 else:
@@ -928,11 +934,19 @@ def menu(app, Atspi):
 
 
 def passwords(logind, lock, trace, helper):
-    """The nested scene's steps, once locked: a wrong password, then the right one."""
+    """The nested scene's steps, once locked: Enter in the empty field, a wrong password, then
+    the right one."""
+    type_keys("", end="\n" * 5)
+    # The keys of the wrong password come after them: the one connection is its own. A lock that
+    # checked the empty field would drop them for 2 s (LP6), so what the helper read tells.
     type_keys("nottheone")
     until("the helper did not answer the wrong password", lambda: helper.verdicts)
-    if helper.verdicts != ["FAILURE"]:
-        fail(f"the helper answered {helper.verdicts}")
+    if helper.passwords != ["nottheone"] or helper.connections != 1:
+        fail(
+            f"after five empty Enters and a wrong password: {helper.connections} connections "
+            f"to the helper, which read {helper.passwords}"
+        )
+    note("Enter five times in the empty field: no connection to the helper")
     Atspi, app = lock_app()
     until(
         f"PAM's text {REFUSAL!r} is not shown",
