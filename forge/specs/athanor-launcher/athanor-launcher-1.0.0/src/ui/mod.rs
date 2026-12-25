@@ -185,6 +185,8 @@ pub struct Launcher {
     /// Whether a screen reader follows the selected row: from the first arrow until the query
     /// changes, as an ARIA combobox's active descendant (LA7).
     following: bool,
+    /// Set by the arrows alone, never by the launcher's own choice.
+    moved: Option<Moved>,
     /// A context singleton: it lives, and keeps its handler, only while held.
     _apps_monitor: gio::AppInfoMonitor,
     _owner: gio::OwnerId,
@@ -303,6 +305,42 @@ fn put_query(ui: &mut Ui, field: WidgetId, query: &str) -> String {
     ui.field_text(field).unwrap_or_default()
 }
 
+/// The row the person moved to, and the query they were on.
+struct Moved {
+    query: String,
+    id: String,
+}
+
+/// Replaces the rows of the panel's list with `lines`. The row the person moved to stays
+/// selected while an answer to the same query still has it; otherwise the selection is the
+/// first row, the best answer.
+fn put_rows(
+    ui: &mut Ui,
+    panel: Panel,
+    icons: &mut Icons,
+    scale: u16,
+    lines: &[Line],
+    moved: &mut Option<Moved>,
+) -> Vec<WidgetId> {
+    let list = panel.list;
+    ui.remove_children(list);
+    let rows: Vec<WidgetId> =
+        lines.iter().map(|line| rows::row(ui, list, icons, scale, line)).collect();
+    ui.layout();
+    let query = ui.field_text(panel.field).unwrap_or_default();
+    let kept = |moved: &Moved| {
+        moved.query == query && lines.iter().any(|line| line.id() == Some(moved.id.as_str()))
+    };
+    if !moved.as_ref().is_some_and(kept) {
+        *moved = None;
+    }
+    let id = moved.as_ref().map(|moved| moved.id.as_str());
+    if let Some(row) = list::reselect(lines, id).and_then(|index| rows.get(index)) {
+        ui.select_row(*row);
+    }
+    rows
+}
+
 /// What a turn opens once an output is known.
 #[derive(Debug, PartialEq)]
 enum Opening {
@@ -392,6 +430,7 @@ impl Launcher {
             waiting: Waiting::default(),
             asked: None,
             following: false,
+            moved: None,
             _apps_monitor: apps_monitor,
             _owner: owner,
         }
@@ -477,18 +516,13 @@ impl Launcher {
         // The surface's height stands for the output's: the bar's exclusive zone is all
         // that sets them apart, and the panel is at most `place::MAX_HEIGHT` tall.
         let (height, scale) = (place::panel_height(size.1 as i32) as f32, largest_scale(shell));
-        let selected = self.selected_id(shell);
         // The menu is a popup of a row about to be replaced.
         self.close_menu(shell);
         let (mut ui, panel) = query_panel(&self.look, self.rtl, size, height, text, range);
         if self.following {
             ui.set_active_descendant(panel.field, Some(panel.list));
         }
-        self.rows = self
-            .lines
-            .iter()
-            .map(|line| rows::row(&mut ui, panel.list, &mut self.icons, scale, line))
-            .collect();
+        self.rows = put_rows(&mut ui, panel, &mut self.icons, scale, &self.lines, &mut self.moved);
         preview::draw(
             &mut ui,
             panel.pane,
@@ -497,11 +531,6 @@ impl Launcher {
             scale,
         );
         ui.layout();
-        if let Some(row) =
-            list::reselect(&self.lines, selected.as_deref()).and_then(|index| self.rows.get(index))
-        {
-            ui.select_row(*row);
-        }
         let Some(current) = shell.ui_mut(surface) else {
             return;
         };
@@ -528,6 +557,7 @@ impl Launcher {
         self.panel = None;
         self.asked = None;
         self.following = false;
+        self.moved = None;
         self.rows.clear();
         self.preview_timer.cancel();
         self.engine.query("");
@@ -543,7 +573,6 @@ impl Launcher {
     }
 
     fn fill(&mut self, shell: &mut Shell, lines: Vec<Line>) {
-        let selected = self.selected_id(shell);
         // The menu is a popup of a row about to be removed.
         self.close_menu(shell);
         self.lines = lines;
@@ -554,18 +583,7 @@ impl Launcher {
         let Some(ui) = shell.ui_mut(surface) else {
             return;
         };
-        ui.remove_children(panel.list);
-        self.rows = self
-            .lines
-            .iter()
-            .map(|line| rows::row(ui, panel.list, &mut self.icons, scale, line))
-            .collect();
-        ui.layout();
-        if let Some(row) =
-            list::reselect(&self.lines, selected.as_deref()).and_then(|index| self.rows.get(index))
-        {
-            ui.select_row(*row);
-        }
+        self.rows = put_rows(ui, panel, &mut self.icons, scale, &self.lines, &mut self.moved);
         if ui
             .field_text(panel.field)
             .is_some_and(|text| !text.is_empty())
@@ -597,12 +615,6 @@ impl Launcher {
             .and_then(|index| self.lines.get(index)?.hit().cloned())
     }
 
-    /// What `list::reselect` finds the selected row by in the next answer.
-    fn selected_id(&self, shell: &Shell) -> Option<String> {
-        self.selected_index(shell)
-            .and_then(|index| self.lines.get(index)?.id().map(str::to_owned))
-    }
-
     fn step(&mut self, shell: &mut Shell, delta: i32) {
         let Some(target) = list::step(&self.lines, self.selected_index(shell), delta) else {
             return;
@@ -621,6 +633,9 @@ impl Launcher {
             self.following = true;
             ui.set_active_descendant(panel.field, Some(panel.list));
         }
+        let query = ui.field_text(panel.field).unwrap_or_default();
+        let id = self.lines.get(target).and_then(Line::id);
+        self.moved = id.map(|id| Moved { query, id: id.to_owned() });
         if ui.select_row(row).is_some() {
             // The menu belongs to the row it opened on: Enter must never run its choice for
             // another.
@@ -884,6 +899,97 @@ impl Application for Launcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use athanor_search::item::{Action, Group, Hit};
+    use athanor_search::rank::Tier;
+
+    fn line(group: Group, key: &str) -> Line {
+        Line::Hit(Hit {
+            group,
+            key: key.to_owned(),
+            title: key.to_owned(),
+            subtitle: String::new(),
+            icon: None,
+            tier: Tier::Prefix,
+            score: 0,
+            learned: false,
+            action: Action::Copy { text: key.to_owned() },
+        })
+    }
+
+    /// The list of a launcher as answers reach it, and the row it highlights.
+    struct Answers {
+        ui: Ui,
+        panel: Panel,
+        icons: Icons,
+        lines: Vec<Line>,
+        rows: Vec<WidgetId>,
+        moved: Option<Moved>,
+    }
+
+    impl Answers {
+        fn new() -> Answers {
+            let look = look::look(&Appearance::default());
+            let (ui, panel) = panel(&look, false, (1280.0, 800.0), 500.0);
+            let icons = Icons::new(ICON_THEME, look.panel.text);
+            let (lines, rows) = (Vec::new(), Vec::new());
+            Answers { ui, panel, icons, lines, rows, moved: None }
+        }
+
+        /// As the arrows do.
+        fn move_to(&mut self, id: &str) {
+            let query = self.ui.field_text(self.panel.field).unwrap_or_default();
+            self.moved = Some(Moved { query, id: id.to_owned() });
+        }
+
+        fn answer(&mut self, lines: &[Line]) -> &str {
+            self.lines = lines.to_vec();
+            self.rows =
+                put_rows(&mut self.ui, self.panel, &mut self.icons, 1, lines, &mut self.moved);
+            let row = self.ui.selected(self.panel.list).expect("a row is highlighted");
+            let at = self.rows.iter().position(|id| *id == row).expect("a row of this answer");
+            self.lines[at].id().expect("a selectable row")
+        }
+    }
+
+    #[test]
+    fn the_row_the_launcher_chose_follows_the_best_answer() {
+        let web = line(Group::Web, "web");
+        for (first, better) in [
+            (web.clone(), line(Group::Files, "file:///report.pdf")),
+            (web.clone(), line(Group::Calc, "4")),
+            (line(Group::Apps, "app:calc"), line(Group::Apps, "app:console")),
+        ] {
+            let mut launcher = Answers::new();
+            let old = first.id().expect("an id").to_owned();
+            assert_eq!(launcher.answer(std::slice::from_ref(&first)), old);
+            let best = better.id().expect("an id").to_owned();
+            assert_eq!(launcher.answer(&[better, first]), best);
+        }
+    }
+
+    #[test]
+    fn an_edited_query_forgets_the_row_the_person_moved_to() {
+        let (first, second) = (line(Group::Apps, "app:a"), line(Group::Apps, "app:b"));
+        let mut launcher = Answers::new();
+        put_query(&mut launcher.ui, launcher.panel.field, "c");
+        launcher.answer(&[first.clone(), second.clone()]);
+        launcher.move_to("app:b");
+        put_query(&mut launcher.ui, launcher.panel.field, "co");
+        assert_eq!(launcher.answer(&[first, second]), "app:a");
+    }
+
+    #[test]
+    fn a_row_the_person_moved_to_is_kept_while_the_query_has_it() {
+        let (first, second) = (line(Group::Apps, "app:a"), line(Group::Apps, "app:b"));
+        let late = line(Group::Files, "file:///late");
+        let mut launcher = Answers::new();
+        launcher.answer(&[first.clone(), second.clone()]);
+        launcher.move_to("app:b");
+        assert_eq!(launcher.answer(&[late.clone(), first.clone(), second]), "app:b");
+        // Gone from the answer: the best one again, also once it is back.
+        assert_eq!(launcher.answer(&[late, first.clone()]), "file:///late");
+        assert_eq!(launcher.answer(&[first, line(Group::Apps, "app:b")]), "app:a");
+    }
 
     #[test]
     fn a_toggle_before_any_output_shows_the_launcher_at_the_first_one() {
