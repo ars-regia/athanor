@@ -109,6 +109,7 @@ impl Model {
             Ok(outputs) => outputs,
             Err(error) => {
                 tracing::warn!(%error, "no outputs: the Displays page lists none");
+                self.lazy.set(true);
                 return;
             }
         };
@@ -1714,5 +1715,17 @@ mod tests {
         let rig = rig("section", vec![head("eDP-1", 0)], true);
         let resolution = rig.harness.drop_down("Resolution");
         assert_eq!(rig.page.section("mode"), Some(resolution));
+    }
+
+    /// A connection that failed is tried again by the next reader.
+    #[test]
+    fn a_failed_connection_is_tried_again() {
+        let model = Rc::new(Model {
+            link: RefCell::new(None),
+            generation: Cell::new(0),
+            lazy: Cell::new(true),
+        });
+        assert!(model.heads().is_empty(), "no compositor in the test");
+        assert!(model.lazy.get());
     }
 }
