@@ -26,6 +26,7 @@ use crate::i18n::tr;
 use crate::row;
 
 const PAGE: &str = "wallpaper";
+const VIEW_HEIGHT: f32 = 440.0;
 const BACKGROUND: &str = "org.athanor.desktop.background";
 /// The images of the system's directory.
 pub const ROOT: &str = "/usr/share/backgrounds";
@@ -280,7 +281,8 @@ impl Page for Wallpaper {
         }
         let current = handle::<String>(PAGE, BACKGROUND, "picture")
             .and_then(|picture| self.store.read(&picture).ok());
-        let body = row::column(ui, column);
+        let view = ui.scroll(column, VIEW_HEIGHT);
+        let body = row::column(ui, view);
         let name = tr("Wallpaper");
         let grid = ui.grid(body, &name);
         ui.grid_mark(grid);
@@ -640,5 +642,23 @@ mod tests {
         assert_eq!(harness.turn(&mut page), Turn::Unchanged);
         let _refused = page.outputs.apply(&Configuration { heads: Vec::new() });
         assert_eq!(harness.turn(&mut page), Turn::Rebuild);
+    }
+
+    /// Every picture is reached, however many there are.
+    #[test]
+    fn the_page_scrolls() {
+        let (root, private) = tree("wallpaper-scroll");
+        let mut page = with_outputs(root, private.store(), Model::new(None));
+        let mut harness = Harness::new();
+        harness.draw(&mut page);
+        let mut all = vec![Ui::ROOT];
+        let mut at = 0;
+        while let Some(&id) = all.get(at) {
+            all.extend(&harness.ui.widget(id).children);
+            at += 1;
+        }
+        assert!(all
+            .iter()
+            .any(|&id| matches!(harness.ui.widget(id).kind, Kind::Scroll { .. })));
     }
 }
