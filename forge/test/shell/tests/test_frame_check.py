@@ -42,37 +42,47 @@ class FrameCheckTests(unittest.TestCase):
                 code = frame_check.main([scratch, str(WIDTH), str(HEIGHT), str(shown)])
             return code, errors.getvalue(), shown.read_bytes() if shown.exists() else None
 
-    def test_a_surface_drawn_in_its_place_passes(self):
+    def test_a_surface_drawn_in_its_place_passes_and_the_settled_frame_is_kept(self):
         growing = frame((200, 20, 300, 100))
-        self.assertEqual(self.run_on(frame(), growing, frame(PANEL)), (0, "", None))
+        code, errors, shown = self.run_on(frame(), growing, frame(PANEL))
+        self.assertEqual((code, errors), (0, ""))
+        self.assertEqual(shown, frame_check.png(frame(PANEL), WIDTH, HEIGHT))
 
     def test_one_frame_at_the_corner_fails_and_is_kept(self):
         corner = frame((8, 8, 137, 148))
         code, errors, shown = self.run_on(frame(), frame(), corner, frame(PANEL), frame(PANEL))
         self.assertEqual(code, 1)
-        self.assertIn("0-00000002.rgba draws at (8, 8, 137, 148)", errors)
+        self.assertIn("0-00000002.rgba draws at (8, 8, 143, 151)", errors)
         width, height, rows = ring_check.read_png(shown)
         self.assertEqual((width, height), (WIDTH, HEIGHT))
         self.assertEqual(rows[8][7:9], [(0, 0, 0), (255, 255, 255)])
 
-    def test_one_pixel_outside_on_each_side_fails(self):
-        for pixel in ((179, 20), (310, 20), (200, 9), (200, 151)):
+    def test_a_tile_outside_on_each_side_fails(self):
+        for pixel in ((175, 20), (312, 20), (200, 7), (200, 152)):
             with self.subTest(pixel):
                 stray = frame(PANEL, (*pixel, *pixel))
                 self.assertEqual(self.run_on(frame(), stray, frame(PANEL))[0], 1)
 
-    def test_a_box_too_wide_to_protect_anything_fails(self):
-        band, corner = (0, 0, 319, 7), frame((8, 8, 137, 148))
-        for name, frames in (
-            ("a second element", (frame(), corner, frame(PANEL, band))),
-            ("a stray first frame", (corner, frame(), frame(PANEL))),
-            ("a stray last frame", (frame(), frame(PANEL), frame(PANEL, (8, 8, 137, 148)))),
-        ):
-            with self.subTest(name):
-                code, errors, shown = self.run_on(*frames)
-                self.assertEqual(code, 1)
-                self.assertIn("wider than half the output", errors)
-                self.assertIsNotNone(shown)
+    def test_a_stray_frame_between_two_surfaces_fails(self):
+        """The bar spans the output, so the box around it and its popover holds the stray frame."""
+        bar, popover = (0, 0, 319, 23), (180, 32, 309, 150)
+        code, errors, _ = self.run_on(frame(), frame(bar), frame(bar, (8, 32, 137, 150)), frame(bar, popover))
+        self.assertEqual(code, 1)
+        self.assertIn("0-00000002.rgba draws at", errors)
+        self.assertEqual(self.run_on(frame(), frame(bar), frame(bar, popover))[0], 0)
+
+    def test_a_settled_frame_that_leaves_little_free_fails(self):
+        settled = frame((0, 0, 319, 159))
+        code, errors, shown = self.run_on(frame(), frame(PANEL), settled)
+        self.assertEqual(code, 1)
+        self.assertIn("less than a quarter", errors)
+        self.assertEqual(shown, frame_check.png(settled, WIDTH, HEIGHT))
+
+    def test_a_first_frame_that_shows_something_fails(self):
+        code, errors, shown = self.run_on(frame((8, 8, 137, 148)), frame(), frame(PANEL))
+        self.assertEqual(code, 1)
+        self.assertIn("the first frame, is not empty", errors)
+        self.assertIsNotNone(shown)
 
     def test_a_frame_of_a_second_output_fails(self):
         with tempfile.TemporaryDirectory() as scratch:

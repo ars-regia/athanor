@@ -78,7 +78,7 @@
 #   rig.sh launcher-window-preview   the window row's preview carries the window's thumbnail
 #   rig.sh chooser-e2e      press a preset in the chooser and wait until the bar and the dock draw it (run build-bar and build-dock first)
 #   rig.sh surface <greeter|layout (run build-bar and build-dock first)|chooser|bar|bar-power|bar-input|bar-calendar|bar-accessibility|bar-tiling|bar-popups|bar-notifications|bar-tray|bar-network|bar-bluetooth|bar-audio|bar-battery|bar-shield|dock|launcher (run build-launcher first)|library (run build-library and build-compositor first)|control-center|control-center-network|control-center-bluetooth|control-center-audio|control-center-battery (run build-control-center first)|settings-<page> (a page of cases.py's SETTINGS_PAGES; run build-settings and build-compositor first)|toolkit-chooser (run build-compositor and build-toolkit first)|toolkit-gallery (the same)|gtk-gallery|lock (run build-lock and build-compositor first; its lock-menu cases too)>  capture every case of a surface and compare with the goldens
-#   rig.sh frames <control-center|control-center-network|control-center-bluetooth|control-center-audio|control-center-battery>   every frame athanor-sulphur draws while the surface opens, none of which may draw outside the settled one; the first that does is kept in <out>/<surface>-frame.png (frame_check.py, #2174; run build-frame-tap, build-compositor and build-control-center first)
+#   rig.sh frames <bar|bar-*|dock|launcher|library|control-center|control-center-*|settings-*>   every frame athanor-sulphur draws while the surface opens, none of which may draw outside the settled one; the first that does, or else the settled one, is kept in <out>/<surface>-frame.png (frame_check.py, #2174; and the settled one must be the picture `surface` held to the goldens; run build-frame-tap, build-compositor, the build of the surface and `surface` first)
 #   rig.sh update-goldens <name>   replace the goldens with a fresh capture, deliberately
 #   rig.sh golden-report [surface...]   every case of the surfaces (all but the toolkit's, and the layout cases) under
 #                           athanor-sulphur against cosmic-comp's goldens, into <out>/golden-report.md with each difference's cause and issue;
@@ -199,6 +199,8 @@ fi
 # reads its identity as the owner of bubblewrap's user namespace (doc_own_stack.md decision 41,
 # G2(a)), and the rig runs it without bubblewrap. Only lock-memory's prefix and the greeter's scenes
 # set it (rig.sh unsets it at its start), and no scene that checks a refused attach.
+# The directory in the rig where the frames of a scene go: set by `frames` alone.
+frames=
 in_rig() { # in_rig <image> <command...>
     local image=$1 opts=()
     shift
@@ -216,6 +218,9 @@ in_rig() { # in_rig <image> <command...>
     fi
     if [ "${RIG_PTRACE:-0}" = 1 ]; then
         opts+=(--cap-add SYS_PTRACE)
+    fi
+    if [ -n "$frames" ]; then
+        opts+=(-e RIG_FRAMES="$frames")
     fi
     mkdir -p "$out"
     podman run --rm --memory 6g --security-opt label=disable "${opts[@]}" \
@@ -453,6 +458,16 @@ capture_gallery() { # capture_gallery <toolkit-gallery|gtk-gallery>
     done < <(python3 -B "$rig/cases.py" "$surface")
 }
 
+# The cases of <surface>. `frames` takes the first alone, light at scale 1 in English, under a tag
+# of its own: where a frame is drawn does not depend on its colours.
+cases_of() { # cases_of <surface>
+    if [ -n "$frames" ]; then
+        python3 -B "$rig/cases.py" "$1" | sed -n '1s/^/frames-/p'
+    else
+        python3 -B "$rig/cases.py" "$1"
+    fi
+}
+
 require() { # require <binary> <recipe>: a scene that runs one of our binaries
     if [ ! -x "$out/bin/$1" ]; then
         echo "rig.sh: $out/bin/$1 is missing; run rig.sh $2 first" >&2
@@ -522,7 +537,7 @@ capture_bar() { # capture_bar <surface>
         in_rig "$(rig_image)" env RIG_LOCALE="$locale" RIG_SETTLE="$settle" RIG_STABLE="$stable" RIG_CONFIG_SEED="/out/seed-$tag" \
             RIG_DATA_OVERLAY="$bar_overlay" "${override[@]}" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 "$scale" "$tag" -- "${session[@]}"
-    done < <(python3 -B "$rig/cases.py" "$surface")
+    done < <(cases_of "$surface")
 }
 
 # doc_bar.md, BR9: the dock with one running window, beside a bottom panel so that it
@@ -546,7 +561,7 @@ capture_dock() {
             RIG_DATA_OVERLAY=/repo/system/athanor-style/calmo/generated/cosmic "${override[@]}" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 "$scale" "$tag" -- \
             python3 /repo/forge/test/shell/bar_session.py --client /out/bin/athanor-dock --window --unit
-    done < <(python3 -B "$rig/cases.py" dock)
+    done < <(cases_of dock)
 }
 
 # doc_launcher.md, LA11: the launcher shown at start over the float layout with the query
@@ -580,7 +595,7 @@ capture_launcher() {
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 "$scale" "$tag" -- \
             bash -c "python3 /repo/forge/test/shell/launcher_fixtures.py \
                      && exec python3 /repo/forge/test/shell/bar_session.py --client athanor-launcher --log --unit"
-    done < <(python3 -B "$rig/cases.py" launcher)
+    done < <(cases_of launcher)
 }
 
 # doc_launcher.md, LA11: the library shown at start on All, under athanor-sulphur, its unit's
@@ -610,7 +625,7 @@ capture_library() {
             bash -c "python3 /repo/forge/test/shell/launcher_fixtures.py --group --flatpak \
                      && exec python3 /repo/forge/test/shell/bar_session.py --client athanor-library --log --unit"
         surface_not_closed surface library "$tag"
-    done < <(python3 -B "$rig/cases.py" library)
+    done < <(cases_of library)
 }
 
 # doc_lock_and_prompts.md, LP11 and LP18 step 5: the agent's dialog for pkexec's request, with
@@ -657,11 +672,6 @@ capture_control_center() { # capture_control_center <surface>
     stage_greeter_icons
     while IFS=$'\t' read -r tag variant scale locale catalog; do
         override=()
-        if [ -n "$frames" ]; then # one case: where a frame is drawn does not depend on its colours
-            if [ "$tag" != "$1-light-1.0-en" ]; then continue; fi
-            tag=frames-$tag
-            override+=(RIG_FRAMES="$frames")
-        fi
         tags+=("$tag")
         seed_bar "$out/seed-$tag" float top visible "$variant"
         if [ "$catalog" != - ]; then
@@ -672,7 +682,7 @@ capture_control_center() { # capture_control_center <surface>
             RIG_HOLD="python3 /repo/forge/test/shell/cc_show.py $page" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 "$scale" "$tag" -- \
             python3 /repo/forge/test/shell/bar_session.py --client athanor-control-center --fixtures --unit
-    done < <(python3 -B "$rig/cases.py" "$1")
+    done < <(cases_of "$1")
 }
 
 # The seed of a Settings case, the configuration tree settings-seed/: the keyboard record, so the
@@ -720,7 +730,7 @@ capture_settings() { # capture_settings <surface>
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1920 1080 "$scale" "$tag" -- \
             bash -c "$client"
         surface_not_closed surface "$1" "$tag"
-    done < <(python3 -B "$rig/cases.py" "$1")
+    done < <(cases_of "$1")
 }
 
 # doc_lock_and_prompts.md, LP6 and LP14: the lock, locked by the fake logind of lock_e2e.py, in
@@ -754,9 +764,6 @@ capture_lock() {
             python3 -B /repo/forge/test/shell/lock_session.py
     done < <(python3 -B "$rig/cases.py" lock && python3 -B "$rig/cases.py" lock-menu)
 }
-
-# The directory in the rig where the frames of a scene go: set by `frames` alone.
-frames=
 
 capture_surface() { # capture_surface <surface>: every case of it, its tags appended to $tags
     case "$1" in
@@ -2407,21 +2414,32 @@ chooser-e2e)
 frames)
     surface=${2:?usage: rig.sh frames <surface>}
     case "$surface" in
-    control-center | control-center-network | control-center-bluetooth | control-center-audio | control-center-battery) ;;
+    bar | bar-* | dock | launcher | library | control-center | control-center-*) size=(1280 800) ;;
+    settings-*) size=(1920 1080) ;;
     *)
         echo "rig.sh frames: '$surface' is not a surface whose frames are checked" >&2
         exit 2
         ;;
     esac
+    # The patterns above take any suffix: cases.py knows the names, and what follows deletes files.
+    python3 -B "$rig/cases.py" "$surface" > /dev/null
     require athanor-sulphur-tap build-frame-tap
+    approved=approved/${surface/#settings-/page-}
+    if [ ! -f "$out/$approved/$surface-frame.png" ]; then
+        echo "rig.sh: no picture of $surface that its goldens approved; run rig.sh surface $surface first" >&2
+        exit 1
+    fi
     mkdir -p "$out/frames/$surface"
     rm -f "$out/$surface-frame.png"
     find "$out/frames/$surface" -type f -delete # an earlier run's would be read as this one's
-    trap 'find "$out/frames/$surface" -type f -delete' EXIT # about 4 MB each
+    trap 'find "$out/frames/$surface" -type f -delete' EXIT # 4 to 8 MB each
     tags=() frames=/out/frames/$surface
     capture_surface "$surface"
     in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/frame_check.py \
-        "$frames" 1280 800 "/out/$surface-frame.png"
+        "$frames" "${size[@]}" "/out/$surface-frame.png"
+    # The settled frame is what the others are held to: it must be the picture the goldens approved.
+    in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/compare.py \
+        "/out/$approved" /out "$surface-frame"
     ;;
 surface | update-goldens)
     surface=${2:?usage: rig.sh $1 <surface>}
@@ -2437,6 +2455,10 @@ surface | update-goldens)
         exit 1
     fi
     tags=()
+    # The first case's picture, for `frames`, once the goldens approve it. page-<page>, since
+    # compare.py masks the sidebar in a directory named settings-<page>, for goldens older than it.
+    approved=$out/approved/${surface/#settings-/page-}
+    rm -f "$approved/$surface-frame.png"
     since=$(date +%s)
     capture_surface "$surface"
     if [ "$1" = update-goldens ]; then
@@ -2483,6 +2505,8 @@ surface | update-goldens)
             in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/compare.py \
                 "/repo/forge/test/shell/golden/lock" /out/reread "${reread[@]}"
         fi
+        mkdir -p "$approved"
+        cp "$out/${tags[0]}.png" "$approved/$surface-frame.png"
     fi
     ;;
 golden-report)

@@ -4,15 +4,18 @@
 A still compared with a golden misses what one frame shows and the next removes, as the control
 center drawn for one frame at the output's corner (#2174). athanor-sulphur-tap, athanor-sulphur
 with its rig-only feature `frame-tap`, writes every frame it draws as <output>-<tick>.rgba. The
-first is the output before the surface opens, the last the output once it has settled; the box where
-the two differ is where the surface belongs, and every pixel a frame between them changes must lie
-in it. The first frame that breaks this goes to <png>. Fails too when the run proves nothing: fewer
-than three frames, frames of a second output, which nothing here reads, or a settled box too small to
-be a surface or wider than half the output, where a stray frame would hide: something else changed
-between the first frame and the last, or one of the two is itself stray.
+first is the empty output, of one colour, the last the output once it has settled. The tiles of
+TILE pixels where the two differ are where the surfaces belong, and every tile a frame between them
+changes must be one of these. The first frame that breaks this goes to <png>, or else the settled
+one, when it shows anything. Fails too when the run proves nothing: fewer than three frames, frames
+of a second output, which nothing here reads, a first frame that shows something, a settled change
+too small to be a surface, or one that leaves less than a quarter of the output free, as behind a
+dialog that dims it, where hardly a frame can stray. That the settled frame holds the surface and
+nothing stray is for `rig.sh frames` to say, which compares it with the picture that `rig.sh
+surface` held to the goldens.
 
-shortcut: a surface that slides in from outside its place breaks the rule by design; give it a box
-of its own when such a surface is added.
+shortcut: a stray frame over another surface, as a popover's over the bar, is seen only where it
+leaves that surface; record the surface alone when one must be seen there.
 """
 
 import struct
@@ -24,22 +27,26 @@ from pathlib import Path
 SMALLEST = 100
 
 
+# The side of a tile: a frame may stray by less than this past the surface's edge.
+TILE = 8
+
+
 def changed(before, after, width, height):
-    """(left, top, right, bottom), inclusive, of the pixels that differ, or None."""
-    row = width * 4
-    left, right, top, bottom = width, -1, None, None
+    """The tiles, as (column, row), with a pixel that differs."""
+    row, step = width * 4, TILE * 4
+    tiles = set()
     for y in range(height):
         a, b = before[y * row : (y + 1) * row], after[y * row : (y + 1) * row]
-        if a == b:
-            continue
-        top, bottom = y if top is None else top, y
-        columns = [x for x in range(width) if a[x * 4 : x * 4 + 4] != b[x * 4 : x * 4 + 4]]
-        left, right = min(left, columns[0]), max(right, columns[-1])
-    return None if top is None else (left, top, right, bottom)
+        if a != b:
+            tiles.update((x // step, y // TILE) for x in range(0, row, step) if a[x : x + step] != b[x : x + step])
+    return tiles
 
 
-def inside(box, outer):
-    return box[0] >= outer[0] and box[1] >= outer[1] and box[2] <= outer[2] and box[3] <= outer[3]
+def bounds(tiles):
+    """(left, top, right, bottom), inclusive, in pixels, of the box around `tiles`."""
+    columns, rows = [x for x, _ in tiles], [y for _, y in tiles]
+    low, high = (min(columns), min(rows)), (max(columns), max(rows))
+    return low[0] * TILE, low[1] * TILE, high[0] * TILE + TILE - 1, high[1] * TILE + TILE - 1
 
 
 def check(files, width, height):
@@ -50,18 +57,21 @@ def check(files, width, height):
         if file.stat().st_size != width * height * 4:
             return f"{file.name} is not a {width}x{height} frame", None, None
     first, last = files[0].read_bytes(), files[-1].read_bytes()
+    if first != first[:4] * (width * height):
+        return f"{files[0].name}, the first frame, is not empty", files[0], None
     settled = changed(first, last, width, height)
-    if settled is None:
+    if not settled:
         return "the settled frame equals the first: no surface appeared", None, None
-    if min(settled[2] - settled[0], settled[3] - settled[1]) + 1 < SMALLEST:
-        return f"the settled frame changes only {settled}: no surface appeared", None, settled
-    if settled[2] - settled[0] + 1 > width // 2:
-        return f"the settled frame changes {settled}, wider than half the output", files[-1], settled
+    box = bounds(settled)
+    if min(box[2] - box[0], box[3] - box[1]) + 1 < SMALLEST:
+        return f"the settled frame changes only {box}: no surface appeared", None, box
+    if len(settled) * 4 > -(-width // TILE) * -(-height // TILE) * 3:
+        return "the settled frame leaves less than a quarter of the output free: hardly a frame could stray", None, box
     for file in files[1:-1]:
-        box = changed(first, file.read_bytes(), width, height)
-        if box and not inside(box, settled):
-            return f"{file.name} draws at {box}, outside {settled}", file, settled
-    return None, None, settled
+        stray = changed(first, file.read_bytes(), width, height) - settled
+        if stray:
+            return f"{file.name} draws at {bounds(stray)}, where nothing settles", file, box
+    return None, None, box
 
 
 def png(pixels, width, height):
@@ -86,12 +96,12 @@ def main(argv):
         print(f"FAIL {others[0]} is a frame of a second output", file=sys.stderr)
         return 1
     wrong, frame, settled = check(files, width, height)
-    if frame:
-        Path(argv[3]).write_bytes(png(frame.read_bytes(), width, height))
+    if frame or settled:
+        Path(argv[3]).write_bytes(png((frame or files[-1]).read_bytes(), width, height))
     if wrong:
         print(f"FAIL {wrong}", file=sys.stderr)
         return 1
-    print(f"{len(files)} frames, each inside {settled}")
+    print(f"{len(files)} frames, each where the surfaces of {settled} settle")
     return 0
 
 
