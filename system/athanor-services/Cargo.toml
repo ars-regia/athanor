@@ -28,6 +28,10 @@ zbus = { workspace = true }
 # A disk's passphrase, overwritten as it drops (udisks.rs).
 zeroize = { workspace = true, optional = true }
 
+[dev-dependencies]
+# The paused clock of retry.rs's test.
+tokio = { workspace = true, features = ["test-util"] }
+
 [features]
 # A feature per model (#2075), each on by default. A process that needs only some models leaves
 # the rest unlinked with `default-features = false`: athanor-lock, the authentication surface,

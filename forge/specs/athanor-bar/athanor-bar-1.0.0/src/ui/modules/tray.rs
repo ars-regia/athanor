@@ -32,6 +32,16 @@ const MENU_TIMEOUT_MS: i32 = 1000;
 const REFETCH_GAP: Duration = Duration::from_millis(250);
 /// The device pixels a pixmap is chosen for: 16 logical pixels up to scale 2.
 const WANTED_PX: u32 = 32;
+/// The waits before the watcher's list, or an item's properties, are asked for again after a
+/// failure: an application registers its item before it is ready to answer for it. After the
+/// last one, an item is read at its next signal and the list at the watcher's next start.
+const RETRIES: [Duration; 5] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+    Duration::from_secs(16),
+];
 const FALLBACK: &str = "application-x-executable-symbolic";
 
 struct Known {
@@ -41,6 +51,10 @@ struct Known {
     item: Option<Item>,
     fetching: bool,
     again: bool,
+    /// The waits used since the last read that answered.
+    failures: usize,
+    /// Held while a read waits for its time; without it, the wait ends in nothing.
+    retry: Option<Rc<()>>,
     _subscription: gio::SignalSubscription,
 }
 
@@ -252,24 +266,36 @@ impl Host {
             {
                 tracing::warn!(error = %err, "the tray watcher did not register the bar as its host");
             }
-            let reply = connection
-                .call_future(
-                    Some(&owner),
-                    WATCHER_PATH,
-                    PROPERTIES,
-                    "Get",
-                    Some(&(WATCHER, "RegisteredStatusNotifierItems").to_variant()),
-                    None,
-                    gio::DBusCallFlags::NONE,
-                    TIMEOUT_MS,
-                )
-                .await;
-            let Some(host) = me.upgrade() else {
+            let current = || {
+                me.upgrade()
+                    .filter(|host| host.generation.get() == generation)
+            };
+            let mut delays = RETRIES.into_iter();
+            let reply = loop {
+                let reply = connection
+                    .call_future(
+                        Some(&owner),
+                        WATCHER_PATH,
+                        PROPERTIES,
+                        "Get",
+                        Some(&(WATCHER, "RegisteredStatusNotifierItems").to_variant()),
+                        None,
+                        gio::DBusCallFlags::NONE,
+                        TIMEOUT_MS,
+                    )
+                    .await;
+                match (&reply, delays.next()) {
+                    (Err(_), Some(delay)) => glib::timeout_future(delay).await,
+                    _ => break reply,
+                }
+                // A watcher that left is not asked again: its successor starts a new generation.
+                if current().is_none() {
+                    return;
+                }
+            };
+            let Some(host) = current() else {
                 return;
             };
-            if host.generation.get() != generation {
-                return;
-            }
             match reply {
                 Ok(reply) => {
                     let ids = reply
@@ -328,6 +354,8 @@ impl Host {
             item: None,
             fetching: false,
             again: false,
+            failures: 0,
+            retry: None,
             _subscription: subscription,
         });
         self.fetch(id);
@@ -379,24 +407,61 @@ impl Host {
                 return;
             };
             entry.fetching = false;
+            let again = std::mem::take(&mut entry.again);
             match reply {
-                Ok(reply) => match reply
-                    .try_child_value(0)
-                    .and_then(|props| sni::read(&props, WANTED_PX))
-                {
-                    Some(item) => entry.item = Some(item),
-                    None => tracing::warn!(
-                        "a tray item answered GetAll with an unexpected type; it stays hidden"
-                    ),
-                },
-                Err(err) => tracing::warn!(error = %err, "a tray item did not give its properties"),
+                Ok(reply) => {
+                    entry.failures = 0;
+                    entry.retry = None;
+                    match reply
+                        .try_child_value(0)
+                        .and_then(|props| sni::read(&props, WANTED_PX))
+                    {
+                        Some(item) => entry.item = Some(item),
+                        None => tracing::warn!(
+                            "a tray item answered GetAll with an unexpected type; it stays hidden"
+                        ),
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "a tray item did not give its properties");
+                    // A read that a signal asked for uses up no wait: one is pending, or `again`
+                    // reads at once.
+                    if !again && entry.retry.is_none() {
+                        if let Some(delay) = RETRIES.get(entry.failures) {
+                            entry.failures = entry.failures.saturating_add(1);
+                            entry.retry = Some(self.fetch_later(id, *delay));
+                        }
+                    }
+                }
             }
-            std::mem::take(&mut entry.again)
+            again
         };
         if again {
             self.fetch(id);
         }
         self.changed();
+    }
+
+    /// Reads the item again after `delay`, unless what this returns is dropped before: the item
+    /// answered, or it is gone.
+    fn fetch_later(&self, id: &str, delay: Duration) -> Rc<()> {
+        let held = Rc::new(());
+        let (me, id, wanted) = (self.me.clone(), id.to_owned(), Rc::downgrade(&held));
+        glib::timeout_add_local_once(delay, move || {
+            let Some(host) = me.upgrade().filter(|_| wanted.strong_count() > 0) else {
+                return;
+            };
+            if let Some(entry) = host
+                .known
+                .borrow_mut()
+                .iter_mut()
+                .find(|known| known.id == id)
+            {
+                entry.retry = None;
+            }
+            host.fetch(&id);
+        });
+        held
     }
 
     fn reset(&self) {
