@@ -272,6 +272,8 @@ pub struct Keeper {
     pending: Option<Pending>,
     /// What the page says of the last revert, if it did not go as asked.
     said: Option<String>,
+    /// `said` until it is spoken.
+    unsaid: Option<String>,
 }
 
 impl Keeper {
@@ -294,6 +296,7 @@ impl Keeper {
             clock,
             pending,
             said: None,
+            unsaid: None,
         }
     }
 
@@ -394,6 +397,7 @@ impl Keeper {
         let Some(previous) = Configuration::parse(previous) else {
             tracing::warn!("the previous display configuration does not parse");
             self.said = Some(tr("The previous settings could not be restored"));
+            self.unsaid.clone_from(&self.said);
             return;
         };
         let mut applied = self.model.apply(&previous);
@@ -422,6 +426,7 @@ impl Keeper {
                 )
             }
         };
+        self.unsaid.clone_from(&self.said);
     }
 
     /// Each head at its preferred mode, scale 1 and no rotation, applied once: what the page
@@ -509,6 +514,8 @@ pub struct Displays {
     identifying: bool,
     /// What the last change came to, on the row of its output.
     note: Option<(String, String)>,
+    /// The note's text until it is spoken.
+    unsaid: Option<String>,
     /// Starts the countdown of a trial: [`count_down`], which the tests, run with no main
     /// context of their own, replace by turns of their clock.
     arm: fn(&Rc<RefCell<Keeper>>),
@@ -528,6 +535,7 @@ impl Displays {
             countdown: None,
             identifying: false,
             note: None,
+            unsaid: None,
             arm: count_down,
         }
     }
@@ -547,7 +555,7 @@ impl Displays {
     /// output on is refused before it is sent.
     fn apply(&mut self, name: &str, next: Configuration) {
         if !next.heads.iter().any(|head| head.enabled) {
-            self.note = Some((name.to_owned(), tr("At least one display stays on")));
+            self.refuse(name, tr("At least one display stays on"));
             return;
         }
         let previous = Configuration::of(&self.drawn);
@@ -561,13 +569,20 @@ impl Displays {
         } else {
             self.model.apply(&next)
         };
-        self.note = match outcome {
-            Ok(Outcome::Applied) => None,
-            Ok(Outcome::Failed) => Some(tr("Not applied: the display refused it")),
-            Ok(Outcome::Cancelled) => Some(tr("Not applied: the displays changed meanwhile")),
-            Err(error) => Some(tr("Not applied: {error}").replace("{error}", &error)),
+        match outcome {
+            Ok(Outcome::Applied) => self.note = None,
+            Ok(Outcome::Failed) => self.refuse(name, tr("Not applied: the display refused it")),
+            Ok(Outcome::Cancelled) => {
+                self.refuse(name, tr("Not applied: the displays changed meanwhile"));
+            }
+            Err(error) => self.refuse(name, tr("Not applied: {error}").replace("{error}", &error)),
         }
-        .map(|said| (name.to_owned(), said));
+    }
+
+    /// Notes on the output `name` why its change does not hold, to be shown and spoken.
+    fn refuse(&mut self, name: &str, said: String) {
+        self.unsaid = Some(said.clone());
+        self.note = Some((name.to_owned(), said));
     }
 
     /// The configuration drawn, with `change` made to the head `name`.
@@ -836,7 +851,9 @@ fn rect(head: &Head, label: String) -> Option<OutputRect> {
 
 impl Page for Displays {
     fn refusal(&mut self) -> Option<String> {
-        None
+        self.unsaid
+            .take()
+            .or_else(|| self.keeper.borrow_mut().unsaid.take())
     }
 
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
@@ -1370,6 +1387,10 @@ mod tests {
             rig.fake.borrow_mut().answers.push_back(outcome);
             rig.harness.choose(&mut rig.page, "Refresh rate", 1);
             assert!(rig.harness.labels().contains(&said.to_owned()));
+            assert_eq!(
+                rig.harness.ui.announcement().map(|(text, _)| text),
+                Some(said)
+            );
             let shown = rig.harness.ui.chosen(rig.harness.drop_down("Refresh rate"));
             assert_eq!(shown, Some(0), "the control shows what holds");
             assert!(!rig.page.keeper.borrow().waiting());
@@ -1584,6 +1605,10 @@ mod tests {
         );
         let said = "The previous settings could not be restored: eDP-1 is not a head";
         assert!(rig.harness.labels().contains(&said.to_owned()));
+        assert_eq!(
+            rig.harness.ui.announcement().map(|(text, _)| text),
+            Some(said)
+        );
     }
 
     /// A head enabled from off is placed right of the enabled ones, not at the origin they
@@ -1639,6 +1664,10 @@ mod tests {
         let said =
             "The previous settings could not be restored: each display is at its preferred mode";
         assert!(rig.harness.labels().contains(&said.to_owned()));
+        assert_eq!(
+            rig.harness.ui.announcement().map(|(text, _)| text),
+            Some(said)
+        );
     }
 
     /// Settings keeps no output file: the state, configuration and data homes stand for the
