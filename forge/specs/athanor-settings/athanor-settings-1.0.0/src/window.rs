@@ -2,7 +2,7 @@
 //! the landing page until a page is opened. Only the pages this build draws are listed and
 //! opened ([`pages::PAGES`]); the rest of the registry joins as SE26 builds it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -136,6 +136,8 @@ pub struct Settings {
     state_dir: Option<PathBuf>,
     /// The reopened page has not drawn its first frame yet.
     reopening: bool,
+    /// The appearance the watch last told of, until a turn takes it.
+    appearance: Rc<Cell<Option<Appearance>>>,
 }
 
 impl Settings {
@@ -172,6 +174,7 @@ impl Settings {
             shows,
             state_dir,
             reopening: false,
+            appearance: Rc::default(),
         };
         settings.fill_nav(&mut ui, "");
         match first {
@@ -322,14 +325,37 @@ impl Settings {
             self.navigate(ui, Target::Landing);
             return;
         }
+        self.refill_nav(ui);
+        if self.current == Target::Landing {
+            self.draw_page(ui);
+        }
+    }
+
+    /// Fills the sidebar again, keeping the search's query and the shown page's row selected.
+    fn refill_nav(&mut self, ui: &mut Ui) {
         let query = ui.field_text(self.search).unwrap_or_default();
         self.fill_nav(ui, &query);
         if let Some(row) = self.current_row() {
             let _changed = ui.select_row(row);
         }
-        if self.current == Target::Landing {
-            self.draw_page(ui);
-        }
+    }
+
+    /// What `athanor-style`'s appearance watch calls: the open window takes the appearance at
+    /// its next turn.
+    pub fn follow(&self) -> impl Fn(Appearance) + 'static {
+        let told = self.appearance.clone();
+        move |appearance| told.set(Some(appearance))
+    }
+
+    /// Draws the open window again with the appearance it was told of, if any.
+    fn follow_appearance(&mut self, ui: &mut Ui) {
+        let Some(appearance) = self.appearance.take() else {
+            return;
+        };
+        self.look = look::look(&appearance);
+        ui.theme = self.look.theme.clone();
+        self.refill_nav(ui);
+        self.draw_page(ui);
     }
 
     fn draw_page(&mut self, ui: &mut Ui) {
@@ -613,6 +639,7 @@ impl Application for Settings {
                 }
             }
         }
+        self.follow_appearance(ui);
         self.follow_presence(ui);
     }
 }
@@ -1215,5 +1242,24 @@ Group(\"Hardware\") 400@1.000
         assert!(!dir.join(window_state::MARKER).exists());
         assert!(!settings.nav_rows.is_empty(), "sidebar stays populated");
         std::fs::remove_dir_all(&dir).expect("cleaned up");
+    }
+
+    /// M1f: the open window takes the appearance it is told of, and keeps its search.
+    #[test]
+    fn the_open_window_follows_the_appearance() {
+        let mut settings = settings(Target::Page("about"));
+        let follow = settings.follow();
+        let mut ui = settings.ui.take().expect("the window's widgets");
+        let _edited = ui.set_field_text(settings.search, "theme");
+        let dark = Appearance {
+            dark: true,
+            high_contrast: true,
+            ..Appearance::default()
+        };
+        follow(dark);
+        settings.follow_appearance(&mut ui);
+        let wanted = crate::look::look(&dark).theme;
+        assert_eq!(format!("{:?}", ui.theme), format!("{wanted:?}"));
+        assert_eq!(ui.field_text(settings.search).as_deref(), Some("theme"));
     }
 }

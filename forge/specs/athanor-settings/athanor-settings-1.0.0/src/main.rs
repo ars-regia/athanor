@@ -26,7 +26,7 @@ use athanor_settings::{i18n, info, look};
 use athanor_settings_core::registry::Registry;
 use athanor_settings_core::target;
 use athanor_settings_core::window_state;
-use athanor_style::appearance::Appearance;
+use athanor_style::appearance::{self, Appearance, Watch};
 use athanor_sulphur_client::glib_loop::GlibSource;
 use athanor_sulphur_client::store::Store;
 use athanor_unit::dirs::{self, Dirs};
@@ -260,7 +260,10 @@ fn main() -> ExitCode {
     .with_services(athanor_controls::bridge::services());
     // Resident (SE5): the run outlives the window, which the next `Show` builds again in this
     // process, and ends with the unit.
-    match driver::run_with(settings, glib) {
+    // The thread's appearance watch, made before `appearance::watch` is called.
+    let watch = Watch::new();
+    appearance::watch(settings.follow());
+    match driver::run_with_both(settings, glib, watch) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!(%error, "Settings stopped");
