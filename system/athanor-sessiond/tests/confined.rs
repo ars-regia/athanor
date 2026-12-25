@@ -164,6 +164,18 @@ fn the_confined_daemon_writes_only_its_grants_and_resets_through_dconf() {
 
     let with = session.child("granted");
     assert!(!with.contains("CRITICAL"), "{with}");
+    // This home has no configuration tree, as most users' have none: that is no lost grant, which
+    // the installer's acceptance looks for as "not granted" (forge/test/iso/console.py).
+    for tree in ["pulse", "pipewire", "wireplumber"] {
+        let named = format!("home/.config/{tree}");
+        let line = with.lines().find(|line| line.contains(&named));
+        assert!(
+            line.is_some_and(|line| {
+                line.contains("no such configuration tree") && !line.contains("not granted")
+            }),
+            "{tree}: {with}"
+        );
+    }
     assert_eq!(
         session.gsettings(&["get", interface, "icon-theme"]),
         "'Adwaita'"
