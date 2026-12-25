@@ -899,17 +899,12 @@ impl Osd {
         }
         self.appearance = appearance;
         self.images.clear();
-        // The overlay on screen, if any, is drawn again in the new colours at its next key;
-        // a hidden surface draws nothing.
-        let shown: Vec<SurfaceId> = self
-            .surfaces
-            .iter()
-            .filter(|(_, s)| s.shown.is_some())
-            .map(|(id, _)| *id)
-            .collect();
-        for id in shown {
+        // Every window on screen, dialogs and numbers included, takes the new colours and font
+        // at once; an overlay's icon follows at its next key.
+        let windows = self.surfaces.keys().map(|id| (*id, false));
+        for (id, number) in windows.chain(self.numbers.values().map(|id| (*id, true))) {
             if let Some(ui) = shell.ui_mut(id) {
-                ui.theme = theme(&appearance);
+                restyle(ui, &appearance, number);
             }
         }
     }
@@ -1362,10 +1357,8 @@ fn number_options(shown: bool) -> LayerOptions {
 /// An output's number (OD19): the numeral in the on-accent colour at the display size with
 /// tabular figures, on an accent square in the panel radius, a status named "Display 2".
 fn number_ui(appearance: &Appearance, number: u32) -> Ui {
-    let palette = sal::palette(appearance);
     let mut theme = theme(appearance);
-    theme.island = Rgba(palette.acc);
-    theme.text = Rgba(palette.acc_ink);
+    number_colours(&mut theme, appearance);
     let mut ui = Ui::new("", theme, i18n::is_rtl());
     ui.root_role = RootRole::Status;
     let numeral = number.to_string();
@@ -1385,6 +1378,25 @@ fn number_ui(appearance: &Appearance, number: u32) -> Ui {
     );
     ui.layout();
     ui
+}
+
+/// Draws an open window again in `appearance`: the measures its builder set stay, and the
+/// colours of an output's `number` stay the accent's.
+fn restyle(ui: &mut Ui, appearance: &Appearance, number: bool) {
+    let mut new = theme(appearance);
+    new.island_padding = ui.theme.island_padding;
+    new.field_width = ui.theme.field_width;
+    if number {
+        number_colours(&mut new, appearance);
+    }
+    ui.theme = new;
+    ui.layout();
+}
+
+fn number_colours(theme: &mut Theme, appearance: &Appearance) {
+    let palette = sal::palette(appearance);
+    theme.island = Rgba(palette.acc);
+    theme.text = Rgba(palette.acc_ink);
 }
 
 /// A hidden surface's widgets: none, 1×1.
@@ -1676,4 +1688,27 @@ mod tests {
             "its digits change in place (VL6)"
         );
     }
+
+    #[test]
+    fn an_open_window_takes_the_new_appearance_and_keeps_its_measures() {
+        let old = Appearance::default();
+        let new = Appearance {
+            dark: !old.dark,
+            font_size: old.font_size * 2.0,
+            ..old
+        };
+        let (mut open, _) = dialog_ui(&old, &power_off(60, false));
+        restyle(&mut open, &new, false);
+        let (drawn, _) = dialog_ui(&new, &power_off(60, false));
+        assert_eq!(open.theme.text, drawn.theme.text);
+        assert_eq!(open.theme.font_size, drawn.theme.font_size);
+        assert_eq!(open.theme.island_padding, drawn.theme.island_padding);
+
+        let mut open = number_ui(&old, 2);
+        restyle(&mut open, &new, true);
+        let drawn = number_ui(&new, 2);
+        assert_eq!(open.theme.island, drawn.theme.island);
+        assert_eq!(open.theme.text, drawn.theme.text);
+    }
+
 }
