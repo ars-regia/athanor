@@ -84,7 +84,8 @@ pub fn daemon(
                 tracing::warn!(%error, "libpulse's runtime directory is not granted until the next start; mono audio's message and the headset question need it")
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                tracing::info!(%error, "the defaults of the image apply until the next start")
+                // Not `error`, which calls the tree not granted: nothing is lost here.
+                tracing::info!(?tree, "no such configuration tree: the defaults of the image apply until the next start")
             }
             Err(error) => {
                 tracing::warn!(%error, "a configuration tree is skipped until the next start")

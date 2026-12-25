@@ -100,6 +100,8 @@ impl Session {
             .env("DBUS_SESSION_BUS_ADDRESS", address)
             .env_remove("GSETTINGS_BACKEND")
             .env_remove("DCONF_PROFILE")
+            // The child logs at its default level, whatever the caller's.
+            .env_remove("RUST_LOG")
     }
 
     fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
@@ -164,6 +166,17 @@ fn the_confined_daemon_writes_only_its_grants_and_resets_through_dconf() {
 
     let with = session.child("granted");
     assert!(!with.contains("CRITICAL"), "{with}");
+    // This home has no configuration tree, as most users' have none: that is no lost grant, which
+    // the installer's acceptance looks for as "not granted" (forge/test/iso/console.py).
+    for tree in ["pulse", "pipewire", "wireplumber"] {
+        let named = format!("home/.config/{tree}");
+        let lines: Vec<_> = with.lines().filter(|line| line.contains(&named)).collect();
+        assert!(!lines.is_empty(), "{tree}: {with}");
+        for line in lines {
+            assert!(line.contains("no such configuration tree"), "{line}");
+            assert!(!line.contains("not granted"), "{line}");
+        }
+    }
     assert_eq!(
         session.gsettings(&["get", interface, "icon-theme"]),
         "'Adwaita'"
