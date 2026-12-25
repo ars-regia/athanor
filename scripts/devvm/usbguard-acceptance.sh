@@ -457,7 +457,7 @@ stage_lockedinput() {
     for serial in "${SERIAL}K2" "${SERIAL}H2"; do
         blocked "$serial" || fail "$serial did not stay blocked: $(device_line "$serial")"
     done
-    # Unplugged first, so the password comes from the keyboard the VM started with.
+    # Both ports are left free for the next stage.
     unplug_id "$kbd"
     unplug_id "$hub"
     type_keys "$USER_NAME" @enter
