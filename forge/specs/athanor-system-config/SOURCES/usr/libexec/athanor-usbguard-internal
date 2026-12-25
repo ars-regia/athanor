@@ -22,6 +22,9 @@ uptime=${ATHANOR_UPTIME:-/proc/uptime}
 wait_tenths=${ATHANOR_USBGUARD_WAIT_TENTHS:-100}
 # The runs that read a pending device, the first run included, before it is left blocked.
 max_runs=3
+# A rule of this program from before it wrote "equals-ordered"; one of a permanent decision
+# carries a name and a hash.
+earlier_rule='^allow id [0-9a-f]{4}:[0-9a-f]{4} serial "[^"]*" via-port "[^"]*" with-interface (equals \{|\{|[0-9a-f]{2}:)'
 
 [[ -e $marker ]] && exit 0
 
@@ -117,13 +120,23 @@ give_up() {
 
 # read_rules: reads the rules file into lines. A rules file that cannot be read ends the run,
 # before anything is replaced and without the marker, at every boot until an administrator makes
-# it readable again.
+# it readable again. A rule an earlier version wrote with "equals", which USBGuard prints as the
+# bare list when it writes the file again, is kept; the journal says how many there are.
 read_rules() {
+    local line earlier=0
     if [[ ! -e $rules ]]; then
         lines=("# Written by athanor-usbguard-internal.service: the USB devices connected at its first run, admitted then or at the next boots (doc_disks.md DK21).")
     elif ! mapfile -t lines <"$rules"; then
         echo "<3>$rules cannot be read: no device is admitted until an administrator makes it readable again." >&2
         exit 1
+    fi
+    for line in "${lines[@]}"; do
+        if [[ $line =~ $earlier_rule ]]; then
+            earlier=$((earlier + 1))
+        fi
+    done
+    if ((earlier > 0)); then
+        echo "<4>$earlier rule(s) of $rules come from an earlier version and are kept as they are: the release note of Athanor 0.10.0, \"Before you update\", gives the command that updates them." >&2
     fi
 }
 
@@ -281,7 +294,7 @@ device_rule() {
         echo "<6>Not admitting $vid:$pid on $name: mass storage." >&2
         return 1
     fi
-    echo "allow id $vid:$pid serial \"$serial\" via-port \"$name\" with-interface equals {$ifaces }"
+    echo "allow id $vid:$pid serial \"$serial\" via-port \"$name\" with-interface equals-ordered {$ifaces }"
 }
 
 # A device is recorded only when two consecutive passes read the same description: a device

@@ -61,9 +61,10 @@ def matches(rule, interfaces):
     _, quantifier, patterns = rule
     hits = [any(fnmatch.fnmatchcase(i, p) for i in interfaces) for p in patterns]
     if quantifier == "equals":
-        # As the library does (Rule.hpp#setSolveEquals): the same count, and every value of the
-        # rule found among the interfaces; an interface no value names does not stop the match.
+        # As the library does (Rule.hpp#setSolveEquals): the same count, and every value found.
         return len(interfaces) == len(patterns) and all(hits)
+    if quantifier == "equals-ordered":  # Rule.hpp#setSolveEqualsOrdered
+        return len(interfaces) == len(patterns) and all(map(fnmatch.fnmatchcase, interfaces, patterns))
     return all(hits) if quantifier == "all-of" else any(hits)
 
 
@@ -385,12 +386,12 @@ case $(wc -l < {count}) in
         rules = self.written()
         self.assertEqual(len(rules), 4)
         self.assertIn(
-            'allow id 0c45:6a10 serial "CAM1" via-port "1-1" with-interface equals { 0e:01:00 0e:02:00 }',
+            'allow id 0c45:6a10 serial "CAM1" via-port "1-1" with-interface equals-ordered { 0e:01:00 0e:02:00 }',
             rules,
         )
         self.assertTrue(any("id 058f:9540" in r and "{ 0b:00:00 }" in r for r in rules))
         self.assertTrue(any("id 8087:0029" in r and "e0:01:01" in r for r in rules))
-        self.assertIn('allow id 1d6b:0002 serial "" via-port "usb1" with-interface equals { 09:00:00 }', rules)
+        self.assertIn('allow id 1d6b:0002 serial "" via-port "usb1" with-interface equals-ordered { 09:00:00 }', rules)
         self.assertTrue(self.marker.exists())
 
     def test_alternate_settings_are_listed_as_usbguard_lists_them(self):
@@ -402,12 +403,43 @@ case $(wc -l < {count}) in
         self.assertEqual(
             sorted(self.written()),
             [
-                'allow id 04f2:b59a serial "" via-port "1-6" with-interface equals { 0e:01:00'
+                'allow id 04f2:b59a serial "" via-port "1-6" with-interface equals-ordered { 0e:01:00'
                 + " 0e:02:00" * 12
                 + " }",
-                'allow id 8087:0a2b serial "" via-port "1-5" with-interface equals {' + " e0:01:01" * 7 + " }",
+                'allow id 8087:0a2b serial "" via-port "1-5" with-interface equals-ordered {' + " e0:01:01" * 7 + " }",
             ],
         )
+
+    def test_a_rule_admits_the_list_of_interfaces_that_was_read_and_no_other(self):
+        self.device("1-6", "04f2", "b59a", [("0e", "01", "00"), ("0e", "02", "00", 3)])
+        self.run_script()
+        [rule] = self.written()
+        quantifier, listed = re.search(r"with-interface (\S+) \{ (.+) \}$", rule).groups()
+        read = ["0e:01:00"] + ["0e:02:00"] * 3
+        self.assertEqual(listed.split(), read)
+        for device in (read, read[:-1], read[::-1], read[:-1] + [DATA], read + [DATA]):
+            with self.subTest(device):
+                self.assertEqual(matches(("allow", quantifier, listed.split()), device), device == read)
+
+    def test_rules_of_an_earlier_version_are_kept_and_counted_in_the_journal(self):
+        # The second as USBGuard writes the file again after a permanent decision, the third the
+        # rule of such a decision, which carries a hash.
+        done = self.first_run_leaves_1_1_pending()
+        self.assertNotIn("earlier version", done.stderr)
+        kept = [
+            'allow id 058f:9540 serial "" via-port "1-2" with-interface equals { 0b:00:00 }',
+            'allow id 04f2:b59a serial "" via-port "1-6" with-interface { 0e:01:00 0e:02:00 0e:02:00 }',
+            'allow id 0781:5581 serial "S1" name "Stick" hash "h=" with-interface { 08:06:50 08:06:62 }',
+        ]
+        self.rules.write_text("\n".join(kept) + "\n")
+        self.configure("1-1", [("0e", "01", "00")])
+        done = self.run_script()
+        self.assertIn(f"<4>2 rule(s) of {self.rules} come from an earlier version", done.stderr)
+        self.assertEqual(
+            self.written(),
+            kept + ['allow id 0c45:6a10 serial "" via-port "1-1" with-interface equals-ordered { 0e:01:00 }'],
+        )
+        self.assertTrue(self.marker.exists())
 
     def test_a_root_hub_settles(self):
         # #567: a root hub's interface is 1-0:1.0, not usb1:1.0; the snapshot must not wait for it.
@@ -473,7 +505,7 @@ case $(wc -l < {count}) in
         (self.sysfs / "1-1/descriptors").write_bytes(bytes(raw))
         self.run_script()
         self.assertEqual(
-            self.written(), ['allow id 0c45:6a10 serial "" via-port "1-1" with-interface equals { 0e:01:00 }']
+            self.written(), ['allow id 0c45:6a10 serial "" via-port "1-1" with-interface equals-ordered { 0e:01:00 }']
         )
         self.assertEqual(self.rules.stat().st_mode & 0o777, 0o600)
 
@@ -542,7 +574,7 @@ case $(wc -l < {count}) in
         self.run_script()
         self.assertEqual(
             self.written(),
-            first + ['allow id 0c45:6a10 serial "" via-port "1-1" with-interface equals { 0e:01:00 }'],
+            first + ['allow id 0c45:6a10 serial "" via-port "1-1" with-interface equals-ordered { 0e:01:00 }'],
         )
         self.assertTrue(self.marker.exists())
         self.assertFalse(self.pending.exists())
@@ -603,7 +635,7 @@ case $(wc -l < {count}) in
         self.run_script(sleep=self.on_wait(f"echo 2 > {self.sysfs / '1-1/bConfigurationValue'}"))
         self.assertEqual(
             self.written(),
-            ['allow id 12d1:1506 serial "" via-port "1-1" with-interface equals { 02:0e:00 02:0e:00 0a:00:01 }'],
+            ['allow id 12d1:1506 serial "" via-port "1-1" with-interface equals-ordered { 02:0e:00 02:0e:00 0a:00:01 }'],
         )
         self.assertEqual(len((self.work / "waits").read_text().splitlines()), 2)
         self.assertTrue(self.marker.exists())
@@ -617,7 +649,7 @@ case $(wc -l < {count}) in
         self.assertNotIn("left the bus", done.stderr)
         self.assertEqual(
             self.written(),
-            ['allow id 0c45:6a10 serial "CAM1" via-port "1-1" with-interface equals { 0e:01:00 }'],
+            ['allow id 0c45:6a10 serial "CAM1" via-port "1-1" with-interface equals-ordered { 0e:01:00 }'],
         )
         self.assertEqual(self.pending.read_text(), 'runs 1\n1-2 058f:9540 ""\n')
 
@@ -682,7 +714,7 @@ case $(wc -l < {count}) in
         done = self.run_script()
         self.assertEqual(
             self.written(),
-            first + ['allow id 0c45:6a10 serial "" via-port "1-1" with-interface equals { 0e:01:00 }'],
+            first + ['allow id 0c45:6a10 serial "" via-port "1-1" with-interface equals-ordered { 0e:01:00 }'],
         )
         self.assertTrue(self.marker.exists())
         self.assertFalse(self.pending.exists())
@@ -741,7 +773,7 @@ case $(wc -l < {count}) in
         self.run_script()
         self.assertEqual(
             self.written(),
-            ['allow id 0c45:6a10 serial "CAM 2" via-port "1-2" with-interface equals { 0e:01:00 }'],
+            ['allow id 0c45:6a10 serial "CAM 2" via-port "1-2" with-interface equals-ordered { 0e:01:00 }'],
         )
         self.assertTrue(self.marker.exists())
         self.assertFalse(self.pending.exists())
@@ -756,7 +788,7 @@ case $(wc -l < {count}) in
         self.run_script(sleep=self.on_wait("", f"mv {later / '1-2'} {self.sysfs}"))
         self.assertEqual(
             self.written(),
-            ['allow id 058f:9540 serial "" via-port "1-2" with-interface equals { 0b:00:00 }'],
+            ['allow id 058f:9540 serial "" via-port "1-2" with-interface equals-ordered { 0b:00:00 }'],
         )
         self.assertTrue(self.marker.exists())
         self.assertFalse(self.pending.exists())
@@ -780,7 +812,7 @@ case $(wc -l < {count}) in
         self.assertIn('<4>1-1 now holds a device other than the 0c45:6a10 "" of the first run', done.stderr)
         self.assertEqual(
             self.written(),
-            ['allow id 0c45:6a10 serial "" via-port "1-2" with-interface equals { 0e:01:00 }'],
+            ['allow id 0c45:6a10 serial "" via-port "1-2" with-interface equals-ordered { 0e:01:00 }'],
         )
         self.assertEqual(self.pending.read_text(), 'runs 2\n1-1 0c45:6a10 ""\n')
 
@@ -792,7 +824,7 @@ case $(wc -l < {count}) in
         self.run_script()
         self.assertEqual(
             self.written(),
-            ['allow id 0c45:6a10 serial "CAM9" via-port "1-1" with-interface equals { 0e:01:00 }'],
+            ['allow id 0c45:6a10 serial "CAM9" via-port "1-1" with-interface equals-ordered { 0e:01:00 }'],
         )
 
     def test_a_pending_file_that_cannot_be_trusted_fails_without_a_new_snapshot(self):
@@ -888,8 +920,8 @@ case $(wc -l < {count}) in
         self.assertEqual(
             sorted(self.written()),
             [
-                'allow id 058f:9540 serial "" via-port "1-2" with-interface equals { 0b:00:00 }',
-                'allow id 0c45:6a10 serial "CAM1" via-port "1-1" with-interface equals { 0e:01:00 }',
+                'allow id 058f:9540 serial "" via-port "1-2" with-interface equals-ordered { 0b:00:00 }',
+                'allow id 0c45:6a10 serial "CAM1" via-port "1-1" with-interface equals-ordered { 0e:01:00 }',
             ],
         )
         self.assertTrue(self.marker.exists())
