@@ -76,6 +76,8 @@ type Queue = Rc<RefCell<Vec<Change>>>;
 struct Panel {
     island: WidgetId,
     field: WidgetId,
+    /// The line under the field, hidden while it has nothing to say.
+    note: WidgetId,
     sidebar: WidgetId,
     grid: WidgetId,
     size: (f32, f32),
@@ -244,6 +246,9 @@ fn skeleton(look: &Look, rtl: bool, size: (f32, f32), scroll: f32) -> (Ui, Panel
     let top = ((size.1 - h) / 2.0).max(0.0);
     let island = ui.island(Ui::ROOT, true, [top, side, top, side]);
     let field = ui.field(island, &tr("Search applications"), "");
+    let note = ui.add(island, Kind::Label(String::new()));
+    ui.set_wrap(note, Some(Wrap::default()));
+    ui.set_visible(note, false);
     let body = ui.inline(island, [0.0, 0.0]);
     let sidebar_view = ui.scroll(body, scroll);
     let sidebar = ui.list(sidebar_view, &tr("Views"));
@@ -253,11 +258,26 @@ fn skeleton(look: &Look, rtl: bool, size: (f32, f32), scroll: f32) -> (Ui, Panel
     let panel = Panel {
         island,
         field,
+        note,
         sidebar,
         grid,
         size,
     };
     (ui, panel)
+}
+
+/// What the line under the field says of a grid with nothing to show.
+fn note_text(empty: bool) -> String {
+    if empty {
+        tr("No applications found")
+    } else {
+        String::new()
+    }
+}
+
+fn put_note(ui: &mut Ui, note: WidgetId, text: &str) {
+    ui.set_text(note, text);
+    ui.set_visible(note, !text.is_empty());
 }
 
 /// Whether `key` moves the grid's selection, from a tile or, for `on_tile` false, from the
@@ -501,13 +521,17 @@ impl Library {
                 (tile, i)
             })
             .collect();
+        let note = note_text(self.tiles.is_empty());
+        put_note(ui, panel.note, &note);
         ui.layout();
         let typing = !query.trim().is_empty();
         ui.set_active_descendant(panel.field, typing.then_some(panel.grid));
         if let (true, Some(&(first, _))) = (typing, self.tiles.first()) {
             ui.select_row(first);
         }
-        if typing {
+        if !note.is_empty() {
+            ui.announce(&note, Priority::Polite);
+        } else if typing {
             let count = self.tiles.len().to_string();
             ui.announce(
                 &tr_with("Applications: {count}", "count", &count),
@@ -817,5 +841,19 @@ mod tests {
         assert!(fill.h <= HEIGHT + 1.0, "{fill:?}");
         let (sidebar, grid) = (ui.widget(panel.sidebar).rect, ui.widget(panel.grid).rect);
         assert!(grid.w > sidebar.w, "{} against {}", grid.w, sidebar.w);
+    }
+
+    #[test]
+    fn a_grid_with_nothing_to_show_says_so_in_words() {
+        let look = look::look(&Appearance::default());
+        let (mut ui, panel) = panel(&look, false, (1280.0, 800.0));
+        assert!(!ui.is_visible(panel.note), "nothing to say at first");
+        put_note(&mut ui, panel.note, &note_text(true));
+        ui.layout();
+        assert!(ui.is_visible(panel.note));
+        assert!(matches!(&ui.widget(panel.note).kind, Kind::Label(t) if t == "No applications found"));
+        assert!(ui.widget(panel.note).rect.h > 0.0);
+        put_note(&mut ui, panel.note, &note_text(false));
+        assert!(!ui.is_visible(panel.note));
     }
 }
