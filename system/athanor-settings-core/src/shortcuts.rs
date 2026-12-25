@@ -104,11 +104,118 @@ pub fn identity(listed: &Listed) -> String {
     }
 }
 
-// shortcut: the names of actions other than those `owned` are the action's words in English,
-// not translated; upgrade with a table of them when Settings ships a language whose users
-// read the shortcut list.
+/// The name of the action `identity`, translated, for those the client's grammar knows.
+fn action_words(identity: &str) -> Option<String> {
+    if let Some((action, argument)) = identity.split_once(':') {
+        if let Some(template) = template(action) {
+            return Some(template.replacen("{}", argument, 1));
+        }
+    }
+    let words = match identity {
+        "system:app_library" => tr("Open the app library"),
+        "system:display_toggle" => tr("Switch displays"),
+        "system:home_folder" => tr("Open the home folder"),
+        "system:launcher" => tr("Open the launcher"),
+        "system:lock_screen" => tr("Lock the screen"),
+        "system:log_out" => tr("Log out"),
+        "system:play_pause" => tr("Play or pause"),
+        "system:play_next" => tr("Next track"),
+        "system:play_prev" => tr("Previous track"),
+        "system:power_off" => tr("Shut down"),
+        "system:screen_reader" => tr("Screen reader"),
+        "system:screenshot" => tr("Take a screenshot"),
+        "system:suspend" => tr("Suspend"),
+        "system:terminal" => tr("Open a terminal"),
+        "system:touchpad_toggle" => tr("Turn the touchpad on or off"),
+        "system:web_browser" => tr("Open the web browser"),
+        "system:window_switcher" => tr("Switch to the next window"),
+        "system:window_switcher_previous" => tr("Switch to the previous window"),
+        "system:workspace_overview" => tr("Show the workspaces"),
+        "close" => tr("Close the window"),
+        "debug" => tr("Show the compositor's debugging view"),
+        "disable" => tr("Disabled"),
+        "last_workspace" => tr("Go to the last workspace"),
+        "maximize" => tr("Maximise the window"),
+        "fullscreen" => tr("Full screen"),
+        "minimize" => tr("Minimise the window"),
+        "migrate_workspace_to_next_output" => tr("Move the workspace to the next screen"),
+        "migrate_workspace_to_previous_output" => tr("Move the workspace to the previous screen"),
+        "move_to_last_workspace" => tr("Move the window to the last workspace"),
+        "move_to_next_output" => tr("Move the window to the next screen"),
+        "move_to_next_workspace" => tr("Move the window to the next workspace"),
+        "move_to_previous_output" => tr("Move the window to the previous screen"),
+        "move_to_previous_workspace" => tr("Move the window to the previous workspace"),
+        "send_to_last_workspace" => tr("Send the window to the last workspace"),
+        "send_to_next_output" => tr("Send the window to the next screen"),
+        "send_to_next_workspace" => tr("Send the window to the next workspace"),
+        "send_to_previous_output" => tr("Send the window to the previous screen"),
+        "send_to_previous_workspace" => tr("Send the window to the previous workspace"),
+        "next_output" => tr("Go to the next screen"),
+        "next_workspace" => tr("Go to the next workspace"),
+        "previous_output" => tr("Go to the previous screen"),
+        "previous_workspace" => tr("Go to the previous workspace"),
+        "swap_window" => tr("Swap windows"),
+        "terminate" => tr("End the session"),
+        "toggle_orientation" => tr("Change the tiling orientation"),
+        "toggle_stacking" => tr("Stack or unstack windows"),
+        "toggle_sticky" => tr("Show the window on every workspace"),
+        "toggle_tiling" => tr("Turn tiling on or off"),
+        "toggle_window_floating" => tr("Float or tile the window"),
+        "zoom_in" => tr("Zoom in"),
+        "zoom_out" => tr("Zoom out"),
+        "reveal" => tr("Show the panels"),
+        "focus_cycle" => tr("Move the focus between the window and the panels"),
+        "cycle_keyboard_brightness" => tr("Change the keyboard light"),
+        "toggle_airplane" => tr("Airplane mode"),
+        "orientation:horizontal" => tr("Tile side by side"),
+        "orientation:vertical" => tr("Tile one above the other"),
+        "resizing:inwards" => tr("Shrink the window"),
+        "resizing:outwards" => tr("Grow the window"),
+        "focus:in" => tr("Focus into the group"),
+        "focus:out" => tr("Focus out of the group"),
+        "focus:left" => tr("Focus the window to the left"),
+        "move:left" => tr("Move the window left"),
+        "move_to_output:left" => tr("Move the window to the screen to the left"),
+        "send_to_output:left" => tr("Send the window to the screen to the left"),
+        "switch_output:left" => tr("Go to the screen to the left"),
+        "migrate_workspace_to_output:left" => tr("Move the workspace to the screen to the left"),
+        "focus:right" => tr("Focus the window to the right"),
+        "move:right" => tr("Move the window right"),
+        "move_to_output:right" => tr("Move the window to the screen to the right"),
+        "send_to_output:right" => tr("Send the window to the screen to the right"),
+        "switch_output:right" => tr("Go to the screen to the right"),
+        "migrate_workspace_to_output:right" => tr("Move the workspace to the screen to the right"),
+        "focus:up" => tr("Focus the window above"),
+        "move:up" => tr("Move the window up"),
+        "move_to_output:up" => tr("Move the window to the screen above"),
+        "send_to_output:up" => tr("Send the window to the screen above"),
+        "switch_output:up" => tr("Go to the screen above"),
+        "migrate_workspace_to_output:up" => tr("Move the workspace to the screen above"),
+        "focus:down" => tr("Focus the window below"),
+        "move:down" => tr("Move the window down"),
+        "move_to_output:down" => tr("Move the window to the screen below"),
+        "send_to_output:down" => tr("Send the window to the screen below"),
+        "switch_output:down" => tr("Go to the screen below"),
+        "migrate_workspace_to_output:down" => tr("Move the workspace to the screen below"),
+        _ => return None,
+    };
+    Some(words)
+}
+
+/// The words of an action whose argument is named in them, at `{}`.
+fn template(action: &str) -> Option<String> {
+    let words = match action {
+        "workspace" => tr("Workspace {}"),
+        "move_to_workspace" => tr("Move the window to workspace {}"),
+        "send_to_workspace" => tr("Send the window to workspace {}"),
+        "spawn" => tr("Run {}"),
+        _ => return None,
+    };
+    Some(words)
+}
+
 /// The name of a binding's holder, which also titles its row: the other document's, else its
-/// description, else the action in words.
+/// description, else the action's name; an action the grammar does not know is shown as is.
 pub fn holder_name(listed: &Listed) -> String {
     let identity = identity(listed);
     if let Some(name) = owned(&identity) {
@@ -117,15 +224,7 @@ pub fn holder_name(listed: &Listed) -> String {
     if let Some(description) = listed.binding.get("description").and_then(|d| d.as_str()) {
         return description.to_owned();
     }
-    let mut words = identity.replacen(['_', ':'], " ", 2);
-    if listed.action() == "spawn" {
-        words = format!("Run {}", identity.trim_start_matches("spawn:"));
-    }
-    let mut chars = words.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
+    action_words(&identity).unwrap_or(identity)
 }
 
 /// The bindings in force, in the order `listing` has them, as the conflict check takes them:
@@ -228,15 +327,18 @@ mod tests {
 
     /// The listing of the client's own fixture, read through `shortcuts::list`.
     fn fixture() -> Listing {
-        let dir = std::env::temp_dir().join(format!("athanor-core-bindings-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("athanor-core-bindings-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a directory");
         let from = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../athanor-sulphur-client/tests/fixtures/bindings.toml"
         );
         std::fs::copy(from, dir.join("bindings.toml")).expect("the fixture");
-        let listing = athanor_sulphur_client::shortcuts::list(&athanor_sulphur_client::store::Store::at(dir.clone()))
-            .expect("the fixture lists");
+        let listing = athanor_sulphur_client::shortcuts::list(
+            &athanor_sulphur_client::store::Store::at(dir.clone()),
+        )
+        .expect("the fixture lists");
         std::fs::remove_dir_all(dir).expect("cleanup");
         listing
     }
@@ -299,5 +401,75 @@ mod tests {
             Ok(()),
             "reassigned, not removed"
         );
+    }
+
+    /// A conflict names every action in the interface's language: each one the client's
+    /// grammar knows has words, and the words are in the Italian catalogue.
+    #[test]
+    fn every_action_of_the_grammar_is_named_in_the_catalogue() {
+        let grammar = include_str!("../../athanor-sulphur-client/src/shortcuts/grammar.rs");
+        let block = |from: &str| -> Vec<&str> {
+            let rest = grammar.split_once(from).expect(from).1;
+            rest.split_once("\n];")
+                .expect("the end of the table")
+                .0
+                .lines()
+                .collect()
+        };
+        let quoted = |line: &str| line.split('"').nth(1).map(str::to_owned);
+        let mut identities: Vec<String> = block("const SYSTEMS: &[&str] = &[")
+            .into_iter()
+            .filter_map(quoted)
+            .map(|system| format!("system:{system}"))
+            .collect();
+        assert!(identities.len() > 20, "the system actions are read");
+        let choices = [
+            ("Argument::Workspace", "3"),
+            ("DIRECTIONS", "left right up down"),
+            ("FOCUS", "left right up down in out"),
+            ("RESIZE", "inwards outwards"),
+            ("ORIENTATIONS", "horizontal vertical"),
+            ("Argument::Command", "foot"),
+            ("Argument::None", ""),
+        ];
+        let actions = grammar
+            .split_once("const ACTIONS: &[(&str, Argument)] = &[")
+            .expect("ACTIONS")
+            .1;
+        let actions = actions.split_once("\n];").expect("its end").0;
+        for entry in actions.split("\n    (").skip(1) {
+            let name = entry.split('"').nth(1).expect("a name");
+            if name == "system" {
+                continue;
+            }
+            let argument = choices
+                .iter()
+                .find(|(kind, _)| entry.contains(kind))
+                .expect("a known argument")
+                .1;
+            if argument.is_empty() {
+                identities.push(name.to_owned());
+            }
+            identities.extend(
+                argument
+                    .split_whitespace()
+                    .map(|value| format!("{name}:{value}")),
+            );
+        }
+        assert!(
+            identities.len() > 60,
+            "the actions are read: {identities:?}"
+        );
+        let catalogue =
+            include_str!("../../../forge/specs/athanor-settings/athanor-settings-1.0.0/po/it.po");
+        for identity in identities {
+            let words = owned(&identity).or_else(|| action_words(&identity));
+            let words = words.unwrap_or_else(|| panic!("{identity} has no words"));
+            let msgid = words.replace('3', "{}").replace("foot", "{}");
+            assert!(
+                catalogue.contains(&format!("msgid \"{msgid}\"\n")),
+                "{identity}: {msgid:?} is not in it.po"
+            );
+        }
     }
 }

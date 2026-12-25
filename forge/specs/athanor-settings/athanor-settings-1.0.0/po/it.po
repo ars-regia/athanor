@@ -1685,6 +1685,350 @@ msgstr "Controllo in corso…"
 msgid "the sound service stopped"
 msgstr "il servizio audio si è interrotto"
 
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Open the app library"
+msgstr "Apri la libreria delle app"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Switch displays"
+msgstr "Cambia schermo"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Open the home folder"
+msgstr "Apri la cartella personale"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Open the launcher"
+msgstr "Apri il launcher"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Lock the screen"
+msgstr "Blocca lo schermo"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Log out"
+msgstr "Esci dalla sessione"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Play or pause"
+msgstr "Riproduci o metti in pausa"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Shut down"
+msgstr "Spegni"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Take a screenshot"
+msgstr "Cattura una schermata"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Suspend"
+msgstr "Sospendi"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Open a terminal"
+msgstr "Apri un terminale"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Turn the touchpad on or off"
+msgstr "Attiva o disattiva il touchpad"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Open the web browser"
+msgstr "Apri il browser web"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Switch to the next window"
+msgstr "Passa alla finestra successiva"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Switch to the previous window"
+msgstr "Passa alla finestra precedente"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Show the workspaces"
+msgstr "Mostra gli spazi di lavoro"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Close the window"
+msgstr "Chiudi la finestra"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Show the compositor's debugging view"
+msgstr "Mostra la vista di debug del compositor"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Disabled"
+msgstr "Disattivata"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Go to the last workspace"
+msgstr "Vai all'ultimo spazio di lavoro"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Maximise the window"
+msgstr "Massimizza la finestra"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Full screen"
+msgstr "Schermo intero"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Minimise the window"
+msgstr "Riduci a icona la finestra"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Move the workspace to the next screen"
+msgstr "Sposta lo spazio di lavoro sullo schermo successivo"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Move the workspace to the previous screen"
+msgstr "Sposta lo spazio di lavoro sullo schermo precedente"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Move the window to the last workspace"
+msgstr "Sposta la finestra sull'ultimo spazio di lavoro"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Move the window to the next screen"
+msgstr "Sposta la finestra sullo schermo successivo"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Move the window to the next workspace"
+msgstr "Sposta la finestra sullo spazio di lavoro successivo"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Move the window to the previous screen"
+msgstr "Sposta la finestra sullo schermo precedente"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Move the window to the previous workspace"
+msgstr "Sposta la finestra sullo spazio di lavoro precedente"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Send the window to the last workspace"
+msgstr "Invia la finestra all'ultimo spazio di lavoro"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Send the window to the next screen"
+msgstr "Invia la finestra allo schermo successivo"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Send the window to the next workspace"
+msgstr "Invia la finestra allo spazio di lavoro successivo"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Send the window to the previous screen"
+msgstr "Invia la finestra allo schermo precedente"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Send the window to the previous workspace"
+msgstr "Invia la finestra allo spazio di lavoro precedente"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Go to the next screen"
+msgstr "Vai allo schermo successivo"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Go to the next workspace"
+msgstr "Vai allo spazio di lavoro successivo"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Go to the previous screen"
+msgstr "Vai allo schermo precedente"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Go to the previous workspace"
+msgstr "Vai allo spazio di lavoro precedente"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Swap windows"
+msgstr "Scambia le finestre"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "End the session"
+msgstr "Termina la sessione"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Change the tiling orientation"
+msgstr "Cambia l'orientamento delle finestre affiancate"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Stack or unstack windows"
+msgstr "Impila o separa le finestre"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Show the window on every workspace"
+msgstr "Mostra la finestra su tutti gli spazi di lavoro"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Turn tiling on or off"
+msgstr "Attiva o disattiva l'affiancamento"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Float or tile the window"
+msgstr "Rendi la finestra mobile o affiancata"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Zoom in"
+msgstr "Ingrandisci"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Zoom out"
+msgstr "Riduci"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Show the panels"
+msgstr "Mostra i pannelli"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Move the focus between the window and the panels"
+msgstr "Sposta lo stato attivo tra finestra e pannelli"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Change the keyboard light"
+msgstr "Cambia la luce della tastiera"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Tile side by side"
+msgstr "Affianca in orizzontale"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Tile one above the other"
+msgstr "Affianca in verticale"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Shrink the window"
+msgstr "Restringi la finestra"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Grow the window"
+msgstr "Allarga la finestra"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Focus into the group"
+msgstr "Entra nel gruppo di finestre"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Focus out of the group"
+msgstr "Esci dal gruppo di finestre"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Focus the window to the left"
+msgstr "Attiva la finestra a sinistra"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Move the window left"
+msgstr "Sposta la finestra a sinistra"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Move the window to the screen to the left"
+msgstr "Sposta la finestra sullo schermo a sinistra"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Send the window to the screen to the left"
+msgstr "Invia la finestra allo schermo a sinistra"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Go to the screen to the left"
+msgstr "Vai allo schermo a sinistra"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Move the workspace to the screen to the left"
+msgstr "Sposta lo spazio di lavoro sullo schermo a sinistra"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Focus the window to the right"
+msgstr "Attiva la finestra a destra"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Move the window right"
+msgstr "Sposta la finestra a destra"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Move the window to the screen to the right"
+msgstr "Sposta la finestra sullo schermo a destra"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Send the window to the screen to the right"
+msgstr "Invia la finestra allo schermo a destra"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Go to the screen to the right"
+msgstr "Vai allo schermo a destra"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Move the workspace to the screen to the right"
+msgstr "Sposta lo spazio di lavoro sullo schermo a destra"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Focus the window above"
+msgstr "Attiva la finestra in alto"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Move the window up"
+msgstr "Sposta la finestra in alto"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Move the window to the screen above"
+msgstr "Sposta la finestra sullo schermo in alto"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Send the window to the screen above"
+msgstr "Invia la finestra allo schermo in alto"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Go to the screen above"
+msgstr "Vai allo schermo in alto"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Move the workspace to the screen above"
+msgstr "Sposta lo spazio di lavoro sullo schermo in alto"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Focus the window below"
+msgstr "Attiva la finestra in basso"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Move the window down"
+msgstr "Sposta la finestra in basso"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Move the window to the screen below"
+msgstr "Sposta la finestra sullo schermo in basso"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Send the window to the screen below"
+msgstr "Invia la finestra allo schermo in basso"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Go to the screen below"
+msgstr "Vai allo schermo in basso"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+msgid "Move the workspace to the screen below"
+msgstr "Sposta lo spazio di lavoro sullo schermo in basso"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+#, rust-format
+msgid "Workspace {}"
+msgstr "Spazio di lavoro {}"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+#, rust-format
+msgid "Move the window to workspace {}"
+msgstr "Sposta la finestra sullo spazio di lavoro {}"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+#, rust-format
+msgid "Send the window to workspace {}"
+msgstr "Invia la finestra allo spazio di lavoro {}"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs
+#, rust-format
+msgid "Run {}"
+msgstr "Esegui {}"
+
 #~ msgid "The password was not accepted. Try again."
 #~ msgstr "La password non è stata accettata. Riprova."
 
