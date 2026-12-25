@@ -92,7 +92,11 @@ impl Page for About {
 /// system as verified. A refused update is the shield's to say, not About's, so that badge
 /// reads plain "Not verified", as every state that was not read or not trusted does.
 fn trust_text(read: Option<&Result<State, ReadError>>, now: i64) -> String {
-    let Some(Ok(state)) = read else {
+    let Some(read) = read else {
+        // The answer is pending: no verdict yet.
+        return tr("Checking\u{2026}");
+    };
+    let Ok(state) = read else {
         return tr("Not verified");
     };
     match athanor_trust_state::badge(state, now) {
@@ -188,7 +192,7 @@ mod tests {
         ] {
             assert_eq!(trust_text(Some(&read), NOW), not_verified, "{read:?}");
         }
-        assert_eq!(trust_text(None, NOW), not_verified, "not yet read");
+        assert_eq!(trust_text(None, NOW), tr("Checking\u{2026}"), "not yet read");
     }
 
     #[test]

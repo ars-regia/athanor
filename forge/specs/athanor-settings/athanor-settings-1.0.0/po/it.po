@@ -1677,6 +1677,10 @@ msgstr "Gruppi"
 msgid "No results"
 msgstr "Nessun risultato"
 
+#: src/pages/about.rs
+msgid "Checking…"
+msgstr "Controllo in corso…"
+
 #~ msgid "The password was not accepted. Try again."
 #~ msgstr "La password non è stata accettata. Riprova."
 

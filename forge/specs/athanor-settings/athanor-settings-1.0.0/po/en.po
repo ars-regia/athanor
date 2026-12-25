@@ -1676,6 +1676,10 @@ msgstr "Groups"
 msgid "No results"
 msgstr "No results"
 
+#: src/pages/about.rs
+msgid "Checking…"
+msgstr "Checking…"
+
 #~ msgid "The password was not accepted. Try again."
 #~ msgstr "The password was not accepted. Try again."
 
