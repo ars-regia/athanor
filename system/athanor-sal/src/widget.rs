@@ -3,7 +3,7 @@
 
 use crate::accelerator::{Accelerator, AcceleratorId, AcceleratorKey, AcceleratorScope};
 use crate::focus;
-use crate::text::{keeps, printable, Brush, TextContext, TextField, TextStyle};
+use crate::text::{keeps, printable, Brush, Step, TextContext, TextField, TextStyle};
 use crate::theme::{Rgba, Theme, TitleBarStyle};
 use crate::wrap::{self, Wrap};
 use accesskit::NodeId;
@@ -1033,25 +1033,65 @@ pub enum Key {
     Cut,
     /// Ctrl+V: pastes the clipboard into a field.
     Paste,
-    /// Ctrl+Left: the month before on a calendar; elsewhere the left arrow.
+    /// Ctrl+Left: the month before on a calendar, a word to the left in a field; elsewhere the
+    /// left arrow.
     ControlLeft,
-    /// Ctrl+Right: the month after on a calendar; elsewhere the right arrow.
+    /// Ctrl+Right: the month after on a calendar, a word to the right in a field; elsewhere the
+    /// right arrow.
     ControlRight,
     /// Ctrl+Up: the year before on a calendar; elsewhere the up arrow.
     ControlUp,
     /// Ctrl+Down: the year after on a calendar; elsewhere the down arrow.
     ControlDown,
+    /// Shift+Home: selects to the start of a field's line; elsewhere Home.
+    SelectHome,
+    /// Shift+End: selects to the end of a field's line; elsewhere End.
+    SelectEnd,
+    /// Ctrl+Home: the start of a field's text; elsewhere Home.
+    ControlHome,
+    /// Ctrl+End: the end of a field's text; elsewhere End.
+    ControlEnd,
+    /// Ctrl+Shift+Home: selects to the start of a field's text; elsewhere Home.
+    SelectControlHome,
+    /// Ctrl+Shift+End: selects to the end of a field's text; elsewhere End.
+    SelectControlEnd,
+    /// Ctrl+Shift+Left: selects a word to the left in a field; elsewhere Shift+Left.
+    SelectControlLeft,
+    /// Ctrl+Shift+Right: selects a word to the right in a field; elsewhere Shift+Right.
+    SelectControlRight,
+    /// Ctrl+Backspace: deletes the word before a field's caret; elsewhere Backspace.
+    ControlBackspace,
+    /// Ctrl+Delete: deletes the word after a field's caret; elsewhere Delete.
+    ControlDelete,
+    /// Ctrl+Z: takes back a field's last edit.
+    Undo,
+    /// Ctrl+Shift+Z: does again the edit of a field that [`Key::Undo`] took back.
+    Redo,
 }
 
 impl Key {
-    /// The arrow a Ctrl+arrow is outside a calendar, its Ctrl left to the modifiers: what an
-    /// application's key hook and every other widget read.
+    /// The arrow a Ctrl+arrow is outside a calendar and a field, its Ctrl left to the
+    /// modifiers: what an application's key hook and every other widget read.
     pub(crate) fn control_arrow(&self) -> Option<Key> {
         match self {
             Key::ControlLeft => Some(Key::Left),
             Key::ControlRight => Some(Key::Right),
             Key::ControlUp => Some(Key::Up),
             Key::ControlDown => Some(Key::Down),
+            _ => None,
+        }
+    }
+
+    /// The key that one a field alone tells apart is to an application's key hook and to every
+    /// other widget.
+    pub(crate) fn outside_a_field(&self) -> Option<Key> {
+        match self {
+            Key::SelectHome | Key::ControlHome | Key::SelectControlHome => Some(Key::Home),
+            Key::SelectEnd | Key::ControlEnd | Key::SelectControlEnd => Some(Key::End),
+            Key::SelectControlLeft => Some(Key::SelectLeft),
+            Key::SelectControlRight => Some(Key::SelectRight),
+            Key::ControlBackspace => Some(Key::Backspace),
+            Key::ControlDelete => Some(Key::Delete),
             _ => None,
         }
     }
@@ -4053,7 +4093,9 @@ impl Ui {
             .flatten()
     }
 
-    /// Handles a key: a focused field takes text, deletion and the horizontal arrows; otherwise
+    /// Handles a key: a focused field takes text, deletion, the horizontal arrows, Home and End,
+    /// with their Ctrl and Shift forms, undo and redo (a password field keeps no edit to take
+    /// back, and is one word to all of them); otherwise
     /// Tab and Shift+Tab walk the logical order, the arrows the visual one, and Enter activates;
     /// Space activates at its release ([`Ui::release_key`]). A focused slider takes the arrows (Right moves the knob right, which lowers the
     /// value when mirrored; Up and Down are not mirrored), Page Up and Page Down (ten steps) and
@@ -4128,6 +4170,13 @@ impl Ui {
             }
             return KeyOutcome::taken(Some(Event::Escape));
         }
+        let focused = self.focus;
+        let in_field = focused
+            .is_some_and(|id| matches!(self.widgets[id].kind, Kind::Field(_) | Kind::TextArea(_)));
+        let key = key.map(|k| match k.outside_a_field() {
+            Some(plain) if !in_field => plain,
+            _ => k,
+        });
         if let Some(k) = &key {
             if let Some(done) = self.calendar_key(k) {
                 return KeyOutcome::taken(done);
@@ -4139,23 +4188,22 @@ impl Ui {
                 return KeyOutcome::taken(done);
             }
         }
-        // Outside a calendar, Ctrl leaves an arrow what it is.
-        let key = key.map(|k| k.control_arrow().unwrap_or(k));
-        let focused = self.focus;
         if let Some(id) = focused {
             let multiline = matches!(self.widgets[id].kind, Kind::TextArea(_));
             if let Kind::Field(field) | Kind::TextArea(field) = &mut self.widgets[id].kind {
-                // A field keeps Ctrl+Z and Ctrl+Shift+Z (SR11) so window accelerators do not
-                // steal undo/redo while editing text.
-                if let Some(accel) = accelerator {
-                    let is_undo = accel.matches(&Accelerator::char('z').ctrl())
-                        || accel.matches(&Accelerator::char('z').ctrl().shift());
-                    if is_undo {
-                        return KeyOutcome::taken(None);
-                    }
-                }
                 let Some(key) = key else {
-                    return KeyOutcome::ignored();
+                    // A field keeps Ctrl+Z and Ctrl+Shift+Z (SR11), on the key another of the
+                    // layouts has Z on too, so window accelerators do not steal undo and redo
+                    // while editing text.
+                    let undo = accelerator.is_some_and(|accel| {
+                        accel.matches(&Accelerator::char('z').ctrl())
+                            || accel.matches(&Accelerator::char('z').ctrl().shift())
+                    });
+                    return if undo {
+                        KeyOutcome::taken(None)
+                    } else {
+                        KeyOutcome::ignored()
+                    };
                 };
                 let cx = &mut self.text;
                 let before = field.selection();
@@ -4192,14 +4240,48 @@ impl Ui {
                         field.right(cx);
                         false
                     }
-                    Key::Up if multiline => {
+                    Key::Up | Key::ControlUp if multiline => {
                         field.up(cx);
                         false
                     }
-                    Key::Down if multiline => {
+                    Key::Down | Key::ControlDown if multiline => {
                         field.down(cx);
                         false
                     }
+                    Key::ControlLeft | Key::SelectControlLeft => {
+                        field.step(cx, Step::WordLeft, key == Key::SelectControlLeft);
+                        false
+                    }
+                    Key::ControlRight | Key::SelectControlRight => {
+                        field.step(cx, Step::WordRight, key == Key::SelectControlRight);
+                        false
+                    }
+                    Key::Home | Key::SelectHome => {
+                        field.step(cx, Step::LineStart, key == Key::SelectHome);
+                        false
+                    }
+                    Key::End | Key::SelectEnd => {
+                        field.step(cx, Step::LineEnd, key == Key::SelectEnd);
+                        false
+                    }
+                    Key::ControlHome | Key::SelectControlHome => {
+                        field.step(cx, Step::TextStart, key == Key::SelectControlHome);
+                        false
+                    }
+                    Key::ControlEnd | Key::SelectControlEnd => {
+                        field.step(cx, Step::TextEnd, key == Key::SelectControlEnd);
+                        false
+                    }
+                    Key::ControlBackspace => {
+                        field.delete_word(cx, true);
+                        true
+                    }
+                    Key::ControlDelete => {
+                        field.delete_word(cx, false);
+                        true
+                    }
+                    Key::Undo => field.undo(cx),
+                    Key::Redo => field.redo(cx),
                     Key::SelectLeft => {
                         field.select_left(cx);
                         false
@@ -4228,7 +4310,10 @@ impl Ui {
                         false
                     }
                     Key::Menu => return KeyOutcome::taken(Some(Event::ContextMenu(id))),
-                    _ => return self.navigate_key(key),
+                    _ => {
+                        let plain = key.control_arrow();
+                        return self.navigate_key(plain.unwrap_or(key));
+                    }
                 };
                 // A new selection is the primary selection, as in GTK's entries.
                 let selected = (field.selection() != before).then(|| field.selected_text());
@@ -4247,11 +4332,11 @@ impl Ui {
         let Some(key) = key else {
             return KeyOutcome::ignored();
         };
-        // Outside a field, Shift leaves an arrow what it is.
+        // Outside a field, Shift leaves an arrow what it is, and outside a calendar Ctrl does.
         let key = match key {
             Key::SelectLeft => Key::Left,
             Key::SelectRight => Key::Right,
-            key => key,
+            key => key.control_arrow().unwrap_or(key),
         };
         if let Some(id) = focused {
             // A group of radios: the arrows move the choice along the group and wrap round, left
@@ -8308,6 +8393,140 @@ mod tests {
             ui.press_key(None, Some(Accelerator::char('z').ctrl().shift())),
             Some(Event::Accelerator(ctrl_shift_z))
         );
+    }
+
+    #[test]
+    fn a_field_takes_back_an_edit_before_an_accelerator_reads_the_key() {
+        let mut ui = Ui::new("Editor", Theme::default(), false);
+        let field = ui.field(Ui::ROOT, "Path", "/home");
+        let button = ui.add(Ui::ROOT, Kind::Button("Go".into()));
+        ui.layout();
+        let undo = Accelerator::char('z').ctrl();
+        let redo = Accelerator::char('z').ctrl().shift();
+        let taken = ui.add_accelerator(AcceleratorScope::Window, undo);
+        ui.set_focus(Some(field));
+        ui.key(Key::End);
+        ui.key(Key::Text("/me".into()));
+        let edited = Some(Event::Edited(field));
+        assert_eq!(ui.press_key(Some(Key::Undo), Some(undo)), edited);
+        assert_eq!(ui.field_text(field).as_deref(), Some("/home"));
+        // With nothing left to take back the field still keeps the key.
+        assert_eq!(ui.press_key(Some(Key::Undo), Some(undo)), None);
+        assert_eq!(ui.press_key(Some(Key::Redo), Some(redo)), edited);
+        assert_eq!(ui.field_text(field).as_deref(), Some("/home/me"));
+        ui.set_focus(Some(button));
+        let event = ui.press_key(Some(Key::Undo), Some(undo));
+        assert_eq!(event, Some(Event::Accelerator(taken)));
+    }
+
+    #[test]
+    fn a_field_moves_selects_and_deletes_by_words_and_to_its_ends() {
+        let mut ui = Ui::new("Editor", Theme::default(), false);
+        let field = ui.field(Ui::ROOT, "Name", "");
+        ui.layout();
+        ui.set_focus(Some(field));
+        ui.commit("one two three");
+        ui.take_clips();
+        let mut at = |key: Key| {
+            assert_eq!(ui.key(key), None);
+            (ui.field_range(field), ui.take_clips().pop())
+        };
+        assert_eq!(at(Key::ControlLeft), (Some((8, 8)), None));
+        assert_eq!(at(Key::Home), (Some((0, 0)), None));
+        assert_eq!(at(Key::ControlRight), (Some((3, 3)), None));
+        // A selection made with these keys is the primary selection, as with Shift+Left.
+        let two = Clip::Select(" two".into());
+        assert_eq!(at(Key::SelectControlRight), (Some((3, 7)), Some(two)));
+        assert_eq!(at(Key::End), (Some((13, 13)), Some(Clip::Unselect)));
+        let whole = || Some(Clip::Select("one two three".into()));
+        assert_eq!(at(Key::SelectHome), (Some((13, 0)), whole()));
+        assert_eq!(at(Key::ControlEnd).0, Some((13, 13)));
+        assert_eq!(at(Key::SelectControlHome), (Some((13, 0)), whole()));
+        assert_eq!(at(Key::ControlHome).0, Some((0, 0)));
+        assert_eq!(at(Key::SelectEnd), (Some((0, 13)), whole()));
+        assert_eq!(at(Key::Home).0, Some((0, 0)));
+        assert_eq!(at(Key::SelectControlEnd), (Some((0, 13)), whole()));
+        assert_eq!(at(Key::End).0, Some((13, 13)));
+        let three = Clip::Select("three".into());
+        assert_eq!(at(Key::SelectControlLeft), (Some((13, 8)), Some(three)));
+
+        ui.key(Key::End);
+        assert_eq!(ui.key(Key::ControlBackspace), Some(Event::Edited(field)));
+        assert_eq!(ui.field_text(field).as_deref(), Some("one two "));
+        ui.key(Key::Home);
+        assert_eq!(ui.key(Key::ControlDelete), Some(Event::Edited(field)));
+        assert_eq!(ui.field_text(field).as_deref(), Some("two "));
+    }
+
+    #[test]
+    fn a_password_field_is_one_word_to_the_keys_and_gives_nothing_out() {
+        let mut ui = Ui::new("Wi-Fi", Theme::default(), false);
+        let plain = ui.password(Ui::ROOT, "Password");
+        ui.layout();
+        ui.set_focus(Some(plain));
+        ui.key(Key::Text("one two".into()));
+        let (mut lock, trusted, _) = trusted("one two");
+        for (ui, field, is_trusted) in [(&mut ui, plain, false), (&mut lock, trusted, true)] {
+            // The keys that select, and what Ctrl+C and Ctrl+X do with it.
+            for (key, to) in [
+                (Key::SelectControlLeft, 0),
+                (Key::SelectControlRight, 7),
+                (Key::SelectHome, 0),
+                (Key::SelectEnd, 7),
+                (Key::SelectControlHome, 0),
+                (Key::SelectControlEnd, 7),
+            ] {
+                ui.set_field_range(field, (masks(5), masks(5)));
+                ui.key(key.clone());
+                let anchor = if is_trusted { to } else { 5 };
+                assert_eq!(
+                    ui.field_range(field),
+                    Some((masks(anchor), masks(to))),
+                    "{key:?}"
+                );
+                ui.key(Key::Copy);
+                ui.key(Key::Cut);
+                let clips = ui.take_clips();
+                assert!(clips.is_empty(), "{key:?}: {clips:?}");
+            }
+            for (key, to) in [(Key::ControlLeft, 0), (Key::ControlRight, 7)] {
+                ui.set_field_range(field, (masks(5), masks(5)));
+                ui.key(key.clone());
+                assert_eq!(ui.field_range(field), Some((masks(to), masks(to))));
+            }
+            ui.set_field_range(field, (masks(5), masks(5)));
+            assert_eq!(ui.key(Key::ControlDelete), Some(Event::Edited(field)));
+            assert_eq!(ui.password_text(field), Some("one t"));
+            // Nothing brings back what was deleted.
+            assert_eq!((ui.key(Key::Undo), ui.key(Key::Redo)), (None, None));
+            assert_eq!(ui.password_text(field), Some("one t"));
+            assert_eq!(ui.key(Key::ControlBackspace), Some(Event::Edited(field)));
+            assert_eq!(ui.password_text(field), Some(""));
+            assert_eq!((ui.key(Key::Undo), ui.key(Key::Redo)), (None, None));
+            assert_eq!(ui.password_text(field), Some(""));
+            assert_eq!(ui.field_text(field).as_deref(), Some(""));
+        }
+    }
+
+    #[test]
+    fn outside_a_field_the_keys_of_a_field_are_the_ones_they_were() {
+        let mut ui = Ui::new("Settings", Theme::default(), false);
+        let slider = ui
+            .slider(Ui::ROOT, "Volume", 0.0, 100.0, 1.0, 40.0)
+            .expect("a slider");
+        ui.layout();
+        ui.set_focus(Some(slider));
+        for (key, value) in [
+            (Key::SelectEnd, 100.0),
+            (Key::ControlHome, 0.0),
+            (Key::ControlEnd, 100.0),
+            (Key::SelectControlLeft, 99.0),
+            (Key::ControlLeft, 98.0),
+        ] {
+            ui.key(key.clone());
+            assert_eq!(ui.value(slider), Some(value), "{key:?}");
+        }
+        assert_eq!(ui.key(Key::Undo), None);
     }
 
     #[test]

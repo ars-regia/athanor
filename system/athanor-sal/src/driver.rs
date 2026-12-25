@@ -294,13 +294,15 @@ pub trait Application {
     ///
     /// Only the keys a [`Key`] names come here: Tab and Shift+Tab, the arrows, Home, End,
     /// Page Up, Page Down, Enter, Backspace, Delete, Escape, Menu and Shift+F10, Ctrl+A, Ctrl+C,
-    /// Ctrl+X and Ctrl+V, and a key that types text, which comes as [`Key::Text`] whatever the
-    /// modifiers held, Alt or Super included. Shift with Left or Right comes as
-    /// [`Key::SelectLeft`] or [`Key::SelectRight`], and Ctrl with an arrow as the arrow, with
-    /// `modifiers.ctrl`: only a calendar reads it apart. The other keys reach neither this call nor
-    /// the widgets: the function keys but Shift+F10, Ctrl with any other letter, and the other
-    /// keys that type nothing, such as Insert. A shortcut capture that records
-    /// ([`crate::Ui::shortcut_capture`]) takes every key, these included, before this call.
+    /// Ctrl+X, Ctrl+V, Ctrl+Z and Ctrl+Shift+Z, and a key that types text, which comes as
+    /// [`Key::Text`] whatever the modifiers held, Alt or Super included. Shift with Left or
+    /// Right comes as [`Key::SelectLeft`] or [`Key::SelectRight`]; Ctrl with an arrow, Home, End,
+    /// Backspace or Delete comes as that key, with `modifiers.ctrl`, and Shift with Home or End
+    /// as that key, with `modifiers.shift`: only a calendar and a field read them apart. The
+    /// other keys reach neither this call nor the widgets: the function keys but Shift+F10, Ctrl
+    /// with any other letter, and the other keys that type nothing, such as Insert. A shortcut
+    /// capture that records ([`crate::Ui::shortcut_capture`]) takes every key, these included,
+    /// before this call.
     fn key(
         &mut self,
         _shell: &mut Shell,
@@ -3789,11 +3791,11 @@ impl App {
         // A key shows the ring, the application's hook's too (AX8's `:focus-visible`).
         self.key_shows_ring(id);
         if let Some(ref mut k) = key {
-            let arrow = k.control_arrow();
+            let plain = k.outside_a_field().or_else(|| k.control_arrow());
             if self.shell.get_mut(id).is_some()
                 && self
                     .application
-                    .key(&mut self.shell, id, arrow.as_ref().unwrap_or(k), modifiers)
+                    .key(&mut self.shell, id, plain.as_ref().unwrap_or(k), modifiers)
             {
                 self.changed(id, None);
                 return forget(k);
@@ -4564,8 +4566,20 @@ fn named_key(keysym: Keysym, ctrl: bool, shift: bool) -> Option<Key> {
         Keysym::Tab if shift => Key::BackTab,
         Keysym::Tab => Key::Tab,
         Keysym::ISO_Left_Tab => Key::BackTab,
+        Keysym::Left if ctrl && shift => Key::SelectControlLeft,
+        Keysym::Right if ctrl && shift => Key::SelectControlRight,
+        Keysym::Home if ctrl && shift => Key::SelectControlHome,
+        Keysym::End if ctrl && shift => Key::SelectControlEnd,
+        Keysym::z | Keysym::Z if ctrl && shift => Key::Redo,
         Keysym::Left if shift => Key::SelectLeft,
         Keysym::Right if shift => Key::SelectRight,
+        Keysym::Home if shift => Key::SelectHome,
+        Keysym::End if shift => Key::SelectEnd,
+        Keysym::Home if ctrl => Key::ControlHome,
+        Keysym::End if ctrl => Key::ControlEnd,
+        Keysym::BackSpace if ctrl => Key::ControlBackspace,
+        Keysym::Delete if ctrl => Key::ControlDelete,
+        Keysym::z | Keysym::Z if ctrl => Key::Undo,
         Keysym::Left if ctrl => Key::ControlLeft,
         Keysym::Right if ctrl => Key::ControlRight,
         Keysym::Up if ctrl => Key::ControlUp,
@@ -5042,6 +5056,58 @@ mod tests {
         }
         assert_eq!(Key::Up.control_arrow(), None, "an arrow is itself");
         assert_eq!(Key::Text("a".into()).control_arrow(), None);
+    }
+
+    /// The keys a field edits with, and what an application's hook reads in their place: the
+    /// keys it read before a field told them apart.
+    #[test]
+    fn a_field_has_the_editing_keys_and_an_application_reads_the_plain_ones() {
+        let keys = [
+            (Keysym::Home, false, true, Key::SelectHome, Key::Home),
+            (Keysym::End, false, true, Key::SelectEnd, Key::End),
+            (Keysym::Home, true, false, Key::ControlHome, Key::Home),
+            (Keysym::End, true, false, Key::ControlEnd, Key::End),
+            (Keysym::Home, true, true, Key::SelectControlHome, Key::Home),
+            (Keysym::End, true, true, Key::SelectControlEnd, Key::End),
+            (
+                Keysym::Left,
+                true,
+                true,
+                Key::SelectControlLeft,
+                Key::SelectLeft,
+            ),
+            (
+                Keysym::Right,
+                true,
+                true,
+                Key::SelectControlRight,
+                Key::SelectRight,
+            ),
+            (
+                Keysym::BackSpace,
+                true,
+                false,
+                Key::ControlBackspace,
+                Key::Backspace,
+            ),
+            (Keysym::Delete, true, false, Key::ControlDelete, Key::Delete),
+        ];
+        for (keysym, ctrl, shift, key, plain) in keys {
+            assert_eq!(named_key(keysym, ctrl, shift), Some(key.clone()));
+            assert_eq!(key.outside_a_field(), Some(plain), "{key:?}");
+        }
+        for (keysym, shift, key) in [
+            (Keysym::z, false, Key::Undo),
+            (Keysym::Z, false, Key::Undo),
+            (Keysym::Z, true, Key::Redo),
+            (Keysym::z, true, Key::Redo),
+        ] {
+            assert_eq!(named_key(keysym, true, shift), Some(key));
+            assert_eq!(named_key(keysym, false, shift), None, "a letter is typed");
+        }
+        assert_eq!(named_key(Keysym::Home, false, false), Some(Key::Home));
+        assert_eq!(Key::Home.outside_a_field(), None);
+        assert_eq!(Key::Undo.outside_a_field(), None);
     }
 
     #[test]
