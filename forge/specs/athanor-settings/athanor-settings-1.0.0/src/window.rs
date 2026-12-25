@@ -1116,7 +1116,7 @@ Group(\"System\") 400@1.000
     Label(\"Athanor 1.0\") 400@1.000
   Row 400@1.000
     Label(\"System integrity\") 400@0.885
-    Label(\"Not verified\") 400@1.000
+    Label(\"Checking…\") 400@1.000
 Group(\"Hardware\") 400@1.000
   Label(\"Hardware\") 600@0.885
   Row 400@1.000
