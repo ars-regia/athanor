@@ -723,6 +723,7 @@ impl<S: Copy + Eq> Screen<S> {
     pub fn finished<C: Compositor<Surface = S>>(&mut self, shell: &mut C) {
         self.shown.clear();
         self.under_pointer = None;
+        self.asking = None;
         self.opener = None;
         // The next lock's field takes input only once that lock holds.
         self.sensitive = false;
@@ -1814,6 +1815,22 @@ mod tests {
         rig.open(3);
         rig.open(4);
         assert_eq!(card_on(&rig), 3);
+    }
+
+    #[test]
+    fn a_question_left_open_does_not_hold_the_next_card() {
+        let mut rig = Rig::locked(unreachable());
+        let card = rig.screen.card().expect("a card").1;
+        rig.screen.clicked(&mut rig.shell, 1, card.restart);
+        point(&mut rig, 2);
+        assert_eq!(card_on(&rig), 1, "held by its question");
+        rig.shell.uis.clear();
+        rig.screen.finished(&mut rig.shell);
+        rig.open(3);
+        rig.open(4);
+        rig.screen.locked(&mut rig.shell);
+        point(&mut rig, 4);
+        assert_eq!(card_on(&rig), 4, "the new lock asks nothing");
     }
 
     #[test]
