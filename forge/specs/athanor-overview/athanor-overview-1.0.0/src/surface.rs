@@ -201,6 +201,20 @@ fn owed(indicator: Option<&Indicator>, now: Duration) -> bool {
     indicator.is_some_and(|i| i.shown(now))
 }
 
+/// What a turn has to say on each surface, said once its rebuilds are done: a rebuild
+/// replaces the widgets, and an announcement waiting on them with it.
+struct Speech<K>(HashMap<K, (String, Priority)>);
+
+impl<K: Eq + Hash> Speech<K> {
+    /// The later text stands, but a failure is not talked over.
+    fn say(&mut self, surface: K, text: String, priority: Priority) {
+        let failed = matches!(self.0.get(&surface), Some((_, Priority::Assertive)));
+        if priority == Priority::Assertive || !failed {
+            self.0.insert(surface, (text, priority));
+        }
+    }
+}
+
 /// An open menu: its popup and what each item does.
 struct OpenMenu {
     popup: SurfaceId,
@@ -333,6 +347,8 @@ pub struct Overview {
     menu: Option<OpenMenu>,
     /// The moves sent and not yet seen in the strips.
     moving: drag::Pending<WindowId, WorkspaceId, Moving>,
+    /// Said at the end of the turn.
+    speech: Speech<SurfaceId>,
     epoch: Instant,
 }
 
@@ -397,6 +413,7 @@ impl Overview {
             last_wheel: None,
             menu: None,
             moving: drag::Pending::default(),
+            speech: Speech(HashMap::new()),
             epoch: Instant::now(),
             clear,
         };
@@ -818,21 +835,18 @@ impl Overview {
         }
         self.rebuild(shell, surface);
         self.refresh_jobs();
-        if let Some(ui) = shell.ui_mut(surface) {
-            ui.announce(&a11y::workspace(index.saturating_add(1)), Priority::Polite);
-        }
+        let text = a11y::workspace(index.saturating_add(1));
+        self.speech.say(surface, text, Priority::Polite);
         true
     }
 
-    /// Shows `message` on `surface` and says it at once.
+    /// Shows `message` on `surface` and says it.
     fn tell(&mut self, shell: &mut Shell, surface: SurfaceId, message: String) {
         if let Some(output) = self.outputs.get_mut(&surface) {
             output.notice = Some(message.clone());
         }
         self.rebuild(shell, surface);
-        if let Some(ui) = shell.ui_mut(surface) {
-            ui.announce(&message, Priority::Assertive);
-        }
+        self.speech.say(surface, message, Priority::Assertive);
     }
 
     /// Says what an action did, and takes away what an earlier one could not do.
@@ -841,9 +855,8 @@ impl Overview {
         if cleared.is_some() {
             self.rebuild(shell, surface);
         }
-        if let Some(ui) = shell.ui_mut(surface) {
-            ui.announce(message, Priority::Polite);
-        }
+        self.speech
+            .say(surface, message.to_owned(), Priority::Polite);
     }
 
     /// Hides the overview at a key that types, and opens the launcher (OV9). Sulphur has no
@@ -1253,9 +1266,8 @@ impl Overview {
                 tracing::warn!(%error, "the workspace indicator cannot show");
             }
         }
-        if let Some(ui) = shell.ui_mut(surface) {
-            ui.announce(&a11y::workspace(active.saturating_add(1)), Priority::Polite);
-        }
+        let text = a11y::workspace(active.saturating_add(1));
+        self.speech.say(surface, text, Priority::Polite);
         let inputs = self.inputs.clone();
         glib::timeout_add_local_once(athanor_overview::indicator::SHOWN_FOR, move || {
             inputs
@@ -1562,6 +1574,12 @@ impl Application for Overview {
             self.compositor(shell);
         } else if dirty && self.shown() {
             self.rebuild_all(shell);
+        }
+        // After every rebuild of the turn: a later one would drop what a surface has to say.
+        for (surface, (text, priority)) in self.speech.0.drain() {
+            if let Some(ui) = shell.ui_mut(surface) {
+                ui.announce(&text, priority);
+            }
         }
         if self.client.is_closed() {
             shell.fail("the compositor client closed".into());
@@ -2178,6 +2196,16 @@ mod tests {
         assert!(joins(true, Mode::Indicator(1)));
         assert!(!joins(true, Mode::Shown), "already shown");
         assert!(!joins(false, Mode::Hidden));
+    }
+
+    #[test]
+    fn a_failure_is_not_talked_over_in_the_same_turn() {
+        let mut speech = Speech(HashMap::new());
+        speech.say(1, "failed".into(), Priority::Assertive);
+        speech.say(1, "Workspace 2".into(), Priority::Polite);
+        speech.say(2, "moved".into(), Priority::Polite);
+        assert!(speech.0[&1] == ("failed".to_owned(), Priority::Assertive));
+        assert!(speech.0[&2] == ("moved".to_owned(), Priority::Polite));
     }
 
     #[test]
