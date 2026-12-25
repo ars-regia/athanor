@@ -210,6 +210,7 @@ impl Page for Power {
     }
 
     fn leave(&mut self) {
+        self.bound.saved();
         if let Some(page) = &mut self.battery {
             page.discarded();
         }

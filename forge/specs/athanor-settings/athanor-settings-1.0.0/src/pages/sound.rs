@@ -444,6 +444,7 @@ impl Page for Sound {
     }
 
     fn leave(&mut self) {
+        self.bound.saved();
         if let Some(audio) = self.audio.get_mut() {
             audio.discarded();
         }

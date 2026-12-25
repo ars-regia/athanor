@@ -791,6 +791,8 @@ mod tests {
     struct Late(Rc<Cell<bool>>);
 
     impl pages::Page for Late {
+        fn leave(&mut self) {}
+
         fn refusal(&mut self) -> Option<String> {
             None
         }

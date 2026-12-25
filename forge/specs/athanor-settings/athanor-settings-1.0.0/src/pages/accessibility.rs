@@ -340,6 +340,10 @@ impl Accessibility {
 }
 
 impl Page for Accessibility {
+    fn leave(&mut self) {
+        self.bound.saved();
+    }
+
     fn refusal(&mut self) -> Option<String> {
         self.bound.refusal()
     }
@@ -661,6 +665,9 @@ mod tests {
         harness.draw(&mut page);
         harness.toggle(&mut page, "Screen reader", true);
         assert!(says_not_saved(&harness));
+        page.leave();
+        harness.draw(&mut page);
+        assert!(page.bound.error(Control::Switch(Switch::Reader)).is_none());
     }
 
     /// The reader's second write failing leaves the reader as it was.

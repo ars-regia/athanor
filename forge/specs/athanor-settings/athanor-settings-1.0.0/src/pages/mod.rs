@@ -101,8 +101,9 @@ pub trait Page {
         Turn::Unchanged
     }
     /// The window leaves the page, for another or for the same one shown again: what the page
-    /// keeps for its next draw of the same view goes.
-    fn leave(&mut self) {}
+    /// keeps for its next draw of the same view goes, an error shown included. No default:
+    /// every page decides.
+    fn leave(&mut self);
 }
 
 /// The note of a row whose last write was refused, with the reason.

@@ -99,6 +99,10 @@ impl AppearancePage {
 }
 
 impl Page for AppearancePage {
+    fn leave(&mut self) {
+        self.bound.saved();
+    }
+
     fn refusal(&mut self) -> Option<String> {
         self.bound.refusal()
     }

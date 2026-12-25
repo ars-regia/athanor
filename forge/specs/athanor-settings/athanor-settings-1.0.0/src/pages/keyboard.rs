@@ -722,6 +722,7 @@ impl Page for Keyboard {
     }
 
     fn leave(&mut self) {
+        self.bound.saved();
         self.focused = None;
     }
 

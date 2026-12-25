@@ -457,6 +457,17 @@ fn mark(complete: bool) -> String {
 }
 
 impl Page for Region {
+    fn leave(&mut self) {
+        self.bound.saved();
+        self.started = false;
+        let mut state = self.state.borrow_mut();
+        (state.unread, state.refused, state.saved) = (None, None, None);
+        if matches!(state.offered, Some(Err(_))) {
+            state.offered = None;
+            self.listing = false;
+        }
+    }
+
     fn refusal(&mut self) -> Option<String> {
         self.bound.refusal()
     }
@@ -858,5 +869,25 @@ mod tests {
             .labels()
             .iter()
             .any(|label| label.contains("not a list of strings")));
+    }
+
+    /// M16f: an error read once goes when the page is left.
+    #[test]
+    fn leaving_the_page_forgets_its_errors() {
+        let (mut page, fake, mut harness, _private) = ready("region-leave");
+        fake.deny.set(true);
+        harness.choose(&mut page, "Language", 1);
+        let state = page.state.clone();
+        pump(|| state.borrow().refused.is_some());
+        harness.draw(&mut page);
+        state.borrow_mut().unread = Some("a failure".to_owned());
+        page.leave();
+        fake.deny.set(false);
+        harness.draw(&mut page);
+        assert!(page.bound.error(Control::UserLanguage).is_none());
+        assert!(!harness
+            .labels()
+            .iter()
+            .any(|label| label.contains("cannot be read")));
     }
 }

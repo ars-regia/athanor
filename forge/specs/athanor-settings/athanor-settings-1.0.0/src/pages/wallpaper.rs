@@ -376,6 +376,7 @@ impl Page for Wallpaper {
     }
 
     fn leave(&mut self) {
+        self.bound.saved();
         self.items = None;
     }
 }

@@ -567,6 +567,7 @@ impl Page for DateTime {
 
     /// Forgets what was chosen and not sent; the next visit reads timedated again.
     fn leave(&mut self) {
+        self.bound.saved();
         let mut state = self.state.borrow_mut();
         state.chosen = (None, None);
         state.unread = None;

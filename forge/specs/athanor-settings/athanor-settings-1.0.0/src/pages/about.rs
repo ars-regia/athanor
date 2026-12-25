@@ -23,6 +23,8 @@ pub(crate) struct About {
 }
 
 impl Page for About {
+    fn leave(&mut self) {}
+
     fn refusal(&mut self) -> Option<String> {
         None
     }
