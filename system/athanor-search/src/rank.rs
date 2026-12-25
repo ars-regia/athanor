@@ -15,14 +15,22 @@ pub enum Tier {
     Prefix = 3,
 }
 
-/// The tier of `query` in `candidate`, ignoring case and surrounding space; `None` when
+/// `text` as it is matched: no case, no accents, whether composed or written as marks.
+pub fn fold(text: &str) -> String {
+    text.chars()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .flat_map(|c| nucleo_matcher::chars::normalize(c).to_lowercase())
+        .collect()
+}
+
+/// The tier of `query` in `candidate`, ignoring case, accents and surrounding space; `None` when
 /// it is at best a scattered match, which nucleo decides.
 pub fn tier(candidate: &str, query: &str) -> Option<Tier> {
-    let query = query.trim().to_lowercase();
+    let query = fold(query.trim());
     if query.is_empty() {
         return None;
     }
-    let candidate = candidate.to_lowercase();
+    let candidate = fold(candidate);
     if candidate.starts_with(&query) {
         return Some(Tier::Prefix);
     }
@@ -46,7 +54,9 @@ pub struct Ranker {
 impl Ranker {
     pub fn new(query: &str) -> Ranker {
         let query = query.trim().to_owned();
-        let pattern = Pattern::new(&query, CaseMatching::Ignore, Normalization::Smart, AtomKind::Fuzzy);
+        // nucleo drops the field's accents only for a query that has none.
+        let pattern =
+            Pattern::new(&fold(&query), CaseMatching::Ignore, Normalization::Smart, AtomKind::Fuzzy);
         Ranker { query, pattern, matcher: Matcher::new(Config::DEFAULT), buffer: Vec::new() }
     }
 
@@ -143,6 +153,20 @@ mod tests {
     #[test]
     fn no_match_is_none() {
         assert_eq!(Ranker::new("zzz").score("Firefox", &["Browser"]), None);
+    }
+
+    #[test]
+    fn accents_do_not_matter_either_way() {
+        assert_eq!(tier("Città Metropolitana", "citta"), Some(Tier::Prefix));
+        assert_eq!(tier("Editor Più Semplice", "piu"), Some(Tier::Substring));
+        assert_eq!(tier("Èlite Rosso", "er"), Some(Tier::Initials));
+        assert_eq!(tier("Citta", "Città"), Some(Tier::Prefix));
+        // Decomposed, as some file systems and entries write it.
+        assert_eq!(tier("Citta\u{300}", "citta"), Some(Tier::Prefix));
+        for (name, query) in [("Città", "citta"), ("Citta", "città")] {
+            let found = Ranker::new(query).score(name, &[]).map(|(tier, _)| tier);
+            assert_eq!(found, Some(Tier::Prefix), "{query} in {name}");
+        }
     }
 
     #[test]
