@@ -9,7 +9,7 @@
 //! and hands its answer to the audio model itself. Each output also gets a surface of its own
 //! for its number (OD19), opened hidden and kept like the overlay's.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -171,6 +171,7 @@ pub struct Osd {
     /// The headset dialog (OD19), its surface and widgets while it is on screen, and the audio
     /// model its answer goes to.
     headset: HeadsetDialog,
+    headset_wake: Wake,
     headset_ui: Option<(SurfaceId, Choices)>,
     audio: UnboundedSender<AudioCommand>,
     /// Monitor identification (OD19), and each output's number surface by output name.
@@ -260,6 +261,7 @@ impl Osd {
             pairing_answers,
             pairing: None,
             headset: HeadsetDialog::default(),
+            headset_wake: Wake::default(),
             headset_ui: None,
             audio,
             identify: Identify::default(),
@@ -499,7 +501,7 @@ impl Osd {
     /// they end.
     fn headset_input(&mut self, now: Instant) {
         self.headset.input(now);
-        glib::timeout_add_local_once(athanor_osd::headset::IDLE, || {});
+        self.headset_wake.set(athanor_osd::headset::IDLE);
     }
 
     /// Closes the headset dialog with `reply`: Apply hands the choice to the audio model.
@@ -510,6 +512,7 @@ impl Osd {
                 tracing::error!("the audio model stopped; the headset choice is lost");
             }
         }
+        self.headset_wake.cancel();
         if let Some((surface, _)) = self.headset_ui.take() {
             self.hide_now(shell, surface);
         }
@@ -1399,6 +1402,26 @@ fn number_colours(theme: &mut Theme, appearance: &Appearance) {
     theme.text = Rgba(palette.acc_ink);
 }
 
+/// The pending turn of the loop for the headset dialog's idle time: one at most.
+#[derive(Default)]
+struct Wake(Rc<Cell<Option<glib::SourceId>>>);
+
+impl Wake {
+    fn set(&mut self, after: Duration) {
+        self.cancel();
+        let pending = self.0.clone();
+        self.0.set(Some(glib::timeout_add_local_once(after, move || {
+            pending.set(None)
+        })));
+    }
+
+    fn cancel(&mut self) {
+        if let Some(timer) = self.0.take() {
+            timer.remove();
+        }
+    }
+}
+
 /// A hidden surface's widgets: none, 1×1.
 fn hidden(appearance: &Appearance) -> Ui {
     let mut ui = Ui::new("", theme(appearance), i18n::is_rtl());
@@ -1711,4 +1734,16 @@ mod tests {
         assert_eq!(open.theme.text, drawn.theme.text);
     }
 
+    #[test]
+    fn the_headset_dialog_keeps_one_idle_timer() {
+        let mut wake = Wake::default();
+        wake.set(athanor_osd::headset::IDLE);
+        let first = wake.0.take().unwrap();
+        let source = glib::MainContext::default()
+            .find_source_by_id(&first)
+            .unwrap();
+        wake.0.set(Some(first));
+        wake.set(athanor_osd::headset::IDLE);
+        assert!(source.is_destroyed(), "the earlier turn is cancelled");
+    }
 }
