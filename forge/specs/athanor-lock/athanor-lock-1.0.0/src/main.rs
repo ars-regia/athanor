@@ -188,6 +188,10 @@ impl Application for Lock {
                 self.screen
                     .toggled(&mut Sal(shell, &mut self.group), surface, widget);
             }
+            athanor_sal::Event::Resized { .. } => {
+                self.screen
+                    .resized(&mut Sal(shell, &mut self.group), surface);
+            }
             _ => {}
         }
     }

@@ -358,8 +358,9 @@ pub trait Application {
     /// The lock surface for `output` while the session lock of [`Shell::lock`] is asked for or
     /// held: asked for each output announced when the lock is asked for, at the end of that turn,
     /// then for each output announced while it holds. The surface takes the size its first
-    /// configure gives and each later one, as ext-session-lock-v1 requires, and widgets that lay
-    /// out larger end the run. `None` leaves the output without one, which the compositor then
+    /// configure gives and each later one, as ext-session-lock-v1 requires: it hears each as
+    /// [`Event::Resized`] before it is drawn at it, and widgets that lay out larger are cut at its
+    /// far edges. `None` leaves the output without one, which the compositor then
     /// blanks; it is asked again only when the output leaves and comes back, or at the next lock.
     /// [`Application::output_changed`] follows the output of each lock surface.
     fn lock_surface(&mut self, _output: &OutputInfo) -> Option<Ui> {
@@ -2332,6 +2333,7 @@ impl Surface {
         self.ui.configured = filled(&self.ui, self.fill);
         let min = (self.ui.min_width, self.ui.min_height);
         (self.ui.min_width, self.ui.min_height) = spanned(min, self.span);
+        self.ui.exact = matches!(self.shown, Shown::Lock(_));
         if !self.configured {
             return Ok(());
         }
@@ -2371,7 +2373,8 @@ impl Surface {
             self.publish_tree();
             return Ok(());
         }
-        // ext-session-lock-v1 ends the client that commits another size than the configured one.
+        // ext-session-lock-v1 ends the client that commits another size than the configured one,
+        // which the layout takes ([`Ui::exact`]) unless the compositor configured none.
         if matches!(self.shown, Shown::Lock(_)) && logical_size(&self.ui) != self.size {
             return Err(format!(
                 "a lock surface's widgets lay out to {:?}, not the {:?} configured",
@@ -3903,10 +3906,12 @@ impl SessionLockHandler for App {
         let (width, height) = configure.new_size;
         surface.ui.min_width = width as f32;
         surface.ui.min_height = height as f32;
+        // The application lays its widgets out for a new size before the surface is drawn at it.
+        let resized = (surface.size != (width, height)).then_some(Event::Resized { width, height });
         surface.size = (width, height);
         surface.configured = true;
         let id = surface.id;
-        self.changed(id, None);
+        self.changed(id, resized);
     }
 }
 
@@ -5216,6 +5221,44 @@ mod tests {
             layout(&mut ui, 1.5)?;
             assert_eq!(ui.size(), configured);
             assert_eq!(requested(logical_size(&ui), all), (0, 0));
+        }
+        Ok(())
+    }
+
+    /// A lock surface commits exactly the size configured: widgets that need more are cut at the
+    /// far edges, at any scale, and those that need less leave room.
+    #[test]
+    fn a_lock_surface_lays_out_to_the_size_configured_whatever_its_widgets_need(
+    ) -> Result<(), Error> {
+        let mut ui = Ui::new("Lock", Theme::default(), false);
+        let first = ui.add(Ui::ROOT, Kind::Label("First".into()));
+        ui.image(
+            Ui::ROOT,
+            crate::Image::from_rgba8(1, 1, vec![0; 4])?,
+            900.0,
+            "",
+        );
+        ui.exact = true;
+        layout(&mut ui, 1.0)?;
+        let (width, height) = ui.size();
+        assert!(
+            width > 900.0 && height > 900.0,
+            "not configured: {width}x{height}"
+        );
+        for (configured, scale) in [
+            ((640.0, 360.0), 3.0),
+            ((320.0, 180.0), 4.0),
+            ((1920.0, 1080.0), 1.5),
+        ] {
+            (ui.min_width, ui.min_height) = configured;
+            layout(&mut ui, scale)?;
+            assert_eq!(ui.size(), configured);
+            assert_eq!(ui.widget(Ui::ROOT).rect.w, configured.0);
+            let rect = ui.widget(first).rect;
+            assert!(
+                rect.y >= 0.0 && rect.y + rect.h < configured.1,
+                "the first stays: {rect:?}"
+            );
         }
         Ok(())
     }
