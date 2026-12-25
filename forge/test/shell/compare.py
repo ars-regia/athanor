@@ -29,7 +29,7 @@ DOCK_TOLERANCE = 16
 TITLE_BAR = 36
 # The window's frame, in pixels at scale 1.0 (4 drawn, 7 at 1.5): kept out of the mask, so it is compared.
 FRAME = 6
-# The window's edge to past the sidebar's list, in pixels at scale 1.0: the page starts at 269.
+# The window's edge to past the sidebar's list, in pixels at scale 1.0: the page starts at 279.
 SIDEBAR = 265
 
 
