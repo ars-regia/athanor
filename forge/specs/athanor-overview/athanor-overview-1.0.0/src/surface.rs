@@ -1182,6 +1182,7 @@ impl Application for Overview {
         if self.is_corner(surface) {
             return;
         }
+        shell.set_reduced_motion(!self.appearance.animations);
         let output = self.outputs.entry(surface).or_insert_with(Output::new);
         output.connector = info.name.clone();
         output.scale = info.scale_factor.clamp(1, 16) as u16;
