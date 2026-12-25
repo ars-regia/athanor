@@ -759,10 +759,15 @@ fn mode_at(head: &Head, width: i32, height: i32) -> Option<(i32, i32, i32)> {
 }
 
 fn hertz(refresh_mhz: i32) -> String {
+    hertz_with(refresh_mhz, athanor_i18n::decimal_point())
+}
+
+fn hertz_with(refresh_mhz: i32, point: char) -> String {
     if refresh_mhz <= 0 {
         return tr("Automatic");
     }
-    format!("{:.2} Hz", f64::from(refresh_mhz) / 1000.0)
+    let hertz = format!("{:.2}", f64::from(refresh_mhz) / 1000.0);
+    format!("{} Hz", hertz.replace('.', point.encode_utf8(&mut [0; 4])))
 }
 
 fn percent(scale: f64) -> String {
@@ -1396,6 +1401,12 @@ mod tests {
             assert!(!rig.page.keeper.borrow().waiting());
             assert!(!rig.file.exists(), "no revert state left");
         }
+    }
+
+    #[test]
+    fn a_refresh_rate_takes_the_locales_decimal_point() {
+        assert_eq!(hertz_with(59_940, ','), "59,94 Hz");
+        assert_eq!(hertz_with(60_000, '.'), "60.00 Hz");
     }
 
     #[test]
