@@ -211,6 +211,11 @@ impl Machine {
             Event::Lock => self.request_lock(&mut out),
             Event::PrepareForSleep(true) => {
                 self.sleeping = true;
+                // A password given before the sleep never opens the session after it.
+                if self.state == State::Authenticating {
+                    self.cancel(&mut out);
+                    out.extend([Action::ClearField, Action::FieldSensitive(true)]);
+                }
                 self.request_lock(&mut out);
                 self.release_if_shown(&mut out);
             }
@@ -285,7 +290,7 @@ impl Machine {
                 }
             }
             Event::Submit => {
-                if self.state == State::Locked {
+                if self.state == State::Locked && !self.sleeping {
                     self.attempt = self.attempt.wrapping_add(1);
                     self.state = State::Authenticating;
                     out.extend([
@@ -799,6 +804,11 @@ mod tests {
                             "{m:?} on {event:?}: a request without the hint"
                         );
                     }
+                    // No password is checked across a sleep (LP4).
+                    assert!(
+                        !(after.sleeping && after.state == State::Authenticating),
+                        "{m:?} on {event:?}"
+                    );
                     // The end of a sleep leaves the inhibitor held or asked for (LP4).
                     if matches!(event, Event::PrepareForSleep(false) | Event::LogindRestarted) {
                         assert!(!after.sleeping, "{m:?} on {event:?}");
@@ -858,9 +868,17 @@ mod tests {
         m.handle(Event::PrepareForSleep(true));
         assert!(!m.handle(Event::Locked).contains(&Action::ReleaseInhibitor));
 
-        // An output added while authenticating waits for its own frame.
+        // An output added while authenticating waits for its own frame, and the cancelled
+        // attempt does not hold the inhibitor back or let it go early.
         let mut m = authenticating();
-        m.handle(Event::PrepareForSleep(true));
+        assert_eq!(
+            m.handle(Event::PrepareForSleep(true)),
+            vec![
+                Action::CancelTransaction,
+                Action::ClearField,
+                Action::FieldSensitive(true)
+            ]
+        );
         m.handle(Event::Presented(1));
         m.handle(Event::SurfaceAdded(3));
         assert!(!m
@@ -1167,20 +1185,44 @@ mod tests {
     }
 
     #[test]
-    fn a_resume_during_authentication_keeps_the_attempt() {
+    fn a_sleep_cancels_the_attempt_in_flight() {
         let mut m = authenticating();
         m.handle(Event::Presented(1));
         m.handle(Event::Presented(2));
+        let cancelled = outcome(&m, Outcome::Success);
         assert_eq!(
             m.handle(Event::PrepareForSleep(true)),
-            vec![Action::ReleaseInhibitor]
+            vec![
+                Action::CancelTransaction,
+                Action::ClearField,
+                Action::FieldSensitive(true),
+                Action::ReleaseInhibitor
+            ]
         );
+        assert_eq!(m.state(), State::Locked);
+        assert_eq!(m.handle(cancelled), vec![], "before the end of the sleep");
         assert_eq!(
             m.handle(Event::PrepareForSleep(false)),
             vec![Action::TakeInhibitor]
         );
-        assert_eq!(m.state(), State::Authenticating);
+        assert_eq!(m.handle(cancelled), vec![], "after it");
+        assert_eq!(m.state(), State::Locked);
+        // A password given after the sleep unlocks.
+        m.handle(Event::Submit);
         assert!(unlocks(&m.handle(outcome(&m, Outcome::Success))));
+    }
+
+    #[test]
+    fn no_attempt_starts_between_the_two_sleep_signals() {
+        for end in [Event::PrepareForSleep(false), Event::LogindRestarted] {
+            let mut m = locked();
+            m.handle(Event::PrepareForSleep(true));
+            assert_eq!(m.handle(Event::Submit), vec![]);
+            assert_eq!(m.state(), State::Locked);
+            m.handle(end);
+            m.handle(Event::Submit);
+            assert_eq!(m.state(), State::Authenticating, "{end:?}");
+        }
     }
 
     #[test]

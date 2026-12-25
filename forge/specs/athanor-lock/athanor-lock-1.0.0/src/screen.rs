@@ -1501,6 +1501,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_sleep_closes_the_helpers_connection_and_clears_the_field() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        rig.type_and_submit("hunter2");
+        rig.report(Report::Event(Event::PrepareForSleep(true)));
+        assert_eq!(sent_after_the_prompt(&mut rig, &listener), "athanor-lock\n");
+        let (surface, field) = rig.field();
+        let text = |rig: &Rig| {
+            let ui = rig.shell.ui(surface).expect("ui");
+            ui.password_text(field).map(str::to_owned)
+        };
+        assert_eq!(text(&rig).as_deref(), Some(""));
+        // Enter before the sleep ends checks nothing and keeps what was typed; after, it does.
+        rig.after_floor();
+        rig.type_and_submit("h");
+        let refused = listener.accept().map(|_| ()).map_err(|error| error.kind());
+        assert_eq!(refused, Err(ErrorKind::WouldBlock), "no connection");
+        assert_eq!(text(&rig).as_deref(), Some("h"));
+        rig.report(Report::Event(Event::PrepareForSleep(false)));
+        rig.type_and_submit("h");
+        assert_eq!(sent_after_the_prompt(&mut rig, &listener), "athanor-lock\nh\n");
+    }
+
     /// logind's first report, with no sleep in progress.
     fn ready(locked_hint: bool) -> Report {
         Report::Ready {

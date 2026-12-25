@@ -57,6 +57,8 @@ name, an access point's address and a time to empty. Once locked:
   surface on each output; then, with dconf-service stopped by SIGSTOP before the Lock, the lock
   still reaches `locked`: the variant read at each lock (LP14, amended 2026-12-12) never waits
   on the service; and the lock's journal holds no dconf warning;
+- a sleep that begins while the helper still checks the right password: its SUCCESS opens
+  nothing, and after the sleep the password typed again unlocks (LP4);
 - the mocks' logs hold no call that would change NetworkManager or UPower.
 
 With RIG_LOCK_TIMING=<n> (`rig.sh lock-timing`) the headless scene runs only n cycles of logind's
@@ -329,7 +331,8 @@ class Logind:
 
 class Helper:
     """The fake athanor-unlockd: one transaction per connection, as `Accept=yes` runs it. It
-    counts its `connections` and the `passwords` it read."""
+    counts its `connections` and the `passwords` it read, and answers one while `answers` is
+    set."""
 
     def __init__(self):
         HELPER.parent.mkdir(parents=True, exist_ok=True)
@@ -339,6 +342,8 @@ class Helper:
         self.server.listen()
         self.connections = 0
         self.passwords = []
+        self.answers = threading.Event()
+        self.answers.set()
         self.verdicts = []
         threading.Thread(target=self.serve, daemon=True).start()
 
@@ -353,12 +358,15 @@ class Helper:
                     continue
                 stream.write(b"PAM_PROMPT_ECHO_OFF Password: \n")
                 self.passwords.append(stream.readline().decode().removesuffix("\n"))
-                if self.passwords[-1] == PASSWORD:
-                    stream.write(b"SUCCESS\n")
-                    self.verdicts.append("SUCCESS")
-                else:
-                    stream.write(f"PAM_ERROR_MSG {REFUSAL}\nFAILURE\n".encode())
-                    self.verdicts.append("FAILURE")
+                right = self.passwords[-1] == PASSWORD
+                self.answers.wait()
+                verdict = "SUCCESS" if right else "FAILURE"
+                answer = "SUCCESS\n" if right else f"PAM_ERROR_MSG {REFUSAL}\nFAILURE\n"
+                try:
+                    stream.write(answer.encode())
+                except BrokenPipeError:
+                    verdict += ", to nobody"
+                self.verdicts.append(verdict)
 
 
 def message(obj, opcode, payload=b""):
@@ -1033,6 +1041,42 @@ def passwords(logind, lock, trace, helper):
     screen("1280x800")
 
 
+def sleep_during_authentication(logind, lock, trace, helper):
+    """LP4: a sleep that begins while the helper checks the right password."""
+    opened, taken = unlocks(trace), len(logind.inhibitors)
+    asked, answered = len(helper.passwords), len(helper.verdicts)
+    helper.answers.clear()
+    try:
+        type_keys(PASSWORD)
+        until(
+            "the helper did not read the password",
+            lambda: len(helper.passwords) > asked,
+        )
+        logind.prepare_for_sleep(True)
+        time.sleep(1)
+    finally:
+        helper.answers.set()
+    until("the helper did not answer", lambda: len(helper.verdicts) > answered)
+    if not helper.verdicts[-1].startswith("SUCCESS"):
+        fail(f"the helper answered {helper.verdicts[-1]}")
+    time.sleep(1)
+    if unlocks(trace) != opened or not logind.hint or lock.poll() is not None:
+        fail("a password given before the sleep unlocked, or the lock ended")
+    logind.prepare_for_sleep(False)
+    until(
+        "the inhibitor was not taken again after the sleep",
+        lambda: len(logind.inhibitors) > taken,
+    )
+    # The field takes input again 2 s after the submission (LP6): keys before are dropped.
+    time.sleep(2)
+    type_keys(PASSWORD)
+    until(
+        "the password typed after the sleep did not unlock",
+        lambda: unlocks(trace) == opened + 1 and not live(trace) and not logind.hint,
+    )
+    note("a sleep during the check of the right password: still locked; typed again: unlocked")
+
+
 def start_during_a_sleep(logind, trace):
     """LP4: a lock of its own that starts while logind prepares a sleep."""
     asked, taken = len(logind.called("Inhibit")), len(logind.inhibitors)
@@ -1237,6 +1281,10 @@ def main():
                 "logind's fourth Unlock did not unlock",
                 lambda: unlocks(first) == 4 and not live(first),
             )
+            logind.lock()
+            until("logind's fifth Lock did not lock", lambda: locks(first) == 5)
+            surfaces_on_every_output(lock, first, "the fifth Lock")
+            sleep_during_authentication(logind, lock, first, helper)
             if calls := fixtures.control_calls():
                 fail(f"the lock called NetworkManager or UPower to change them: {calls}")
             if any(SENTINEL.search(line) for line in lines(first)):
