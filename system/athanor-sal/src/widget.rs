@@ -1503,6 +1503,24 @@ impl Ui {
         }
     }
 
+    /// Where field `id`'s caret is drawn while it has the focus, or its preedit's end while the
+    /// input method hides the caret; none for any other widget.
+    pub(crate) fn caret_rect(&mut self, id: WidgetId) -> Option<Rect> {
+        let r = self.field_text_rect(id);
+        let (Kind::Field(field) | Kind::TextArea(field)) = &mut self.widgets[id].kind else {
+            return None;
+        };
+        let cx = &mut self.text;
+        let (x, y) = field.origin(cx, r, (self.theme.padding, self.rtl), true);
+        let caret = field.caret_or_preedit(cx)?;
+        Some(Rect {
+            x: x + caret.x0 as f32,
+            y: y + caret.y0 as f32,
+            w: caret.width() as f32,
+            h: caret.height() as f32,
+        })
+    }
+
     /// The squares of trusted password field `id`'s aids, from its end edge in: the eye's, then
     /// the Caps Lock warning's while it shows ([`Ui::caps_lock_shown`]); none for any other
     /// widget. Each is as wide as the field is high.
@@ -8002,6 +8020,34 @@ mod tests {
         assert_eq!(ui.set_text(title, "Other"), None);
         assert!(matches!(&ui.widget(title).kind, Kind::Label(t) if t == "Test"));
         assert_eq!(ui.set_text(Ui::ROOT, "Root"), None);
+    }
+
+    /// What the input method is told, to open its list of candidates there.
+    #[test]
+    fn the_caret_of_a_field_is_found_where_it_is_drawn() {
+        for rtl in [false, true] {
+            let mut ui = Ui::new("Text", Theme::default(), rtl);
+            let name = ui.field(Ui::ROOT, "Name", "");
+            let notes = ui.text_area(Ui::ROOT, "Notes", "one\ntwo", 3);
+            let label = ui.add(Ui::ROOT, Kind::Label("Label".into()));
+            ui.layout();
+            let (r, pad) = (ui.widget(name).rect, ui.theme.padding);
+            let start = if rtl { r.x + r.w - pad } else { r.x + pad };
+            ui.set_focus(Some(name));
+            let empty = ui.caret_rect(name).expect("a caret");
+            assert!((empty.x - start).abs() < 2.0, "rtl {rtl}: {empty:?}");
+            assert!(empty.y >= r.y && empty.y + empty.h <= r.y + r.h);
+            // A preedit without a caret: at its end.
+            ui.compose("ni", None);
+            let typed = ui.caret_rect(name).expect("a preedit");
+            assert!((typed.x - empty.x).abs() < 40.0, "rtl {rtl}: {typed:?}");
+            assert!(rtl || typed.x > empty.x + 5.0, "rtl {rtl}: {typed:?}");
+            // The second line of the text area, where its caret starts.
+            let (r, caret) = (ui.widget(notes).rect, ui.caret_rect(notes));
+            let caret = caret.expect("a caret");
+            assert!(caret.y > r.y + caret.h / 2.0, "rtl {rtl}: {caret:?}");
+            assert!(ui.caret_rect(label).is_none());
+        }
     }
 
     #[test]

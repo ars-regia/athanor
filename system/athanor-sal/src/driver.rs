@@ -2732,6 +2732,8 @@ struct Ime {
     entered: Option<SurfaceId>,
     /// The field we sent `enable` for, and no `disable` since.
     enabled: Option<ImeField>,
+    /// Where the caret of that field is, as sent last: x, y, width and height.
+    caret: Option<[i32; 4]>,
     /// The `commit` requests sent so far, which a `done` that answers the latest state names.
     commits: u32,
     pending: Pending,
@@ -2763,17 +2765,27 @@ impl Ime {
         self.commits = self.commits.wrapping_add(1);
         true
     }
+
+    /// Whether the caret of the field the text input is enabled for is now at `caret`, and was
+    /// elsewhere. Counts the `commit` that sends it.
+    fn moved(&mut self, caret: Option<[i32; 4]>) -> bool {
+        if caret == self.caret {
+            return false;
+        }
+        self.caret = caret;
+        self.commits = self.commits.wrapping_add(1);
+        true
+    }
 }
 
 /// A focused field the input method writes to: its surface, its widget, and its content hint.
 type ImeField = (SurfaceId, WidgetId, ContentHint);
 
-/// The focused field of `ui` the input method writes to: its widget, its rectangle, and its
-/// content hint, multi-line for a text area.
-fn ime_field(ui: &Ui) -> Option<(WidgetId, Rect, ContentHint)> {
+/// The focused field of `ui` the input method writes to: its widget and its content hint,
+/// multi-line for a text area.
+fn ime_field(ui: &Ui) -> Option<(WidgetId, ContentHint)> {
     let id = ui.focus().filter(|&id| ui.field_text(id).is_some())?;
-    let widget = ui.widget(id);
-    let hint = match &widget.kind {
+    let hint = match &ui.widget(id).kind {
         Kind::TextArea(_) => ContentHint::Multiline,
         // A trusted password field takes only the keyboard: the input method stays disabled.
         Kind::Field(field) if field.is_trusted() => return None,
@@ -2783,7 +2795,7 @@ fn ime_field(ui: &Ui) -> Option<(WidgetId, Rect, ContentHint)> {
         }
         _ => ContentHint::None,
     };
-    Some((id, widget.rect, hint))
+    Some((id, hint))
 }
 
 /// The content type a field asks the input method for: a password's for hidden text.
@@ -3225,28 +3237,33 @@ impl App {
     }
 
     /// Enables the input method while a surface has it and a field the focus, and disables it
-    /// otherwise.
+    /// otherwise; tells it where the caret is, beside which it opens its list of candidates.
     fn sync_text_input(&mut self) {
         let Some(text_input) = &self.text_input else {
             return;
         };
-        let field = self
-            .ime
-            .entered
-            .and_then(|surface| Some((surface, ime_field(self.shell.ui(surface)?)?)));
-        if !self
-            .ime
-            .change(field.map(|(surface, (id, _, hint))| (surface, id, hint)))
-        {
+        let field = self.ime.entered.and_then(|surface| {
+            let ui = &mut self.shell.get_mut(surface)?.ui;
+            let (id, hint) = ime_field(ui)?;
+            let caret = ui.caret_rect(id);
+            let caret = caret.map(|r| [r.x, r.y, r.w.max(1.0), r.h].map(|side| side as i32));
+            Some(((surface, id, hint), caret))
+        });
+        let caret = field.and_then(|(_, caret)| caret);
+        if self.ime.change(field.map(|(field, _)| field)) {
+            self.ime.caret = caret;
+            if let Some(((_, _, hint), _)) = field {
+                text_input.enable();
+                let (hint, purpose) = content_type(hint);
+                text_input.set_content_type(hint, purpose);
+            } else {
+                text_input.disable();
+            }
+        } else if !self.ime.moved(caret) {
             return;
         }
-        if let Some((_, (_, r, hint))) = field {
-            text_input.enable();
-            let (hint, purpose) = content_type(hint);
-            text_input.set_content_type(hint, purpose);
-            text_input.set_cursor_rectangle(r.x as i32, r.y as i32, r.w as i32, r.h as i32);
-        } else {
-            text_input.disable();
+        if let Some([x, y, w, h]) = caret {
+            text_input.set_cursor_rectangle(x, y, w, h);
         }
         text_input.commit();
     }
@@ -5933,7 +5950,7 @@ mod tests {
         ui.layout();
         ui.set_focus(Some(field));
         assert_eq!(ui.focus(), Some(field));
-        assert_eq!(ime_field(&ui).map(|(id, _, _)| id), None);
+        assert_eq!(ime_field(&ui), None);
     }
 
     #[test]
@@ -5943,7 +5960,7 @@ mod tests {
         let field = ui.trusted_password(Ui::ROOT, "Password");
         ui.layout();
         let a = SurfaceId(1);
-        let asked = |ui: &Ui| ime_field(ui).map(|(id, _, hint)| (a, id, hint));
+        let asked = |ui: &Ui| ime_field(ui).map(|(id, hint)| (a, id, hint));
         let mut ime = Ime::default();
         ui.set_focus(Some(name));
         assert!(ime.change(asked(&ui)), "enabled for the plain field");
@@ -5963,7 +5980,7 @@ mod tests {
         ui.layout();
         ui.set_focus(Some(old));
         let a = SurfaceId(1);
-        let field = |ui: &Ui| ime_field(ui).map(|(id, _, hint)| (a, id, hint));
+        let field = |ui: &Ui| ime_field(ui).map(|(id, hint)| (a, id, hint));
         let mut ime = Ime::default();
         assert!(ime.change(field(&ui)));
         ui.remove_children(column);
@@ -6017,7 +6034,7 @@ mod tests {
         let name = ui.field(Ui::ROOT, "Name", "");
         let password = ui.password(Ui::ROOT, "Password");
         ui.layout();
-        let asked = |ui: &Ui| ime_field(ui).map(|(id, _, hint)| (id, content_type(hint)));
+        let asked = |ui: &Ui| ime_field(ui).map(|(id, hint)| (id, content_type(hint)));
         ui.set_focus(Some(password));
         let hidden = ContentHint::HiddenText | ContentHint::SensitiveData;
         assert_eq!(
@@ -6037,11 +6054,21 @@ mod tests {
         let name = ui.field(Ui::ROOT, "Name", "");
         let notes = ui.text_area(Ui::ROOT, "Notes", "", 3);
         ui.layout();
-        let hint = |ui: &Ui| ime_field(ui).map(|(id, _, hint)| (id, hint));
         ui.set_focus(Some(name));
-        assert_eq!(hint(&ui), Some((name, ContentHint::None)));
+        assert_eq!(ime_field(&ui), Some((name, ContentHint::None)));
         ui.set_focus(Some(notes));
-        assert_eq!(hint(&ui), Some((notes, ContentHint::Multiline)));
+        assert_eq!(ime_field(&ui), Some((notes, ContentHint::Multiline)));
+    }
+
+    /// The input method is told of the caret as it moves, once for each place, and the `commit`
+    /// that tells it counts, or the next `done` would seem to answer an older state.
+    #[test]
+    fn the_input_method_is_told_where_the_caret_goes() {
+        let mut ime = Ime::default();
+        assert!(ime.moved(Some([10, 5, 1, 18])));
+        assert!(!ime.moved(Some([10, 5, 1, 18])));
+        assert!(ime.moved(Some([17, 5, 1, 18])));
+        assert!(ime.done(2).1, "two commits sent");
     }
 
     #[test]
