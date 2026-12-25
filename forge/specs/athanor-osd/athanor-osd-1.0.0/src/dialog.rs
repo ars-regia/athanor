@@ -200,7 +200,14 @@ impl Dialog {
             blockers: self
                 .blockers
                 .iter()
-                .map(|i| tr_with("{who}: {why}", "who", &i.who).replace("{why}", &i.why))
+                .map(|i| {
+                    // The name goes in last: it is another program's and may hold "{why}".
+                    tr("{who}: {why}")
+                        .split("{who}")
+                        .map(|part| part.replace("{why}", &i.why))
+                        .collect::<Vec<_>>()
+                        .join(&i.who)
+                })
                 .collect(),
         }
     }
@@ -217,6 +224,21 @@ mod tests {
             why: "Writing the system".into(),
             mode: mode.into(),
         }
+    }
+
+    #[test]
+    fn an_inhibitor_is_named_as_it_names_itself() {
+        let facts = Facts {
+            inhibitors: vec![Inhibitor {
+                who: "{why}".into(),
+                why: "{who}".into(),
+                ..inhibitor("shutdown", "block")
+            }],
+            ..Facts::default()
+        };
+        let now = Instant::now();
+        let dialog = Dialog::open(Ask::PowerOff, facts, now);
+        assert_eq!(dialog.view(now).blockers, ["{why}: {who}"]);
     }
 
     #[test]
