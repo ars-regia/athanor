@@ -1684,6 +1684,7 @@ mod tests {
             for text in ["12:30 (5)", "●●●"] {
                 assert_eq!(reads_backwards(text), rtl, "{text:?}");
             }
+            assert_eq!(base_direction("", rtl), direction(rtl));
         }
     }
 
