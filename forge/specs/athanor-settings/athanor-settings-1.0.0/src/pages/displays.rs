@@ -1088,6 +1088,15 @@ impl Page for Displays {
     }
 
     fn leave(&mut self) {
+        // What was said goes with the page; an error still to be spoken is kept.
+        if self.unsaid.is_none() {
+            self.note = None;
+        }
+        let mut keeper = self.keeper.borrow_mut();
+        if keeper.unsaid.is_none() {
+            keeper.said = None;
+        }
+        drop(keeper);
         if self.identifying {
             self.identifying = false;
             self.osd.identify(false);
@@ -1679,6 +1688,46 @@ mod tests {
             rig.harness.ui.announcement().map(|(text, _)| text),
             Some(said)
         );
+    }
+
+    /// An error that was said goes when the page is left.
+    #[test]
+    fn leaving_forgets_what_was_said() {
+        let mut rig = rig("leave-said", vec![head("eDP-1", 0)], false);
+        rig.fake.borrow_mut().answers.push_back(Outcome::Failed);
+        rig.harness.choose(&mut rig.page, "Refresh rate", 1);
+        let refused = "Not applied: the display refused it".to_owned();
+        assert!(rig.harness.labels().contains(&refused));
+        rig.page.leave();
+        rig.harness.draw(&mut rig.page);
+        assert!(!rig.harness.labels().contains(&refused));
+
+        rig.harness.choose(&mut rig.page, "Resolution", 1);
+        rig.fake.borrow_mut().answers.push_back(Outcome::Failed);
+        rig.click("Revert");
+        let reverted =
+            "The previous settings could not be restored: each display is at its preferred mode"
+                .to_owned();
+        assert!(rig.harness.labels().contains(&reverted));
+        rig.page.leave();
+        rig.harness.draw(&mut rig.page);
+        assert!(!rig.harness.labels().contains(&reverted));
+    }
+
+    /// An error not yet spoken is kept: here the countdown's revert fails with no turn of the
+    /// page in between.
+    #[test]
+    fn leaving_keeps_an_error_not_yet_spoken() {
+        let mut rig = rig("leave-unsaid", vec![head("eDP-1", 0)], false);
+        rig.harness.choose(&mut rig.page, "Resolution", 1);
+        rig.fake.borrow_mut().answers.push_back(Outcome::Failed);
+        rig.page.keeper.borrow_mut().tick(Some(Answer::Revert));
+        rig.page.leave();
+        rig.harness.draw(&mut rig.page);
+        let said =
+            "The previous settings could not be restored: each display is at its preferred mode";
+        assert!(rig.harness.labels().contains(&said.to_owned()));
+        assert_eq!(rig.harness.ui.announcement().map(|(text, _)| text), Some(said));
     }
 
     /// Settings keeps no output file: the state, configuration and data homes stand for the
