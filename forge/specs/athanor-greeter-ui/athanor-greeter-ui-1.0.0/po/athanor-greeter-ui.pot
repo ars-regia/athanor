@@ -16,32 +16,32 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/auth.rs:53
+#: src/auth.rs:55
 #, rust-format
 msgid "The sign-in service sent a reply of {size} bytes, too large to read"
 msgstr ""
 
-#: src/auth.rs:217
+#: src/auth.rs:229
 msgid "Checking your credentials…"
 msgstr ""
 
-#: src/auth.rs:251
+#: src/auth.rs:270
 msgid "The login service gave an unexpected answer."
 msgstr ""
 
-#: src/auth.rs:261
+#: src/auth.rs:280
 msgid "Too many authentication steps."
 msgstr ""
 
-#: src/auth.rs:272
+#: src/auth.rs:291
 msgid "Wrong password"
 msgstr ""
 
-#: src/auth.rs:275
+#: src/auth.rs:294
 msgid "The login service refused the sign-in."
 msgstr ""
 
-#: src/auth.rs:289
+#: src/auth.rs:305
 msgid "The login service cannot be reached."
 msgstr ""
 
@@ -129,89 +129,97 @@ msgstr ""
 msgid "Signed with a key of the policy in force"
 msgstr ""
 
-#: src/ui.rs:415 src/ui.rs:578 src/ui.rs:766
+#: src/ui.rs:444 src/ui.rs:639 src/ui.rs:826
 msgid "Other user"
 msgstr ""
 
-#: src/ui.rs:520 src/ui.rs:523
+#: src/ui.rs:584 src/ui.rs:587
 msgid "Show Text"
 msgstr ""
 
-#: src/ui.rs:521
+#: src/ui.rs:585
 msgid "Hide Text"
 msgstr ""
 
-#: src/ui.rs:522
+#: src/ui.rs:586
 msgid "Caps Lock is on"
 msgstr ""
 
-#: src/ui.rs:561
+#: src/ui.rs:622
 msgid "Accounts"
 msgstr ""
 
-#: src/ui.rs:619
+#: src/ui.rs:680
 msgid "High contrast"
 msgstr ""
 
-#: src/ui.rs:636
+#: src/ui.rs:697
 msgid "Suspend"
 msgstr ""
 
-#: src/ui.rs:637
+#: src/ui.rs:698
 msgid "Restart"
 msgstr ""
 
-#: src/ui.rs:638
+#: src/ui.rs:699
 msgid "Shut down"
 msgstr ""
 
-#: src/ui.rs:684
+#: src/ui.rs:745
 msgid "Back to the list"
 msgstr ""
 
-#: src/ui.rs:692 src/ui.rs:699
+#: src/ui.rs:753 src/ui.rs:760
 msgid "User name"
 msgstr ""
 
-#: src/ui.rs:698
+#: src/ui.rs:759
 msgid "Password"
 msgstr ""
 
-#: src/ui.rs:704
+#: src/ui.rs:765
 msgid "Sign in"
 msgstr ""
 
-#: src/ui.rs:706
+#: src/ui.rs:767
 msgid "Cancel"
 msgstr ""
 
-#: src/ui.rs:732
-msgid "%A %-d %B"
-msgstr ""
-
-#: src/ui.rs:831
+#: src/ui.rs:894
 #, rust-format
 msgid "Keyboard layout: {layout}"
 msgstr ""
 
-#: src/ui.rs:941
+#: src/ui.rs:1019
 msgid "Enter a user name of at most 256 bytes, without control characters."
 msgstr ""
 
-#: src/ui.rs:958
+#: src/ui.rs:1030
+msgid "The previous sign-in has not ended yet. Wait, or restart the computer."
+msgstr ""
+
+#: src/ui.rs:1043
 msgid "Signing in…"
 msgstr ""
 
-#: src/ui.rs:1048
+#: src/ui.rs:1181
 msgid "Sign-in was cancelled."
 msgstr ""
 
-#: src/ui.rs:1057
+#: src/ui.rs:1189
 #, rust-format
 msgid "Sign-in failed: {reason}"
 msgstr ""
 
-#: src/ui.rs:1414
+#: src/ui.rs:1595
+msgid "%A %-d %B"
+msgstr ""
+
+#: src/ui.rs:1618
+msgid "This is taking longer than usual. You can wait, or restart the computer."
+msgstr ""
+
+#: src/ui.rs:1624
 #, rust-format
 msgid "Password for {name}"
 msgstr ""

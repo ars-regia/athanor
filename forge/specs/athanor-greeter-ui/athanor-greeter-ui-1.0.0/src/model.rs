@@ -5,6 +5,8 @@
 //! widget is named here; the clock formats with strftime, in the time locale of the thread that
 //! draws the screen (`athanor_i18n::use_time_locale`), as GLib's date and time did under GTK.
 
+use std::sync::{Arc, OnceLock};
+
 use athanor_trust_state::{ReadError, State};
 
 /// The seal's state is asked again every hour: the badge ages ("checked within 14 days"
@@ -91,6 +93,36 @@ impl Notices {
     }
 }
 
+/// How a sign-in stops being the person's to leave.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fate {
+    Left,
+    Starting,
+}
+
+/// What the screen and the conversation share of one sign-in: the person leaves it, or its
+/// session starts, and whichever comes first holds. A sign-in that was left never starts a
+/// session, and one whose session is starting can no longer be left.
+#[derive(Clone, Debug, Default)]
+pub struct Stage(Arc<OnceLock<Fate>>);
+
+impl Stage {
+    /// The person leaves the sign-in; false when its session is starting.
+    pub fn leave(&self) -> bool {
+        *self.0.get_or_init(|| Fate::Left) == Fate::Left
+    }
+
+    /// The session is about to start; false when the person left the sign-in.
+    pub fn start(&self) -> bool {
+        *self.0.get_or_init(|| Fate::Starting) == Fate::Starting
+    }
+
+    /// Whether the person left the sign-in.
+    pub fn left(&self) -> bool {
+        self.0.get() == Some(&Fate::Left)
+    }
+}
+
 /// Which sign-in owns the card. The greeter never has two greetd sessions open: a sign-in
 /// starts only when the last one has finished talking to greetd. And a sign-in the person
 /// left, by going back to the list, never draws on the card of the next.
@@ -98,23 +130,31 @@ impl Notices {
 pub struct Turn {
     attempt: u64,
     conversing: bool,
+    /// The last sign-in's.
+    stage: Stage,
 }
 
 impl Turn {
-    /// A sign-in starts: its number, or None while the previous one is still talking to
-    /// greetd (a cancelled one sends CancelSession on its way out).
-    pub fn begin(&mut self) -> Option<u64> {
+    /// A sign-in starts: its number and its stage, or None while the previous one is still
+    /// talking to greetd (a cancelled one sends CancelSession on its way out).
+    pub fn begin(&mut self) -> Option<(u64, Stage)> {
         if self.conversing {
             return None;
         }
         self.conversing = true;
         self.attempt += 1;
-        Some(self.attempt)
+        self.stage = Stage::default();
+        Some((self.attempt, self.stage.clone()))
     }
 
-    /// The person left the card: what the running sign-in says next is not drawn.
-    pub fn leave(&mut self) {
+    /// The person leaves the card: what the running sign-in says next is not drawn. False, with
+    /// nothing changed, when that sign-in's session is starting.
+    pub fn leave(&mut self) -> bool {
+        if self.conversing && !self.stage.leave() {
+            return false;
+        }
         self.attempt += 1;
+        true
     }
 
     /// Whether sign-in `attempt` is under way and owns the card: what it says, a line of PAM's
@@ -186,23 +226,36 @@ mod tests {
     #[test]
     fn one_sign_in_at_a_time_and_a_left_one_draws_nothing() {
         let mut turn = Turn::default();
-        let first = turn.begin().expect("the first sign-in starts");
-        assert_eq!(
-            turn.begin(),
-            None,
+        let (first, stage) = turn.begin().expect("the first sign-in starts");
+        assert!(
+            turn.begin().is_none(),
             "no second session while the first talks to greetd"
         );
         assert!(turn.owns(first), "the sign-in under way draws on the card");
         // The person goes back to the list: the first sign-in cancels and ends unseen.
-        turn.leave();
+        assert!(turn.leave());
+        assert!(stage.left() && !stage.start(), "its session cannot start");
         assert!(!turn.owns(first), "what a left sign-in says is not drawn");
         assert!(!turn.end(first), "a left sign-in does not draw on the card");
-        let second = turn
+        let (second, _) = turn
             .begin()
             .expect("the next sign-in starts once the first ended");
         assert!(turn.end(second), "a sign-in nobody left draws its outcome");
-        let third = turn.begin().expect("and the next");
+        let (third, _) = turn.begin().expect("and the next");
         assert_ne!(third, second);
+    }
+
+    #[test]
+    fn a_sign_in_whose_session_starts_is_not_left() {
+        let mut turn = Turn::default();
+        let (first, stage) = turn.begin().expect("the sign-in starts");
+        assert!(stage.start(), "nobody left it");
+        assert!(!turn.leave(), "too late");
+        assert!(turn.owns(first) && !stage.left(), "nothing changed");
+        assert!(turn.end(first));
+        assert!(turn.leave(), "once it ended, the card can be left");
+        let (_, next) = turn.begin().expect("the next sign-in starts");
+        assert!(next.start(), "with a stage of its own");
     }
 
     #[test]

@@ -8,32 +8,32 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: src/auth.rs:53
+#: src/auth.rs:55
 #, rust-format
 msgid "The sign-in service sent a reply of {size} bytes, too large to read"
 msgstr "Il servizio di accesso ha inviato una risposta di {size} byte, troppo grande da leggere"
 
-#: src/auth.rs:217
+#: src/auth.rs:229
 msgid "Checking your credentials…"
 msgstr "Verifica delle credenziali…"
 
-#: src/auth.rs:251
+#: src/auth.rs:270
 msgid "The login service gave an unexpected answer."
 msgstr "Il servizio di accesso ha dato una risposta inattesa."
 
-#: src/auth.rs:261
+#: src/auth.rs:280
 msgid "Too many authentication steps."
 msgstr "Troppi passaggi di autenticazione."
 
-#: src/auth.rs:272
+#: src/auth.rs:291
 msgid "Wrong password"
 msgstr "Password errata"
 
-#: src/auth.rs:275
+#: src/auth.rs:294
 msgid "The login service refused the sign-in."
 msgstr "Il servizio di accesso ha rifiutato l'accesso."
 
-#: src/auth.rs:289
+#: src/auth.rs:305
 msgid "The login service cannot be reached."
 msgstr "Il servizio di accesso non è raggiungibile."
 
@@ -121,92 +121,112 @@ msgstr "Nessun controllo degli aggiornamenti è riuscito negli ultimi 14 giorni"
 msgid "Signed with a key of the policy in force"
 msgstr "Firmata con una chiave della policy in vigore"
 
-#: src/ui.rs:415 src/ui.rs:578 src/ui.rs:766
+#: src/ui.rs:444 src/ui.rs:639 src/ui.rs:826
 msgid "Other user"
 msgstr "Altro utente"
 
-#: src/ui.rs:520 src/ui.rs:523
+#: src/ui.rs:584 src/ui.rs:587
 msgid "Show Text"
 msgstr "Mostra testo"
 
-#: src/ui.rs:521
+#: src/ui.rs:585
 msgid "Hide Text"
 msgstr "Nascondi testo"
 
-#: src/ui.rs:522
+#: src/ui.rs:586
 msgid "Caps Lock is on"
 msgstr "Bloc Maiusc attivato"
 
-#: src/ui.rs:561
+#: src/ui.rs:622
 msgid "Accounts"
 msgstr "Account"
 
-#: src/ui.rs:619
+#: src/ui.rs:680
 msgid "High contrast"
 msgstr "Contrasto elevato"
 
-#: src/ui.rs:636
+#: src/ui.rs:697
 msgid "Suspend"
 msgstr "Sospendi"
 
-#: src/ui.rs:637
+#: src/ui.rs:698
 msgid "Restart"
 msgstr "Riavvia"
 
-#: src/ui.rs:638
+#: src/ui.rs:699
 msgid "Shut down"
 msgstr "Spegni"
 
-#: src/ui.rs:684
+#: src/ui.rs:745
 msgid "Back to the list"
 msgstr "Torna all'elenco"
 
-#: src/ui.rs:692 src/ui.rs:699
+#: src/ui.rs:753 src/ui.rs:760
 msgid "User name"
 msgstr "Nome utente"
 
-#: src/ui.rs:698
+#: src/ui.rs:759
 msgid "Password"
 msgstr "Password"
 
-#: src/ui.rs:704
+#: src/ui.rs:765
 msgid "Sign in"
 msgstr "Accedi"
 
-#: src/ui.rs:706
+#: src/ui.rs:767
 msgid "Cancel"
 msgstr "Annulla"
 
-#: src/ui.rs:732
-msgid "%A %-d %B"
-msgstr "%A %-d %B"
-
-#: src/ui.rs:831
+#: src/ui.rs:894
 #, rust-format
 msgid "Keyboard layout: {layout}"
 msgstr "Disposizione della tastiera: {layout}"
 
-#: src/ui.rs:941
+#: src/ui.rs:1019
 msgid "Enter a user name of at most 256 bytes, without control characters."
 msgstr "Inserisci un nome utente di al massimo 256 byte, senza caratteri di controllo."
 
-#: src/ui.rs:958
+#: src/ui.rs:1030
+msgid "The previous sign-in has not ended yet. Wait, or restart the computer."
+msgstr "L'accesso precedente non è ancora terminato. Attendi o riavvia il computer."
+
+#: src/ui.rs:1043
 msgid "Signing in…"
 msgstr "Accesso in corso…"
 
-#: src/ui.rs:1048
+#: src/ui.rs:1181
 msgid "Sign-in was cancelled."
 msgstr "Accesso annullato."
 
-#: src/ui.rs:1057
+#: src/ui.rs:1189
 #, rust-format
 msgid "Sign-in failed: {reason}"
 msgstr "Accesso non riuscito: {reason}"
 
-#: src/ui.rs:1414
+#: src/ui.rs:1595
+msgid "%A %-d %B"
+msgstr "%A %-d %B"
+
+#: src/ui.rs:1618
+msgid "This is taking longer than usual. You can wait, or restart the computer."
+msgstr "Sta richiedendo più tempo del solito. Puoi attendere o riavviare il computer."
+
+#: src/ui.rs:1624
 #, rust-format
 msgid "Password for {name}"
 msgstr "Password di {name}"
+
+#~ msgid "The computer did not answer the request."
+#~ msgstr "Il computer non ha risposto alla richiesta."
+
+#~ msgid "The computer could not be suspended."
+#~ msgstr "Impossibile sospendere il computer."
+
+#~ msgid "The computer could not be restarted."
+#~ msgstr "Impossibile riavviare il computer."
+
+#~ msgid "The computer could not be shut down."
+#~ msgstr "Impossibile spegnere il computer."
 
 #~ msgid "Session"
 #~ msgstr "Sessione"

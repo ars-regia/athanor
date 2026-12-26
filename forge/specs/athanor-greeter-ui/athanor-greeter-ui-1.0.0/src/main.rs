@@ -44,10 +44,9 @@ fn main() -> ExitCode {
     }
     let accounts = accounts::load_system();
 
-    // The workspace builds zbus on Tokio, and the greetd conversation sleeps on a Tokio
-    // timer: both run on this runtime's one worker, and reach the screen through the
-    // bridge. One worker is enough for the conversation, the seal, the clock and three
-    // logind calls.
+    // The workspace builds zbus on Tokio: the seal, the clock and three logind calls run on this
+    // runtime's one worker, and reach the screen through the bridge. The greetd conversation,
+    // which blocks, has a thread of its own (`bridge::sign_in`).
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()

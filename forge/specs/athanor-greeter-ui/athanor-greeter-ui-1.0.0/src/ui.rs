@@ -10,10 +10,11 @@
 //! every string goes through gettext (SH13). Text from PAM, NSS and the seal is plain text,
 //! made one line or several by `athanor_unit::text` before it is shown.
 //!
-//! The greetd conversation runs on the tokio worker and reaches the screen through
+//! The greetd conversation runs on a thread of its own and reaches the screen through
 //! [`crate::bridge`]. The password is typed into Sal's trusted field, lent once into a
 //! `Zeroizing<String>` when it is sent, and the field cleared ([`take_password`]).
 
+use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -31,8 +32,8 @@ use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
 use crate::accounts::{typed_name_is_valid, Account};
-use crate::auth::{authenticate_interactive, Outcome, Prompt};
-use crate::bridge::{Bridge, Screen, ToScreen};
+use crate::auth::{greetd_socket, Outcome, Prompt};
+use crate::bridge::{self, Screen, ToScreen};
 use crate::i18n::{tr, tr_with};
 use crate::model::{
     next_match, now_text, seal_retry, until_next_minute, Notices, Turn, CLOCK_FORMAT,
@@ -61,6 +62,9 @@ const ICON: u16 = 16;
 const SEAL_ICON: u16 = 24;
 /// The longest line kept of a text PAM, NSS or the seal gives.
 const TEXT_CHARS: usize = 1024;
+/// How long greetd may keep the turn before the card says so. A wrong password takes PAM about
+/// 3 s.
+const SLOW_AFTER: Duration = Duration::from_secs(15);
 
 /// The variant ATHANOR_GREETER_VARIANT names; light otherwise.
 fn initial_variant() -> Variant {
@@ -393,6 +397,8 @@ pub struct Greeter {
     variant: Variant,
     icons: IconTheme,
     runtime: Handle,
+    /// greetd's socket.
+    greetd: PathBuf,
     screen: Screen,
     messages: Receiver<ToScreen>,
     /// The hearth decoded, for the light and the dark variant.
@@ -408,6 +414,10 @@ pub struct Greeter {
     on_list: bool,
     ask: Ask,
     waiting: bool,
+    /// How many times greetd got the turn, and whether it has kept this one for `slow_after`.
+    step: u64,
+    slow: bool,
+    slow_after: Duration,
     turn: Turn,
     notices: Notices,
     /// Where the answer to PAM's open question goes, while one is open.
@@ -444,6 +454,7 @@ impl Greeter {
             variant: initial_variant(),
             icons: IconTheme::system(ICON_THEME),
             runtime,
+            greetd: greetd_socket(),
             screen,
             messages,
             hearths: [None, None],
@@ -456,6 +467,9 @@ impl Greeter {
             on_list: false,
             ask,
             waiting: false,
+            step: 0,
+            slow: false,
+            slow_after: SLOW_AFTER,
             turn: Turn::default(),
             notices: Notices::default(),
             pending: None,
@@ -825,7 +839,7 @@ impl Greeter {
         ui.set_visible(w.question, question.is_some());
         let f = &w.fields;
         ui.set_visible(f.back, w.list.is_some());
-        ui.set_sensitive(f.back, !self.waiting);
+
         ui.set_sensitive(f.field, !self.waiting);
         ui.set_sensitive(f.submit, !self.waiting);
         self.show_notices(ui);
@@ -849,13 +863,16 @@ impl Greeter {
         ui.layout();
     }
 
-    /// The greeter's own lines: its progress, and the failure of a sign-in.
+    /// The greeter's own lines: its progress, or that greetd is slow, and the failure of a
+    /// sign-in.
     fn show_lines(&self, ui: &mut Ui) {
         let Some(w) = &self.widgets else {
             return;
         };
-        ui.set_text(w.status, self.status.as_deref().unwrap_or_default());
-        ui.set_visible(w.status, self.status.is_some());
+        let slow = self.slow.then(slow_text);
+        let status = slow.as_ref().or(self.status.as_ref());
+        ui.set_text(w.status, status.map(String::as_str).unwrap_or_default());
+        ui.set_visible(w.status, status.is_some());
         let error = self.error.as_deref().unwrap_or_default();
         ui.set_text(w.error, error);
         ui.set_text(w.error_text, error);
@@ -922,6 +939,7 @@ impl Greeter {
     fn reset(&mut self, ui: &mut Ui) {
         self.pending = None;
         self.waiting = false;
+        self.slow = false;
         self.notices.close_question();
         self.ask = match self.selected.and_then(|index| self.accounts.get(index)) {
             Some(account) => Ask::Password(password_name(account)),
@@ -932,9 +950,22 @@ impl Greeter {
 
     /// Nothing can be typed while greetd has the turn.
     fn wait(&mut self, ui: &mut Ui) {
-        self.waiting = true;
+        self.greetd_has_the_turn();
         self.notices.close_question();
         self.show_card(ui);
+    }
+
+    /// greetd works on a step of the sign-in: the card says so when it takes `slow_after`. It is
+    /// never cut (doc_lock_and_prompts.md, LP19).
+    fn greetd_has_the_turn(&mut self) {
+        self.waiting = true;
+        self.slow = false;
+        self.step = self.step.wrapping_add(1);
+        let (step, after, screen) = (self.step, self.slow_after, self.screen.clone());
+        self.runtime.spawn(async move {
+            tokio::time::sleep(after).await;
+            screen.send(ToScreen::Slow(step));
+        });
     }
 
     /// A question of PAM's, put on the card in its words; its answer goes to `reply`.
@@ -946,6 +977,7 @@ impl Greeter {
         self.pending = Some(reply);
         self.status = None;
         self.waiting = false;
+        self.slow = false;
         self.notices.ask();
         self.ask = Ask::Question(athanor_unit::text::lines(&text, TEXT_CHARS), secret);
         self.rebuild_fields(ui);
@@ -990,8 +1022,15 @@ impl Greeter {
             self.announce_error(ui);
             return;
         }
-        // The previous sign-in is still closing its session: never two at once.
-        let Some(attempt) = self.turn.begin() else {
+        // greetd still has the previous sign-in, which the person left: never two at once.
+        let Some(sign_in) = self.turn.begin() else {
+            ui.set_field_text(field, "");
+            self.status = None;
+            self.error = Some(tr(
+                "The previous sign-in has not ended yet. Wait, or restart the computer.",
+            ));
+            self.show_lines(ui);
+            self.announce_error(ui);
             return;
         };
         // "Other user" has typed no password yet: PAM asks for it in its own words.
@@ -1003,14 +1042,15 @@ impl Greeter {
         self.error = None;
         self.status = Some(tr("Signing in…"));
         self.wait(ui);
-        let bridge = Bridge::new(attempt, self.screen.clone());
-        let screen = self.screen.clone();
-        self.runtime.spawn(async move {
-            let password = secret.as_ref().map(|secret| secret.as_str());
-            let outcome = authenticate_interactive(&username, password, &bridge).await;
-            drop(secret);
-            screen.send(ToScreen::Ended(attempt, outcome));
-        });
+        let greetd = self.greetd.clone();
+        bridge::sign_in(
+            &self.runtime,
+            &self.screen,
+            greetd,
+            sign_in,
+            username,
+            secret,
+        );
     }
 
     /// Dropping the sender leaves the question unanswered: the conversation tells greetd to
@@ -1021,13 +1061,14 @@ impl Greeter {
         }
     }
 
-    /// Back to the list: PAM's open question goes unanswered, so the conversation sends
-    /// CancelSession, and nothing the left sign-in says next is drawn.
+    /// Back to the list, also while greetd has the turn: PAM's open question goes unanswered,
+    /// the conversation sends CancelSession as soon as greetd answers, and nothing the left
+    /// sign-in says next is drawn. Nothing happens when its session is starting.
     fn go_back(&mut self, ui: &mut Ui) {
         let Some(w) = &self.widgets else {
             return;
         };
-        if w.list.is_none() || self.waiting {
+        if w.list.is_none() || !self.turn.leave() {
             return;
         }
         let field = w.fields.field;
@@ -1036,7 +1077,10 @@ impl Greeter {
             .get(self.selected.unwrap_or(self.accounts.len()))
             .copied();
         self.pending = None;
-        self.turn.leave();
+        self.waiting = false;
+        self.slow = false;
+        self.status = None;
+        self.error = None;
         ui.set_field_text(field, "");
         self.on_list = true;
         self.show_card(ui);
@@ -1045,6 +1089,19 @@ impl Greeter {
             ui.set_focus(Some(row));
         }
         ui.layout();
+    }
+
+    /// Escape on a card goes back to the list; without a list it cancels an open question, as
+    /// the button does. False when there is neither.
+    fn escape(&mut self, ui: &mut Ui) -> bool {
+        if self.widgets.as_ref().is_some_and(|w| w.list.is_some()) {
+            self.go_back(ui);
+        } else if self.notices.cancellable {
+            self.cancel(ui);
+        } else {
+            return false;
+        }
+        true
     }
 
     fn announce_error(&self, ui: &mut Ui) {
@@ -1065,7 +1122,7 @@ impl Greeter {
         }
     }
 
-    /// What the worker sent since the last turn.
+    /// What the conversation and the worker sent since the last turn.
     fn receive(&mut self, shell: &mut Shell, card: SurfaceId) {
         while let Ok(message) = self.messages.try_recv() {
             if matches!(message, ToScreen::Tick) {
@@ -1074,63 +1131,83 @@ impl Greeter {
             let Some(ui) = shell.ui_mut(card) else {
                 return;
             };
-            match message {
-                ToScreen::Progress(attempt, text) if self.turn.owns(attempt) => {
-                    self.status = Some(athanor_unit::text::line(&text, TEXT_CHARS));
-                    self.show_lines(ui);
-                }
-                ToScreen::Info(attempt, text) if self.turn.owns(attempt) => {
-                    self.notices.info.push(text);
-                    self.show_notices(ui);
-                }
-                ToScreen::Error(attempt, text) if self.turn.owns(attempt) => {
-                    self.notices.error.push(text);
-                    self.show_notices(ui);
-                }
-                ToScreen::Ask(attempt, prompt, reply) if self.turn.owns(attempt) => {
-                    self.ask(ui, prompt, reply);
-                }
-                // A sign-in the person left: its lines are not drawn, and its question is left
-                // unanswered, which cancels it.
-                ToScreen::Progress(..)
-                | ToScreen::Info(..)
-                | ToScreen::Error(..)
-                | ToScreen::Ask(..) => {}
-                ToScreen::Ended(attempt, outcome) => {
-                    // The person went back to the list meanwhile: the card is another's now.
-                    if !self.turn.end(attempt) {
-                        continue;
-                    }
-                    match outcome {
-                        Ok(Outcome::SignedIn) => return shell.quit(),
-                        // The person's own choice, not a failure: said plainly, not alerted.
-                        Ok(Outcome::Cancelled) => {
-                            self.reset(ui);
-                            self.status = Some(tr("Sign-in was cancelled."));
-                            self.show_lines(ui);
-                        }
-                        Err(reason) => {
-                            self.notices.fail(&reason);
-                            self.reset(ui);
-                            self.status = None;
-                            let reason = athanor_unit::text::lines(&reason, TEXT_CHARS);
-                            self.error =
-                                Some(tr_with("Sign-in failed: {reason}", "reason", &reason));
-                            self.show_lines(ui);
-                            self.announce_error(ui);
-                        }
-                    }
-                }
-                ToScreen::Tick => self.show_clock(ui),
-                ToScreen::Seal(read) => {
-                    self.seal = *read;
-                    if let Err(error) = self.show_seal(ui) {
-                        self.failure.get_or_insert(error);
-                    }
-                }
+            if self.take(ui, message) {
+                return shell.quit();
             }
             ui.layout();
         }
+    }
+
+    /// Draws `message` on the card; true when the session started, which ends the greeter. A
+    /// message of the sign-in under way means that greetd answered and got the turn again.
+    fn take(&mut self, ui: &mut Ui, message: ToScreen) -> bool {
+        match message {
+            ToScreen::Progress(attempt, text) if self.turn.owns(attempt) => {
+                self.greetd_has_the_turn();
+                self.status = Some(athanor_unit::text::line(&text, TEXT_CHARS));
+                self.show_lines(ui);
+            }
+            ToScreen::Info(attempt, text) if self.turn.owns(attempt) => {
+                self.greetd_has_the_turn();
+                self.notices.info.push(text);
+                self.show_notices(ui);
+                self.show_lines(ui);
+            }
+            ToScreen::Error(attempt, text) if self.turn.owns(attempt) => {
+                self.greetd_has_the_turn();
+                self.notices.error.push(text);
+                self.show_notices(ui);
+                self.show_lines(ui);
+            }
+            ToScreen::Ask(attempt, prompt, reply) if self.turn.owns(attempt) => {
+                self.ask(ui, prompt, reply);
+            }
+            // A sign-in the person left: its lines are not drawn, and its question is left
+            // unanswered, which cancels it.
+            ToScreen::Progress(..)
+            | ToScreen::Info(..)
+            | ToScreen::Error(..)
+            | ToScreen::Ask(..) => {}
+            ToScreen::Ended(attempt, outcome) => {
+                // The person went back to the list meanwhile: the card is another's now.
+                if !self.turn.end(attempt) {
+                    return false;
+                }
+                match outcome {
+                    Ok(Outcome::SignedIn) => return true,
+                    // The person's own choice, not a failure: said plainly, not alerted.
+                    Ok(Outcome::Cancelled) => {
+                        self.reset(ui);
+                        self.status = Some(tr("Sign-in was cancelled."));
+                        self.show_lines(ui);
+                    }
+                    Err(reason) => {
+                        self.notices.fail(&reason);
+                        self.reset(ui);
+                        self.status = None;
+                        let reason = athanor_unit::text::lines(&reason, TEXT_CHARS);
+                        self.error = Some(tr_with("Sign-in failed: {reason}", "reason", &reason));
+                        self.show_lines(ui);
+                        self.announce_error(ui);
+                    }
+                }
+            }
+            ToScreen::Slow(step) => {
+                if self.waiting && step == self.step {
+                    self.slow = true;
+                    self.show_lines(ui);
+                    ui.announce(&slow_text(), Priority::Polite);
+                }
+            }
+            ToScreen::Tick => self.show_clock(ui),
+            ToScreen::Seal(read) => {
+                self.seal = *read;
+                if let Err(error) = self.show_seal(ui) {
+                    self.failure.get_or_insert(error);
+                }
+            }
+        }
+        false
     }
 
     /// The variant with high contrast `on`, on every output: the card's colours, the clocks'
@@ -1202,7 +1279,7 @@ impl Greeter {
     /// question goes unanswered, which cancels it, as when the card is laid out again.
     fn recover_card(&mut self, shell: &mut Shell, output: u32) {
         if self.pending.take().is_some() {
-            self.waiting = true;
+            self.greetd_has_the_turn();
         }
         self.show_card_on(shell, output);
     }
@@ -1450,8 +1527,7 @@ impl Application for Greeter {
         }
     }
 
-    /// Escape goes back to the list from a card; without a list it cancels an open question,
-    /// as the button does. The list takes its own keys.
+    /// The list takes its own keys; a card, Escape.
     fn key(
         &mut self,
         shell: &mut Shell,
@@ -1468,19 +1544,7 @@ impl Application for Greeter {
         if self.on_list {
             return self.list_key(ui, key, modifiers);
         }
-        if *key != Key::Escape {
-            return false;
-        }
-        let listed = self.widgets.as_ref().is_some_and(|w| w.list.is_some());
-        if listed && !self.waiting {
-            self.go_back(ui);
-            true
-        } else if self.notices.cancellable {
-            self.cancel(ui);
-            true
-        } else {
-            false
-        }
+        *key == Key::Escape && self.escape(ui)
     }
 
     fn turn(&mut self, shell: &mut Shell) {
@@ -1504,7 +1568,8 @@ impl Application for Greeter {
 }
 
 /// Runs the greeter for `accounts` until a sign-in succeeds: Sal's loop
-/// on this thread, the conversations and the timers on `runtime`. It ends with an error when
+/// on this thread, the timers and the logind calls on `runtime`, each conversation with greetd on
+/// a thread of its own. It ends with an error when
 /// the compositor offers no layer shell (doc_shell.md, SH4: the greeter is a layer surface or
 /// nothing), which replaces the GTK greeter's layer guard.
 pub fn run(accounts: Vec<Account>, runtime: Handle) -> Result<(), Error> {
@@ -1548,6 +1613,11 @@ fn small(ui: &mut Ui, parent: WidgetId, weight: u16) -> WidgetId {
     label
 }
 
+/// What the card says while greetd keeps the turn.
+fn slow_text() -> String {
+    tr("This is taking longer than usual. You can wait, or restart the computer.")
+}
+
 /// The password field's accessible name on `account`'s card.
 fn password_name(account: &Account) -> String {
     let name = athanor_unit::text::line(&account.full_name, TEXT_CHARS);
@@ -1556,13 +1626,34 @@ fn password_name(account: &Account) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    use greetd_ipc::{AuthMessageType, Response};
+
     use super::*;
 
-    /// A greeter listing one account, with no compositor.
+    /// A greeter listing one account, with no compositor, whose runtime runs nothing.
     fn greeter() -> (Greeter, tokio::runtime::Runtime, calloop::ping::PingSource) {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("a runtime");
+        let (greeter, source) = greeter_on(runtime.handle().clone());
+        (greeter, runtime, source)
+    }
+
+    /// The same on a runtime with its one worker, as main.rs builds it.
+    fn greeter_that_runs() -> (Greeter, tokio::runtime::Runtime, calloop::ping::PingSource) {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        let (greeter, source) = greeter_on(runtime.handle().clone());
+        (greeter, runtime, source)
+    }
+
+    fn greeter_on(runtime: Handle) -> (Greeter, calloop::ping::PingSource) {
         let (ping, source) = calloop::ping::make_ping().expect("a ping");
         let (sender, messages) = std::sync::mpsc::channel();
         let accounts = vec![Account {
@@ -1571,8 +1662,97 @@ mod tests {
             shows_user: false,
         }];
         let screen = Screen::new(sender, ping);
-        let greeter = Greeter::new(accounts, runtime.handle().clone(), screen, messages);
-        (greeter, runtime, source)
+        (Greeter::new(accounts, runtime, screen, messages), source)
+    }
+
+    /// A greetd on a socket of its own, which the greeter reaches from here on.
+    fn greetd(greeter: &mut Greeter, name: &str) -> UnixListener {
+        let path = std::env::temp_dir().join(format!("greeter-ui-{name}-{}", std::process::id()));
+        // Left by an earlier run with this process's number, if any.
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).expect("the socket");
+        greeter.greetd = path;
+        listener
+    }
+
+    /// The next request that reaches `greetd`, on a connection of its own.
+    fn request(greetd: &UnixListener) -> (UnixStream, serde_json::Value) {
+        let (mut stream, _) = greetd.accept().expect("the greeter connects");
+        let request = read(&mut stream);
+        (stream, request)
+    }
+
+    fn read(stream: &mut UnixStream) -> serde_json::Value {
+        let mut len = [0; 4];
+        stream.read_exact(&mut len).expect("a length");
+        let mut frame = vec![0; u32::from_ne_bytes(len) as usize];
+        stream.read_exact(&mut frame).expect("a frame");
+        serde_json::from_slice(&frame).expect("a request")
+    }
+
+    fn reply(stream: &mut UnixStream, reply: &Response) {
+        let frame = serde_json::to_vec(reply).expect("a reply");
+        let len = (frame.len() as u32).to_ne_bytes();
+        stream.write_all(&len).expect("the length");
+        stream.write_all(&frame).expect("the reply");
+    }
+
+    fn password_question() -> Response {
+        Response::AuthMessage {
+            auth_message_type: AuthMessageType::Secret,
+            auth_message: "Password: ".into(),
+        }
+    }
+
+    /// Draws the next message for the card, as `receive` does; true when the session started.
+    fn draw(greeter: &mut Greeter, ui: &mut Ui) -> bool {
+        let message = greeter
+            .messages
+            .recv_timeout(Duration::from_secs(20))
+            .expect("a message for the card");
+        greeter.take(ui, message)
+    }
+
+    /// The text of the label `id` as it shows, None when it is hidden.
+    fn shown(ui: &Ui, id: WidgetId) -> Option<&str> {
+        match &ui.widget(id).kind {
+            Kind::Label(text) => ui.is_visible(id).then_some(text),
+            _ => panic!("not a label"),
+        }
+    }
+
+    const SLOW: &str = "This is taking longer than usual. You can wait, or restart the computer.";
+
+    /// A sign-in whose card has said that greetd is slow: the greeter, its runtime and its ping,
+    /// the card, the greetd that has not answered yet, and its connection.
+    #[allow(clippy::type_complexity)] // one fixture, taken apart by each test
+    fn slow_sign_in(
+        name: &str,
+    ) -> (
+        (Greeter, tokio::runtime::Runtime, calloop::ping::PingSource),
+        Ui,
+        UnixListener,
+        UnixStream,
+    ) {
+        let (mut greeter, runtime, ping) = greeter_that_runs();
+        greeter.slow_after = Duration::from_millis(50);
+        let greetd = greetd(&mut greeter, name);
+        let mut ui = greeter.build().expect("the card");
+        typed(&greeter, &mut ui, "hunter2");
+        greeter.sign_in(&mut ui);
+        let status = greeter.widgets.as_ref().expect("the widgets").status;
+        assert_eq!(shown(&ui, status), Some("Signing in…"), "not slow yet");
+        let (stream, _) = request(&greetd);
+        assert!(!draw(&mut greeter, &mut ui));
+        assert_eq!(shown(&ui, status), Some(SLOW));
+        ((greeter, runtime, ping), ui, greetd, stream)
+    }
+
+    /// The card's field, with `text` typed in it.
+    fn typed(greeter: &Greeter, ui: &mut Ui, text: &str) -> WidgetId {
+        let field = greeter.widgets.as_ref().expect("the widgets").fields.field;
+        ui.set_field_text(field, text);
+        field
     }
 
     const AREA: Area = ((1920.0, 1080.0), 1);
@@ -1725,6 +1905,88 @@ mod tests {
             assert_eq!(ui.widget(id).rect, card.widget(beside).rect);
         }
         assert_eq!(ui.focus(), None);
+    }
+
+    #[test]
+    fn a_sign_in_that_waits_is_said_on_the_card() {
+        let ((mut greeter, _runtime, _ping), mut ui, _greetd, mut stream) = slow_sign_in("waits");
+        let status = greeter.widgets.as_ref().expect("the widgets").status;
+        assert_eq!(ui.announcement(), Some((SLOW, Priority::Polite)));
+        assert!(greeter.waiting, "nothing is cut");
+        // greetd answers: the line goes, and the next step counts from its own start.
+        reply(&mut stream, &password_question());
+        assert!(!draw(&mut greeter, &mut ui));
+        assert_eq!(shown(&ui, status), Some("Checking your credentials…"));
+        assert!(!draw(&mut greeter, &mut ui));
+        assert_eq!(shown(&ui, status), Some(SLOW));
+        // The person takes as long as they like: a question of PAM's is not greetd's turn.
+        let (reply, _answer) = oneshot::channel();
+        greeter.ask(&mut ui, Prompt::Visible("Code".into()), reply);
+        greeter.take(&mut ui, ToScreen::Slow(greeter.step));
+        assert_eq!(shown(&ui, status), None);
+        // Nor does a step that ended speak for the one under way.
+        greeter.wait(&mut ui);
+        greeter.take(&mut ui, ToScreen::Slow(greeter.step.wrapping_sub(1)));
+        assert_eq!(shown(&ui, status), None);
+    }
+
+    #[test]
+    fn a_slow_sign_in_still_opens_the_session() {
+        let ((mut greeter, _runtime, _ping), mut ui, _greetd, mut stream) = slow_sign_in("opens");
+        reply(&mut stream, &password_question());
+        assert_eq!(read(&mut stream)["response"], "hunter2");
+        reply(&mut stream, &Response::Success);
+        assert_eq!(read(&mut stream)["type"], "start_session");
+        // The session is starting: the card can no longer be left.
+        greeter.go_back(&mut ui);
+        assert!(!greeter.on_list && greeter.waiting);
+        reply(&mut stream, &Response::Success);
+        while !draw(&mut greeter, &mut ui) {}
+    }
+
+    #[test]
+    fn back_leaves_a_sign_in_that_waits() {
+        let ((mut greeter, _runtime, _ping), mut ui, _greetd, mut stream) = slow_sign_in("back");
+        let w = greeter.widgets.as_ref().expect("the widgets");
+        let (back, status, list) = (w.fields.back, w.status, w.list_page);
+        assert!(ui.is_sensitive(back), "the button can be used");
+        assert!(greeter.escape(&mut ui));
+        assert!(greeter.on_list && ui.is_visible(list));
+        assert_eq!(shown(&ui, status), None);
+        // greetd answers at last: it is told to cancel, and the list does not change.
+        reply(&mut stream, &password_question());
+        assert_eq!(read(&mut stream)["type"], "cancel_session");
+        reply(&mut stream, &Response::Success);
+        while greeter.turn.begin().is_none() {
+            assert!(!draw(&mut greeter, &mut ui), "no session started");
+        }
+        assert!(greeter.on_list && greeter.status.is_none() && greeter.error.is_none());
+    }
+
+    #[test]
+    fn a_second_sign_in_says_why_it_cannot_start() {
+        let ((mut greeter, _runtime, _ping), mut ui, greetd, mut stream) = slow_sign_in("second");
+        greeter.go_back(&mut ui);
+        greeter.open(&mut ui, Some(0));
+        let field = typed(&greeter, &mut ui, "hunter2");
+        greeter.sign_in(&mut ui);
+        let why = "The previous sign-in has not ended yet. Wait, or restart the computer.";
+        let error = greeter.widgets.as_ref().expect("the widgets").error_text;
+        assert_eq!(shown(&ui, error), Some(why));
+        assert_eq!(ui.announcement(), Some((why, Priority::Assertive)));
+        assert_eq!(ui.password_text(field), Some(""), "as after any failure");
+        assert!(!greeter.waiting, "the card can be used");
+        greetd.set_nonblocking(true).expect("the listener");
+        assert!(greetd.accept().is_err(), "never two at once");
+        greetd.set_nonblocking(false).expect("the listener");
+        // Once greetd has let the first one go, the second starts.
+        reply(&mut stream, &Response::Success);
+        assert_eq!(read(&mut stream)["type"], "cancel_session");
+        reply(&mut stream, &Response::Success);
+        assert!(!draw(&mut greeter, &mut ui), "no session started");
+        typed(&greeter, &mut ui, "hunter2");
+        greeter.sign_in(&mut ui);
+        assert_eq!(request(&greetd).1["type"], "create_session");
     }
 
     #[test]
