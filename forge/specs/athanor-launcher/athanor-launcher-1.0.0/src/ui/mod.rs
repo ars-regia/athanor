@@ -310,6 +310,8 @@ fn put_query(ui: &mut Ui, field: WidgetId, query: &str) -> String {
 struct Listed {
     query: String,
     moved: Option<RowId>,
+    /// Each row's identity, `None` for one that cannot be selected.
+    rows: Vec<Option<RowId>>,
 }
 
 /// How far the list is scrolled.
@@ -336,9 +338,10 @@ fn scroll_to(ui: &mut Ui, list: WidgetId, to: f32) {
 
 /// Replaces the rows of the panel's list with `lines`. The row the person moved to stays
 /// selected while an answer to the same query still has it; otherwise the selection is the
-/// first row, the best answer. A list the person scrolled away from its selection stays there
-/// while the query is the same. `old` is the panel this one is laid out in place of, whose
-/// list is the one the person scrolled.
+/// first row, the best answer. While the query is the same, the list keeps its offset,
+/// clamped, when the rows are the same; when they changed it keeps it only if the person had
+/// scrolled the selection out of sight, and otherwise shows the selection. `old` is the panel
+/// this one is laid out in place of, whose list is the one the person scrolled.
 fn put_rows(
     ui: &mut Ui,
     panel: Panel,
@@ -352,12 +355,20 @@ fn put_rows(
     let query = ui.field_text(panel.field).unwrap_or_default();
     let same = listed.query == query;
     if !same {
-        *listed = Listed { query, moved: None };
+        *listed = Listed {
+            query,
+            ..Listed::default()
+        };
     }
+    let ids: Vec<Option<RowId>> = lines.iter().map(Line::id).collect();
+    let unchanged = listed.rows == ids;
+    listed.rows = ids;
     // Read before the rows leave.
-    let away = match old {
-        Some((old, was)) => scrolled_away(old, was.list),
-        None => scrolled_away(ui, list),
+    let (from, was) = old.map_or((&*ui, list), |(old, was)| (old, was.list));
+    let kept = if unchanged {
+        offset(from, was).map(|(_, at)| at)
+    } else {
+        scrolled_away(from, was)
     };
     ui.remove_children(list);
     let rows: Vec<WidgetId> = lines
@@ -372,7 +383,7 @@ fn put_rows(
     if let Some(row) = list::reselect(lines, id).and_then(|index| rows.get(index)) {
         ui.select_row(*row);
     }
-    if let Some(offset) = away.filter(|_| same) {
+    if let Some(offset) = kept.filter(|_| same) {
         scroll_to(ui, list, offset);
     }
     rows
@@ -573,8 +584,9 @@ impl Launcher {
     }
 
     /// Lays the panel out on `surface`, `size` large, with `text` in the query and its
-    /// selection at the byte offsets `range`, the rows and the card of now, the selected row
-    /// kept, and the list where the person scrolled it.
+    /// selection at the byte offsets `range`, and the rows and the card of now. The selection
+    /// and the list's offset carry over from the panel replaced as [`put_rows`] says: with the
+    /// same query and rows the offset is kept, even if a smaller list then hides the selection.
     fn build(
         &mut self,
         shell: &mut Shell,
@@ -1162,6 +1174,28 @@ mod tests {
         let (icons, listed) = (&mut launcher.icons, &mut launcher.listed);
         put_rows(&mut ui, again, icons, 1, &lines, listed, old);
         assert_eq!(offset(&ui, again.list).map(|(_, at)| at), scrolled);
+    }
+
+    #[test]
+    fn the_same_rows_again_keep_the_list_scrolled_by_a_little() {
+        let lines: Vec<Line> = (0..40)
+            .map(|n| line(Group::Apps, &format!("app:{n}")))
+            .collect();
+        let mut launcher = Answers::new();
+        launcher.answer(&lines);
+        // The selected row is partly out of view, as after a touch of the wheel.
+        scroll_to(&mut launcher.ui, launcher.panel.list, 10.0);
+        let at = |ui: &Ui, list| offset(ui, list).map(|(_, at)| at);
+        assert_eq!(at(&launcher.ui, launcher.panel.list), Some(10.0));
+        launcher.answer(&lines);
+        assert_eq!(at(&launcher.ui, launcher.panel.list), Some(10.0));
+
+        let look = look::look(&Appearance::default());
+        let (mut ui, again) = panel(&look, false, (1280.0, 800.0), 500.0);
+        let old = Some((&launcher.ui, launcher.panel));
+        let (icons, listed) = (&mut launcher.icons, &mut launcher.listed);
+        put_rows(&mut ui, again, icons, 1, &lines, listed, old);
+        assert_eq!(at(&ui, again.list), Some(10.0));
     }
 
     #[test]
