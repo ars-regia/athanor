@@ -1,16 +1,18 @@
-//! The bridge between the greetd conversation, on the tokio worker, and the screen, against a
+//! The bridge between the greetd conversation, on a thread of its own, and the screen, against a
 //! greetd that plays a script (the plan of 2026-11-26, P3): a prompt and its answer, a question
-//! left unanswered when the person goes back, two steps, and PAM's error then a success. The
-//! screen's side is played on the test's thread, as Sal's loop plays it.
+//! left unanswered when the person goes back, two steps, PAM's error then a success, and a greetd
+//! that stops answering at each step. The screen's side is played on the test's thread, as Sal's
+//! loop plays it.
 
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::Duration;
 
-use athanor_greeter_ui::auth::{authenticate_interactive, Outcome, Prompt};
-use athanor_greeter_ui::bridge::{Bridge, Screen, ToScreen};
+use athanor_greeter_ui::auth::{Outcome, Prompt};
+use athanor_greeter_ui::bridge::{self, Screen, ToScreen};
+use athanor_greeter_ui::model::Stage;
 use greetd_ipc::{AuthMessageType, ErrorType, Response};
 use zeroize::Zeroizing;
 
@@ -22,6 +24,22 @@ fn read_frame(stream: &mut UnixStream) -> std::io::Result<serde_json::Value> {
     let mut frame = vec![0u8; u32::from_ne_bytes(len) as usize];
     stream.read_exact(&mut frame)?;
     serde_json::from_slice(&frame).map_err(std::io::Error::other)
+}
+
+fn write_frame(stream: &mut UnixStream, reply: &Response) {
+    let frame = serde_json::to_vec(reply).expect("a reply");
+    stream
+        .write_all(&(frame.len() as u32).to_ne_bytes())
+        .expect("the length");
+    stream.write_all(&frame).expect("the reply");
+}
+
+/// A listening socket of its own for the test `name`.
+fn socket(name: &str) -> (UnixListener, PathBuf) {
+    let path = std::env::temp_dir().join(format!("greeter-{name}-{}", std::process::id()));
+    // Left by an earlier run with this process's number, if any.
+    let _ = std::fs::remove_file(&path);
+    (UnixListener::bind(&path).expect("the socket"), path)
 }
 
 /// A greetd on `listener` for one connection: for each reply of `script` it reads one request
@@ -37,11 +55,7 @@ fn greetd(
         let mut requests = Vec::new();
         for reply in script {
             requests.push(read_frame(&mut stream).expect("a request"));
-            let frame = serde_json::to_vec(&reply).expect("a reply");
-            stream
-                .write_all(&(frame.len() as u32).to_ne_bytes())
-                .expect("the length");
-            stream.write_all(&frame).expect("the reply");
+            write_frame(&mut stream, &reply);
         }
         while let Ok(extra) = read_frame(&mut stream) {
             requests.push(extra);
@@ -89,17 +103,25 @@ impl Card {
         }
     }
 
-    /// Starts sign-in `attempt` of `user` on the worker, as the screen starts one.
-    fn sign_in(&self, attempt: u64, user: &str, password: Option<&str>) {
-        let bridge = Bridge::new(attempt, self.screen.clone());
-        let screen = self.screen.clone();
-        let user = user.to_string();
-        let password = password.map(|p| Zeroizing::new(p.to_string()));
-        self.runtime.spawn(async move {
-            let typed = password.as_ref().map(|p| p.as_str());
-            let outcome = authenticate_interactive(&user, typed, &bridge).await;
-            screen.send(ToScreen::Ended(attempt, outcome));
-        });
+    /// Starts sign-in `attempt` of `user` at the greetd on `socket`, as the screen starts one.
+    fn sign_in(&self, socket: &Path, attempt: u64, user: &str, password: Option<&str>) {
+        bridge::sign_in(
+            self.runtime.handle(),
+            &self.screen,
+            socket.to_path_buf(),
+            (attempt, Stage::default()),
+            user.to_string(),
+            password.map(|p| Zeroizing::new(p.to_string())),
+        );
+    }
+
+    /// How the sign-in ended, past its lines.
+    fn ended(&self) -> Result<Outcome, String> {
+        loop {
+            if let ToScreen::Ended(_, outcome) = next(&self.messages) {
+                return outcome;
+            }
+        }
     }
 }
 
@@ -118,15 +140,72 @@ fn kinds(requests: &[serde_json::Value]) -> Vec<String> {
         .collect()
 }
 
+/// A greetd that never answers a request, whichever the sign-in has reached, leaves the
+/// runtime's one worker to the clock, the seal and the power buttons.
+#[test]
+fn a_sign_in_without_an_answer_stops_nothing_else() {
+    let question = || message(AuthMessageType::Secret, "Password:");
+    let refused = Response::Error {
+        error_type: ErrorType::AuthError,
+        description: "pam_authenticate: AUTH_ERR".to_string(),
+    };
+    // What greetd answers before it stops, and the request that then waits.
+    let steps = [
+        ("create_session", vec![]),
+        ("post_auth_message_response", vec![question()]),
+        ("start_session", vec![question(), Response::Success]),
+        ("cancel_session", vec![question(), refused]),
+    ];
+    let (listener, path) = socket("silent");
+    for (waits, script) in steps {
+        let card = Card::new();
+        let greetd = listener.try_clone().expect("the listener");
+        let (asked, request) = channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = greetd.accept().expect("the greeter connects");
+            for reply in script {
+                read_frame(&mut stream).expect("a request");
+                write_frame(&mut stream, &reply);
+            }
+            let last = read_frame(&mut stream).expect("the request that waits");
+            // The stream goes with it: open, and silent, until the test drops it.
+            asked.send((last, stream)).expect("the test");
+        });
+        card.sign_in(&path, 1, "ada", Some(PASSWORD));
+        let (last, stream) = request
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the request that waits");
+        assert_eq!(last["type"], waits);
+        assert_runs(&card, waits);
+        drop(stream);
+        assert!(card.ended().is_err(), "{waits}: greetd closed");
+    }
+
+    // A greetd that does not even take the connection.
+    let card = Card::new();
+    card.sign_in(&path, 1, "ada", Some(PASSWORD));
+    assert_runs(&card, "connect");
+    let (mut stream, _) = listener.accept().expect("the greeter had connected");
+    let first = read_frame(&mut stream).expect("a request");
+    assert_eq!(first["type"], "create_session");
+    drop(stream);
+    assert!(card.ended().is_err(), "greetd closed");
+    let _ = std::fs::remove_file(&path);
+}
+
+/// Another task runs on `card`'s runtime while its sign-in waits at `step`.
+fn assert_runs(card: &Card, step: &str) {
+    let (done, ran) = channel();
+    card.runtime.spawn(async move { done.send(()) });
+    assert!(
+        ran.recv_timeout(Duration::from_secs(5)).is_ok(),
+        "{step}: the sign-in holds the runtime's worker"
+    );
+}
+
 #[test]
 fn the_conversation_reaches_the_screen_and_its_answers_come_back() {
-    let dir = std::env::temp_dir().join(format!("greeter-bridge-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("a directory");
-    let socket: PathBuf = dir.join("greetd.sock");
-    let _ = std::fs::remove_file(&socket);
-    let listener = UnixListener::bind(&socket).expect("the socket");
-    // The only test of this binary: the variable is read by each sign-in.
-    std::env::set_var("GREETD_SOCK", &socket);
+    let (listener, socket) = socket("bridge");
     let card = Card::new();
 
     // Two steps: the card's password answers PAM's first secret question, and a one-time
@@ -140,7 +219,7 @@ fn the_conversation_reaches_the_screen_and_its_answers_come_back() {
             Response::Success,
         ],
     );
-    card.sign_in(1, "ada", Some(PASSWORD));
+    card.sign_in(&socket, 1, "ada", Some(PASSWORD));
     assert!(matches!(next(&card.messages), ToScreen::Progress(1, _)));
     match next(&card.messages) {
         ToScreen::Ask(1, Prompt::Visible(text), reply) => {
@@ -174,7 +253,7 @@ fn the_conversation_reaches_the_screen_and_its_answers_come_back() {
             Response::Success,
         ],
     );
-    card.sign_in(2, "bea", None);
+    card.sign_in(&socket, 2, "bea", None);
     match next(&card.messages) {
         ToScreen::Ask(2, Prompt::Secret(text), reply) => {
             assert_eq!(text, "Password:");
@@ -199,7 +278,7 @@ fn the_conversation_reaches_the_screen_and_its_answers_come_back() {
             Response::Success,
         ],
     );
-    card.sign_in(3, "ada", Some(PASSWORD));
+    card.sign_in(&socket, 3, "ada", Some(PASSWORD));
     assert!(matches!(next(&card.messages), ToScreen::Progress(3, _)));
     assert!(matches!(
         next(&card.messages),
@@ -231,7 +310,7 @@ fn the_conversation_reaches_the_screen_and_its_answers_come_back() {
             Response::Success,
         ],
     );
-    card.sign_in(4, "ada", Some(PASSWORD));
+    card.sign_in(&socket, 4, "ada", Some(PASSWORD));
     assert!(matches!(next(&card.messages), ToScreen::Progress(4, _)));
     assert!(matches!(next(&card.messages), ToScreen::Error(4, _)));
     match next(&card.messages) {
