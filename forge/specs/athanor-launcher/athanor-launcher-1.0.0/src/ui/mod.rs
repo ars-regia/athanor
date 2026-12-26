@@ -376,6 +376,22 @@ fn put_rows(
     rows
 }
 
+/// Tab asks for the menu of the selected result: its row stays chosen, so a late answer that
+/// closes the menu cannot hand the next Enter to another result.
+fn tab_row(
+    ui: &Ui,
+    list: WidgetId,
+    rows: &[WidgetId],
+    lines: &[Line],
+    listed: &mut Listed,
+) -> Option<(WidgetId, Hit)> {
+    let row = ui.selected(list)?;
+    let line = lines.get(rows.iter().position(|id| *id == row)?)?;
+    let hit = line.hit()?.clone();
+    listed.moved = line.id().map(str::to_owned);
+    Some((row, hit))
+}
+
 /// What a turn opens once an output is known.
 #[derive(Debug, PartialEq)]
 enum Opening {
@@ -1078,6 +1094,23 @@ mod tests {
             offset(&launcher.ui, launcher.panel.list).map(|(_, at)| at),
             Some(0.0)
         );
+    }
+
+    #[test]
+    fn a_late_answer_keeps_the_row_whose_menu_tab_asked_for() {
+        let web = line(Group::Web, "web");
+        let mut launcher = Answers::new();
+        launcher.answer(std::slice::from_ref(&web));
+        let asked = tab_row(
+            &launcher.ui,
+            launcher.panel.list,
+            &launcher.rows,
+            &launcher.lines,
+            &mut launcher.listed,
+        );
+        assert!(asked.is_some(), "a menu to ask for");
+        let late = line(Group::Files, "file:///late");
+        assert_eq!(launcher.answer(&[late, web]), "web");
     }
 
     #[test]
