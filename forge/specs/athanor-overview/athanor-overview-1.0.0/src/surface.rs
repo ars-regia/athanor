@@ -908,15 +908,20 @@ impl Overview {
         self.speech.say(surface, message, Priority::Assertive);
     }
 
+    /// Takes away what an earlier action could not do: a later one succeeded.
+    fn clear_notice(&mut self, shell: &mut Shell, surface: SurfaceId) {
+        let cleared = self.outputs.get_mut(&surface).and_then(|o| o.notice.take());
+        if cleared.is_some() {
+            self.rebuild(shell, surface);
+        }
+    }
+
     /// Says what an action did, and takes away what an earlier one could not do.
     fn did(&mut self, shell: &mut Shell, surface: SurfaceId, message: &str) {
         if !self.shows(surface) {
             return;
         }
-        let cleared = self.outputs.get_mut(&surface).and_then(|o| o.notice.take());
-        if cleared.is_some() {
-            self.rebuild(shell, surface);
-        }
+        self.clear_notice(shell, surface);
         self.speech
             .say(surface, message.to_owned(), Priority::Polite);
     }
@@ -1226,6 +1231,13 @@ impl Overview {
         };
         match done {
             Ok(()) => {
+                // A move clears the line once the strips show it (`say_moves`).
+                if matches!(
+                    item,
+                    menu::Item::Close | menu::Item::Keep(_) | menu::Item::LetGo(_)
+                ) {
+                    self.clear_notice(shell, open.on);
+                }
                 let moved = match &item {
                     menu::Item::ToWorkspace(n, to) => Some((a11y::moved_to_workspace(*n), *to)),
                     menu::Item::ToNewWorkspace(to) => Some((a11y::moved_to_new_workspace(), *to)),
@@ -1491,9 +1503,12 @@ impl Application for Overview {
             }
             Event::MiddleClick(widget) => {
                 if let Some(drag::Grab::Window(window)) = self.grab(surface, widget) {
-                    if let Err(error) = self.client.window_actions().close(window) {
-                        tracing::warn!(%error, "the window cannot be closed");
-                        self.tell(shell, surface, a11y::not_closed());
+                    match self.client.window_actions().close(window) {
+                        Ok(()) => self.clear_notice(shell, surface),
+                        Err(error) => {
+                            tracing::warn!(%error, "the window cannot be closed");
+                            self.tell(shell, surface, a11y::not_closed());
+                        }
                     }
                 }
             }
