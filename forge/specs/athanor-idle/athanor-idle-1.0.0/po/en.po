@@ -1,0 +1,17 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: athanor-idle\n"
+"Report-Msgid-Bugs-To: forge@athanor.os\n"
+"Language: en\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: ../../../../system/athanor-idle/src/main.rs:308
+msgid "Automatic lock failed"
+msgstr "Automatic lock failed"
+
+#: ../../../../system/athanor-idle/src/main.rs:309
+msgid "The screen did not lock"
+msgstr "The screen did not lock"

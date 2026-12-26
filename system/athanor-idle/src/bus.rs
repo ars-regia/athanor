@@ -1,6 +1,6 @@
 //! What `athanor-idle` asks of the system bus and the notification service (SD4): logind's
 //! `LockSession` and `Suspend` and the display session's `LockedHint`, UPower's `OnBattery`,
-//! and the notice "Automatic lock failed".
+//! and the notice of an order to lock that was not carried out.
 //!
 //! Every question goes on a query connection: one that serves nothing and consumes no stream,
 //! under a timeout (#1035). The `PropertiesChanged` stream of UPower is read on a connection
@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use athanor_unit::logind;
 use futures_util::StreamExt;
-use zbus::fdo::PropertiesProxy;
+use zbus::fdo::{DBusProxy, PropertiesProxy};
+use zbus::names::OwnedUniqueName;
 use zbus::proxy::CacheProperties;
 use zbus::Connection;
 use zbus::OwnedObjectPath;
@@ -19,6 +20,8 @@ use crate::Hint;
 
 /// How long a question may take.
 pub const ASK: Duration = Duration::from_secs(2);
+/// A `LockSession` not answered for this long is a failure.
+pub const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[zbus::proxy(
     interface = "org.freedesktop.login1.Manager",
@@ -83,7 +86,7 @@ impl System {
     }
 
     /// The display session of the user: the one the lock itself uses.
-    async fn display(&self) -> zbus::Result<(String, OwnedObjectPath)> {
+    pub(crate) async fn display(&self) -> zbus::Result<(String, OwnedObjectPath)> {
         within(ASK, logind::display(&self.query))
             .await?
             .ok_or_else(|| zbus::Error::Failure("the user has no display session".into()))
@@ -106,6 +109,19 @@ impl System {
         }
     }
 
+    /// The owner of `name` on the system bus, or none.
+    pub(crate) async fn owner(&self, name: &str) -> zbus::Result<Option<OwnedUniqueName>> {
+        within(ASK, async {
+            let bus = DBusProxy::new(&self.query).await?;
+            match bus.get_name_owner(name.try_into()?).await {
+                Ok(owner) => Ok(Some(owner)),
+                Err(zbus::fdo::Error::NameHasNoOwner(_)) => Ok(None),
+                Err(error) => Err(error.into()),
+            }
+        })
+        .await
+    }
+
     async fn manager(&self) -> zbus::Result<ManagerProxy<'static>> {
         ManagerProxy::builder(&self.query)
             .cache_properties(CacheProperties::No)
@@ -113,9 +129,10 @@ impl System {
             .await
     }
 
-    /// logind `LockSession` on the display session, bounded by `limit`.
-    pub async fn lock(&self, limit: Duration) -> zbus::Result<()> {
-        within(limit, async {
+    /// logind `LockSession` on the display session. Its answer says that logind sent the
+    /// signal `Lock`, not that the session is locked.
+    pub async fn lock(&self) -> zbus::Result<()> {
+        within(LOCK_TIMEOUT, async {
             let (id, _) = self.display().await?;
             self.manager().await?.lock_session(&id).await
         })
