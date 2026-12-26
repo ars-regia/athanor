@@ -228,6 +228,11 @@ async fn exchange<C: Conversation>(
                 AuthMessageType::Secret => match password.take() {
                     Some(password) => {
                         person.progress(&tr("Checking your credentials…"));
+                        // The person may have left since the check above.
+                        if stage.left() {
+                            send_request(stream, &Request::CancelSession)?;
+                            return Ok(Outcome::Cancelled);
+                        }
                         post_answer(stream, password)?
                     }
                     None => {
@@ -670,18 +675,21 @@ mod tests {
     #[test]
     fn a_left_sign_in_never_starts_a_session() {
         // Left while greetd works on a step, or while the person answers: greetd's next answer,
-        // whatever it is, is met with the cancel. "" is a sign-in nobody leaves.
+        // whatever it is, is met with the cancel, and a password not sent yet stays here. "" is a
+        // sign-in nobody leaves.
         let all = [
             "create_session",
             "post_auth_message_response",
             "post_auth_message_response",
             "post_auth_message_response",
+            "post_auth_message_response",
         ];
-        for (leaves_at, sent, last) in [
-            ("", 4, "start_session"),
-            ("Welcome", 2, "cancel_session"),
-            ("Verification code: ", 2, "cancel_session"),
-            ("Checking your credentials…", 4, "cancel_session"),
+        for (leaves_at, sent, passwords, last) in [
+            ("", 5, 1, "start_session"),
+            ("Welcome", 2, 0, "cancel_session"),
+            ("Verification code: ", 2, 0, "cancel_session"),
+            ("Checking your credentials…", 3, 0, "cancel_session"),
+            ("Last login: yesterday", 5, 1, "cancel_session"),
         ] {
             let person = Person {
                 leaves_at,
@@ -691,6 +699,7 @@ mod tests {
                 message(AuthMessageType::Info, "Welcome"),
                 message(AuthMessageType::Visible, "Verification code: "),
                 message(AuthMessageType::Secret, "Password: "),
+                message(AuthMessageType::Info, "Last login: yesterday"),
                 Response::Success,
                 Response::Success,
             ];
@@ -706,6 +715,7 @@ mod tests {
             let mut expected = all[..sent].to_vec();
             expected.push(last);
             assert_eq!(kinds(&requests), expected, "left at {leaves_at:?}");
+            assert_eq!(password_sent(&requests), passwords, "left at {leaves_at:?}");
         }
     }
 

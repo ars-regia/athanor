@@ -25,23 +25,23 @@ msgstr ""
 msgid "Checking your credentials…"
 msgstr ""
 
-#: src/auth.rs:271
+#: src/auth.rs:276
 msgid "The login service gave an unexpected answer."
 msgstr ""
 
-#: src/auth.rs:281
+#: src/auth.rs:286
 msgid "Too many authentication steps."
 msgstr ""
 
-#: src/auth.rs:292
+#: src/auth.rs:297
 msgid "Wrong password"
 msgstr ""
 
-#: src/auth.rs:295
+#: src/auth.rs:300
 msgid "The login service refused the sign-in."
 msgstr ""
 
-#: src/auth.rs:306
+#: src/auth.rs:311
 msgid "The login service cannot be reached."
 msgstr ""
 
