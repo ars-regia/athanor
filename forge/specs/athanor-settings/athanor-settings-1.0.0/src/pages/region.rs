@@ -84,10 +84,11 @@ pub struct Region {
 }
 
 /// The language and country of each locale as people call them, keyed by [`normalised`] name,
-/// from `listing`, what `locale -av` prints, each word as `translate` gives it from an
-/// iso-codes catalog.
+/// from `listing`, what `locale -av` prints, and `all`, what `locale -a` prints, each word as
+/// `translate` gives it from an iso-codes catalog.
 fn language_names(
     listing: &str,
+    all: &str,
     translate: impl Fn(&str, &str) -> String,
 ) -> HashMap<String, String> {
     let mut entries: Vec<(&str, &str, &str)> = Vec::new();
@@ -106,7 +107,18 @@ fn language_names(
     entries
         .into_iter()
         .filter(|(_, language, _)| !language.is_empty())
-        .map(|(locale, language, territory)| {
+        .filter_map(|(printed, language, territory)| {
+            // `locale -av` cuts a name at 15 characters: the whole one is the only name that
+            // starts so, and with two of them the entry names neither.
+            let locale = if printed.len() < 15 {
+                printed
+            } else {
+                let mut whole = all.lines().filter(|name| name.starts_with(printed));
+                match (whole.next(), whole.next()) {
+                    (Some(name), None) => name,
+                    _ => return None,
+                }
+            };
             let mut name = translate("iso_639-3", language);
             // glibc says "Swiss High German" or "British English"; iso-codes knows the last word.
             if name == language {
@@ -135,20 +147,24 @@ fn language_names(
             if !inside.is_empty() {
                 name = format!("{name} ({})", inside.join(", "));
             }
-            (normalised(locale), name)
+            Some((normalised(locale), name))
         })
         .collect()
 }
 
 /// [`language_names`] of the image's locales, in the interface's language.
 fn read_language_names() -> Result<HashMap<String, String>, String> {
-    let listed = std::process::Command::new("/usr/bin/locale")
-        .arg("-av")
-        .output()
-        .map_err(|error| error.to_string())?;
-    if !listed.status.success() {
-        return Err(format!("locale -av: {}", listed.status));
-    }
+    let locale = |argument: &str| {
+        let listed = std::process::Command::new("/usr/bin/locale")
+            .arg(argument)
+            .output()
+            .map_err(|error| error.to_string())?;
+        if !listed.status.success() {
+            return Err(format!("locale {argument}: {}", listed.status));
+        }
+        Ok(String::from_utf8_lossy(&listed.stdout).into_owned())
+    };
+    let (listing, all) = (locale("-av")?, locale("-a")?);
     let catalogs = ["iso_639-3", "iso_3166-1"].map(|domain| {
         let catalog = Catalog::load(domain).unwrap_or_else(|(path, error)| {
             tracing::warn!(%error, path = %path.display(), "names stay in English");
@@ -156,8 +172,7 @@ fn read_language_names() -> Result<HashMap<String, String>, String> {
         });
         (domain, catalog)
     });
-    let listing = String::from_utf8_lossy(&listed.stdout);
-    Ok(language_names(&listing, |domain, word| {
+    Ok(language_names(&listing, &all, |domain, word| {
         catalogs
             .iter()
             .find(|(each, _)| *each == domain)
@@ -1023,10 +1038,11 @@ mod tests {
             entry("it_IT.utf8", "Italian", "Italy"),
             entry("de_CH.utf8", "Swiss High German", "Switzerland"),
             entry("ca_ES.utf8", "Catalan", "Spain"),
-            entry("ca_ES.utf8@valencia", "Catalan", "Spain"),
+            entry("ca_ES.utf8@vale", "Catalan", "Spain"),
         ]
         .join("\n");
-        let names = language_names(&listing, |domain, word| {
+        let all = "ca_ES.utf8\nca_ES.utf8@valencia\n";
+        let names = language_names(&listing, all, |domain, word| {
             match (domain, word) {
                 ("iso_639-3", "Italian") => "italiano",
                 ("iso_639-3", "German") => "tedesco",
@@ -1046,5 +1062,48 @@ mod tests {
             name("ca_ES.utf8@valencia"),
             Some("Catalano (Spagna, valencia)")
         );
+    }
+
+    /// `locale -av` cuts a name at 15 characters; `locale -a` has it whole. The entries are as
+    /// glibc 2.44 prints them.
+    #[test]
+    fn a_name_the_listing_cuts_is_found_by_the_whole_names() {
+        let listing = "\
+locale: be_BY.utf8@lati archive: /usr/lib/locale/locale-archive
+-------------------------------------------------------------------------------
+ language | Belarusian
+territory | Belarus
+
+locale: ca_ES.utf8@vale archive: /usr/lib/locale/locale-archive
+-------------------------------------------------------------------------------
+ language | Catalan
+territory | Spain
+
+locale: de_DE.iso885915 archive: /usr/lib/locale/locale-archive
+-------------------------------------------------------------------------------
+ language | German
+territory | Germany
+
+locale: uz_UZ.utf8@cyri archive: /usr/lib/locale/locale-archive
+-------------------------------------------------------------------------------
+ language | Uzbek
+territory | Uzbekistan
+";
+        let all = "be_BY.utf8\nbe_BY.utf8@latin\nca_ES.utf8\nca_ES.utf8@valencia\n\
+                   de_DE.iso885915@euro\nuz_UZ.utf8\nuz_UZ.utf8@cyrillic\n";
+        let names = language_names(listing, all, |_, word| word.to_owned());
+        let name = |locale: &str| names.get(&normalised(locale)).map(String::as_str);
+        assert_eq!(name("be_BY.utf8@latin"), Some("Belarusian (Belarus, latin)"));
+        assert_eq!(name("ca_ES.utf8@valencia"), Some("Catalan (Spain, valencia)"));
+        assert_eq!(name("de_DE.iso885915@euro"), Some("German (Germany, euro)"));
+        assert_eq!(name("uz_UZ.utf8@cyrillic"), Some("Uzbek (Uzbekistan, cyrillic)"));
+
+        // Two locales that share the 15 characters: neither takes a name that may be the
+        // other's.
+        let all = "ca_ES.utf8@valencia\nca_ES.utf8@valenciano\n";
+        let names = language_names(listing, all, |_, word| word.to_owned());
+        assert!(!names.contains_key(&normalised("ca_ES.utf8@valencia")));
+        assert!(!names.contains_key(&normalised("ca_ES.utf8@valenciano")));
+        assert!(!names.contains_key(&normalised("ca_ES.utf8@vale")));
     }
 }
