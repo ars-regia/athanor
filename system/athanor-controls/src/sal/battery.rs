@@ -156,6 +156,9 @@ impl Page {
         ui.set_text_style(heading, title());
         let capacity = ui.add(health_section, Kind::Label(String::new()));
         let cycles = ui.add(health_section, Kind::Label(String::new()));
+        // Their texts change on their own, and the switch below stays the same.
+        ui.set_key(capacity, "capacity");
+        ui.set_key(cycles, "cycles");
         let limit = switch_row(ui, health_section, "", false);
 
         // The profiles' radio buttons in a group named as the heading above them, so a screen
@@ -478,6 +481,34 @@ mod tests {
         };
         assert!(!ui.is_visible(ids.profiles_section));
         assert!(!ui.is_visible(ids.brightness_section));
+    }
+
+    /// The battery ages by itself over the switch of its limit.
+    #[test]
+    fn another_charge_cycle_leaves_the_charge_limit_the_same() {
+        crate::sal::keeps_its_controls(|aged| {
+            let (mut page, _) = page();
+            let (capacity, cycles) = if aged { (90.0, 201) } else { (91.0, 200) };
+            publish(
+                &page,
+                BatteryState {
+                    health: Some(Health {
+                        capacity: Some(capacity),
+                        cycles: Some(cycles),
+                    }),
+                    charge_limit: Some(ChargeLimit {
+                        enabled: true,
+                        start: 75,
+                        end: 80,
+                    }),
+                    ..laptop()
+                },
+            );
+            let mut ui = Ui::new("Battery", Theme::default(), false);
+            page.build(&mut ui, Ui::ROOT, &Look::plain());
+            let limit = page.ids.expect("built").limit;
+            (ui, vec![limit])
+        });
     }
 
     #[test]

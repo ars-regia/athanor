@@ -21,3 +21,24 @@ pub enum Turn {
     /// new [`athanor_sal::Ui`] in which the page's `build` runs again.
     Rebuild,
 }
+
+/// That each control `build` returns is the same one when the page is built again with other
+/// texts beside it, `build(true)`. `Ui::carry` passes the focus by the same match as the
+/// accessible objects, which only Sal can read.
+#[cfg(test)]
+fn keeps_its_controls(build: impl Fn(bool) -> (athanor_sal::Ui, Vec<athanor_sal::WidgetId>)) {
+    let controls = build(false).1.len();
+    assert_ne!(controls, 0);
+    for at in 0..controls {
+        let (mut before, was) = build(false);
+        before.set_focus(Some(was[at]));
+        assert_eq!(
+            before.focus(),
+            Some(was[at]),
+            "control {at} takes the focus"
+        );
+        let (mut after, now) = build(true);
+        after.carry(&before);
+        assert_eq!(after.focus(), Some(now[at]), "control {at}");
+    }
+}
