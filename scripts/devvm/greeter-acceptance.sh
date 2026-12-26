@@ -41,6 +41,10 @@
 #             and e: the greeter composes dead keys (T8 of the plan of 2026-11-26, P3). The
 #             keyboard is put back and greetd restarted, also when the stage fails; eve stays
 #             until cleanup
+#   stuck     a sign-in as ada that greetd does not answer: the clock goes on, the card says after
+#             15 s that it is slow, Escape returns to the list and Restart restarts the guest
+#             (LP19, the flow). Run only on request, with two commands for the guest's shell:
+#             STUCK_SETUP makes sign-ins wait, STUCK_RESTORE undoes it, also when the stage fails
 #   cleanup   removes the accounts, eve, the setting and the saved mode; run only on request
 set -euo pipefail
 
@@ -67,8 +71,11 @@ DEAD_PASSWORD=$'caf\xc3\xa9'
 STAGE=
 WORK=$(mktemp -d)
 # What a stage changed in the guest and must put back, even when it fails.
-MODE_SAVED='' SETTING_WRITTEN='' KEYMAP_SAVED=''
+MODE_SAVED='' SETTING_WRITTEN='' KEYMAP_SAVED='' STUCK=''
 finish() {
+    if [[ -n $STUCK ]]; then
+        guest_ssh "$STUCK_RESTORE" || echo "NOT RESTORED: sign-ins still wait; run STUCK_RESTORE in the guest"
+    fi
     if [[ -n $KEYMAP_SAVED ]]; then
         guest_ssh "sudo localectl set-x11-keymap --no-convert $KEYMAP_SAVED && sudo systemctl restart greetd" ||
             echo "NOT RESTORED: the system keyboard; set it back with localectl set-x11-keymap --no-convert $KEYMAP_SAVED, then restart greetd"
@@ -378,6 +385,49 @@ org.freedesktop.locale1 X11Layout X11Model X11Variant X11Options" | sed 's/^s //
     wait_until 60 greeter_up || fail "no greeter 60 s after the system keyboard was put back"
 }
 
+# The time on the greeter's clock, as shown.
+clock_text() { probe tree | jq -er 'first(.[] | select(.showing) | .name + .text | select(test("^[0-9]{1,2}:[0-9]{2}")))'; }
+
+clock_moved() { # clock_moved TIME
+    local now
+    now=$(clock_text) && [[ $now != "$1" ]]
+}
+
+says_slow() {
+    probe tree | jq -e 'any(.[]; .showing and (.name + .text | contains("This is taking longer than usual.")))' > /dev/null
+}
+
+# Moves the focus on by one unless it is on Restart already.
+restart_focused() {
+    probe tree | jq -e 'any(.[]; .focused and .name == "Restart")' > /dev/null || { type_keys @tab && return 1; }
+}
+
+stage_stuck() {
+    local before boot
+    [[ -n ${STUCK_SETUP:-} && -n ${STUCK_RESTORE:-} ]] ||
+        fail "set STUCK_SETUP and STUCK_RESTORE, the guest commands that make sign-ins wait and undo it"
+    STUCK=1
+    guest_ssh "$STUCK_SETUP" || fail "STUCK_SETUP failed in the guest"
+    probe open-card Ada
+    type_keys ada @enter
+    before=$(clock_text) || fail "no clock on the greeter"
+    wait_until 40 says_slow || fail "the card does not say that the sign-in is slow"
+    shot stuck
+    wait_until 90 clock_moved "$before" || fail "the clock still reads $before after 90 s"
+    ! signed_in ada || fail "ada is signed in: STUCK_SETUP made nothing wait"
+    type_keys @escape
+    wait_until 10 list_is_shown || fail "Escape did not leave the sign-in that waits"
+    boot=$(boot_id)
+    wait_until 60 restart_focused || fail "Tab never reached Restart"
+    type_keys @enter
+    # greetd may wait for its stop limit before the guest goes down.
+    wait_until 300 booted_since "$boot" || fail "the guest did not answer from a new boot 300 s after Restart"
+    guest_ssh "$STUCK_RESTORE" || fail "STUCK_RESTORE failed in the guest"
+    STUCK=''
+    push_probe
+    wait_until 120 greeter_up || fail "no greeter 120 s after the restart"
+}
+
 stage_cleanup() {
     local name
     guest_ssh sudo rm -f "$SETTING"
@@ -393,7 +443,7 @@ stage_cleanup() {
 run=("$@")
 ((${#run[@]})) || run=("${STAGES[@]}")
 for STAGE in "${run[@]}"; do
-    [[ " ${STAGES[*]} cleanup " == *" $STAGE "* ]] || fail "unknown stage: one of ${STAGES[*]} cleanup"
+    [[ " ${STAGES[*]} stuck cleanup " == *" $STAGE "* ]] || fail "unknown stage: one of ${STAGES[*]} stuck cleanup"
 done
 mkdir -p "$SHOTS"
 # Once per run, since any stage may be the first after a boot; order pushes it again after its
