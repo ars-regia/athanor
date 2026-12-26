@@ -22,7 +22,9 @@ must show, in order:
 - after `kill -9` while locked: a new instance locks at once from LockedHint, with one lock
   surface on each output;
 - after logind's Unlock: `unlock_and_destroy`, no lock surface, LockedHint false, and the lock
-  still running.
+  still running;
+- started while logind prepares a sleep, LockedHint false and the inhibitor refused: it locks
+  every output at once and runs on, and takes the inhibitor when the sleep is over (LP4).
 
 Sulphur delivers no virtual or injected key while the session is locked (athanor-sulphur's
 lock.rs, `drops_key`), and the headless backend has no physical keyboard. So the password steps
@@ -32,6 +34,7 @@ decodes with its own keymap. A fake athanor-unlockd listens at the real
 /run/athanor/unlockd.socket, asks for the password and answers SUCCESS for PASSWORD, a test
 value, else PAM's text REFUSAL and FAILURE. There, after logind's Lock:
 
+- Enter pressed five times in the empty field: no connection to the helper (LP8);
 - a wrong password: PAM's text on the accessibility bus, and no unlock;
 - the right one: `unlock_and_destroy`, no lock surface, and LockedHint false. Halfway through it
   the screen shrinks to 320 by 180 (sway's output, which Sulphur's window fills): the lock keeps
@@ -54,6 +57,8 @@ name, an access point's address and a time to empty. Once locked:
   surface on each output; then, with dconf-service stopped by SIGSTOP before the Lock, the lock
   still reaches `locked`: the variant read at each lock (LP14, amended 2026-12-12) never waits
   on the service; and the lock's journal holds no dconf warning;
+- a sleep that begins while the helper still checks the right password: its SUCCESS opens
+  nothing, and after the sleep the password typed again unlocks (LP4);
 - the mocks' logs hold no call that would change NetworkManager or UPower.
 
 With RIG_LOCK_TIMING=<n> (`rig.sh lock-timing`) the headless scene runs only n cycles of logind's
@@ -182,6 +187,7 @@ NODE = Gio.DBusNodeInfo.new_for_xml("""
       <arg type="h" direction="out"/>
     </method>
     <signal name="PrepareForSleep"><arg type="b"/></signal>
+    <property name="PreparingForSleep" type="b" access="read"/>
   </interface>
   <interface name="org.freedesktop.login1.User">
     <property name="Display" type="(so)" access="read"/>
@@ -222,6 +228,7 @@ class Logind:
 
     def __init__(self):
         self.hint = False
+        self.preparing = False
         self.calls = []
         self.inhibitors = []
         ready = threading.Event()
@@ -249,6 +256,8 @@ class Logind:
         def get(_connection, _sender, _path, _interface, name):
             if name == "LockedHint":
                 return GLib.Variant("b", self.hint)
+            if name == "PreparingForSleep":
+                return GLib.Variant("b", self.preparing)
             return properties[name]
 
         def call(
@@ -258,6 +267,11 @@ class Logind:
             if method == "SetLockedHint":
                 (self.hint,) = parameters.unpack()
                 invocation.return_value(None)
+            elif method == "Inhibit" and self.preparing:
+                invocation.return_dbus_error(
+                    "org.freedesktop.login1.OperationInProgress",
+                    "The operation inhibition has been requested for is already running",
+                )
             elif method == "Inhibit":
                 kept, given = os.pipe()
                 self.inhibitors.append(kept)
@@ -300,12 +314,25 @@ class Logind:
             None, SESSION, "org.freedesktop.login1.Session", "Unlock", None
         )
 
+    def prepare_for_sleep(self, start):
+        """A sleep begins, or is over."""
+        self.preparing = start
+        self.bus.emit_signal(
+            None,
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+            "PrepareForSleep",
+            GLib.Variant("(b)", (start,)),
+        )
+
     def called(self, method):
         return [arguments for name, arguments in list(self.calls) if name == method]
 
 
 class Helper:
-    """The fake athanor-unlockd: one transaction per connection, as `Accept=yes` runs it."""
+    """The fake athanor-unlockd: one transaction per connection, as `Accept=yes` runs it. It
+    counts its `connections` and the `passwords` it read, and answers one while `answers` is
+    set."""
 
     def __init__(self):
         HELPER.parent.mkdir(parents=True, exist_ok=True)
@@ -313,24 +340,33 @@ class Helper:
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.server.bind(str(HELPER))
         self.server.listen()
+        self.connections = 0
+        self.passwords = []
+        self.answers = threading.Event()
+        self.answers.set()
         self.verdicts = []
         threading.Thread(target=self.serve, daemon=True).start()
 
     def serve(self):
         while True:
             client, _ = self.server.accept()
+            self.connections += 1
             with client, client.makefile("rwb", buffering=0) as stream:
                 selector = stream.readline()
                 if selector != b"athanor-lock\n":
                     self.verdicts.append(f"selector {selector!r}")
                     continue
                 stream.write(b"PAM_PROMPT_ECHO_OFF Password: \n")
-                if stream.readline() == PASSWORD.encode() + b"\n":
-                    stream.write(b"SUCCESS\n")
-                    self.verdicts.append("SUCCESS")
-                else:
-                    stream.write(f"PAM_ERROR_MSG {REFUSAL}\nFAILURE\n".encode())
-                    self.verdicts.append("FAILURE")
+                self.passwords.append(stream.readline().decode().removesuffix("\n"))
+                right = self.passwords[-1] == PASSWORD
+                self.answers.wait()
+                verdict = "SUCCESS" if right else "FAILURE"
+                answer = "SUCCESS\n" if right else f"PAM_ERROR_MSG {REFUSAL}\nFAILURE\n"
+                try:
+                    stream.write(answer.encode())
+                except BrokenPipeError:
+                    verdict += ", to nobody"
+                self.verdicts.append(verdict)
 
 
 def message(obj, opcode, payload=b""):
@@ -928,11 +964,19 @@ def menu(app, Atspi):
 
 
 def passwords(logind, lock, trace, helper):
-    """The nested scene's steps, once locked: a wrong password, then the right one."""
+    """The nested scene's steps, once locked: Enter in the empty field, a wrong password, then
+    the right one."""
+    type_keys("", end="\n" * 5)
+    # The keys of the wrong password come after them: the one connection is its own. A lock that
+    # checked the empty field would drop them for 2 s (LP6), so what the helper read tells.
     type_keys("nottheone")
     until("the helper did not answer the wrong password", lambda: helper.verdicts)
-    if helper.verdicts != ["FAILURE"]:
-        fail(f"the helper answered {helper.verdicts}")
+    if helper.passwords != ["nottheone"] or helper.connections != 1:
+        fail(
+            f"after five empty Enters and a wrong password: {helper.connections} connections "
+            f"to the helper, which read {helper.passwords}"
+        )
+    note("Enter five times in the empty field: no connection to the helper")
     Atspi, app = lock_app()
     until(
         f"PAM's text {REFUSAL!r} is not shown",
@@ -995,6 +1039,71 @@ def passwords(logind, lock, trace, helper):
         "the right password: unlock_and_destroy, the lock surfaces gone, LockedHint false"
     )
     screen("1280x800")
+
+
+def sleep_during_authentication(logind, lock, trace, helper):
+    """LP4: a sleep that begins while the helper checks the right password."""
+    opened, taken = unlocks(trace), len(logind.inhibitors)
+    asked, answered = len(helper.passwords), len(helper.verdicts)
+    helper.answers.clear()
+    try:
+        type_keys(PASSWORD)
+        until(
+            "the helper did not read the password",
+            lambda: len(helper.passwords) > asked,
+        )
+        logind.prepare_for_sleep(True)
+        time.sleep(1)
+    finally:
+        helper.answers.set()
+    until("the helper did not answer", lambda: len(helper.verdicts) > answered)
+    if not helper.verdicts[-1].startswith("SUCCESS"):
+        fail(f"the helper answered {helper.verdicts[-1]}")
+    time.sleep(1)
+    if unlocks(trace) != opened or not logind.hint or lock.poll() is not None:
+        fail("a password given before the sleep unlocked, or the lock ended")
+    logind.prepare_for_sleep(False)
+    until(
+        "the inhibitor was not taken again after the sleep",
+        lambda: len(logind.inhibitors) > taken,
+    )
+    # The field takes input again 2 s after the submission (LP6): keys before are dropped.
+    time.sleep(2)
+    type_keys(PASSWORD)
+    until(
+        "the password typed after the sleep did not unlock",
+        lambda: unlocks(trace) == opened + 1 and not live(trace) and not logind.hint,
+    )
+    note("a sleep during the check of the right password: still locked; typed again: unlocked")
+
+
+def start_during_a_sleep(logind, trace):
+    """LP4: a lock of its own that starts while logind prepares a sleep."""
+    asked, taken = len(logind.called("Inhibit")), len(logind.inhibitors)
+    logind.preparing = True
+    lock = start_lock(trace)
+    try:
+        surfaces_on_every_output(lock, trace, "a start during a sleep")
+        if locks(trace) != 1 or not logind.hint:
+            fail("a start during a sleep: the lock surfaces, but not locked or no LockedHint")
+        if len(logind.called("Inhibit")) == asked or len(logind.inhibitors) != taken:
+            fail("the inhibitor was not refused during the sleep: the scene proves nothing")
+        logind.prepare_for_sleep(False)
+        until(
+            "the inhibitor was not taken after the sleep",
+            lambda: len(logind.inhibitors) > taken,
+        )
+        if lock.poll() is not None or unlocks(trace):
+            fail("the end of the sleep ended the lock or unlocked it")
+        note(
+            "a start while logind prepares a sleep: locked at once on each output; "
+            "the inhibitor, refused then, was taken after it"
+        )
+        logind.unlock()
+        until("logind's Unlock did not unlock", lambda: unlocks(trace) == 1 and not live(trace))
+    finally:
+        lock.terminate()
+        lock.wait(TIMEOUT)
 
 
 # Run as a separate process, a sibling of the lock rather than its ancestor, as an unconfined
@@ -1172,6 +1281,10 @@ def main():
                 "logind's fourth Unlock did not unlock",
                 lambda: unlocks(first) == 4 and not live(first),
             )
+            logind.lock()
+            until("logind's fifth Lock did not lock", lambda: locks(first) == 5)
+            surfaces_on_every_output(lock, first, "the fifth Lock")
+            sleep_during_authentication(logind, lock, first, helper)
             if calls := fixtures.control_calls():
                 fail(f"the lock called NetworkManager or UPower to change them: {calls}")
             if any(SENTINEL.search(line) for line in lines(first)):
@@ -1214,6 +1327,10 @@ def main():
         note(
             "logind's Unlock: unlock_and_destroy, the lock surfaces gone, LockedHint false"
         )
+
+        lock.terminate()
+        lock.wait(TIMEOUT)
+        start_during_a_sleep(logind, f"/out/{tag}-third.trace")
     finally:
         lock.terminate()
         lock.wait(TIMEOUT)

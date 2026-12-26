@@ -28,6 +28,10 @@
 #   crash      ten times, after 60 s of healthy run, the lock killed with SIGKILL while locked: the
 #              hint stays true and a new lock confirms within 1 s; the password unlocks (item 4)
 #   stopped    the lock stopped while locked leaves the hint true; its start from SSH locks again
+#   hung       the lock suspended with SIGSTOP while locked: within WatchdogSec=60s and the time
+#              systemd takes to end it the unit fails with result watchdog, the hint stays true and
+#              a new lock confirms; the password unlocks (doc_session.md SN6). `secret`, after it,
+#              finds no core dump of the SIGABRT
 #   peer       a connection to the helper's socket from the user's own transient unit and from the
 #              pia account (default-session-acceptance.sh account) is refused and logged (item 5)
 #   idle       athanor-idle locks within 30 s of a 5 s blank-after (the user's value is restored)
@@ -69,7 +73,7 @@ ROOT=$(cd "$HERE/../.." && pwd)
 source "$HERE/devvm.env"
 
 SHOTS=$ROOT/.scratch/lock-acceptance
-STAGES=(units inhibitor lock wrong unlock variants ssh-unlock crash stopped peer idle secret grant polkit cancel)
+STAGES=(units inhibitor lock wrong unlock variants ssh-unlock crash stopped hung peer idle secret grant polkit cancel)
 OPT_IN=(lockout debug-on debug-off)
 LOCK=athanor-lock.service
 SOCKET=athanor-unlockd.socket
@@ -336,6 +340,30 @@ stage_stopped() {
     in_session systemctl --user start "$LOCK"
     wait_until 10 locked_since "$since" || fail "no '$LOCKED_LINE' 10 s after the lock's start from SSH"
     wait_until 10 lock_active || fail "$LOCK is $(lock_state_of) after its start on a locked session"
+    sleep 2
+    unlock_now
+}
+
+# Whether the user manager's journal holds, since the epoch second SINCE, the lock's failure
+# with result watchdog. The unit's Result is the next run's 100 ms later, so it is not read.
+ended_by_watchdog() { # ended_by_watchdog SINCE
+    local log
+    log=$(in_session "journalctl --user -q -b --since @${1%.*} -o cat -u $LOCK") &&
+        grep -qF "Failed with result 'watchdog'" <<< "$log"
+}
+
+stage_hung() {
+    local since pid
+    [[ $(user_unit "$LOCK" WatchdogUSec) == 1min ]] || fail "WatchdogUSec is '$(user_unit "$LOCK" WatchdogUSec)', not 1min"
+    lock_now
+    pid=$(user_unit "$LOCK" MainPID)
+    since=$(now)
+    in_session systemctl --user kill --kill-whom=main -s STOP "$LOCK" || fail "the SIGSTOP failed"
+    wait_until 120 ended_by_watchdog "$since" || fail "$LOCK did not fail with result watchdog 120 s after SIGSTOP"
+    [[ $(hint) == yes ]] || fail "the hint fell when the watchdog ended the lock"
+    wait_until 40 locked_since "$since" || fail "no new '$LOCKED_LINE' 40 s after the watchdog ended the lock"
+    wait_until 10 lock_active || fail "$LOCK is $(lock_state_of) after the relock"
+    [[ $(user_unit "$LOCK" MainPID) != "$pid" ]] || fail "MainPID is still $pid"
     sleep 2
     unlock_now
 }

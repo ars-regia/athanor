@@ -84,6 +84,10 @@ pub enum Event {
     Unlock,
     /// logind's `PrepareForSleep` (LP4).
     PrepareForSleep(bool),
+    /// logind refused the sleep inhibitor because a sleep is in progress.
+    InhibitorRefused,
+    /// logind came back on the bus: it knows no `LockedHint` and no sleep in progress.
+    LogindRestarted,
     /// The compositor confirmed the lock (`Application::locked`).
     Locked,
     /// The compositor refused or ended the lock (`Application::finished`), after the driver's
@@ -130,6 +134,8 @@ pub enum Action {
     StartTransaction {
         attempt: u32,
     },
+    /// Close the connection of the transaction in flight, which its lock ends without a verdict.
+    CancelTransaction,
     ClearField,
     FieldSensitive(bool),
     Show(Notice),
@@ -205,18 +211,33 @@ impl Machine {
             Event::Lock => self.request_lock(&mut out),
             Event::PrepareForSleep(true) => {
                 self.sleeping = true;
+                // A password typed before the sleep, submitted or not, never opens the session
+                // after it.
+                let checking = self.state == State::Authenticating;
+                self.cancel(&mut out);
+                if self.state == State::Locked {
+                    out.push(Action::ClearField);
+                }
+                if checking {
+                    out.push(Action::FieldSensitive(true));
+                }
                 self.request_lock(&mut out);
                 self.release_if_shown(&mut out);
             }
-            Event::PrepareForSleep(false) => {
-                self.sleeping = false;
-                if !self.inhibitor {
-                    self.inhibitor = true;
-                    out.push(Action::TakeInhibitor);
+            Event::PrepareForSleep(false) => self.end_sleep(&mut out),
+            Event::InhibitorRefused => self.inhibitor = false,
+            Event::LogindRestarted => {
+                // First, since it is asked until logind answers (`logind::HINT_TRIES`).
+                if self.hint {
+                    out.push(Action::SetLockedHint(true));
                 }
+                self.end_sleep(&mut out);
             }
             Event::Unlock => match self.state {
-                State::Locked | State::Authenticating => self.unlock(&mut out),
+                State::Locked | State::Authenticating => {
+                    self.cancel(&mut out);
+                    self.unlock(&mut out);
+                }
                 State::Locking { waiting: false } => self.state = State::Unlocking,
                 State::Locking { waiting: true } => {
                     out.push(Action::CancelRetry);
@@ -245,7 +266,10 @@ impl Machine {
                         out.push(Action::ArmRetry(RETRY));
                     }
                     // The compositor ended a lock it had confirmed: asked for again at once.
-                    State::Locked | State::Authenticating => self.ask(&mut out),
+                    State::Locked | State::Authenticating => {
+                        self.cancel(&mut out);
+                        self.ask(&mut out);
+                    }
                     State::Unlocked | State::Locking { waiting: true } => {}
                 }
             }
@@ -271,7 +295,7 @@ impl Machine {
                 }
             }
             Event::Submit => {
-                if self.state == State::Locked {
+                if self.state == State::Locked && !self.sleeping {
                     self.attempt = self.attempt.wrapping_add(1);
                     self.state = State::Authenticating;
                     out.extend([
@@ -297,6 +321,18 @@ impl Machine {
             Event::Fatal(fatal) => out.push(Action::Fail(fatal)),
         }
         out
+    }
+
+    /// The sleep is over, or the logind that announced it is gone: what was typed during it goes,
+    /// and the inhibitor is held again.
+    fn end_sleep(&mut self, out: &mut Vec<Action>) {
+        if std::mem::take(&mut self.sleeping) && self.state == State::Locked {
+            out.push(Action::ClearField);
+        }
+        if !self.inhibitor {
+            self.inhibitor = true;
+            out.push(Action::TakeInhibitor);
+        }
     }
 
     fn lock_asked(&self) -> bool {
@@ -332,6 +368,15 @@ impl Machine {
         self.state = State::Locking { waiting: false };
         self.hint = true;
         out.extend([Action::SetLockedHint(true), Action::Lock]);
+    }
+
+    /// Ends the transaction in flight, if any, before what ends it: its connection closes, so
+    /// that it reads no later field and its verdict answers nothing.
+    fn cancel(&mut self, out: &mut Vec<Action>) {
+        if self.state == State::Authenticating {
+            self.state = State::Locked;
+            out.push(Action::CancelTransaction);
+        }
     }
 
     fn answered(&mut self, outcome: Outcome, out: &mut Vec<Action>) {
@@ -669,6 +714,8 @@ mod tests {
                 Event::Unlock,
                 Event::PrepareForSleep(true),
                 Event::PrepareForSleep(false),
+                Event::InhibitorRefused,
+                Event::LogindRestarted,
                 Event::Locked,
                 Event::Finished,
                 Event::SurfaceAdded(1),
@@ -749,11 +796,54 @@ mod tests {
                         !(after.pending && after.state == State::Unlocked),
                         "{m:?} on {event:?}: a pending record outlived its lock"
                     );
+                    // A transaction left behind by its lock is cancelled before anything else.
+                    let left = m.state == State::Authenticating
+                        && after.state != State::Authenticating
+                        && !matches!(event, Event::Outcome { .. });
+                    assert_eq!(
+                        actions.iter().position(|a| *a == Action::CancelTransaction),
+                        left.then_some(0),
+                        "{m:?} on {event:?}: {actions:?}"
+                    );
                     if let Some(lock) = actions.iter().position(|a| *a == Action::Lock) {
                         assert_eq!(
                             actions[..lock].last(),
                             Some(&Action::SetLockedHint(true)),
                             "{m:?} on {event:?}: a request without the hint"
+                        );
+                    }
+                    // No password is checked across a sleep (LP4).
+                    assert!(
+                        !(after.sleeping && after.state == State::Authenticating),
+                        "{m:?} on {event:?}"
+                    );
+                    // Nothing typed before a sleep or during it stays in the field (LP4).
+                    let slept =
+                        event == Event::PrepareForSleep(true) || (m.sleeping && !after.sleeping);
+                    if slept && m.is_locked() {
+                        let clear = actions.iter().position(|a| *a == Action::ClearField);
+                        assert!(
+                            clear.is_some_and(
+                                |clear| !actions[..clear].contains(&Action::ReleaseInhibitor)
+                            ),
+                            "{m:?} on {event:?}: {actions:?}"
+                        );
+                    }
+                    // The end of a sleep leaves the inhibitor held or asked for (LP4).
+                    if matches!(event, Event::PrepareForSleep(false) | Event::LogindRestarted) {
+                        assert!(!after.sleeping, "{m:?} on {event:?}");
+                        assert!(after.inhibitor, "{m:?} on {event:?}");
+                        assert_eq!(
+                            actions.contains(&Action::TakeInhibitor),
+                            !m.inhibitor,
+                            "{m:?} on {event:?}"
+                        );
+                    }
+                    if event == Event::LogindRestarted {
+                        assert_eq!(
+                            actions.contains(&Action::SetLockedHint(true)),
+                            after.hint,
+                            "{m:?} on {event:?}: the new logind has no hint"
                         );
                     }
                     if actions.contains(&Action::ReleaseInhibitor) {
@@ -790,7 +880,7 @@ mod tests {
         );
         assert_eq!(
             m.handle(Event::PrepareForSleep(false)),
-            vec![Action::TakeInhibitor]
+            vec![Action::ClearField, Action::TakeInhibitor]
         );
 
         // No lock surface: nothing was shown, so nothing is released.
@@ -798,9 +888,17 @@ mod tests {
         m.handle(Event::PrepareForSleep(true));
         assert!(!m.handle(Event::Locked).contains(&Action::ReleaseInhibitor));
 
-        // An output added while authenticating waits for its own frame.
+        // An output added while authenticating waits for its own frame, and the cancelled
+        // attempt does not hold the inhibitor back or let it go early.
         let mut m = authenticating();
-        m.handle(Event::PrepareForSleep(true));
+        assert_eq!(
+            m.handle(Event::PrepareForSleep(true)),
+            vec![
+                Action::CancelTransaction,
+                Action::ClearField,
+                Action::FieldSensitive(true)
+            ]
+        );
         m.handle(Event::Presented(1));
         m.handle(Event::SurfaceAdded(3));
         assert!(!m
@@ -817,7 +915,7 @@ mod tests {
         m.handle(Event::Presented(2));
         assert_eq!(
             m.handle(Event::PrepareForSleep(true)),
-            vec![Action::ReleaseInhibitor]
+            vec![Action::ClearField, Action::ReleaseInhibitor]
         );
 
         // The last output without a frame goes: every output left has presented.
@@ -835,6 +933,40 @@ mod tests {
         m.handle(Event::SurfaceAdded(1));
         m.handle(Event::Presented(1));
         assert!(m.handle(Event::Locked).contains(&Action::ReleaseInhibitor));
+    }
+
+    #[test]
+    fn a_restarted_logind_ends_the_sleep() {
+        let mut m = locked();
+        m.handle(Event::Presented(1));
+        m.handle(Event::Presented(2));
+        m.handle(Event::PrepareForSleep(true));
+        assert_eq!(
+            m.handle(Event::LogindRestarted),
+            vec![
+                Action::SetLockedHint(true),
+                Action::ClearField,
+                Action::TakeInhibitor
+            ]
+        );
+        assert!(!m.sleeping);
+        // The inhibitor outlives logind, and an unlocked session has no hint to set.
+        let (mut m, _) = Machine::start(false);
+        assert_eq!(m.handle(Event::LogindRestarted), vec![]);
+    }
+
+    #[test]
+    fn an_inhibitor_refused_during_a_sleep_is_asked_for_after_it() {
+        let (mut m, _) = Machine::start(false);
+        m.handle(Event::PrepareForSleep(true));
+        assert_eq!(m.handle(Event::InhibitorRefused), vec![]);
+        m.handle(Event::SurfaceAdded(1));
+        m.handle(Event::Locked);
+        assert_eq!(m.handle(Event::Presented(1)), vec![], "nothing to release");
+        assert_eq!(
+            m.handle(Event::PrepareForSleep(false)),
+            vec![Action::ClearField, Action::TakeInhibitor]
+        );
     }
 
     #[test]
@@ -1066,27 +1198,55 @@ mod tests {
         let mut m = authenticating();
         assert_eq!(
             m.handle(Event::Finished),
-            vec![Action::SetLockedHint(true), Action::Lock]
+            vec![
+                Action::CancelTransaction,
+                Action::SetLockedHint(true),
+                Action::Lock
+            ]
         );
         assert_eq!(m.handle(outcome(&m, Outcome::Success)), vec![]);
         assert_eq!(m.state(), State::Locking { waiting: false });
     }
 
     #[test]
-    fn a_resume_during_authentication_keeps_the_attempt() {
+    fn a_sleep_cancels_the_attempt_in_flight() {
         let mut m = authenticating();
         m.handle(Event::Presented(1));
         m.handle(Event::Presented(2));
+        let cancelled = outcome(&m, Outcome::Success);
         assert_eq!(
             m.handle(Event::PrepareForSleep(true)),
-            vec![Action::ReleaseInhibitor]
+            vec![
+                Action::CancelTransaction,
+                Action::ClearField,
+                Action::FieldSensitive(true),
+                Action::ReleaseInhibitor
+            ]
         );
+        assert_eq!(m.state(), State::Locked);
+        assert_eq!(m.handle(cancelled), vec![], "before the end of the sleep");
         assert_eq!(
             m.handle(Event::PrepareForSleep(false)),
-            vec![Action::TakeInhibitor]
+            vec![Action::ClearField, Action::TakeInhibitor]
         );
-        assert_eq!(m.state(), State::Authenticating);
+        assert_eq!(m.handle(cancelled), vec![], "after it");
+        assert_eq!(m.state(), State::Locked);
+        // A password given after the sleep unlocks.
+        m.handle(Event::Submit);
         assert!(unlocks(&m.handle(outcome(&m, Outcome::Success))));
+    }
+
+    #[test]
+    fn no_attempt_starts_between_the_two_sleep_signals() {
+        for end in [Event::PrepareForSleep(false), Event::LogindRestarted] {
+            let mut m = locked();
+            m.handle(Event::PrepareForSleep(true));
+            assert_eq!(m.handle(Event::Submit), vec![]);
+            assert_eq!(m.state(), State::Locked);
+            m.handle(end);
+            m.handle(Event::Submit);
+            assert_eq!(m.state(), State::Authenticating, "{end:?}");
+        }
     }
 
     #[test]
@@ -1100,6 +1260,8 @@ mod tests {
                 | Event::Locked
                 | Event::Finished
                 | Event::Submit
+                | Event::InhibitorRefused
+                | Event::LogindRestarted
                 | Event::RetryDue => {}
                 Event::PrepareForSleep(b) => {
                     let _: bool = b;
@@ -1125,6 +1287,7 @@ mod tests {
                 | Action::TakeInhibitor
                 | Action::ReleaseInhibitor
                 | Action::CancelRetry
+                | Action::CancelTransaction
                 | Action::ClearField => {}
                 Action::SetLockedHint(b) | Action::FieldSensitive(b) => {
                     let _: bool = b;
