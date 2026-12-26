@@ -35,6 +35,8 @@
 #   peer       a connection to the helper's socket from the user's own transient unit and from the
 #              pia account (default-session-acceptance.sh account) is refused and logged (item 5)
 #   idle       athanor-idle locks within 30 s of a 5 s blank-after (the user's value is restored)
+#   unanswered an order to lock given while the lock is stopped, by logind's Lock and by
+#              Super+Escape, reaches the lock that starts 5 s later: athanor-idle repeats it (SD4)
 #   secret     the wrong password of `wrong` occurs in no journal, and no core dump since sign-in
 #              (item 2; the dev VM's password is the user's name, which every journal names)
 #   grant      with Sulphur's debug log on (debug-on, then sign out and in): the lock's connection
@@ -73,7 +75,7 @@ ROOT=$(cd "$HERE/../.." && pwd)
 source "$HERE/devvm.env"
 
 SHOTS=$ROOT/.scratch/lock-acceptance
-STAGES=(units inhibitor lock wrong unlock variants ssh-unlock crash stopped hung peer idle secret grant polkit cancel)
+STAGES=(units inhibitor lock wrong unlock variants ssh-unlock crash stopped hung peer idle unanswered secret grant polkit cancel)
 OPT_IN=(lockout debug-on debug-off)
 LOCK=athanor-lock.service
 SOCKET=athanor-unlockd.socket
@@ -429,6 +431,36 @@ stage_idle() {
     type_keys @shift
     sleep 2
     unlock_now
+}
+
+start_lock() { in_session systemctl --user start "$LOCK"; }
+
+# Starts the lock 5 s after an order it was not there to hear, and waits for it to lock.
+# athanor-idle repeats the order after 2, 4, 8 and 16 s (doc_session_daemons.md, SD4): one of
+# the repeats comes at most 30 s after the order.
+reaches_a_late_lock() { # reaches_a_late_lock WHAT
+    local since
+    sleep 5
+    unlocked || fail "$1: the session is locked, or its hint cannot be read, with no lock running"
+    since=$(now)
+    start_lock
+    wait_until 40 locked_since "$since" || fail "$1: no lock 40 s after the start of $LOCK"
+    wait_until 10 lock_active || fail "$1: $LOCK is $(lock_state_of) after the lock"
+    sleep 2
+    unlock_now
+}
+
+stage_unanswered() {
+    unlocked || fail "the session is locked before the stage"
+    # A failed stage does not leave the session without its lock.
+    trap start_lock EXIT
+    in_session systemctl --user stop "$LOCK"
+    guest_ssh loginctl lock-session "$SESSION"
+    reaches_a_late_lock "logind's Lock"
+    in_session systemctl --user stop "$LOCK"
+    type_keys @super+escape
+    reaches_a_late_lock "Super+Escape"
+    trap - EXIT
 }
 
 stage_secret() {
