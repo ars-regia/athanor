@@ -693,10 +693,6 @@ issue = 136
 regions = [[580, 167, 689, 587]]
 pixels = 129967
 
-# The layout chooser drawn with athanor-sal against the GTK chooser's goldens, by the item of
-# docs/spikes/t1-own-toolkit.md task 4 (the toolkit's look, then GTK's): closed, or recorded with
-# its reason. golden_report.py reads only the [[difference]] table above.
-
 [[difference]]
 case = "bar-popups-light-1.0-rtl"
 cause = "in a right-to-left interface an English sentence ends with its full stop after the last word, as each text takes the direction of its first letter; cosmic-comp's golden was drawn when a text took the interface's direction, with the full stop before the first word"
@@ -752,6 +748,10 @@ cause = "in a right-to-left interface an English sentence ends with its full sto
 issue = 2244
 regions = [[165, 324, 313, 26], [209, 460, 269, 26]]
 pixels = 6475
+
+# The layout chooser drawn with athanor-sal against the GTK chooser's goldens, by the item of
+# docs/spikes/t1-own-toolkit.md task 4 (the toolkit's look, then GTK's): closed, or recorded with
+# its reason. golden_report.py reads only the [[difference]] table above.
 
 [[gtk-difference]]
 surface = "chooser"
