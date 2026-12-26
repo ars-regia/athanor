@@ -676,14 +676,12 @@ pub fn paint<C: Canvas>(
                 faint = Some((root, n));
             }
         }
-        // Inside a scroll, only what its viewport, rounded, shows.
+        // Inside a scroll, only what its viewport shows.
         let clip = ui.clip(id);
         if clip.is_some_and(|c| !overlaps(ui.widgets[id].rect, c)) {
             continue;
         }
-        if let Some(c) = clip {
-            ctx.push_clip_path(&rounded(c, 0.0, t.radius));
-        }
+        let clips = clip.map_or(0, |view| push_scroll_clips(ui, ctx, id, view));
         let (flat, island) = (ui.is_flat(id), ui.island_fill(id));
         // A calendar's line goes under its heading, its first child.
         let heading = match ui.widgets[id].kind {
@@ -1350,7 +1348,7 @@ pub fn paint<C: Canvas>(
             ctx.set_stroke(Stroke::new(f64::from(t.focus_width)));
             ctx.stroke_path(&rounded(r, outset, radius));
         }
-        if clip.is_some() {
+        for _ in 0..clips {
             ctx.pop_clip();
         }
     }
@@ -1400,6 +1398,42 @@ const SELECTED: f32 = 0.15;
 
 /// How much of the accent the fill behind a field's selected text takes.
 const SELECTED_TEXT: f32 = 0.3;
+
+/// Limits what is drawn next to `view`, what the scrolls that hold widget `id` show of it, and
+/// says how many clips that took. Its corners are square, so that a text flush with one is whole,
+/// but round for a list or a menu, whose sheet and rows end where the viewport cuts them, with
+/// their text further in. An island round a scroll cuts what its own corners would.
+fn push_scroll_clips<C: Canvas>(
+    ui: &Ui,
+    ctx: &mut C,
+    id: WidgetId,
+    view: crate::widget::Rect,
+) -> usize {
+    let t = &ui.theme;
+    let chain = || std::iter::successors(Some(id), |&w| ui.widgets.get(w)?.parent);
+    let kind = |w: WidgetId| ui.widgets.get(w).map(|w| &w.kind);
+    let outside_scroll = |w: &WidgetId| !matches!(kind(*w), Some(Kind::Scroll { .. }));
+    let rows = chain()
+        .take_while(outside_scroll)
+        .any(|w| matches!(kind(w), Some(Kind::List { .. } | Kind::Menu)));
+    ctx.push_clip_path(&rounded(view, 0.0, if rows { t.radius } else { 0.0 }));
+    let mut clips: usize = 1;
+    let around = chain().skip_while(outside_scroll);
+    for fill in around.filter_map(|w| ui.island_fill(w)) {
+        if corners_cut(fill, t.island_radius, view) {
+            ctx.push_clip_path(&rounded(fill, 0.0, t.island_radius));
+            clips = clips.saturating_add(1);
+        }
+    }
+    clips
+}
+
+/// Whether the corners of `fill`, round by `radius`, cut any of `view`, which is inside it.
+fn corners_cut(fill: crate::widget::Rect, radius: f32, view: crate::widget::Rect) -> bool {
+    let side = (view.x - fill.x).min(fill.x + fill.w - view.x - view.w);
+    let end = (view.y - fill.y).min(fill.bottom() - view.bottom());
+    (radius - side).max(0.0).hypot((radius - end).max(0.0)) > radius
+}
 
 /// Whether two rectangles share any area.
 fn overlaps(a: crate::widget::Rect, b: crate::widget::Rect) -> bool {
@@ -2404,6 +2438,101 @@ mod tests {
                 at(edge, view.bottom() - 8.0),
                 t.border.0.to_vec(),
                 "rtl {rtl}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_text_in_the_corner_of_a_scroll_is_whole() -> Result<(), Error> {
+        // On the page, as in Settings, and in an island whose padding clears its round corners,
+        // as in the bar's popovers.
+        let mut cut = Vec::new();
+        for (rtl, island) in [(false, false), (true, false), (false, true), (true, true)] {
+            let label = |scrolls: bool| -> Result<_, Error> {
+                let mut ui = crate::Ui::new("Page", crate::Theme::default(), rtl);
+                (ui.theme.island_radius, ui.theme.island_padding) = (30.0, 12.0);
+                ui.theme.font_size = 13.0;
+                let page = if island {
+                    ui.island(crate::Ui::ROOT, true, [0.0; 4])
+                } else {
+                    crate::Ui::ROOT
+                };
+                let page = if scrolls { ui.scroll(page, 60.0) } else { page };
+                let column = ui.add(page, Kind::Column);
+                let text = if rtl { "\u{5d3}\u{5d3}" } else { "Layouts" };
+                let label = ui.add(column, Kind::Label(text.into()));
+                // A heading of Settings: its capitals reach the top of its line.
+                let style = TextStyle {
+                    scale: 11.5 / 13.0,
+                    weight: 600,
+                    ..TextStyle::default()
+                };
+                ui.set_text_style(label, style);
+                let pixmap = render(&mut ui, 1.0)?;
+                let r = ui.widget(label).rect;
+                let width = usize::from(pixmap.width());
+                let rows = (r.y as usize..r.bottom() as usize).flat_map(|y| {
+                    let (from, to) = (r.x as usize, (r.x + r.w) as usize);
+                    pixmap.data_as_u8_slice()[4 * (y * width + from)..4 * (y * width + to)].to_vec()
+                });
+                Ok((r, rows.collect::<Vec<u8>>()))
+            };
+            let (plain, scrolled) = (label(false)?, label(true)?);
+            assert_eq!(plain.0, scrolled.0, "rtl {rtl}, island {island}");
+            if plain.1 != scrolled.1 {
+                cut.push((rtl, island));
+            }
+        }
+        assert_eq!(
+            cut,
+            [],
+            "(right to left, in an island) where the text is cut"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_list_a_scroll_cuts_keeps_round_corners() -> Result<(), Error> {
+        let mut ui = crate::Ui::new("Scroll", crate::Theme::default(), false);
+        ui.theme.view = Rgba::rgb(0x21, 0x15, 0x26);
+        let scroll = ui.scroll(crate::Ui::ROOT, 100.0);
+        let list = ui.list(scroll, "Rows");
+        for n in 0..50 {
+            ui.list_row(list, &format!("Row {n}"));
+        }
+        let pixmap = render(&mut ui, 1.0)?;
+        let view = ui.widget(scroll).rect;
+        let pixel = |x: f32, y: f32| {
+            let i = 4 * (usize::from(pixmap.width()) * y as usize + x as usize);
+            pixmap.data_as_u8_slice()[i..i + 4].to_vec()
+        };
+        let corner = pixel(view.x + 1.0, view.bottom() - 1.0);
+        assert_eq!(corner, ui.theme.background.0.to_vec());
+        let inside = pixel(view.x + 12.0, view.bottom() - 1.0);
+        assert_eq!(inside, ui.theme.view.0.to_vec());
+        Ok(())
+    }
+
+    #[test]
+    fn what_a_scroll_shows_stays_inside_the_round_corners_of_its_island() -> Result<(), Error> {
+        let mut ui = crate::Ui::new("Island", crate::Theme::default(), false);
+        ui.theme.island = Rgba::rgb(0x20, 0x20, 0x20);
+        (ui.theme.island_radius, ui.theme.island_padding) = (20.0, 0.0);
+        let island = ui.island(crate::Ui::ROOT, true, [0.0; 4]);
+        let scroll = ui.scroll(island, 100.0);
+        let list = ui.list(scroll, "Rows");
+        for n in 0..50 {
+            ui.list_row(list, &format!("Row {n}"));
+        }
+        let pixmap = render(&mut ui, 1.0)?;
+        let fill = ui.island_fill(island).expect("the island holds a scroll");
+        for y in [fill.y + 4.0, fill.bottom() - 5.0] {
+            let i = 4 * (usize::from(pixmap.width()) * y as usize + (fill.x + 4.0) as usize);
+            assert_eq!(
+                pixmap.data_as_u8_slice()[i..i + 4],
+                ui.theme.background.0,
+                "at {y}"
             );
         }
         Ok(())
