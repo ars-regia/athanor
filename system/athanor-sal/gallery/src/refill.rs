@@ -1,7 +1,8 @@
 //! A list drawn again while it is used, as a list of networks is: "Connect" moves its item to
-//! the top in a new `Ui` ([`Shell::replace_ui`]), and "Forget" removes it by filling the list
-//! again ([`Ui::remove_children`]). Every item has the same two buttons, so only the items' keys
-//! tell the toolkit where the focus belongs (`forge/test/shell/toolkit_refill_check.py`).
+//! the top in a new `Ui` ([`Shell::replace_ui`]), or from the top to the end in one put in place
+//! as it is ([`Shell::ui_mut`]), which sets its own focus; "Forget" removes it by filling the
+//! list again ([`Ui::remove_children`]). Every item has the same two buttons, so only the items'
+//! keys tell the toolkit where the focus belongs (`forge/test/shell/toolkit_refill_check.py`).
 
 use crate::{theme, tr, Options};
 use athanor_sal::driver::Role;
@@ -68,8 +69,18 @@ impl App {
     }
 
     fn act(&mut self, shell: &mut Shell, surface: SurfaceId, item: &'static str, act: Act) -> Result<(), String> {
+        let first = self.items.first() == Some(&item);
         self.items.retain(|&i| i != item);
         match act {
+            Act::Connect if first => {
+                self.items.push(item);
+                let mut ui = self.build()?;
+                let used = self.buttons.iter().find(|&&(_, i, a)| (i, a) == (item, act));
+                ui.set_focus(used.map(|&(button, ..)| button));
+                if let Some(shown) = shell.ui_mut(surface) {
+                    *shown = ui;
+                }
+            }
             Act::Connect => {
                 self.items.insert(0, item);
                 let ui = self.build()?;

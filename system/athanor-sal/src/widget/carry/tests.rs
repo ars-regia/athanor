@@ -782,3 +782,126 @@ fn the_parts_of_a_widget_follow_its_node() {
     let tree = format!("{:?}", tree_update(&new, 1.0));
     assert!(!tree.contains("hunter2"));
 }
+
+/// A view whose rows have no name, a label that all of them have, a line and a button of their
+/// own.
+fn notices(items: &[&str]) -> Ui {
+    let mut ui = Ui::new("Notices", Theme::default(), false);
+    for item in items {
+        let row = ui.add(Ui::ROOT, Kind::Row);
+        ui.add(row, Kind::Label("Now".into()));
+        ui.add(row, Kind::Separator);
+        ui.add(row, Kind::Button(format!("Dismiss {item}")));
+    }
+    ui.layout();
+    ui
+}
+
+/// The nodes of `ui` in the order of the tree.
+fn in_order(ui: &Ui) -> Vec<NodeId> {
+    ui.ids().map(|id| node_id(ui, id)).collect()
+}
+
+/// As the driver does for a `Ui` put in place through [`crate::Shell::ui_mut`].
+#[test]
+fn a_view_put_in_place_again_has_the_nodes_it_had_and_nothing_else() {
+    for build in [
+        || notices(&["a", "b", "c"]),
+        || page(&["a", "b"], Keys::Set),
+        || rows(&["a", "b", "c"]).0,
+    ] {
+        let mut old = build();
+        let was = in_order(&old);
+        let stop = old.ids().find(|&id| old.widget(id).is_focusable());
+        old.set_focus(stop);
+        let mut new = build();
+        new.follow(&old.published());
+        assert_eq!(in_order(&new), was);
+        assert!(new.focus().is_none(), "the nodes alone");
+        nodes(&new);
+        // The same `Ui`, whatever changed in it, has them already.
+        let published = new.published();
+        let extra = new.add(Ui::ROOT, Kind::Button("Extra".into()));
+        let before = in_order(&new);
+        new.follow(&published);
+        assert_eq!(in_order(&new), before);
+        assert!(!was.contains(&node_id(&new, extra)));
+    }
+}
+
+#[test]
+fn a_renamed_row_changes_only_its_own_node() {
+    let (old, _) = rows(&["a", "b", "c"]);
+    let (mut new, list) = rows(&["a", "x", "c"]);
+    new.follow(&old.published());
+    let (was, now) = (in_order(&old), in_order(&new));
+    let renamed = node_id(&new, new.widget(list).children[1]);
+    for (was, now) in was.iter().zip(&now) {
+        assert_eq!(was != now, *now == renamed, "{was:?} {now:?}");
+    }
+    assert!(!was.contains(&renamed));
+}
+
+#[test]
+fn a_view_of_another_key_has_nodes_of_its_own() {
+    let mut old = page(&["a", "b"], Keys::Set);
+    old.set_key(Ui::ROOT, "networks");
+    let mut new = page(&["a", "b"], Keys::Set);
+    new.set_key(Ui::ROOT, "question");
+    new.follow(&old.published());
+    let shared: Vec<NodeId> = nodes(&old).intersection(&nodes(&new)).copied().collect();
+    assert_eq!(shared, [node_id(&new, Ui::ROOT)]);
+}
+
+/// A label or a container without a name of its own is known by its place among as many. A
+/// control is not: the button in the place of the one that went is another item's.
+#[test]
+fn a_view_put_in_place_gives_no_control_the_node_of_another() {
+    let old = page(&["a", "b", "c"], Keys::Set);
+    let gone = node_id(&old, button(&old, "a", "Connect"));
+    let stays = node_id(&old, button(&old, "b", "Connect"));
+    let mut new = page(&["x", "b", "c"], Keys::Set);
+    new.follow(&old.published());
+    assert_eq!(new.do_action(&click(gone)), None);
+    assert_eq!(
+        new.do_action(&click(stays)),
+        Some(Event::Clicked(button(&new, "b", "Connect")))
+    );
+    let twins = || {
+        let mut ui = Ui::new("Twins", Theme::default(), false);
+        for _ in 0..2 {
+            ui.add(Ui::ROOT, Kind::Label("Shell".into()));
+            ui.add(Ui::ROOT, Kind::Button("Shell".into()));
+        }
+        ui.layout();
+        ui
+    };
+    let (old, mut new) = (twins(), twins());
+    new.follow(&old.published());
+    for ((id, was), now) in new.ids().zip(in_order(&old)).zip(in_order(&new)) {
+        let acts = matches!(new.widget(id).kind, Kind::Button(_));
+        assert_eq!(was != now, acts, "{id:?}");
+    }
+}
+
+/// A list emptied and filled before its view was put in place is told by what it holds, and an
+/// old view emptied in the same turn by what was published of it.
+#[test]
+fn a_view_goes_on_from_the_tree_published_last() {
+    let old = page(&["a", "b"], Keys::Set);
+    let was = node_id(&old, button(&old, "b", "Connect"));
+    let mut new = page(&["x"], Keys::Set);
+    let list = list_of(&new);
+    new.remove_children(list);
+    fill(&mut new, list, &["b", "x"], Keys::Set);
+    new.follow(&old.published());
+    new.layout();
+    assert_eq!(node_id(&new, button(&new, "b", "Connect")), was);
+    let mut old = page(&["a", "b"], Keys::Set);
+    let was = node_id(&old, button(&old, "b", "Connect"));
+    let list = list_of(&old);
+    old.remove_children(list);
+    let mut new = page(&["b"], Keys::Set);
+    new.follow(&old.published());
+    assert_eq!(node_id(&new, button(&new, "b", "Connect")), was);
+}

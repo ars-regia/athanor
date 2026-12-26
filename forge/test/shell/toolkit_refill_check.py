@@ -7,6 +7,8 @@ names.
 - Enter on "Connect" of the third item moves the item to the top, in a new `Ui`: the focus is
   still on "Connect" of that item, which is still the same object on the bus, with no change of
   the focus on the way;
+- Enter there again moves the item to the end, in a `Ui` put in place of the other as it is, with
+  the focus set by the application: the same object still, and no change of the focus;
 - Enter on "Forget" of the second item removes it, by filling the list again: no control has the
   focus, Enter then acts on nothing, and Tab goes to the item that followed.
 """
@@ -23,7 +25,8 @@ from toolkit_space_check import TIMEOUT, focus, pump
 APP = "athanor-sal-gallery"
 ITEMS = ["Alpha", "Beta", "Gamma", "Delta"]
 MOVED = ["Gamma", "Alpha", "Beta", "Delta"]
-LEFT = ["Gamma", "Beta", "Delta"]
+SWAPPED = ["Alpha", "Beta", "Delta", "Gamma"]
+LEFT = ["Beta", "Delta", "Gamma"]
 
 
 def controls(node, item=None):
@@ -82,17 +85,21 @@ def main():
         failures.append("Connect of Gamma did not take the focus")
     pump(GLib, 1, lambda: False)
     states.register("object:state-changed:focused")
-    key("Return")
-    if not pump(GLib, TIMEOUT, lambda: order() == MOVED):
-        failures.append(f"Enter on Connect of Gamma left {order()}, expected {MOVED}")
-    # What came with the new widgets has come.
-    pump(GLib, 1, lambda: False)
-    if focused() != [("Gamma", "Connect")]:
-        failures.append(f"the focus went to {focused()} as Gamma moved")
-    if button("Gamma", "Connect") != connect:
-        failures.append("Connect of Gamma is another object on the bus after the move")
-    if moves:
-        failures.append(f"the focus changed on the way: {moves}")
+    for items in (MOVED, SWAPPED):
+        key("Return")
+        if not pump(GLib, TIMEOUT, lambda: order() == items):
+            failures.append(f"Enter on Connect of Gamma left {order()}, not {items}")
+        # What came with the new widgets has come.
+        pump(GLib, 1, lambda: False)
+        if focused() != [("Gamma", "Connect")]:
+            failures.append(f"the focus is on {focused()} with the items {items}")
+        if button("Gamma", "Connect") != connect:
+            failures.append(
+                f"Connect of Gamma is another object with the items {items}"
+            )
+        if moves:
+            failures.append(f"the focus changed on the way to {items}: {moves}")
+        moves.clear()
 
     if not focus(Atspi, GLib, button("Alpha", "Forget")):
         failures.append("Forget of Alpha did not take the focus")

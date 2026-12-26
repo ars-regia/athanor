@@ -10,11 +10,15 @@
 //! A widget stands for its key ([`Ui::set_key`]), or else for its kind and name, inside the keys
 //! and names of its ancestors; a container without either does not count. Two widgets that stand
 //! for the same thing, in the old tree or in the new, stand for nothing.
+//!
+//! The accessibility nodes go on the same way, and also when the application puts a new `Ui` in
+//! place itself, through [`crate::Shell::ui_mut`], which carries nothing else ([`Ui::follow`]).
 
 use super::{Hush, Kind, Mark, Press, Ui, WidgetId, WindowButton};
 use accesskit::NodeId;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::mem::{discriminant, Discriminant};
 use std::time::Instant;
 
 thread_local! {
@@ -97,7 +101,8 @@ fn called(kind: &Kind) -> (&'static str, &str) {
 #[derive(Clone)]
 struct Item {
     id: WidgetId,
-    parent: Option<WidgetId>,
+    /// The place of the widget that holds it.
+    parent: Option<usize>,
     kind: &'static str,
     /// The keys and names of its ancestors, then its own.
     path: Vec<u8>,
@@ -108,6 +113,9 @@ struct Item {
     /// Whether it is an item of a collection, a list's or a menu's or one with a key of its own,
     /// that takes the focus: the focus passes from one that went to the next.
     member: bool,
+    /// Whether an assistive technology acts on it.
+    acts: bool,
+    shape: Discriminant<Kind>,
     /// Its accessibility node.
     node: NodeId,
 }
@@ -162,12 +170,14 @@ impl Map {
             );
             items.push(Item {
                 id,
-                parent: widget.parent,
+                parent,
                 kind,
                 path,
                 named: step.is_some(),
                 keyed: key.is_some() || inside,
                 member: widget.is_focusable() && (key.is_some() || row),
+                acts: widget.acts() || matches!(widget.kind, Kind::List { .. }),
+                shape: discriminant(&widget.kind),
                 node: widget.node,
             });
         }
@@ -181,10 +191,70 @@ impl Map {
     /// The item of `now` that item `at` of these is: the only one, here and there, that stands
     /// for what it does.
     fn find<'a>(&self, at: usize, now: &'a Self) -> Option<&'a Item> {
+        now.items.get(self.find_at(at, now)?)
+    }
+
+    /// The place of [`Map::find`]'s item.
+    fn find_at(&self, at: usize, now: &Self) -> Option<usize> {
         let item = self.items.get(at).filter(|item| item.named)?;
         let only = |map: &Self| map.once.get(&item.path).copied().flatten();
         only(self)?;
-        now.items.get(only(now)?)
+        only(now)
+    }
+
+    /// The items of `now` that go on as those of these, for an assistive technology, by place:
+    /// the widgets in `stay`, which are in both, as themselves; the others as [`Map::find`] has
+    /// them. What cannot be told apart, as a row without a name or two equal labels, goes on in
+    /// its order where as many are under the same parent, but for what can be acted on: a
+    /// request for an old node must never reach another item.
+    fn pairs(&self, now: &Self, stay: &HashSet<WidgetId>) -> Vec<(usize, usize)> {
+        let places = now.items.iter().enumerate();
+        let here: HashMap<WidgetId, usize> = places.map(|(at, item)| (item.id, at)).collect();
+        let mut to: Vec<Option<usize>> = Vec::with_capacity(self.items.len());
+        for (at, item) in self.items.iter().enumerate() {
+            to.push(if item.id == Ui::ROOT || stay.contains(&item.id) {
+                here.get(&item.id).copied()
+            } else {
+                let new = self.find_at(at, now);
+                new.filter(|&new| {
+                    now.items
+                        .get(new)
+                        .is_some_and(|new| !stay.contains(&new.id))
+                })
+            });
+        }
+        let taken: HashSet<usize> = to.iter().copied().flatten().collect();
+        // What is left under each parent, by what tells it: its shape and its path.
+        type Alike<'a> = HashMap<(Discriminant<Kind>, &'a [u8]), Vec<usize>>;
+        fn left(map: &Map, done: impl Fn(usize) -> bool) -> HashMap<usize, Alike<'_>> {
+            let mut left: HashMap<usize, Alike> = HashMap::new();
+            for (at, item) in map.items.iter().enumerate() {
+                if let Some(parent) = item.parent.filter(|_| !item.acts && !done(at)) {
+                    let alike = left.entry(parent).or_default();
+                    let same = alike.entry((item.shape, item.path.as_slice()));
+                    same.or_default().push(at);
+                }
+            }
+            left
+        }
+        let mut old = left(self, |at| to.get(at).is_some_and(Option::is_some));
+        let new = left(now, |at| taken.contains(&at));
+        // Parents come first, so that a pair decides what is compared under it.
+        for at in 0..to.len() {
+            let Some(under) = to.get(at).copied().flatten().and_then(|at| new.get(&at)) else {
+                continue;
+            };
+            for (what, old) in old.remove(&at).unwrap_or_default() {
+                let new = under.get(&what).filter(|new| new.len() == old.len());
+                for (old, new) in old.into_iter().zip(new.into_iter().flatten()) {
+                    if let Some(to) = to.get_mut(old) {
+                        *to = Some(*new);
+                    }
+                }
+            }
+        }
+        let pairs = to.into_iter().enumerate();
+        pairs.filter_map(|(old, new)| Some((old, new?))).collect()
     }
 
     /// Why item `at` of these cannot be told in `now`, whether or not it is there. It says the
@@ -278,7 +348,44 @@ impl Left {
     }
 }
 
+/// The tree of a surface as assistive technologies were last given it, before the application
+/// was handed its widgets ([`crate::Shell::ui_mut`]) and could put others in their place.
+pub(crate) struct Published {
+    /// The `Ui` it was of: [`Ui::instance`].
+    of: NodeId,
+    view: Option<Vec<u8>>,
+    map: Map,
+}
+
 impl Ui {
+    /// A number that no other `Ui` of the program has: the node of the widget that stale ids
+    /// read, which is in no tree.
+    fn instance(&self) -> NodeId {
+        self.widgets.dead.node
+    }
+
+    /// The tree as it is, to hand its nodes on from ([`Ui::follow`]).
+    pub(crate) fn published(&self) -> Published {
+        let last = self.left.first().map(|left| left.map.clone());
+        Published {
+            of: self.instance(),
+            view: self.view_key().map(<[u8]>::to_vec),
+            map: last.unwrap_or_else(|| Map::of(self)),
+        }
+    }
+
+    /// Takes over the accessibility nodes of `was`, the tree this one took the place of without
+    /// [`Ui::carry`], and nothing else: an assistive technology goes on from the same items, and
+    /// hears no new focus on the one it was on. Nothing when this is the same `Ui`, which kept
+    /// them, or another view, by the roots' keys.
+    pub(crate) fn follow(&mut self, was: &Published) {
+        if self.instance() == was.of || self.view_key() != was.view.as_deref() {
+            return;
+        }
+        self.settle();
+        self.take_nodes(&was.map, &HashSet::new());
+    }
+
     /// Says what widget `id` stands for among all of its view: the network a row shows, say, by
     /// its SSID, the notification of a card, the window of a miniature. When the view is drawn
     /// again ([`crate::Shell::replace_ui`], [`crate::Shell::open_popup`],
@@ -486,15 +593,15 @@ impl Ui {
         }
     }
 
-    /// Gives each widget that stands for an item of `was`, the last tree published, that item's
-    /// accessibility node, so that an assistive technology follows it. The widgets of `was` in
-    /// `stay` are still here, and keep their own.
+    /// Gives each widget that goes on as an item of `was`, the last tree published, that item's
+    /// accessibility node, so that an assistive technology follows it ([`Map::pairs`]). The
+    /// widgets of `was` in `stay` are still here, and keep their own.
     fn take_nodes(&mut self, was: &Map, stay: &HashSet<WidgetId>) {
         let now = Map::of(self);
-        for (at, old) in was.items.iter().enumerate() {
-            let new = was.find(at, &now).map(|new| new.id);
-            let new = new.filter(|new| !stay.contains(&old.id) && !stay.contains(new));
-            if let Some(widget) = new.and_then(|new| self.widgets.get_mut(new)) {
+        for (old, new) in was.pairs(&now, stay) {
+            let new = now.items.get(new).map(|new| new.id);
+            let widget = new.and_then(|new| self.widgets.get_mut(new));
+            if let Some((widget, old)) = widget.zip(was.items.get(old)) {
                 widget.node = old.node;
             }
         }

@@ -30,6 +30,7 @@ pub(crate) mod wheel;
 
 pub use arrangement::{Arrangement, ArrangementText, OutputRect};
 pub use calendar::{Calendar, CalendarText, Cell, Date};
+pub(crate) use carry::Published;
 pub use time::{Time, TimeEntry, TimeField, TimeText};
 
 /// A widget of a [`Ui`], as [`Ui::add`] returns it; [`Ui::ROOT`] is the root column. The id names
@@ -800,30 +801,34 @@ impl Widget {
     /// Whether the keyboard can focus the widget: not when it is insensitive itself. An
     /// insensitive ancestor makes it unreachable too; see [`Ui::is_sensitive`].
     pub fn is_focusable(&self) -> bool {
-        self.sensitive
-            && matches!(
-                self.kind,
-                Kind::Button(_)
-                    | Kind::Toggle { .. }
-                    | Kind::Check { .. }
-                    | Kind::Switch { .. }
-                    | Kind::Tile(_)
-                    | Kind::IconToggle(_)
-                    | Kind::Shortcut(_)
-                    | Kind::Slider(_)
-                    | Kind::DropDown(_)
-                    | Kind::Field(_)
-                    | Kind::TextArea(_)
-                    | Kind::WindowButton(_)
-                    | Kind::MenuItem(_)
-                    | Kind::MenuEntry { .. }
-                    | Kind::IconButton { .. }
-                    | Kind::LabelledButton { .. }
-                    | Kind::ListRow(_)
-                    | Kind::CalendarCell(Cell { day: Some(_), .. })
-                    | Kind::TimeField(_)
-                    | Kind::Output(_)
-            )
+        self.sensitive && self.acts()
+    }
+
+    /// Whether the widget is of a kind that the user acts on.
+    fn acts(&self) -> bool {
+        matches!(
+            self.kind,
+            Kind::Button(_)
+                | Kind::Toggle { .. }
+                | Kind::Check { .. }
+                | Kind::Switch { .. }
+                | Kind::Tile(_)
+                | Kind::IconToggle(_)
+                | Kind::Shortcut(_)
+                | Kind::Slider(_)
+                | Kind::DropDown(_)
+                | Kind::Field(_)
+                | Kind::TextArea(_)
+                | Kind::WindowButton(_)
+                | Kind::MenuItem(_)
+                | Kind::MenuEntry { .. }
+                | Kind::IconButton { .. }
+                | Kind::LabelledButton { .. }
+                | Kind::ListRow(_)
+                | Kind::CalendarCell(Cell { day: Some(_), .. })
+                | Kind::TimeField(_)
+                | Kind::Output(_)
+        )
     }
 }
 

@@ -24,7 +24,7 @@ use crate::popup::{
 };
 use crate::render::{layout, Error};
 use crate::theme::Theme;
-use crate::widget::{Event, Key, Kind, PointerButton, Rect, Ui, WidgetId, WindowButton};
+use crate::widget::{Event, Key, Kind, PointerButton, Published, Rect, Ui, WidgetId, WindowButton};
 use dialog::CloseRequest;
 use accesskit::{ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler, TreeUpdate};
 use smithay_client_toolkit::reexports::calloop::channel::{self, Sender};
@@ -947,11 +947,13 @@ impl Shell {
         }
     }
 
-    /// The widgets of `id`, which the driver draws again after the event.
+    /// The widgets of `id`, which the driver draws again after the event. Another [`Ui`] put in
+    /// their place starts afresh, but for the accessible objects of the items it still has
+    /// ([`Ui::set_key`]); [`Shell::replace_ui`] keeps what the user was doing too.
     pub fn ui_mut(&mut self, id: SurfaceId) -> Option<&mut Ui> {
         let surface = self.get_mut(id)?;
         surface.dirty = true;
-        Some(&mut surface.ui)
+        Some(surface.hand_out())
     }
 
     /// Puts `ui` in place of the widgets of `id`: the same view drawn again. What the user was
@@ -962,6 +964,7 @@ impl Shell {
     pub fn replace_ui(&mut self, id: SurfaceId, mut ui: Ui) -> Option<&mut Ui> {
         let popup = self.popup.filter(|open| open.parent == id);
         let surface = self.surfaces.iter_mut().find(|s| s.id == id)?;
+        surface.catch_up();
         ui.carry(&surface.ui);
         ui.carry_offer(&surface.ui);
         if let Some(open) = popup {
@@ -987,7 +990,7 @@ impl Shell {
     pub fn ui_unseen_mut(&mut self, id: SurfaceId) -> Option<&mut Ui> {
         let surface = self.get_mut(id)?;
         surface.unseen = true;
-        Some(&mut surface.ui)
+        Some(surface.hand_out())
     }
 
     /// Sets the part of a layer surface that takes the pointer, in logical pixels; `None` is all
@@ -1619,6 +1622,8 @@ impl Shell {
         surface.size = logical_size(&ui);
         ui.carry_offer(&surface.ui);
         surface.ui = ui;
+        // Which menu this one goes on from, if any, was decided before: `Ui::carry_menu`.
+        surface.before = None;
         surface.motion = None;
         surface.configured = false;
         Ok(id)
@@ -1807,6 +1812,7 @@ impl Shell {
             redraw: false,
             dirty: false,
             unseen: false,
+            before: None,
             motion: None,
             app_id: String::new(),
             modal: None,
@@ -2341,6 +2347,8 @@ struct Surface {
     dirty: bool,
     /// The widgets changed only in what the accessibility tree holds since its last publish.
     unseen: bool,
+    /// The tree published last, once the application was handed the widgets.
+    before: Option<Published>,
     /// The motion under way, which each frame callback advances.
     motion: Option<Running>,
     /// A window's application id, which its dialogs take.
@@ -2380,6 +2388,20 @@ impl Drop for Surface {
 impl Surface {
     fn wl_surface(&self) -> &wl_surface::WlSurface {
         self.shown.wl_surface()
+    }
+
+    /// The widgets, for the application to change, or to put others in their place.
+    fn hand_out(&mut self) -> &mut Ui {
+        self.before.get_or_insert_with(|| self.ui.published());
+        &mut self.ui
+    }
+
+    /// Gives the widgets the application put in the place of others the nodes of the items that
+    /// are still there.
+    fn catch_up(&mut self) {
+        if let Some(before) = self.before.take() {
+            self.ui.follow(&before);
+        }
     }
 
     /// Takes the surface out of the accessibility tree, if it is in it. Dropping the adapter
@@ -2527,6 +2549,7 @@ impl Surface {
     /// active yet drops the updates: an announcement then stays pending, for [`Hold::LIMIT`],
     /// until the publish after the activation ([`Surface::activated`]).
     fn publish_tree(&mut self) {
+        self.catch_up();
         let adapter = self.a11y.is_some();
         let updates = self
             .hold
