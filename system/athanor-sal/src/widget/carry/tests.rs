@@ -376,6 +376,73 @@ fn the_focus_on_a_row_that_went_passes_to_its_neighbour() {
     }
 }
 
+/// A row that is there but cannot be used now, as a network that is connecting: a second Enter
+/// must not act on the next one, and the first redraw that can use it gives it the focus back,
+/// unless the person went elsewhere.
+#[test]
+fn the_focus_waits_for_a_row_that_cannot_be_used_now() {
+    let name = |ui: &Ui| {
+        let focus = ui.focus()?;
+        Some(called(&ui.widget(focus).kind).1.to_owned())
+    };
+    // The rows `items`, of which `busy` cannot be used.
+    let draw = |way: &str, mut old: Ui, items: &[&str], busy: &str| {
+        let list = |ui: &Ui| ui.widget(Ui::ROOT).children[0];
+        let mut new = if way == "swap" {
+            rows(items).0
+        } else {
+            let list = list(&old);
+            old.remove_children(list);
+            for item in items {
+                old.list_row(list, item);
+            }
+            std::mem::replace(&mut old, rows(&[]).0)
+        };
+        for (at, item) in items.iter().enumerate() {
+            let row = new.widget(list(&new)).children[at];
+            new.set_sensitive(row, *item != busy);
+        }
+        if way == "swap" {
+            new.carry(&old);
+        }
+        new.layout();
+        new
+    };
+    const ALL: [&str; 3] = ["a", "b", "c"];
+    for way in WAYS {
+        for quiet in [false, true] {
+            let waiting = || {
+                let (mut ui, list) = rows(&ALL);
+                let b = ui.widget(list).children[1];
+                ui.set_focus(Some(b));
+                ui.quiet_focus = quiet.then_some(b);
+                let mut ui = draw(way, ui, &ALL, "b");
+                assert_eq!(name(&ui), None, "{way}");
+                assert_eq!(ui.key(Key::Enter), None, "{way}");
+                // Also through a redraw that changes nothing, and one that moves it.
+                for items in [ALL, ["c", "b", "a"]] {
+                    ui = draw(way, ui, &items, "b");
+                    assert_eq!(name(&ui), None, "{way}");
+                }
+                ui
+            };
+            let ui = draw(way, waiting(), &ALL, "");
+            assert_eq!(name(&ui).as_deref(), Some("b"), "{way}");
+            assert_eq!(ui.quiet_focus.is_some(), quiet, "{way}");
+            // One that went while it was waited for: the next takes it.
+            let ui = draw(way, waiting(), &["c", "a"], "");
+            assert_eq!(name(&ui).as_deref(), Some("a"), "{way}");
+            // The person went on to another.
+            let mut ui = waiting();
+            ui.key(Key::Tab);
+            let there = name(&ui).expect("a stop");
+            assert_ne!(there, "b", "{way}");
+            let ui = draw(way, ui, &ALL, "");
+            assert_eq!(name(&ui), Some(there), "{way}");
+        }
+    }
+}
+
 #[test]
 fn a_quiet_focus_stays_quiet_and_one_with_its_ring_keeps_it() {
     for way in WAYS {

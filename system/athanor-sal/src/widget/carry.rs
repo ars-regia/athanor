@@ -252,7 +252,7 @@ impl Map {
                 path,
                 named: own.is_some(),
                 keyed,
-                member: widget.is_focusable() && (key.is_some() || row),
+                member: widget.acts() && (key.is_some() || row),
                 acts,
                 shape: discriminant(&widget.kind),
                 node: widget.node,
@@ -365,22 +365,27 @@ impl Map {
             return Place {
                 by: item.id,
                 after: true,
+                waits: None,
             };
         }
         let next = (gap..self.items.len()).find_map(|at| self.find(at, now));
         Place {
             by: next.map_or(Ui::ROOT, |item| item.id),
             after: false,
+            waits: None,
         }
     }
 }
 
-/// The place in the tree of a focus whose item is gone, while no control has the focus: Tab goes
-/// to the first stop past it, Shift+Tab to the last one before it.
+/// The place in the tree of a focus whose item is gone or cannot be used now, while no control
+/// has the focus: Tab goes to the first stop past it, Shift+Tab to the last one before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Place {
     by: WidgetId,
     after: bool,
+    /// When `by` is the control that had the focus and is insensitive now: the view drawn again
+    /// gives it the focus back, quiet when this is true.
+    waits: Option<bool>,
 }
 
 /// Where a scroll was: `nth` of the `of` scrolls that have its path.
@@ -538,8 +543,10 @@ impl Ui {
     /// The focus stays on the same item while it is shown and sensitive. From an item of a
     /// collection that went it passes to the next one, or else to the previous one. From a
     /// control inside an item that went it goes nowhere: Enter does nothing, and Tab goes on from
-    /// that place. Only a focus that had no key gives way to the one these widgets were given. A
-    /// field's text, caret and selection are never taken over.
+    /// that place. So it does from a control that is shown but insensitive, which has the focus
+    /// again at the next redraw that finds it sensitive, unless the user moved on. Only a focus
+    /// that had no key gives way to the one these widgets were given. A field's text, caret and
+    /// selection are never taken over.
     pub fn carry(&mut self, old: &Ui) {
         if self.view_key() != old.view_key() {
             return;
@@ -591,6 +598,9 @@ impl Ui {
         let map = Map::of(self);
         let focus = self.focus.filter(|&focus| gone(focus));
         let place = self.place.filter(|place| gone(place.by));
+        let waits = place.and_then(|place| Some((place.by, place.waits?)));
+        let focus = focus.or(waits.map(|(by, _)| by));
+        let place = place.filter(|place| place.waits.is_none());
         let press = self.press.filter(|press| gone(press.widget));
         let page = map
             .items
@@ -599,7 +609,7 @@ impl Ui {
             .find(|&id| gone(id) && self.opener(id).is_some() && self.is_visible(id));
         Left {
             focus: focus.and_then(|focus| map.at(focus)),
-            quiet: self.quiet_focus.is_some(),
+            quiet: waits.map_or(self.quiet_focus.is_some(), |(_, quiet)| quiet),
             space: self.space_held.is_some() && self.space_held == self.focus,
             gap: place.and_then(|place| Some(map.at(place.by)?.saturating_add(place.after.into()))),
             press: press.and_then(|press| Some((map.at(press.widget)?, press))),
@@ -774,10 +784,16 @@ impl Ui {
             self.space_held = (left.space && keyed).then_some(id);
             return;
         }
+        // Still there, for the person to see, and not to be used for now.
+        let still = left.map.find(at, now).filter(|item| {
+            let acts = self.widgets.get(item.id).is_some_and(|w| w.acts());
+            acts && self.is_visible(item.id)
+        });
         // The next item of its collection, else the previous one.
         let after = (at..left.map.items.len()).skip(1);
         let around = after.chain((0..at).rev());
-        let next = around.filter(|_| lost.member).find_map(|at| {
+        let went = lost.member && still.is_none();
+        let next = around.filter(|_| went).find_map(|at| {
             let sibling = left.map.items.get(at)?;
             let item = left.map.find(at, now)?;
             let member = sibling.member && sibling.parent == lost.parent && item.member;
@@ -789,7 +805,14 @@ impl Ui {
             self.revealed = Some(id);
         } else if lost.keyed || !self.focus.is_some_and(|focus| self.takes_focus(focus)) {
             self.move_focus(None);
-            self.place = Some(left.map.place(at, now));
+            self.place = Some(match still {
+                Some(item) => Place {
+                    by: item.id,
+                    after: false,
+                    waits: Some(left.quiet),
+                },
+                None => left.map.place(at, now),
+            });
         }
     }
 
