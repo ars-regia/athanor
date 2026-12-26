@@ -1065,6 +1065,8 @@ fn card(
         Some(image) => ui.icon_button(end, &close_name, image, f32::from(ICON), None),
         None => ui.add(end, Kind::Button(close_name.clone())),
     };
+    // The body beside it may change, as a progress does.
+    ui.set_key(close, "close");
     ui.set_align(close, [Align::Start, Align::Start]);
     ui.set_tooltip(close, Some(&close_name));
     acts.buttons.push((close, Act::Close(notice.id)));
@@ -1525,8 +1527,8 @@ mod tests {
     use super::*;
 
     /// Runs `test` with what draws the list of the notifications of these ids, which all have one
-    /// title and one body.
-    fn lists(test: impl FnOnce(&mut dyn FnMut(&[u32]) -> (Ui, List))) {
+    /// title and this body.
+    fn lists(test: impl FnOnce(&mut dyn FnMut(&[u32], &str) -> (Ui, List))) {
         live(|service, _| {
             let theme = Theme::default();
             let mut icons = athanor_apps::sal::Icons::new("Adwaita", theme.text);
@@ -1544,11 +1546,11 @@ mod tests {
                 cache: HashMap::new(),
             };
             let style = Style::of(&Appearance::default());
-            let notice = |id: &u32| Notice {
+            let notice = |id: &u32, body: &str| Notice {
                 id: *id,
                 app_name: "Mail".into(),
                 summary: "A message".into(),
-                body: String::new(),
+                body: body.into(),
                 actions: Vec::new(),
                 has_default: false,
                 urgency: notices::Urgency::Normal,
@@ -1558,8 +1560,8 @@ mod tests {
                 picture: Picture::None,
                 popup_ms_left: 0,
             };
-            test(&mut |ids| {
-                let held = ids.iter().map(notice).collect();
+            test(&mut |ids, body| {
+                let held = ids.iter().map(|id| notice(id, body)).collect();
                 service.held.borrow_mut().replace_all(held);
                 build_list(&mut cx, &service, &mut pictures, &style)
             });
@@ -1574,20 +1576,20 @@ mod tests {
     fn a_list_drawn_again_is_the_same_view() {
         lists(|list| {
             for (was, now) in [(vec![1], vec![]), (vec![], vec![1]), (vec![1], vec![2, 1])] {
-                let (mut before, old) = list(&was);
+                let (mut before, old) = list(&was, "");
                 assert_eq!(old.scroll.is_none(), was.is_empty());
                 before.set_key(Ui::ROOT, "notifications");
                 before.set_focus(Some(old.switch));
                 assert_eq!(before.focus(), Some(old.switch));
-                let (mut after, new) = list(&now);
+                let (mut after, new) = list(&now, "");
                 after.carry(&before);
                 assert_eq!(after.focus(), Some(new.switch), "{was:?} to {now:?}");
             }
         });
     }
 
-    /// The focus on a card's Close stays on that notification's, and on none once it went: never
-    /// on that of another with the same title and body.
+    /// The focus on a card's Close stays on that notification's, also when its body changes, and on
+    /// none once it went: never on that of another with the same title and body.
     #[test]
     fn the_focus_on_a_card_follows_its_notification() {
         let close = |list: &List, id: u32| {
@@ -1603,13 +1605,15 @@ mod tests {
                 (vec![1, 2], vec![1]),
                 (vec![2], vec![1]),
             ] {
-                let (mut before, old) = list(&was);
-                let on = close(&old, 2);
-                before.set_focus(on);
-                assert!(on.is_some() && before.focus() == on);
-                let (mut after, new) = list(&now);
-                after.carry(&before);
-                assert_eq!(after.focus(), close(&new, 2), "{was:?} to {now:?}");
+                for body in ["40%", "41%"] {
+                    let (mut before, old) = list(&was, "40%");
+                    let on = close(&old, 2);
+                    before.set_focus(on);
+                    assert!(on.is_some() && before.focus() == on);
+                    let (mut after, new) = list(&now, body);
+                    after.carry(&before);
+                    assert_eq!(after.focus(), close(&new, 2), "{was:?} to {now:?}, {body}");
+                }
             }
         });
     }
