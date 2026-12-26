@@ -159,6 +159,11 @@ struct Told {
 /// told, since the key says which item it is, but those of a row inside it are: the key may be a
 /// section's, and the row one of its items. Nor is a label with a key, as one that counts the
 /// minutes. The buttons of a window are the window's, whatever its title.
+///
+/// shortcut: the labels of a row that holds a control are that control's alone, so that of a row
+/// "Home" with a switch and a "Forget" below it the "Forget" passes to the one below "Office";
+/// told, the text of every row of a list would change the button below the list. Give the
+/// container of both a key.
 fn beside(items: &mut [Item], mut told: Vec<Told>) {
     // Children come after their parents.
     for (at, item) in items.iter().enumerate().rev() {

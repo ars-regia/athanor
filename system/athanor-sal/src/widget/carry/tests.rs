@@ -200,6 +200,8 @@ fn the_labels_beside_a_control_are_those_of_its_nearest_container() {
         Item,
         /// Beside it, in a row without one, inside a section that has one.
         Section,
+        /// In a row beside it that holds another control, whose labels are that control's.
+        Other,
     }
     for (place, stays) in [
         (Text::Beside, false),
@@ -211,6 +213,7 @@ fn the_labels_beside_a_control_are_those_of_its_nearest_container() {
         (Text::Keyed, true),
         (Text::Item, true),
         (Text::Section, false),
+        (Text::Other, true),
     ] {
         let view = |text: &str| {
             let mut ui = Ui::new("t", Theme::default(), false);
@@ -254,6 +257,11 @@ fn the_labels_beside_a_control_are_those_of_its_nearest_container() {
                     ui.set_key(on, "networks");
                     on = ui.add(on, Kind::Row);
                     label(&mut ui, on);
+                }
+                Text::Other => {
+                    let row = ui.add(on, Kind::Row);
+                    label(&mut ui, row);
+                    ui.add(row, Kind::Button("Connect".into()));
                 }
             }
             let button = ui.add(on, Kind::Button("Forget".into()));
