@@ -17,7 +17,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use athanor_launcher::keys::{self, Command, Key};
-use athanor_launcher::list::{self, Line};
+use athanor_launcher::list::{self, Line, RowId};
 use athanor_launcher::menu::Choice;
 use athanor_launcher::place;
 use athanor_launcher::query::Memory;
@@ -25,7 +25,7 @@ use athanor_preview::{Card, Preview};
 use athanor_sal::driver::{
     Anchor, Application, KeyboardInteractivity, Layer, LayerOptions, OutputInfo, Shell, SurfaceId,
 };
-use athanor_sal::{Event, Key as SalKey, KeyModifiers, Kind, Ui, WidgetId, Wrap};
+use athanor_sal::{Event, Key as SalKey, KeyModifiers, Kind, Rect, Ui, WidgetId, Wrap};
 use athanor_search::apps::Catalog;
 use athanor_search::engine::Engine;
 use athanor_search::files::Files;
@@ -185,6 +185,8 @@ pub struct Launcher {
     /// Whether a screen reader follows the selected row: from the first arrow until the query
     /// changes, as an ARIA combobox's active descendant (LA7).
     following: bool,
+    /// The person's row is set by the arrows alone, never by the launcher's own choice.
+    listed: Listed,
     /// A context singleton: it lives, and keeps its handler, only while held.
     _apps_monitor: gio::AppInfoMonitor,
     _owner: gio::OwnerId,
@@ -303,6 +305,116 @@ fn put_query(ui: &mut Ui, field: WidgetId, query: &str) -> String {
     ui.field_text(field).unwrap_or_default()
 }
 
+/// What the rows on screen answer, and the row the person moved to among them.
+#[derive(Default)]
+struct Listed {
+    query: String,
+    moved: Option<RowId>,
+    /// Each row's identity, `None` for one that cannot be selected.
+    rows: Vec<Option<RowId>>,
+}
+
+/// How far the list is scrolled.
+fn offset(ui: &Ui, list: WidgetId) -> Option<(Rect, f32)> {
+    let viewport = ui.widget(ui.widget(list).parent?);
+    match viewport.kind {
+        Kind::Scroll { offset, .. } => Some((viewport.rect, offset)),
+        _ => None,
+    }
+}
+
+/// The list's offset when the person scrolled its selected row out of sight.
+fn scrolled_away(ui: &Ui, list: WidgetId) -> Option<f32> {
+    let (view, offset) = offset(ui, list)?;
+    let row = ui.widget(ui.selected(list)?).rect;
+    (row.y >= view.bottom() || row.bottom() <= view.y).then_some(offset)
+}
+
+fn scroll_to(ui: &mut Ui, list: WidgetId, to: f32) {
+    if let Some((view, at)) = offset(ui, list) {
+        ui.pointer_axis(view.x + view.w / 2.0, view.y + view.h / 2.0, to - at);
+    }
+}
+
+/// Replaces the rows of the panel's list with `lines`. The row the person moved to stays
+/// selected while an answer to the same query still has it; otherwise the selection is the
+/// first row, the best answer. While the query is the same, the list keeps its offset,
+/// clamped, when the rows are the same; when they changed it keeps it only if the person had
+/// scrolled the selection out of sight, and otherwise shows the selection. `old` is the panel
+/// this one is laid out in place of, whose list is the one the person scrolled.
+fn put_rows(
+    ui: &mut Ui,
+    panel: Panel,
+    icons: &mut Icons,
+    scale: u16,
+    lines: &[Line],
+    listed: &mut Listed,
+    old: Option<(&Ui, Panel)>,
+) -> Vec<WidgetId> {
+    let list = panel.list;
+    let query = ui.field_text(panel.field).unwrap_or_default();
+    let same = listed.query == query;
+    if !same {
+        *listed = Listed {
+            query,
+            ..Listed::default()
+        };
+    }
+    let ids: Vec<Option<RowId>> = lines.iter().map(Line::id).collect();
+    let unchanged = listed.rows == ids;
+    listed.rows = ids;
+    // Read before the rows leave.
+    let (from, was) = old.map_or((&*ui, list), |(old, was)| (old, was.list));
+    let kept = if unchanged {
+        offset(from, was).map(|(_, at)| at)
+    } else {
+        scrolled_away(from, was)
+    };
+    ui.remove_children(list);
+    let rows: Vec<WidgetId> = lines
+        .iter()
+        .map(|line| rows::row(ui, list, icons, scale, line))
+        .collect();
+    ui.layout();
+    if !lines.iter().any(|line| line.id() == listed.moved) {
+        listed.moved = None;
+    }
+    let id = listed.moved.as_ref();
+    if let Some(row) = list::reselect(lines, id).and_then(|index| rows.get(index)) {
+        ui.select_row(*row);
+    }
+    if let Some(offset) = kept.filter(|_| same) {
+        scroll_to(ui, list, offset);
+    }
+    rows
+}
+
+/// Tab asks for the menu of the selected result: its row stays chosen, so a late answer that
+/// closes the menu cannot hand the next Enter to another result.
+fn tab_row(
+    ui: &Ui,
+    list: WidgetId,
+    rows: &[WidgetId],
+    lines: &[Line],
+    listed: &mut Listed,
+) -> Option<(WidgetId, Hit)> {
+    let row = ui.selected(list)?;
+    let line = lines.get(rows.iter().position(|id| *id == row)?)?;
+    let hit = line.hit()?.clone();
+    listed.moved = line.id();
+    Some((row, hit))
+}
+
+/// An arrow moves the selection to `row`, the line `id`; the row is chosen only when the
+/// selection really moved. Whether it did.
+fn arrow_to(ui: &mut Ui, row: WidgetId, id: Option<RowId>, listed: &mut Listed) -> bool {
+    let moved = ui.select_row(row).is_some();
+    if moved {
+        listed.moved = id;
+    }
+    moved
+}
+
 /// What a turn opens once an output is known.
 #[derive(Debug, PartialEq)]
 enum Opening {
@@ -312,7 +424,11 @@ enum Opening {
     Query(String),
 }
 
-fn opening(waiting: &mut Waiting, start_query: &mut Option<String>, has_output: bool) -> Option<Opening> {
+fn opening(
+    waiting: &mut Waiting,
+    start_query: &mut Option<String>,
+    has_output: bool,
+) -> Option<Opening> {
     if !has_output {
         return None;
     }
@@ -392,6 +508,7 @@ impl Launcher {
             waiting: Waiting::default(),
             asked: None,
             following: false,
+            listed: Listed::default(),
             _apps_monitor: apps_monitor,
             _owner: owner,
         }
@@ -413,10 +530,13 @@ impl Launcher {
             .map(|client| client.windows())
             .unwrap_or_default();
         // The largest output, until the compositor configures the surface.
-        let guess = shell
-            .outputs()
-            .map(logical_size)
-            .fold((1.0, 1.0), |a, b| if b.0 * b.1 > a.0 * a.1 { b } else { a });
+        let guess = shell.outputs().map(logical_size).fold((1.0, 1.0), |a, b| {
+            if b.0 * b.1 > a.0 * a.1 {
+                b
+            } else {
+                a
+            }
+        });
         self.windows = windows.iter().map(|window| window.id).collect();
         self.engine.set_windows(
             windows
@@ -464,8 +584,9 @@ impl Launcher {
     }
 
     /// Lays the panel out on `surface`, `size` large, with `text` in the query and its
-    /// selection at the byte offsets `range`, the rows and the card of now, and the selected
-    /// row kept.
+    /// selection at the byte offsets `range`, and the rows and the card of now. The selection
+    /// and the list's offset carry over from the panel replaced as [`put_rows`] says: with the
+    /// same query and rows the offset is kept, even if a smaller list then hides the selection.
     fn build(
         &mut self,
         shell: &mut Shell,
@@ -476,19 +597,26 @@ impl Launcher {
     ) {
         // The surface's height stands for the output's: the bar's exclusive zone is all
         // that sets them apart, and the panel is at most `place::MAX_HEIGHT` tall.
-        let (height, scale) = (place::panel_height(size.1 as i32) as f32, largest_scale(shell));
-        let selected = self.selected_id(shell);
+        let (height, scale) = (
+            place::panel_height(size.1 as i32) as f32,
+            largest_scale(shell),
+        );
         // The menu is a popup of a row about to be replaced.
         self.close_menu(shell);
         let (mut ui, panel) = query_panel(&self.look, self.rtl, size, height, text, range);
         if self.following {
             ui.set_active_descendant(panel.field, Some(panel.list));
         }
-        self.rows = self
-            .lines
-            .iter()
-            .map(|line| rows::row(&mut ui, panel.list, &mut self.icons, scale, line))
-            .collect();
+        let old = self.panel.and_then(|was| Some((shell.ui(surface)?, was)));
+        self.rows = put_rows(
+            &mut ui,
+            panel,
+            &mut self.icons,
+            scale,
+            &self.lines,
+            &mut self.listed,
+            old,
+        );
         preview::draw(
             &mut ui,
             panel.pane,
@@ -497,11 +625,6 @@ impl Launcher {
             scale,
         );
         ui.layout();
-        if let Some(row) =
-            list::reselect(&self.lines, selected.as_deref()).and_then(|index| self.rows.get(index))
-        {
-            ui.select_row(*row);
-        }
         let Some(current) = shell.ui_mut(surface) else {
             return;
         };
@@ -528,6 +651,7 @@ impl Launcher {
         self.panel = None;
         self.asked = None;
         self.following = false;
+        self.listed = Listed::default();
         self.rows.clear();
         self.preview_timer.cancel();
         self.engine.query("");
@@ -543,7 +667,6 @@ impl Launcher {
     }
 
     fn fill(&mut self, shell: &mut Shell, lines: Vec<Line>) {
-        let selected = self.selected_id(shell);
         // The menu is a popup of a row about to be removed.
         self.close_menu(shell);
         self.lines = lines;
@@ -554,18 +677,15 @@ impl Launcher {
         let Some(ui) = shell.ui_mut(surface) else {
             return;
         };
-        ui.remove_children(panel.list);
-        self.rows = self
-            .lines
-            .iter()
-            .map(|line| rows::row(ui, panel.list, &mut self.icons, scale, line))
-            .collect();
-        ui.layout();
-        if let Some(row) =
-            list::reselect(&self.lines, selected.as_deref()).and_then(|index| self.rows.get(index))
-        {
-            ui.select_row(*row);
-        }
+        self.rows = put_rows(
+            ui,
+            panel,
+            &mut self.icons,
+            scale,
+            &self.lines,
+            &mut self.listed,
+            None,
+        );
         if ui
             .field_text(panel.field)
             .is_some_and(|text| !text.is_empty())
@@ -575,7 +695,10 @@ impl Launcher {
                 .iter()
                 .filter(|line| line.hit().is_some())
                 .count();
-            ui.announce(&tr_with("Results: {count}", "count", &count.to_string()), athanor_sal::Priority::Polite);
+            ui.announce(
+                &tr_with("Results: {count}", "count", &count.to_string()),
+                athanor_sal::Priority::Polite,
+            );
         }
         // The rows were replaced: the selected one is drawn again, or the pane emptied.
         self.schedule_preview();
@@ -597,12 +720,6 @@ impl Launcher {
             .and_then(|index| self.lines.get(index)?.hit().cloned())
     }
 
-    /// What `list::reselect` finds the selected row by in the next answer.
-    fn selected_id(&self, shell: &Shell) -> Option<String> {
-        self.selected_index(shell)
-            .and_then(|index| self.lines.get(index)?.id().map(str::to_owned))
-    }
-
     fn step(&mut self, shell: &mut Shell, delta: i32) {
         let Some(target) = list::step(&self.lines, self.selected_index(shell), delta) else {
             return;
@@ -621,7 +738,8 @@ impl Launcher {
             self.following = true;
             ui.set_active_descendant(panel.field, Some(panel.list));
         }
-        if ui.select_row(row).is_some() {
+        let id = self.lines.get(target).and_then(Line::id);
+        if arrow_to(ui, row, id, &mut self.listed) {
             // The menu belongs to the row it opened on: Enter must never run its choice for
             // another.
             self.close_menu(shell);
@@ -884,6 +1002,313 @@ impl Application for Launcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use athanor_search::item::{Action, Group, Hit};
+    use athanor_search::rank::Tier;
+
+    fn line(group: Group, key: &str) -> Line {
+        Line::Hit(Hit {
+            group,
+            key: key.to_owned(),
+            title: key.to_owned(),
+            subtitle: String::new(),
+            icon: None,
+            tier: Tier::Prefix,
+            score: 0,
+            learned: false,
+            action: Action::Copy {
+                text: key.to_owned(),
+            },
+        })
+    }
+
+    /// The list of a launcher as answers reach it, and the row it highlights.
+    struct Answers {
+        ui: Ui,
+        panel: Panel,
+        icons: Icons,
+        lines: Vec<Line>,
+        rows: Vec<WidgetId>,
+        listed: Listed,
+    }
+
+    impl Answers {
+        fn new() -> Answers {
+            let look = look::look(&Appearance::default());
+            let (ui, panel) = panel(&look, false, (1280.0, 800.0), 500.0);
+            let icons = Icons::new(ICON_THEME, look.panel.text);
+            let (lines, rows) = (Vec::new(), Vec::new());
+            Answers {
+                ui,
+                panel,
+                icons,
+                lines,
+                rows,
+                listed: Listed::default(),
+            }
+        }
+
+        /// As the arrows do.
+        fn step(&mut self, delta: i32) {
+            let row = self.ui.selected(self.panel.list);
+            let at = self.rows.iter().position(|id| Some(*id) == row);
+            let to = list::step(&self.lines, at, delta).expect("a row to move to");
+            let id = self.lines[to].id();
+            arrow_to(&mut self.ui, self.rows[to], id, &mut self.listed);
+        }
+
+        fn answer(&mut self, lines: &[Line]) -> &str {
+            self.lines = lines.to_vec();
+            self.rows = put_rows(
+                &mut self.ui,
+                self.panel,
+                &mut self.icons,
+                1,
+                lines,
+                &mut self.listed,
+                None,
+            );
+            let row = self
+                .ui
+                .selected(self.panel.list)
+                .expect("a row is highlighted");
+            let at = self
+                .rows
+                .iter()
+                .position(|id| *id == row)
+                .expect("a row of this answer");
+            name(&self.lines[at])
+        }
+    }
+
+    /// The key a test's row was made with.
+    fn name(line: &Line) -> &str {
+        &line.hit().expect("a selectable row").key
+    }
+
+    #[test]
+    fn the_row_the_launcher_chose_follows_the_best_answer() {
+        let web = line(Group::Web, "web");
+        for (first, better) in [
+            (web.clone(), line(Group::Files, "file:///report.pdf")),
+            (web.clone(), line(Group::Calc, "4")),
+            (
+                line(Group::Apps, "app:calc"),
+                line(Group::Apps, "app:console"),
+            ),
+        ] {
+            let mut launcher = Answers::new();
+            let old = name(&first).to_owned();
+            assert_eq!(launcher.answer(std::slice::from_ref(&first)), old);
+            let best = name(&better).to_owned();
+            assert_eq!(launcher.answer(&[better, first]), best);
+        }
+    }
+
+    #[test]
+    fn a_late_answer_keeps_the_list_where_the_person_scrolled_it() {
+        let lines: Vec<Line> = (0..40)
+            .map(|n| line(Group::Apps, &format!("app:{n}")))
+            .collect();
+        let mut launcher = Answers::new();
+        launcher.answer(&lines[..39]);
+        let (view, _) = offset(&launcher.ui, launcher.panel.list).expect("a scrolled list");
+        scroll_to(&mut launcher.ui, launcher.panel.list, view.h * 2.0);
+        let scrolled = offset(&launcher.ui, launcher.panel.list).map(|(_, at)| at);
+        assert!(scrolled > Some(0.0), "{scrolled:?}");
+        launcher.answer(&lines);
+        assert_eq!(
+            offset(&launcher.ui, launcher.panel.list).map(|(_, at)| at),
+            scrolled
+        );
+
+        // Another query starts at its best answer.
+        put_query(&mut launcher.ui, launcher.panel.field, "a");
+        launcher.answer(&lines);
+        assert_eq!(
+            offset(&launcher.ui, launcher.panel.list).map(|(_, at)| at),
+            Some(0.0)
+        );
+    }
+
+    #[test]
+    fn a_late_answer_keeps_the_row_whose_menu_tab_asked_for() {
+        let web = line(Group::Web, "web");
+        let mut launcher = Answers::new();
+        launcher.answer(std::slice::from_ref(&web));
+        let asked = tab_row(
+            &launcher.ui,
+            launcher.panel.list,
+            &launcher.rows,
+            &launcher.lines,
+            &mut launcher.listed,
+        );
+        assert!(asked.is_some(), "a menu to ask for");
+        let late = line(Group::Files, "file:///late");
+        assert_eq!(launcher.answer(&[late, web]), "web");
+    }
+
+    #[test]
+    fn an_arrow_that_moves_nothing_leaves_the_choice_to_the_best_answer() {
+        let web = line(Group::Web, "web");
+        let mut launcher = Answers::new();
+        launcher.answer(std::slice::from_ref(&web));
+        launcher.step(1);
+        let late = line(Group::Files, "file:///late");
+        assert_eq!(launcher.answer(&[late, web]), "file:///late");
+    }
+
+    #[test]
+    fn a_panel_laid_out_again_keeps_the_list_where_the_person_scrolled_it() {
+        let lines: Vec<Line> = (0..40)
+            .map(|n| line(Group::Apps, &format!("app:{n}")))
+            .collect();
+        let mut launcher = Answers::new();
+        launcher.answer(&lines);
+        let (view, _) = offset(&launcher.ui, launcher.panel.list).expect("a scrolled list");
+        scroll_to(&mut launcher.ui, launcher.panel.list, view.h * 2.0);
+        let scrolled = offset(&launcher.ui, launcher.panel.list).map(|(_, at)| at);
+        assert!(scrolled > Some(0.0), "{scrolled:?}");
+        let look = look::look(&Appearance::default());
+        let (mut ui, again) = panel(&look, false, (1280.0, 800.0), 500.0);
+        let old = Some((&launcher.ui, launcher.panel));
+        let (icons, listed) = (&mut launcher.icons, &mut launcher.listed);
+        put_rows(&mut ui, again, icons, 1, &lines, listed, old);
+        assert_eq!(offset(&ui, again.list).map(|(_, at)| at), scrolled);
+    }
+
+    #[test]
+    fn the_same_rows_again_keep_the_list_scrolled_by_a_little() {
+        let lines: Vec<Line> = (0..40)
+            .map(|n| line(Group::Apps, &format!("app:{n}")))
+            .collect();
+        let mut launcher = Answers::new();
+        launcher.answer(&lines);
+        // The selected row is partly out of view, as after a touch of the wheel.
+        scroll_to(&mut launcher.ui, launcher.panel.list, 10.0);
+        let at = |ui: &Ui, list| offset(ui, list).map(|(_, at)| at);
+        assert_eq!(at(&launcher.ui, launcher.panel.list), Some(10.0));
+        launcher.answer(&lines);
+        assert_eq!(at(&launcher.ui, launcher.panel.list), Some(10.0));
+
+        let look = look::look(&Appearance::default());
+        let (mut ui, again) = panel(&look, false, (1280.0, 800.0), 500.0);
+        let old = Some((&launcher.ui, launcher.panel));
+        let (icons, listed) = (&mut launcher.icons, &mut launcher.listed);
+        put_rows(&mut ui, again, icons, 1, &lines, listed, old);
+        assert_eq!(at(&ui, again.list), Some(10.0));
+    }
+
+    #[test]
+    fn an_edited_query_forgets_the_row_the_person_moved_to() {
+        let (first, second) = (line(Group::Apps, "app:a"), line(Group::Apps, "app:b"));
+        let mut launcher = Answers::new();
+        put_query(&mut launcher.ui, launcher.panel.field, "c");
+        launcher.answer(&[first.clone(), second.clone()]);
+        launcher.step(1);
+        put_query(&mut launcher.ui, launcher.panel.field, "co");
+        assert_eq!(launcher.answer(&[first, second]), "app:a");
+    }
+
+    #[test]
+    fn a_row_the_person_moved_to_is_kept_while_the_query_has_it() {
+        let (first, second) = (line(Group::Apps, "app:a"), line(Group::Apps, "app:b"));
+        let late = line(Group::Files, "file:///late");
+        let mut launcher = Answers::new();
+        launcher.answer(&[first.clone(), second.clone()]);
+        launcher.step(1);
+        assert_eq!(
+            launcher.answer(&[late.clone(), first.clone(), second]),
+            "app:b"
+        );
+        // Gone from the answer: the best one again, also once it is back.
+        assert_eq!(launcher.answer(&[late, first.clone()]), "file:///late");
+        assert_eq!(
+            launcher.answer(&[first, line(Group::Apps, "app:b")]),
+            "app:a"
+        );
+    }
+
+    /// A row whose usage key names more than it: every window of one application has one key,
+    /// and provider rows have none.
+    fn row(group: Group, key: &str, action: Action) -> Line {
+        let Line::Hit(mut hit) = line(group, key) else {
+            unreachable!()
+        };
+        hit.action = action;
+        Line::Hit(hit)
+    }
+
+    fn window(index: usize) -> Line {
+        row(Group::Windows, "window:term", Action::Window { index })
+    }
+
+    fn chosen(launcher: &Answers) -> Action {
+        let at = launcher.ui.selected(launcher.panel.list);
+        let at = launcher.rows.iter().position(|id| Some(*id) == at);
+        let line = &launcher.lines[at.expect("a row is highlighted")];
+        line.hit().expect("a selectable row").action.clone()
+    }
+
+    #[test]
+    fn a_late_answer_keeps_the_window_the_person_moved_to() {
+        let late = line(Group::Files, "file:///late");
+        for after in [
+            [late.clone(), window(0), window(1)],
+            [window(0), window(1), late],
+        ] {
+            let mut launcher = Answers::new();
+            launcher.answer(&[window(0), window(1)]);
+            launcher.step(1);
+            launcher.answer(&after);
+            assert_eq!(chosen(&launcher), Action::Window { index: 1 });
+        }
+    }
+
+    #[test]
+    fn a_panel_laid_out_again_keeps_the_window_the_person_moved_to() {
+        let lines = [window(0), window(1)];
+        let mut launcher = Answers::new();
+        launcher.answer(&lines);
+        launcher.step(1);
+        let look = look::look(&Appearance::default());
+        let (mut ui, again) = panel(&look, false, (1280.0, 800.0), 500.0);
+        let old = Some((&launcher.ui, launcher.panel));
+        let (icons, listed) = (&mut launcher.icons, &mut launcher.listed);
+        launcher.rows = put_rows(&mut ui, again, icons, 1, &lines, listed, old);
+        (launcher.ui, launcher.panel) = (ui, again);
+        assert_eq!(chosen(&launcher), Action::Window { index: 1 });
+    }
+
+    #[test]
+    fn a_window_gone_from_the_answer_hands_the_selection_to_the_best_one() {
+        let late = line(Group::Files, "file:///late");
+        let mut launcher = Answers::new();
+        launcher.answer(&[window(0), window(1)]);
+        launcher.step(1);
+        assert_eq!(launcher.answer(&[late, window(0)]), "file:///late");
+    }
+
+    #[test]
+    fn a_late_answer_keeps_the_provider_row_among_equal_titles() {
+        let provider = |result: &str| {
+            let action = Action::Provider {
+                bus_name: "org.example.Notes".into(),
+                object_path: "/search".into(),
+                result_id: result.into(),
+                terms: vec!["a".into()],
+            };
+            row(Group::Providers, "", action)
+        };
+        let mut launcher = Answers::new();
+        launcher.answer(&[provider("1"), provider("2")]);
+        launcher.step(1);
+        launcher.answer(&[
+            line(Group::Files, "file:///late"),
+            provider("1"),
+            provider("2"),
+        ]);
+        assert_eq!(chosen(&launcher), provider("2").hit().unwrap().action);
+    }
 
     #[test]
     fn a_toggle_before_any_output_shows_the_launcher_at_the_first_one() {
@@ -904,21 +1329,39 @@ mod tests {
     #[test]
     fn a_turn_opens_what_waited_for_the_first_output() {
         let (mut waiting, mut start) = (Waiting::default(), None);
-        assert_eq!(opening(&mut waiting, &mut start, true), None, "nothing waits");
+        assert_eq!(
+            opening(&mut waiting, &mut start, true),
+            None,
+            "nothing waits"
+        );
         assert!(!waiting.toggle(false));
-        assert_eq!(opening(&mut waiting, &mut start, false), None, "no output yet");
+        assert_eq!(
+            opening(&mut waiting, &mut start, false),
+            None,
+            "no output yet"
+        );
         assert_eq!(opening(&mut waiting, &mut start, true), Some(Opening::Show));
         assert_eq!(opening(&mut waiting, &mut start, true), None, "once");
 
         let mut start = Some("firefox".to_string());
         assert_eq!(opening(&mut waiting, &mut start, false), None);
-        assert_eq!(opening(&mut waiting, &mut start, true), Some(Opening::Query("firefox".into())));
+        assert_eq!(
+            opening(&mut waiting, &mut start, true),
+            Some(Opening::Query("firefox".into()))
+        );
         assert_eq!(start, None, "the start query is taken once");
 
         let mut start = Some("calc".to_string());
         assert!(!waiting.toggle(false));
-        assert_eq!(opening(&mut waiting, &mut start, true), Some(Opening::Query("calc".into())));
-        assert_eq!(opening(&mut waiting, &mut start, true), None, "the Toggle was served with it");
+        assert_eq!(
+            opening(&mut waiting, &mut start, true),
+            Some(Opening::Query("calc".into()))
+        );
+        assert_eq!(
+            opening(&mut waiting, &mut start, true),
+            None,
+            "the Toggle was served with it"
+        );
     }
 
     #[test]
@@ -926,15 +1369,25 @@ mod tests {
         let look = look::look(&Appearance::default());
         let (mut ui, panel) = panel(&look, false, (1280.0, 800.0), 500.0);
         let searched = put_query(&mut ui, panel.field, "fire\nfox");
-        assert_eq!(ui.field_text(panel.field).as_deref(), Some(searched.as_str()));
+        assert_eq!(
+            ui.field_text(panel.field).as_deref(),
+            Some(searched.as_str())
+        );
         assert!(!searched.contains('\n'), "{searched:?}");
         let long = "a".repeat(Ui::FIELD_MAX_CHARS + 5);
-        assert_eq!(put_query(&mut ui, panel.field, &long).len(), Ui::FIELD_MAX_CHARS);
+        assert_eq!(
+            put_query(&mut ui, panel.field, &long).len(),
+            Ui::FIELD_MAX_CHARS
+        );
     }
 
     /// The query of a panel laid out at a first size, after `edit`, and of the panel laid out
     /// again at a second size from its text and range, as a rebuild does.
-    fn laid_out_again(text: &str, range: (usize, usize), edit: &[SalKey]) -> (Ui, Panel, Ui, Panel) {
+    fn laid_out_again(
+        text: &str,
+        range: (usize, usize),
+        edit: &[SalKey],
+    ) -> (Ui, Panel, Ui, Panel) {
         let look = look::look(&Appearance::default());
         let (mut first, before) = query_panel(&look, false, (1280.0, 800.0), 500.0, text, range);
         for key in edit {
@@ -953,13 +1406,31 @@ mod tests {
     fn a_rebuild_keeps_the_querys_caret_and_selection() {
         let cases: [(&str, &[SalKey], (usize, usize)); 4] = [
             ("the caret in the middle", &[RIGHT; 5], (5, 5)),
-            ("a partial selection", &[RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, SELECT_LEFT, SELECT_LEFT], (7, 5)),
+            (
+                "a partial selection",
+                &[
+                    RIGHT,
+                    RIGHT,
+                    RIGHT,
+                    RIGHT,
+                    RIGHT,
+                    RIGHT,
+                    RIGHT,
+                    SELECT_LEFT,
+                    SELECT_LEFT,
+                ],
+                (7, 5),
+            ),
             ("the caret at the end", &[RIGHT; 7], (7, 7)),
             ("the caret at the start", &[], (0, 0)),
         ];
         for (case, edit, range) in cases {
             let (first, before, mut again, after) = laid_out_again("firefox", (0, 0), edit);
-            assert_eq!(first.field_range(before.field), Some(range), "{case}: the edit");
+            assert_eq!(
+                first.field_range(before.field),
+                Some(range),
+                "{case}: the edit"
+            );
             assert_eq!(again.field_range(after.field), Some(range), "{case}");
             assert_eq!(
                 again.field_selection(after.field),
@@ -971,16 +1442,30 @@ mod tests {
                 let (start, end) = (range.0.min(range.1), range.0.max(range.1));
                 format!("{}X{}", &"firefox"[..start], &"firefox"[end..])
             };
-            assert_eq!(again.field_text(after.field), Some(typed), "{case}: typing goes on");
+            assert_eq!(
+                again.field_text(after.field),
+                Some(typed),
+                "{case}: typing goes on"
+            );
         }
     }
 
     #[test]
     fn the_query_kept_from_the_last_show_is_selected_whole_and_stays_so() {
         let (first, before, mut again, after) = laid_out_again("firefox", whole("firefox"), &[]);
-        assert_eq!(first.field_selection(before.field).as_deref(), Some("firefox"));
-        assert_eq!(again.field_selection(after.field).as_deref(), Some("firefox"));
+        assert_eq!(
+            first.field_selection(before.field).as_deref(),
+            Some("firefox")
+        );
+        assert_eq!(
+            again.field_selection(after.field).as_deref(),
+            Some("firefox")
+        );
         again.key(SalKey::Text("g".into()));
-        assert_eq!(again.field_text(after.field).as_deref(), Some("g"), "typing replaces it");
+        assert_eq!(
+            again.field_text(after.field).as_deref(),
+            Some("g"),
+            "typing replaces it"
+        );
     }
 }

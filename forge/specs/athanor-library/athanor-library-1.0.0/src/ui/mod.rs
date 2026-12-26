@@ -76,6 +76,8 @@ type Queue = Rc<RefCell<Vec<Change>>>;
 struct Panel {
     island: WidgetId,
     field: WidgetId,
+    /// The line under the field, hidden while it has nothing to say.
+    note: WidgetId,
     sidebar: WidgetId,
     grid: WidgetId,
     size: (f32, f32),
@@ -93,6 +95,8 @@ enum Open {
         items: Vec<(WidgetId, athanor_library::menu::Choice)>,
     },
     Rename {
+        /// The sidebar row the popup opens from.
+        row: WidgetId,
         group: String,
         field: WidgetId,
         button: WidgetId,
@@ -107,6 +111,10 @@ pub struct Library {
     apps: Vec<App>,
     groups: Vec<Group>,
     groups_file: Option<PathBuf>,
+    /// The groups file is there and could not be read.
+    unread: bool,
+    /// The change the user asked for last and that failed, until they go on.
+    failure: Option<String>,
     /// The dock's favourites (BR7); `None` after the crash loop gave up (SH8).
     favorites_file: Option<PathBuf>,
     usage_path: PathBuf,
@@ -175,12 +183,18 @@ fn origin_label(origin: Origin) -> Option<String> {
     }
 }
 
-fn read_groups(file: Option<&PathBuf>) -> Vec<Group> {
-    let Some(file) = file else { return Vec::new() };
-    groups::read(file).unwrap_or_else(|err| {
-        tracing::error!(error = %err, file = %file.display(), "the groups are unavailable; the file is left as it is");
-        Vec::new()
-    })
+/// The groups of `file`, and whether it could not be read.
+fn read_groups(file: Option<&PathBuf>) -> (Vec<Group>, bool) {
+    let Some(file) = file else {
+        return (Vec::new(), false);
+    };
+    match groups::read(file) {
+        Ok(groups) => (groups, false),
+        Err(err) => {
+            tracing::error!(error = %err, file = %file.display(), "the groups are unavailable; the file is left as it is");
+            (Vec::new(), true)
+        }
+    }
 }
 
 /// The size of `output` in logical pixels: the panel's first layout, until the compositor
@@ -244,6 +258,9 @@ fn skeleton(look: &Look, rtl: bool, size: (f32, f32), scroll: f32) -> (Ui, Panel
     let top = ((size.1 - h) / 2.0).max(0.0);
     let island = ui.island(Ui::ROOT, true, [top, side, top, side]);
     let field = ui.field(island, &tr("Search applications"), "");
+    let note = ui.add(island, Kind::Label(String::new()));
+    ui.set_wrap(note, Some(Wrap::default()));
+    ui.set_visible(note, false);
     let body = ui.inline(island, [0.0, 0.0]);
     let sidebar_view = ui.scroll(body, scroll);
     let sidebar = ui.list(sidebar_view, &tr("Views"));
@@ -253,11 +270,72 @@ fn skeleton(look: &Look, rtl: bool, size: (f32, f32), scroll: f32) -> (Ui, Panel
     let panel = Panel {
         island,
         field,
+        note,
         sidebar,
         grid,
         size,
     };
     (ui, panel)
+}
+
+/// What the line under the field says: what just failed, that the groups are missing and why,
+/// and that the grid has nothing to show.
+fn note_text(failure: Option<&str>, unread: bool, empty: bool) -> String {
+    let unread = unread.then(|| tr("Your groups could not be read; the file is left as it is"));
+    let empty = empty.then(|| tr("No applications found"));
+    [failure.map(str::to_owned), unread, empty]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Says what the grid holds: that it is empty, or while the user types how many it shows.
+fn announce_grid(ui: &mut Ui, tiles: usize, typing: bool) {
+    if tiles == 0 {
+        ui.announce(&tr("No applications found"), Priority::Polite);
+    } else if typing {
+        let count = tiles.to_string();
+        ui.announce(
+            &tr_with("Applications: {count}", "count", &count),
+            Priority::Polite,
+        );
+    }
+}
+
+/// Says why the groups are missing together with what the grid has queued: `Ui::announce`
+/// holds one text, so both go in one.
+fn announce_note(ui: &mut Ui, note: &str) {
+    if note.is_empty() {
+        return;
+    }
+    let text = match ui.announcement() {
+        Some((grid, _)) if !note.contains(grid) => format!("{note}\n{grid}"),
+        _ => note.to_owned(),
+    };
+    ui.announce(&text, Priority::Assertive);
+}
+
+/// Whether the note `ui` was asked to speak has not been spoken yet: a panel laid out again
+/// in its place owes it.
+fn unheard(ui: &Ui) -> bool {
+    matches!(ui.announcement(), Some((_, Priority::Assertive)))
+}
+
+fn put_note(ui: &mut Ui, note: WidgetId, text: &str) {
+    ui.set_text(note, text);
+    ui.set_visible(note, !text.is_empty());
+}
+
+/// Shows the note as it is now in `at`, and speaks it when it says a failure: after a change
+/// that landed, what is left of it was said before.
+fn show_note(ui: &mut Ui, at: WidgetId, failure: Option<&str>, unread: bool, empty: bool) {
+    let note = note_text(failure, unread, empty);
+    put_note(ui, at, &note);
+    ui.layout();
+    if failure.is_some() {
+        ui.announce(&note, Priority::Assertive);
+    }
 }
 
 /// Whether `key` moves the grid's selection, from a tile or, for `on_tile` false, from the
@@ -285,6 +363,16 @@ fn panel(look: &Look, rtl: bool, size: (f32, f32)) -> (Ui, Panel) {
     skeleton(look, rtl, size, (panel_size(size).1 - around).max(0.0))
 }
 
+/// The panel of `old`, laid out again at `old`'s size, its field keeping the text and the caret.
+/// The grid is filled once, with the query in place.
+fn laid_again(look: &Look, rtl: bool, old: &Ui, field: WidgetId) -> (Ui, Panel) {
+    let (mut ui, panel) = panel(look, rtl, (old.min_width, old.min_height));
+    ui.set_field_text(panel.field, &old.field_text(field).unwrap_or_default());
+    ui.set_focus(Some(panel.field));
+    ui.set_field_range(panel.field, old.field_range(field).unwrap_or_default());
+    (ui, panel)
+}
+
 impl Library {
     pub fn new(options: Options, client: Option<Client>) -> Library {
         let queue: Queue = Rc::default();
@@ -309,7 +397,9 @@ impl Library {
             look,
             rtl: is_rtl(),
             apps: read_apps(),
-            groups: read_groups(options.groups_file.as_ref()),
+            groups: Vec::new(),
+            unread: false,
+            failure: None,
             groups_file: options.groups_file,
             favorites_file: options.favorites_file,
             usage: Usage::load(&options.usage_path),
@@ -364,6 +454,8 @@ impl Library {
             }
         });
         self.usage = Usage::load(&self.usage_path);
+        (self.groups, self.unread) = read_groups(self.groups_file.as_ref());
+        self.failure = None;
         self.view = View::All;
         let (mut ui, panel) = panel(&self.look, self.rtl, guess);
         ui.set_focus(Some(panel.field));
@@ -378,22 +470,14 @@ impl Library {
         self.panel = Some(panel);
         self.fill_sidebar(shell);
         self.set_query(shell, query);
+        if self.unread {
+            let empty = self.tiles.is_empty();
+            if let Some((ui, _)) = self.shown_ui(shell) {
+                announce_note(ui, &note_text(None, true, empty));
+            }
+        }
         shell.report_next_frame(surface);
         self.asked = Some(asked);
-    }
-
-    /// Lays the panel out on `surface`, `size` large, with the sidebar and the grid of now.
-    fn build(&mut self, shell: &mut Shell, surface: SurfaceId, size: (f32, f32)) {
-        self.close_menu(shell);
-        let (mut ui, panel) = panel(&self.look, self.rtl, size);
-        ui.set_focus(Some(panel.field));
-        let Some(current) = shell.ui_mut(surface) else {
-            return;
-        };
-        *current = ui;
-        self.panel = Some(panel);
-        self.fill_sidebar(shell);
-        self.fill_grid(shell);
     }
 
     pub(super) fn hide(&mut self, shell: &mut Shell) {
@@ -477,6 +561,7 @@ impl Library {
         let scale = shell.outputs().map(scale).max().unwrap_or(1);
         let images: Vec<_> = shown.iter().map(|&i| self.image(i, scale)).collect();
         self.close_menu(shell);
+        let note = note_text(self.failure.as_deref(), self.unread, shown.is_empty());
         let Some((ui, panel)) = self.shown_ui(shell) else {
             return;
         };
@@ -501,19 +586,29 @@ impl Library {
                 (tile, i)
             })
             .collect();
+        put_note(ui, panel.note, &note);
         ui.layout();
         let typing = !query.trim().is_empty();
         ui.set_active_descendant(panel.field, typing.then_some(panel.grid));
         if let (true, Some(&(first, _))) = (typing, self.tiles.first()) {
             ui.select_row(first);
         }
-        if typing {
-            let count = self.tiles.len().to_string();
-            ui.announce(
-                &tr_with("Applications: {count}", "count", &count),
-                Priority::Polite,
-            );
+        announce_grid(ui, self.tiles.len(), typing);
+    }
+
+    /// Shows the note as it is now, and speaks a failure.
+    fn say(&mut self, shell: &mut Shell) {
+        let empty = self.tiles.is_empty();
+        let (failure, unread) = (self.failure.clone(), self.unread);
+        if let Some((ui, panel)) = self.shown_ui(shell) {
+            show_note(ui, panel.note, failure.as_deref(), unread, empty);
         }
+    }
+
+    /// A change the user asked for failed: `message` says so under the field.
+    pub(super) fn fail(&mut self, shell: &mut Shell, message: String) {
+        self.failure = Some(message);
+        self.say(shell);
     }
 
     /// The image of application `app`'s themed icon, or the theme's fallback (LA9: no file or
@@ -586,15 +681,26 @@ impl Library {
 
     /// Lays the shown panel out again, at the size of its surface, with its query.
     fn rebuild(&mut self, shell: &mut Shell) {
-        let Some(surface) = self.shown else { return };
-        let Some(ui) = shell.ui(surface) else { return };
-        let size = (ui.min_width, ui.min_height);
-        let query = self.query(shell);
-        self.build(shell, surface, size);
-        if let Some((ui, panel)) = self.shown_ui(shell) {
-            ui.set_field_text(panel.field, &query);
-        }
+        let (Some(surface), Some(old)) = (self.shown, self.panel) else {
+            return;
+        };
+        self.close_menu(shell);
+        let Some(current) = shell.ui_mut(surface) else {
+            return;
+        };
+        let owed = unheard(current);
+        let (ui, panel) = laid_again(&self.look, self.rtl, current, old.field);
+        *current = ui;
+        self.panel = Some(panel);
+        self.fill_sidebar(shell);
         self.fill_grid(shell);
+        if owed {
+            let empty = self.tiles.is_empty();
+            let note = note_text(self.failure.as_deref(), self.unread, empty);
+            if let Some((ui, _)) = self.shown_ui(shell) {
+                announce_note(ui, &note);
+            }
+        }
     }
 }
 
@@ -625,7 +731,10 @@ impl Application for Library {
             return;
         }
         match event {
-            Event::Edited(field) if field == panel.field => self.fill_grid(shell),
+            Event::Edited(field) if field == panel.field => {
+                self.failure = None;
+                self.fill_grid(shell);
+            }
             Event::Selected(row) => {
                 if let Some(view) = self
                     .views
@@ -634,6 +743,7 @@ impl Application for Library {
                     .map(|(_, v)| v.clone())
                 {
                     self.view = view;
+                    self.failure = None;
                     self.fill_grid(shell);
                 } else if let Some(app) = self.app_of(row) {
                     // A click on a tile opens it, as a click on the launcher's row.
@@ -817,5 +927,83 @@ mod tests {
         assert!(fill.h <= HEIGHT + 1.0, "{fill:?}");
         let (sidebar, grid) = (ui.widget(panel.sidebar).rect, ui.widget(panel.grid).rect);
         assert!(grid.w > sidebar.w, "{} against {}", grid.w, sidebar.w);
+    }
+
+    #[test]
+    fn a_panel_laid_out_again_keeps_the_query_and_the_caret() {
+        let look = look::look(&Appearance::default());
+        let (mut old, was) = panel(&look, false, (1280.0, 800.0));
+        old.set_field_text(was.field, "files");
+        old.set_field_range(was.field, (2, 4));
+        let (ui, now) = laid_again(&look, false, &old, was.field);
+        assert_eq!(ui.field_text(now.field).as_deref(), Some("files"));
+        assert_eq!(ui.field_range(now.field), Some((2, 4)));
+        assert_eq!((ui.min_width, ui.min_height), (1280.0, 800.0));
+    }
+
+    #[test]
+    fn a_grid_with_nothing_to_show_says_so_in_words() {
+        let look = look::look(&Appearance::default());
+        let (mut ui, panel) = panel(&look, false, (1280.0, 800.0));
+        assert!(!ui.is_visible(panel.note), "nothing to say at first");
+        put_note(&mut ui, panel.note, &note_text(None, false, true));
+        ui.layout();
+        assert!(ui.is_visible(panel.note));
+        assert!(
+            matches!(&ui.widget(panel.note).kind, Kind::Label(t) if t == "No applications found")
+        );
+        assert!(ui.widget(panel.note).rect.h > 0.0);
+        put_note(&mut ui, panel.note, &note_text(None, false, false));
+        assert!(!ui.is_visible(panel.note));
+    }
+
+    #[test]
+    fn unreadable_groups_and_the_count_are_announced_together() {
+        let look = look::look(&Appearance::default());
+        let (mut ui, _) = panel(&look, false, (1280.0, 800.0));
+        announce_grid(&mut ui, 3, true);
+        announce_note(&mut ui, &note_text(None, true, false));
+        let both = "Your groups could not be read; the file is left as it is\nApplications: 3";
+        assert_eq!(ui.announcement(), Some((both, Priority::Assertive)));
+        announce_grid(&mut ui, 0, true);
+        announce_note(&mut ui, &note_text(None, true, true));
+        let once =
+            "Your groups could not be read; the file is left as it is\nNo applications found";
+        assert_eq!(ui.announcement(), Some((once, Priority::Assertive)));
+    }
+
+    #[test]
+    fn a_note_not_yet_spoken_is_said_by_the_panel_laid_out_again() {
+        let look = look::look(&Appearance::default());
+        let (mut old, panel) = panel(&look, false, (1280.0, 800.0));
+        announce_grid(&mut old, 3, true);
+        assert!(!unheard(&old), "a count is said again by the grid itself");
+        let note = note_text(None, true, false);
+        announce_note(&mut old, &note);
+        assert!(unheard(&old));
+        let (mut ui, _) = laid_again(&look, false, &old, panel.field);
+        assert!(!unheard(&ui), "nothing is owed once it was spoken");
+        announce_grid(&mut ui, 3, true);
+        announce_note(&mut ui, &note);
+        let both = "Your groups could not be read; the file is left as it is\nApplications: 3";
+        assert_eq!(ui.announcement(), Some((both, Priority::Assertive)));
+    }
+
+    #[test]
+    fn a_groups_file_that_cannot_be_read_is_said_and_one_that_is_absent_is_not() {
+        let file = std::env::temp_dir().join(format!("library-groups-{}", std::process::id()));
+        std::fs::write(&file, "not a groups file").expect("a scratch file");
+        let (groups, unread) = read_groups(Some(&file));
+        std::fs::remove_file(&file).expect("removed");
+        assert!(groups.is_empty());
+        assert_eq!(
+            note_text(None, unread, false),
+            "Your groups could not be read; the file is left as it is"
+        );
+        assert_eq!(note_text(None, read_groups(Some(&file)).1, false), "");
+        assert_eq!(
+            note_text(Some("It failed"), false, true),
+            "It failed\nNo applications found"
+        );
     }
 }

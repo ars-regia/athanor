@@ -1,9 +1,10 @@
-# Files by name (a substring, any case) or by content (localsearch's full-text index),
+# Files by name (a substring, any case, with or without accents) or by content (localsearch's full-text index),
 # newest first. ~name and ~match are the query as typed.
 SELECT DISTINCT ?url ?name ?snippet ?modified WHERE {
   {
     ?file a nfo:FileDataObject ; nie:url ?url ; nfo:fileName ?name .
-    FILTER (CONTAINS(LCASE(?name), LCASE(~name)))
+    FILTER (CONTAINS(tracker:case-fold(tracker:unaccent(?name)),
+      tracker:case-fold(tracker:unaccent(~name))))
   } UNION {
     ?content fts:match ~match ; nie:isStoredAs ?file .
     ?file nie:url ?url ; nfo:fileName ?name .

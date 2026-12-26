@@ -3,20 +3,28 @@
 //! fails closed: a notification names it and the error is logged at err priority (LA10).
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::num::NonZeroU32;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use athanor_layout::favorites;
-use athanor_library::groups::{self, Unchanged};
+use athanor_library::groups::{self, Group, Unchanged};
 use athanor_library::menu::{self, Choice};
 use athanor_library::view::View;
-use athanor_sal::driver::Shell;
-use athanor_sal::{Kind, Priority, Side, Ui, WidgetId};
+use athanor_sal::driver::{Shell, SurfaceId};
+use athanor_sal::{Kind, Priority, Side, Ui, WidgetId, Wrap};
+use athanor_search::usage::Usage;
 use athanor_sulphur_client::Client;
 use gio::glib;
 use gio::prelude::*;
 
-use super::{Change, Library, Menu, Open};
+use super::{Change, Library, Look, Menu, Open};
+
 use crate::i18n::{tr, tr_with};
+
+/// The most characters a popup's message asks room for before it wraps.
+const SAID_CHARS: u32 = 30;
 
 impl Library {
     /// Starts application `app`, records it in the launcher's usage (LA3) with the query that
@@ -26,33 +34,39 @@ impl Library {
     }
 
     fn start(&mut self, shell: &mut Shell, app: usize, action: Option<String>) {
-        let Some(id) = self.apps.get(app).map(|app| app.entry.id.clone()) else {
+        let Some(entry) = self.apps.get(app).map(|app| &app.entry) else {
             return;
         };
-        let query = self.query(shell);
-        let Some(info) = gio_unix::DesktopAppInfo::new(&id) else {
-            self.hide(shell);
-            tracing::error!(id, "the application's desktop entry is gone");
-            return;
+        let (id, name) = (entry.id.clone(), entry.name.clone());
+        let record = recorder(
+            self.usage_path.clone(),
+            self.query(shell),
+            format!("app:{id}"),
+        );
+        let parts = match (gio_unix::DesktopAppInfo::new(&id), self.client.clone()) {
+            (Some(info), Some(client)) => Ok((client, info)),
+            (None, _) => Err("the application's desktop entry is gone"),
+            (_, None) => Err("no compositor client"),
         };
-        let Some(client) = self.client.clone() else {
-            self.hide(shell);
-            tracing::error!(id, "no compositor client; the application cannot start");
-            return;
-        };
-        // Asked before the library hides, while its key or click is still the latest input:
-        // the application started with the token takes the focus (doc_bar.md BR2.4).
-        shell.with_activation_token(move |token| {
-            glib::spawn_future_local(launch(client, info, action, token));
-        });
-        self.hide(shell);
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        self.usage.record(&query, &format!("app:{id}"), now);
-        if let Err(err) = self.usage.save(&self.usage_path) {
-            tracing::warn!(error = %err, path = %self.usage_path.display(), "usage was not saved");
+        match parts {
+            // Asked before the library hides, while its key or click is still the latest input:
+            // the application started with the token takes the focus (doc_bar.md BR2.4).
+            Ok((client, info)) => shell.with_activation_token(move |token| {
+                glib::spawn_future_local(async move {
+                    let started = launch(client, info, action, token).await;
+                    settle(started, name, record, notify_failure).await;
+                });
+            }),
+            Err(reason) => {
+                glib::spawn_future_local(settle(
+                    Err(reason.to_owned()),
+                    name,
+                    record,
+                    notify_failure,
+                ));
+            }
         }
+        self.hide(shell);
     }
 
     /// Opens the menu of application `app` beside its tile.
@@ -145,12 +159,9 @@ impl Library {
             Choice::Open => self.start(shell, app, None),
             Choice::Action(action) => self.start(shell, app, Some(action)),
             Choice::Pin => {
-                let pinned = self
-                    .favorites_file
-                    .as_deref()
-                    .map(|file| favorites::update(file, |ids| favorites::pinned(ids, &id)));
-                if let Some(Err(err)) = pinned {
-                    tracing::error!(error = %err, "the application was not added to the favourites");
+                if let Some(file) = self.favorites_file.as_deref() {
+                    pin_into(&mut self.failure, file, &id);
+                    self.say(shell);
                 }
             }
             Choice::AddTo(name) => self.add_to_group(shell, app, &name),
@@ -171,7 +182,9 @@ impl Library {
         match groups::add_in(file, name, id) {
             Ok(next) => {
                 self.groups = next;
+                (self.unread, self.failure) = (false, None);
                 self.fill_sidebar(shell);
+                self.say(shell);
             }
             Err(unchanged) => {
                 tracing::error!(error = ?unchanged, group = name, "the application was not added to the group");
@@ -179,9 +192,7 @@ impl Library {
                     &unchanged,
                     tr("The application could not be added to the group"),
                 );
-                if let Some((ui, _)) = self.shown_ui(shell) {
-                    ui.announce(&said, Priority::Assertive);
-                }
+                self.fail(shell, said);
             }
         }
     }
@@ -194,24 +205,41 @@ impl Library {
             return;
         }
         self.close_menu(shell);
-        let mut ui = Ui::new(&group, self.look.menu.clone(), self.rtl);
-        let field = ui.field(Ui::ROOT, &tr("Group name"), &group);
-        ui.set_field_range(field, (0, group.len()));
-        ui.set_focus(Some(field));
-        let button = ui.add(Ui::ROOT, Kind::Button(tr("Rename")));
+        let typed = group.clone();
+        self.rename_popup(shell, surface, row, group, &typed, None);
+    }
+
+    /// The popup of [`Library::open_rename`], with `typed` in the field. Opened again over the
+    /// one shown to say why a name was refused: a popup keeps the size it was opened with.
+    fn rename_popup(
+        &mut self,
+        shell: &mut Shell,
+        surface: SurfaceId,
+        row: WidgetId,
+        group: String,
+        typed: &str,
+        said: Option<&str>,
+    ) {
+        let (ui, field, button, _) = rename_ui(&self.look, self.rtl, &group, typed, said);
         let side = if self.rtl { Side::Left } else { Side::Right };
         match shell.open_popup(surface, row, ui, side) {
             Ok(popup) => {
                 self.menu = Some(Menu {
                     popup,
                     open: Open::Rename {
+                        row,
                         group,
                         field,
                         button,
                     },
                 })
             }
-            Err(err) => tracing::error!(error = %err, "cannot open the group's menu"),
+            Err(err) => {
+                tracing::error!(error = %err, "cannot open the group's menu");
+                if let Some(said) = said {
+                    self.fail(shell, said.to_owned());
+                }
+            }
         }
     }
 
@@ -220,19 +248,21 @@ impl Library {
     pub(super) fn rename(&mut self, shell: &mut Shell) {
         let Some(Menu {
             popup,
-            open: Open::Rename { group, field, .. },
+            open: Open::Rename {
+                row, group, field, ..
+            },
         }) = &self.menu
         else {
             return;
         };
-        let (popup, field, old) = (*popup, *field, group.clone());
+        let (popup, row, field, old) = (*popup, *row, *field, group.clone());
         let Some(file) = self.groups_file.clone() else {
             return;
         };
         let Some(new) = shell.ui(popup).and_then(|ui| ui.field_text(field)) else {
             return;
         };
-        match groups::rename_in(&file, &old, &new) {
+        match rename_group(&mut self.failure, &file, &old, &new) {
             Ok((next, name)) => {
                 if self.view == View::Group(old.clone()) {
                     self.view = View::Group(name);
@@ -245,8 +275,8 @@ impl Library {
             Err(unchanged) => {
                 tracing::warn!(error = ?unchanged, group = old, "the group was not renamed");
                 let said = failure(&unchanged, tr("The name is empty or another group's"));
-                if let Some(ui) = shell.ui_mut(popup) {
-                    ui.announce(&said, Priority::Assertive);
+                if let Some(surface) = self.shown {
+                    self.rename_popup(shell, surface, row, old, &new, Some(&said));
                 }
             }
         }
@@ -277,28 +307,108 @@ fn failure(unchanged: &Unchanged, refused: String) -> String {
     }
 }
 
+/// Pins `id`: `failure` says what this attempt left, nothing when it landed.
+fn pin_into(failure: &mut Option<String>, file: &Path, id: &str) {
+    *failure = pin(file, id);
+}
+
+/// Renames a group in `file`; a rename that lands clears what an earlier attempt said.
+fn rename_group(
+    failure: &mut Option<String>,
+    file: &Path,
+    old: &str,
+    new: &str,
+) -> Result<(Vec<Group>, String), Unchanged> {
+    let done = groups::rename_in(file, old, new)?;
+    *failure = None;
+    Ok(done)
+}
+
+/// Adds `id` to the dock's favourites in `file`; what to tell the user when it was not.
+fn pin(file: &Path, id: &str) -> Option<String> {
+    let err = favorites::update(file, |ids| favorites::pinned(ids, id)).err()?;
+    tracing::error!(error = %err, "the application was not added to the favourites");
+    Some(tr(
+        "The application could not be added to the dock favourites",
+    ))
+}
+
+/// The widgets of a group's popup: the field that renames it, the button, and `said`, why the
+/// last name was refused, shown and spoken.
+fn rename_ui(
+    look: &Look,
+    rtl: bool,
+    group: &str,
+    typed: &str,
+    said: Option<&str>,
+) -> (Ui, WidgetId, WidgetId, Option<WidgetId>) {
+    let mut ui = Ui::new(group, look.menu.clone(), rtl);
+    let field = ui.field(Ui::ROOT, &tr("Group name"), typed);
+    // A refused name is corrected, not typed again: the caret goes to its end.
+    let anchor = if said.is_some() { typed.len() } else { 0 };
+    ui.set_field_range(field, (anchor, typed.len()));
+    ui.set_focus(Some(field));
+    let button = ui.add(Ui::ROOT, Kind::Button(tr("Rename")));
+    let line = said.map(|said| {
+        let line = ui.add(Ui::ROOT, Kind::Label(said.to_owned()));
+        let mut wrap = Wrap::default();
+        wrap.max_width_chars = NonZeroU32::new(SAID_CHARS);
+        ui.set_wrap(line, Some(wrap));
+        ui.announce(said, Priority::Assertive);
+        line
+    });
+    (ui, field, button, line)
+}
+
 /// Starts `info`, or its desktop action `action`, behind a security context of its own (BR2),
-/// with `token`, the activation token of the input that asked. A failed start fails closed and
-/// says so (LA10).
+/// with `token`, the activation token of the input that asked.
 async fn launch(
     client: Rc<Client>,
     info: gio_unix::DesktopAppInfo,
     action: Option<String>,
     token: Option<String>,
-) {
+) -> Result<(), String> {
     let token = token.as_deref();
-    let started = match &action {
+    match &action {
         None => client.launch(&info, token).await,
         Some(action) => client.launch_action(&info, action, token).await,
-    };
-    if let Err(err) = started {
-        let name = info.name().to_string();
-        tracing::error!(error = %err, app = %name, action, "the application was not started");
-        notify_failure(&name).await;
+    }
+    .map(drop)
+    .map_err(|err| err.to_string())
+}
+
+/// What follows a start: one that worked is counted in the launcher's usage (LA3); one that did
+/// not fails closed, is not counted, and a notification names it (LA10).
+async fn settle<N: Future<Output = ()>>(
+    started: Result<(), String>,
+    name: String,
+    record: impl FnOnce(),
+    notify: impl FnOnce(String) -> N,
+) {
+    match started {
+        Ok(()) => record(),
+        Err(error) => {
+            tracing::error!(error, app = %name, "the application was not started");
+            notify(name).await;
+        }
     }
 }
 
-async fn notify_failure(name: &str) {
+/// Counts a start of `entry`, found by `query`, in the usage file at `path`.
+fn recorder(path: PathBuf, query: String, entry: String) -> impl FnOnce() {
+    move || {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let mut usage = Usage::load(&path);
+        usage.record(&query, &entry, now);
+        if let Err(err) = usage.save(&path) {
+            tracing::warn!(error = %err, path = %path.display(), "usage was not saved");
+        }
+    }
+}
+
+async fn notify_failure(name: String) {
     let bus = match gio::bus_get_future(gio::BusType::Session).await {
         Ok(bus) => bus,
         Err(err) => {
@@ -310,7 +420,7 @@ async fn notify_failure(name: &str) {
         "Athanor",
         0u32,
         "dialog-error",
-        tr_with("{name} could not start", "name", name),
+        tr_with("{name} could not start", "name", &name),
         tr("The reason is in the system journal."),
         Vec::<String>::new(),
         HashMap::<String, glib::Variant>::new(),
@@ -353,6 +463,102 @@ fn label(choice: &Choice, info: Option<&gio_unix::DesktopAppInfo>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_application_that_cannot_be_pinned_is_said() {
+        let file = std::env::temp_dir().join(format!("library-pin-{}", std::process::id()));
+        std::fs::write(&file, "not a favourites file").expect("a scratch file");
+        let said = pin(&file, "org.example.App.desktop");
+        std::fs::remove_file(&file).expect("removed");
+        assert_eq!(
+            said.as_deref(),
+            Some("The application could not be added to the dock favourites")
+        );
+    }
+
+    #[test]
+    fn a_pin_that_lands_clears_the_earlier_failure() {
+        let file = std::env::temp_dir().join(format!("library-pinned-{}", std::process::id()));
+        let mut failure = Some("an earlier failure".to_owned());
+        pin_into(&mut failure, &file, "org.example.App.desktop");
+        std::fs::remove_file(&file).expect("written and removed");
+        assert_eq!(failure, None);
+    }
+
+    #[test]
+    fn a_pin_speaks_its_failure_and_not_the_notes_already_on_screen() {
+        let file = std::env::temp_dir().join(format!("library-spoken-{}", std::process::id()));
+        let look = super::super::look::look(&athanor_style::appearance::Appearance::default());
+        let (mut ui, panel) = super::super::panel(&look, false, (1280.0, 800.0));
+        let mut failure = None;
+        pin_into(&mut failure, &file, "org.example.App.desktop");
+        // Unreadable groups and an empty grid stay written under the field.
+        super::super::show_note(&mut ui, panel.note, failure.as_deref(), true, true);
+        assert!(ui.is_visible(panel.note));
+        assert_eq!(ui.announcement(), None);
+
+        std::fs::write(&file, "not a favourites file").expect("a scratch file");
+        pin_into(&mut failure, &file, "org.example.App.desktop");
+        std::fs::remove_file(&file).expect("removed");
+        super::super::show_note(&mut ui, panel.note, failure.as_deref(), true, true);
+        let (said, priority) = ui.announcement().expect("a failure is spoken");
+        assert!(
+            said.contains(failure.as_deref().expect("it failed")),
+            "{said}"
+        );
+        assert_eq!(priority, Priority::Assertive);
+    }
+
+    #[test]
+    fn a_rename_that_lands_clears_the_earlier_failure() {
+        let file = std::env::temp_dir().join(format!("library-renamed-{}", std::process::id()));
+        groups::add_in(&file, "Work", "org.example.App.desktop").expect("a group");
+        let mut failure = Some("an earlier failure".to_owned());
+        let refused = rename_group(&mut failure, &file, "Work", "");
+        assert!(refused.is_err() && failure.is_some(), "a refusal leaves it");
+        rename_group(&mut failure, &file, "Work", "Games").expect("renamed");
+        std::fs::remove_file(&file).expect("removed");
+        assert_eq!(failure, None);
+    }
+
+    #[test]
+    fn a_refused_name_is_written_in_the_popup_that_keeps_it() {
+        let look = super::super::look::look(&athanor_style::appearance::Appearance::default());
+        let refused = "The name is empty or another group's";
+        let (mut ui, field, _, line) = rename_ui(&look, false, "Work", "Games", Some(refused));
+        ui.layout();
+        assert_eq!(ui.field_text(field).as_deref(), Some("Games"));
+        assert_eq!(ui.field_range(field), Some((5, 5)), "the caret at the end");
+        let (first, fresh, ..) = rename_ui(&look, false, "Work", "Work", None);
+        assert_eq!(
+            first.field_range(fresh),
+            Some((0, 4)),
+            "a fresh name selected whole"
+        );
+        let line = line.expect("a line that says why");
+        assert!(matches!(&ui.widget(line).kind, Kind::Label(t) if t == refused));
+        assert!(ui.widget(line).rect.h > 0.0);
+    }
+
+    #[test]
+    fn a_start_that_fails_is_said_and_not_counted() {
+        let path = std::env::temp_dir().join(format!("library-usage-{}", std::process::id()));
+        let said = std::cell::RefCell::new(Vec::new());
+        let start = |started| {
+            let record = recorder(path.clone(), "fi".into(), "app:a.desktop".into());
+            glib::MainContext::new().block_on(settle(started, "Files".into(), record, |name| {
+                said.borrow_mut().push(name);
+                async {}
+            }));
+        };
+        start(Err("the application's desktop entry is gone".to_owned()));
+        assert!(!path.exists(), "a failed start was counted");
+        assert_eq!(*said.borrow(), ["Files"]);
+        start(Ok(()));
+        assert!(path.exists());
+        std::fs::remove_file(&path).expect("removed");
+        assert_eq!(said.borrow().len(), 1);
+    }
 
     #[test]
     fn a_refusal_keeps_its_message_and_a_failed_read_or_write_says_the_groups_were_not_saved() {
