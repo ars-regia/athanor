@@ -110,7 +110,8 @@ enum Sent {
     Idle,
     Waiting,
     Done(Keymap),
-    Refused(Keymap, String),
+    /// With its reason, and whether `refusal` has given it.
+    Refused(Keymap, String, bool),
 }
 
 /// A layout or a variant `evdev.xml` offers: the codes the record holds and the words.
@@ -381,7 +382,7 @@ impl Keyboard {
         let note = match &*self.sent.borrow() {
             Sent::Waiting => tr("Waiting for the system"),
             Sent::Done(sent) if *sent == held => tr("Sent to the system"),
-            Sent::Refused(sent, error) if *sent == held => not_saved(error),
+            Sent::Refused(sent, error, _) if *sent == held => not_saved(error),
             _ => tr("Use these layouts and options when you sign in"),
         };
         let id = row::button(
@@ -660,7 +661,7 @@ fn answered(
             tracing::error!(%error, "localed refused the system keyboard");
             // The reason alone, without GDBus's "GDBus.Error:<name>: " in front of it.
             gio::DBusError::strip_remote_error(&mut error);
-            Sent::Refused(keymap, error.message().to_owned())
+            Sent::Refused(keymap, error.message().to_owned(), false)
         }
     };
     dirty.notify();
@@ -668,7 +669,15 @@ fn answered(
 
 impl Page for Keyboard {
     fn refusal(&mut self) -> Option<String> {
-        self.bound.refusal()
+        self.bound
+            .refusal()
+            .or_else(|| match &mut *self.sent.borrow_mut() {
+                Sent::Refused(_, error, said @ false) => {
+                    *said = true;
+                    Some(not_saved(error))
+                }
+                _ => None,
+            })
     }
 
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
@@ -724,6 +733,10 @@ impl Page for Keyboard {
     fn leave(&mut self) {
         self.bound.saved();
         self.focused = None;
+        let mut sent = self.sent.borrow_mut();
+        if matches!(*sent, Sent::Refused(_, _, true)) {
+            *sent = Sent::Idle;
+        }
     }
 
     fn event(&mut self, ctx: &Ctx, ui: &mut Ui, event: &Event) {
