@@ -1519,15 +1519,26 @@ mod tests {
             ui.password_text(field).map(str::to_owned)
         };
         assert_eq!(text(&rig).as_deref(), Some(""));
-        // Enter before the sleep ends checks nothing and keeps what was typed; after, it does.
+        // Enter before the sleep ends checks nothing, and what was typed goes with the sleep.
         rig.after_floor();
         rig.type_and_submit("h");
         let refused = listener.accept().map(|_| ()).map_err(|error| error.kind());
         assert_eq!(refused, Err(ErrorKind::WouldBlock), "no connection");
-        assert_eq!(text(&rig).as_deref(), Some("h"));
         rig.report(Report::Event(Event::PrepareForSleep(false)));
+        assert_eq!(text(&rig).as_deref(), Some(""), "typed during the sleep");
         rig.type_and_submit("h");
         assert_eq!(sent_after_the_prompt(&mut rig, &listener), "athanor-lock\nh\n");
+    }
+
+    #[test]
+    fn a_password_typed_and_not_submitted_does_not_outlive_a_sleep() {
+        let mut rig = Rig::locked(unreachable());
+        let (surface, field) = rig.field();
+        let ui = rig.shell.ui_mut(surface).expect("ui");
+        ui.set_field_text(field, "hunter2");
+        rig.report(Report::Event(Event::PrepareForSleep(true)));
+        let ui = rig.shell.ui(surface).expect("ui");
+        assert_eq!(ui.password_text(field), Some(""));
     }
 
     #[test]

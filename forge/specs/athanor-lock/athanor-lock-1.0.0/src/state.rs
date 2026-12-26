@@ -211,10 +211,15 @@ impl Machine {
             Event::Lock => self.request_lock(&mut out),
             Event::PrepareForSleep(true) => {
                 self.sleeping = true;
-                // A password given before the sleep never opens the session after it.
-                if self.state == State::Authenticating {
-                    self.cancel(&mut out);
-                    out.extend([Action::ClearField, Action::FieldSensitive(true)]);
+                // A password typed before the sleep, submitted or not, never opens the session
+                // after it.
+                let checking = self.state == State::Authenticating;
+                self.cancel(&mut out);
+                if self.state == State::Locked {
+                    out.push(Action::ClearField);
+                }
+                if checking {
+                    out.push(Action::FieldSensitive(true));
                 }
                 self.request_lock(&mut out);
                 self.release_if_shown(&mut out);
@@ -318,9 +323,12 @@ impl Machine {
         out
     }
 
-    /// The sleep is over, or the logind that announced it is gone: the inhibitor is held again.
+    /// The sleep is over, or the logind that announced it is gone: what was typed during it goes,
+    /// and the inhibitor is held again.
     fn end_sleep(&mut self, out: &mut Vec<Action>) {
-        self.sleeping = false;
+        if std::mem::take(&mut self.sleeping) && self.state == State::Locked {
+            out.push(Action::ClearField);
+        }
         if !self.inhibitor {
             self.inhibitor = true;
             out.push(Action::TakeInhibitor);
@@ -809,6 +817,18 @@ mod tests {
                         !(after.sleeping && after.state == State::Authenticating),
                         "{m:?} on {event:?}"
                     );
+                    // Nothing typed before a sleep or during it stays in the field (LP4).
+                    let slept =
+                        event == Event::PrepareForSleep(true) || (m.sleeping && !after.sleeping);
+                    if slept && m.is_locked() {
+                        let clear = actions.iter().position(|a| *a == Action::ClearField);
+                        assert!(
+                            clear.is_some_and(
+                                |clear| !actions[..clear].contains(&Action::ReleaseInhibitor)
+                            ),
+                            "{m:?} on {event:?}: {actions:?}"
+                        );
+                    }
                     // The end of a sleep leaves the inhibitor held or asked for (LP4).
                     if matches!(event, Event::PrepareForSleep(false) | Event::LogindRestarted) {
                         assert!(!after.sleeping, "{m:?} on {event:?}");
@@ -860,7 +880,7 @@ mod tests {
         );
         assert_eq!(
             m.handle(Event::PrepareForSleep(false)),
-            vec![Action::TakeInhibitor]
+            vec![Action::ClearField, Action::TakeInhibitor]
         );
 
         // No lock surface: nothing was shown, so nothing is released.
@@ -895,7 +915,7 @@ mod tests {
         m.handle(Event::Presented(2));
         assert_eq!(
             m.handle(Event::PrepareForSleep(true)),
-            vec![Action::ReleaseInhibitor]
+            vec![Action::ClearField, Action::ReleaseInhibitor]
         );
 
         // The last output without a frame goes: every output left has presented.
@@ -923,7 +943,11 @@ mod tests {
         m.handle(Event::PrepareForSleep(true));
         assert_eq!(
             m.handle(Event::LogindRestarted),
-            vec![Action::SetLockedHint(true), Action::TakeInhibitor]
+            vec![
+                Action::SetLockedHint(true),
+                Action::ClearField,
+                Action::TakeInhibitor
+            ]
         );
         assert!(!m.sleeping);
         // The inhibitor outlives logind, and an unlocked session has no hint to set.
@@ -941,7 +965,7 @@ mod tests {
         assert_eq!(m.handle(Event::Presented(1)), vec![], "nothing to release");
         assert_eq!(
             m.handle(Event::PrepareForSleep(false)),
-            vec![Action::TakeInhibitor]
+            vec![Action::ClearField, Action::TakeInhibitor]
         );
     }
 
@@ -1203,7 +1227,7 @@ mod tests {
         assert_eq!(m.handle(cancelled), vec![], "before the end of the sleep");
         assert_eq!(
             m.handle(Event::PrepareForSleep(false)),
-            vec![Action::TakeInhibitor]
+            vec![Action::ClearField, Action::TakeInhibitor]
         );
         assert_eq!(m.handle(cancelled), vec![], "after it");
         assert_eq!(m.state(), State::Locked);
