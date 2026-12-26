@@ -729,6 +729,29 @@ fn another_view_starts_afresh() {
     assert!(new.focus().is_none() && new.place.is_some());
 }
 
+/// A menu whose one key is on a label that may be hidden, as the battery's and the network's, is
+/// known by it while it is hidden too.
+#[test]
+fn a_hidden_label_with_a_key_tells_the_menu() {
+    let menu = |shown: bool| {
+        let mut ui = Ui::new("Battery", Theme::default(), false);
+        let section = ui.add(Ui::ROOT, Kind::Column);
+        let label = ui.add(section, Kind::Label(String::new()));
+        ui.set_key(label, "capacity");
+        ui.set_visible(section, shown);
+        let switch = ui.switch(Ui::ROOT, "Limit", false);
+        ui.layout();
+        (ui, switch)
+    };
+    for (was, now) in [(true, false), (false, true), (false, false)] {
+        let (mut old, switch) = menu(was);
+        old.set_focus(Some(switch));
+        let (mut new, switch) = menu(now);
+        new.carry_menu(&old);
+        assert_eq!(new.focus(), Some(switch), "{was} to {now}");
+    }
+}
+
 #[test]
 fn a_fields_text_is_never_taken_over() {
     let build = |text: &str| {

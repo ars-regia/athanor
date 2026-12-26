@@ -8106,6 +8106,29 @@ mod tests {
         Ok(())
     }
 
+    /// A menu opened again from its button keeps the focus when its root has the key the open one
+    /// has, with no other key in either, and starts afresh when the root has another.
+    #[test]
+    fn a_menu_opened_again_is_known_by_its_roots_key() -> Result<(), Error> {
+        for (key, on) in [("list", Some(2)), ("question", None)] {
+            let (ui, ids) = buttons("page", &["Files"]);
+            on_window(ui, |app, id| {
+                let (menu, items) = buttons("list", &["Open", "Close"]);
+                let menu = app.shell.open_popup(id, ids[0], menu, Side::Bottom)?;
+                let ui = app.shell.ui_mut(menu).ok_or("the menu")?;
+                ui.set_focus(Some(items[1]));
+                let (again, items) = buttons(key, &["New", "Open", "Close"]);
+                let menu = app.shell.open_popup(id, ids[0], again, Side::Bottom)?;
+                let ui = app.shell.ui(menu).ok_or("the menu opened again")?;
+                let focus = items.iter().position(|&item| ui.focus() == Some(item));
+                // The first item takes the focus of a menu that starts afresh.
+                assert_eq!(focus.filter(|&at| at != 0), on, "{key}");
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
     /// The tooltip that waited while the view was drawn again is the one of the button the
     /// pointer was on, and no tooltip when that button went: not the one of the button in its
     /// slot.
