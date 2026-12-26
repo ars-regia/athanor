@@ -19,10 +19,11 @@
 //! cause, so the process exits non-zero and the unit's restart brings the lock back (LP10). A
 //! power action logind refuses and a seal that cannot be read end nothing: they are reported.
 //!
-//! The signals are read on one connection and every call goes on another, which subscribes to
-//! nothing: a reply awaited on a connection whose streams the same task drains can stall behind
-//! them (issue #1035). The trust state is asked on a third, whose answer may take as long as
-//! the update service's start, and is awaited beside the loop's work, never before it.
+//! The signals are read on one connection and every call but the watchdog's goes on another,
+//! which subscribes to nothing: a reply awaited on a connection whose streams the same task
+//! drains can stall behind them (issue #1035). The trust state is asked on a third, whose answer
+//! may take as long as the update service's start, and is awaited beside the loop's work, never
+//! before it.
 //!
 //! The status of LP6, the battery's level and how far the network reaches, is read on a
 //! fourth, through `athanor-services`' read-only watchers, on this thread's runtime: no command
