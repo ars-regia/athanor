@@ -122,6 +122,8 @@ pub struct Settings {
     opening_token: Option<String>,
     search: WidgetId,
     nav: WidgetId,
+    /// The search the sidebar was last filled with.
+    query: String,
     /// The sidebar's rows and where each leads.
     nav_rows: Vec<(WidgetId, Target)>,
     /// The pages present when the sidebar was last filled.
@@ -171,6 +173,7 @@ impl Settings {
             opening_token: None,
             search,
             nav,
+            query: String::new(),
             nav_rows: Vec::new(),
             present: Vec::new(),
             page,
@@ -262,6 +265,8 @@ impl Settings {
         ui.remove_children(self.nav);
         self.nav_rows.clear();
         self.present = self.present_pages();
+        let edited = self.query != query;
+        self.query = query.to_owned();
         if query.trim().is_empty() {
             for group in Group::ALL {
                 let pages: Vec<&Page> = self
@@ -298,7 +303,10 @@ impl Settings {
             }
             if self.nav_rows.is_empty() {
                 let none = tr("No results");
-                ui.announce(&none, Priority::Polite);
+                // Said for a search that changed, not for a sidebar filled again.
+                if edited {
+                    ui.announce(&none, Priority::Polite);
+                }
                 let label = ui.add(self.nav, Kind::Label(none));
                 self.look.note(ui, label);
             }
@@ -1389,6 +1397,20 @@ Group(\"Hardware\") 400@1.000
         settings.fill_nav(&mut ui, "zzzz");
         assert_eq!(children_labels(&ui, settings.nav), ["No results"]);
         assert_eq!(ui.announcement().map(|(text, _)| text), Some("No results"));
+    }
+
+    /// A sidebar filled again for another reason than an edit says nothing.
+    #[test]
+    fn only_an_edited_search_says_that_it_finds_nothing() {
+        let mut settings = settings(Target::Landing);
+        let mut ui = settings.ui.take().expect("the window's widgets");
+        let _edited = ui.set_field_text(settings.search, "zzzz");
+        settings.fill_nav(&mut ui, "zzzz");
+        ui.announce("since", Priority::Polite);
+        settings.appearance.set(Some(Appearance::default()));
+        settings.follow_appearance(&mut ui);
+        assert_eq!(children_labels(&ui, settings.nav), ["No results"]);
+        assert_eq!(ui.announcement().map(|(text, _)| text), Some("since"));
     }
 
     /// M21f: the user's card names the user before, or without, AccountsService's answer.
