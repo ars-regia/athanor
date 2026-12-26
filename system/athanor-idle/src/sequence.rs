@@ -395,7 +395,7 @@ impl Sequence {
     /// another program.
     fn lock_signal(&mut self) -> Vec<Action> {
         if self.echoes > 0 {
-            self.echoes -= 1;
+            self.echoes = self.echoes.saturating_sub(1);
             return Vec::new();
         }
         if self.locked {
