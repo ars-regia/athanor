@@ -30,7 +30,7 @@ pub(crate) mod wheel;
 
 pub use arrangement::{Arrangement, ArrangementText, OutputRect};
 pub use calendar::{Calendar, CalendarText, Cell, Date};
-pub(crate) use carry::Published;
+pub(crate) use carry::{Held, Published};
 pub use time::{Time, TimeEntry, TimeField, TimeText};
 
 /// A widget of a [`Ui`], as [`Ui::add`] returns it; [`Ui::ROOT`] is the root column. The id names
@@ -103,7 +103,7 @@ const RETIRED: u32 = 1 << 16;
 
 /// The id [`Ui::add`] returns when the `Ui` is full: the root's slot, whose generation is always
 /// 0, since the root is never removed, under the last generation, so that it is always stale.
-pub(crate) const REFUSED: WidgetId = WidgetId(0, u32::MAX);
+const REFUSED: WidgetId = WidgetId(0, u32::MAX);
 
 /// The most widgets a `Ui` holds.
 const MAX_WIDGETS: usize = 1 << 24;

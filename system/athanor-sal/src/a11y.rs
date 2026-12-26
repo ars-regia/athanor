@@ -31,7 +31,7 @@ pub fn text_run_id(ui: &Ui, id: WidgetId, line: usize) -> NodeId {
 
 /// The widget `node` names, which stands for what the node was published for: `None` for a node
 /// of a text run or of the announcement, an unknown one, or once that item was removed.
-fn widget_of(ui: &Ui, node: NodeId) -> Option<WidgetId> {
+pub(crate) fn widget_of(ui: &Ui, node: NodeId) -> Option<WidgetId> {
     ui.ids().find(|&id| node_id(ui, id) == node)
 }
 

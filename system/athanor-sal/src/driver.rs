@@ -13,7 +13,7 @@ mod modifiers;
 
 pub use modifiers::{KeyModifiers, ModifierState};
 
-use crate::a11y::{leave, rejoining, tree_update, tree_updates};
+use crate::a11y::{leave, node_id, rejoining, tree_update, tree_updates, widget_of};
 use crate::focus;
 use crate::motion::{Motion, Pose, Running};
 #[cfg(feature = "gpu")]
@@ -24,9 +24,13 @@ use crate::popup::{
 };
 use crate::render::{layout, Error};
 use crate::theme::Theme;
-use crate::widget::{Event, Key, Kind, PointerButton, Published, Rect, Ui, WidgetId, WindowButton};
+use crate::widget::{
+    Event, Held, Key, Kind, PointerButton, Published, Rect, Ui, WidgetId, WindowButton,
+};
 use dialog::CloseRequest;
-use accesskit::{ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler, TreeUpdate};
+use accesskit::{
+    ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler, NodeId, TreeUpdate,
+};
 use smithay_client_toolkit::reexports::calloop::channel::{self, Sender};
 use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay_client_toolkit::reexports::calloop::{EventLoop, EventSource, LoopHandle};
@@ -962,22 +966,19 @@ impl Shell {
     /// when `id` is not open. Another view takes the place of this one through
     /// [`Shell::ui_mut`], and starts afresh.
     pub fn replace_ui(&mut self, id: SurfaceId, mut ui: Ui) -> Option<&mut Ui> {
-        let popup = self.popup.filter(|open| open.parent == id);
-        let surface = self.surfaces.iter_mut().find(|s| s.id == id)?;
-        surface.catch_up();
+        let popup = self.popup.filter(|open| open.menu && open.parent == id);
+        let surface = self.caught_up(id)?;
         ui.carry(&surface.ui);
         ui.carry_offer(&surface.ui);
-        if let Some(open) = popup {
-            // Without a counterpart the menu closes on no widget, rather than on another one
-            // that took the slot.
-            let anchor = ui
-                .counterpart(&surface.ui, open.anchor)
-                .unwrap_or(crate::widget::REFUSED);
-            if open.menu && ui.contains(anchor) {
-                ui.set_expanded(anchor, true);
-            }
-            self.popup = Some(OpenPopup { anchor, ..open });
+        // The driver's own widgets of the surface are found by their nodes, which `carry` handed
+        // on. A menu whose widget went closes on none, rather than on the one in its slot.
+        if let Some(anchor) = popup.and_then(|open| open.anchor_in(&ui)) {
+            ui.set_expanded(anchor, true);
         }
+        let paste = surface
+            .paste
+            .filter(|&field| surface.ui.own(field).is_some());
+        surface.paste = paste.and_then(|field| Some(ui.hold(ui.held(field)?)));
         surface.ui = ui;
         surface.dirty = true;
         Some(&mut surface.ui)
@@ -1384,6 +1385,13 @@ impl Shell {
         self.surfaces.iter_mut().find(|s| s.id == id)
     }
 
+    /// [`Shell::get_mut`], to find in its widgets one the driver remembers by its node.
+    fn caught_up(&mut self, id: SurfaceId) -> Option<&mut Surface> {
+        let surface = self.get_mut(id)?;
+        surface.catch_up();
+        Some(surface)
+    }
+
     fn find(&mut self, wl: &wl_surface::WlSurface) -> Option<&mut Surface> {
         self.surfaces.iter_mut().find(|s| s.wl_surface() == wl)
     }
@@ -1446,6 +1454,8 @@ impl Shell {
         side: Side,
         menu: bool,
     ) -> Result<SurfaceId, Error> {
+        // The widget of the open menu, which this one may replace, is looked for below.
+        self.caught_up(parent);
         // Everything that can refuse the request is checked before the open popup closes: a
         // refused request leaves it open.
         let xdg_shell = self.xdg_shell.as_ref().ok_or(NO_XDG_SHELL)?;
@@ -1475,9 +1485,10 @@ impl Shell {
             h: 0.0,
         });
         // A menu opened again from its widget is most often the same one, drawn again.
-        let again = self.popup.filter(|open| {
-            menu && at.is_none() && open.menu && open.parent == parent && open.anchor == anchor
+        let reopened = self.popup.filter(|open| {
+            open.menu && open.parent == parent && open.anchor_in(&from.ui) == Some(anchor)
         });
+        let again = reopened.filter(|_| menu && at.is_none());
         if let Some(old) = again.and_then(|open| self.ui(open.surface)) {
             ui.carry_menu(old);
         }
@@ -1491,10 +1502,7 @@ impl Shell {
             None => true,
             Some(focus) => focus == anchor && from.ui.quiet_focus == Some(anchor),
         };
-        let reopened_quietly = ringless
-            && self
-                .popup
-                .is_some_and(|open| open.menu && open.parent == parent && open.anchor == anchor);
+        let reopened_quietly = ringless && reopened.is_some();
         // A menu that grabbed the input keeps its popup and takes the new widgets: the grab goes
         // with the popup, and a menu rebuilt once the click is over has no press to grab with
         // again (#2169). xdg_popup.reposition is for a mapped popup, one drawn.
@@ -1813,6 +1821,7 @@ impl Shell {
             dirty: false,
             unseen: false,
             before: None,
+            paste: None,
             motion: None,
             app_id: String::new(),
             modal: None,
@@ -1845,7 +1854,7 @@ impl Shell {
                 self.popup = None;
                 self.surfaces.retain(|s| s.id != popup.surface);
                 self.closed_popups.push(popup);
-                if let Some(from) = self.get_mut(popup.parent) {
+                if let Some(from) = self.caught_up(popup.parent) {
                     popup.closed(&mut from.ui);
                     from.dirty = true;
                 }
@@ -2349,6 +2358,8 @@ struct Surface {
     unseen: bool,
     /// The tree published last, once the application was handed the widgets.
     before: Option<Published>,
+    /// The field that the paste being read goes into.
+    paste: Option<Held>,
     /// The motion under way, which each frame callback advances.
     motion: Option<Running>,
     /// A window's application id, which its dialogs take.
@@ -2788,8 +2799,15 @@ impl Ime {
     }
 }
 
-/// A focused field the input method writes to: its surface, its widget, and its content hint.
-type ImeField = (SurfaceId, WidgetId, ContentHint);
+/// A focused field the input method writes to: its surface, its widget with its accessibility
+/// node, since another view may have another field in the same slot, and its content hint.
+type ImeField = (SurfaceId, WidgetId, NodeId, ContentHint);
+
+/// The [`ImeField`] of the surface `surface`, whose widgets are `ui`, and its rectangle.
+fn ime_target(surface: SurfaceId, ui: &Ui) -> Option<(ImeField, Rect)> {
+    let (id, rect, hint) = ime_field(ui)?;
+    Some(((surface, id, node_id(ui, id), hint), rect))
+}
 
 /// The focused field of `ui` the input method writes to: its widget, its rectangle, and its
 /// content hint, multi-line for a text area.
@@ -3009,7 +3027,7 @@ struct App {
     /// opens there.
     pressed_at: Option<(f32, f32)>,
     /// When the tooltip of the widget under the pointer, or focused, shows.
-    tooltip: Tooltip<(SurfaceId, WidgetId)>,
+    tooltip: Tooltip<(SurfaceId, NodeId)>,
     /// An error raised inside a callback, returned by [`run`].
     error: Option<Error>,
 }
@@ -3163,7 +3181,7 @@ impl App {
             return;
         }
         self.close_popup();
-        let event = self.shell.get_mut(open.parent).and_then(|parent| {
+        let event = self.shell.caught_up(open.parent).and_then(|parent| {
             let anchor = open.anchor_in(&parent.ui)?;
             match choice {
                 Choice::Edit(key) => parent.ui.field_edit(anchor, key),
@@ -3253,17 +3271,13 @@ impl App {
         let Some(text_input) = &self.text_input else {
             return;
         };
-        let field = self
-            .ime
-            .entered
-            .and_then(|surface| Some((surface, ime_field(self.shell.ui(surface)?)?)));
-        if !self
-            .ime
-            .change(field.map(|(surface, (id, _, hint))| (surface, id, hint)))
-        {
+        let entered = self.ime.entered;
+        let surface = entered.and_then(|id| self.shell.caught_up(id));
+        let field = surface.and_then(|surface| ime_target(surface.id, &surface.ui));
+        if !self.ime.change(field.map(|(field, _)| field)) {
             return;
         }
-        if let Some((_, (_, r, hint))) = field {
+        if let Some(((_, _, _, hint), r)) = field {
             text_input.enable();
             let (hint, purpose) = content_type(hint);
             text_input.set_content_type(hint, purpose);
@@ -3452,8 +3466,12 @@ impl App {
 
     /// The widget with a tooltip under the pointer, or newly focused, is now `target`: the
     /// tooltip shown hides, and the target's shows after GTK's delay, if the widget was not
-    /// removed since.
+    /// removed since. A view drawn again meanwhile still has it, by its accessibility node.
     fn point_tooltip(&mut self, target: Option<(SurfaceId, WidgetId)>) {
+        let target = target.and_then(|(id, widget)| {
+            let ui = &self.shell.caught_up(id)?.ui;
+            ui.contains(widget).then(|| (id, node_id(ui, widget)))
+        });
         let (hide, wait) = self.tooltip.point(target, Instant::now());
         if hide {
             self.close_tooltip();
@@ -3479,16 +3497,14 @@ impl App {
         if self.shell.popup.is_some_and(|p| p.menu) {
             return;
         }
-        let Some((id, widget)) = self.tooltip.due(generation) else {
+        let Some((id, node)) = self.tooltip.due(generation) else {
             return;
         };
-        let Some(ui) = self.shell.ui(id) else {
+        let Some(Surface { ui, .. }) = self.shell.caught_up(id) else {
             return;
         };
-        let text = (ui.contains(widget) && ui.is_visible(widget))
-            .then(|| ui.tooltip(widget))
-            .flatten();
-        let Some(text) = text else {
+        let widget = widget_of(ui, node).filter(|&widget| ui.is_visible(widget));
+        let Some((widget, text)) = widget.and_then(|w| Some((w, ui.tooltip(w)?))) else {
             return;
         };
         let tip = tooltip_ui(ui, text);
@@ -3532,8 +3548,9 @@ impl App {
             .filter(|p| p.dismissed_by(Dismiss::Press(id)))
         {
             let next = open.parent == id
-                && self.shell.ui(id).is_some_and(|ui| {
-                    ui.menu_bar && ui.hit(x, y).is_some_and(|on| on != open.anchor)
+                && self.shell.caught_up(id).is_some_and(|Surface { ui, .. }| {
+                    let on = ui.hit(x, y);
+                    ui.menu_bar && on.is_some() && on != open.anchor_in(ui)
                 });
             self.close_popup();
             if !next {
@@ -4138,7 +4155,7 @@ impl PopupHandler for App {
             .popup
             .filter(|open| open.surface == id)
             .and_then(|open| {
-                let parent = self.shell.ui(open.parent)?;
+                let parent = &self.shell.caught_up(open.parent)?.ui;
                 Some(parent.widget(open.anchor_in(parent)?).rect)
             });
         let Some(surface) = self.shell.get_mut(id) else {
@@ -5921,6 +5938,12 @@ mod tests {
         assert!(ime.done(2).1);
     }
 
+    /// A plain field, the widget in slot `slot`.
+    fn plain_field(surface: SurfaceId, slot: u32) -> Option<ImeField> {
+        let node = NodeId(slot.into());
+        Some((surface, WidgetId(slot, 0), node, ContentHint::None))
+    }
+
     #[test]
     fn a_field_on_a_new_surface_is_enabled_after_the_old_one_closes() {
         let (a, b) = (SurfaceId(1), SurfaceId(2));
@@ -5928,12 +5951,12 @@ mod tests {
             entered: Some(a),
             ..Ime::default()
         };
-        assert!(ime.change(Some((a, WidgetId(1, 0), ContentHint::None))));
+        assert!(ime.change(plain_field(a, 1)));
         // `a` closes without a `leave`: App::close ends its text input.
         ime.entered = None;
         assert!(ime.change(None));
         ime.entered = Some(b);
-        let field = Some((b, WidgetId(1, 0), ContentHint::None));
+        let field = plain_field(b, 1);
         assert!(ime.change(field), "no enable for the new field");
         assert_eq!(ime.commits, 3);
         assert!(!ime.change(field));
@@ -5943,10 +5966,35 @@ mod tests {
     fn every_change_of_the_focused_field_enables_the_text_input_again() {
         let a = SurfaceId(1);
         let mut ime = Ime::default();
-        assert!(ime.change(Some((a, WidgetId(1, 0), ContentHint::None))));
+        assert!(ime.change(plain_field(a, 1)));
         // Another field of the same hint, on the same surface.
-        assert!(ime.change(Some((a, WidgetId(2, 0), ContentHint::None))));
-        assert!(!ime.change(Some((a, WidgetId(2, 0), ContentHint::None))));
+        assert!(ime.change(plain_field(a, 2)));
+        assert!(!ime.change(plain_field(a, 2)));
+    }
+
+    /// A view that takes another's place numbers its widgets from the start: the first field of
+    /// both has the same id, and the input method must learn that it is another field.
+    #[test]
+    fn a_field_in_the_slot_of_another_views_enables_the_text_input_again() {
+        let a = SurfaceId(1);
+        let view = |name: &str| {
+            let mut ui = Ui::new("Text", Theme::default(), false);
+            let field = ui.field(Ui::ROOT, name, "");
+            ui.layout();
+            ui.set_focus(Some(field));
+            ui
+        };
+        let field = |ui: &Ui| ime_target(a, ui).map(|(field, _)| field);
+        let old = view("Name");
+        let mut ime = Ime::default();
+        assert!(ime.change(field(&old)));
+        let mut same = view("Name");
+        same.follow(&old.published());
+        assert!(!ime.change(field(&same)), "the same field, drawn again");
+        let mut other = view("Address");
+        other.follow(&same.published());
+        assert_eq!(other.focus(), same.focus(), "the same slot");
+        assert!(ime.change(field(&other)), "another field");
     }
 
     #[test]
@@ -5966,7 +6014,7 @@ mod tests {
         let field = ui.trusted_password(Ui::ROOT, "Password");
         ui.layout();
         let a = SurfaceId(1);
-        let asked = |ui: &Ui| ime_field(ui).map(|(id, _, hint)| (a, id, hint));
+        let asked = |ui: &Ui| ime_target(a, ui).map(|(field, _)| field);
         let mut ime = Ime::default();
         ui.set_focus(Some(name));
         assert!(ime.change(asked(&ui)), "enabled for the plain field");
@@ -5975,7 +6023,7 @@ mod tests {
         assert!(ime.change(asked(&ui)), "disabled for the trusted field");
         ui.set_focus(Some(name));
         assert!(ime.change(asked(&ui)), "enabled again");
-        assert_eq!(asked(&ui).map(|(_, id, _)| id), Some(name));
+        assert_eq!(asked(&ui).map(|(_, id, _, _)| id), Some(name));
     }
 
     #[test]
@@ -5986,7 +6034,7 @@ mod tests {
         ui.layout();
         ui.set_focus(Some(old));
         let a = SurfaceId(1);
-        let field = |ui: &Ui| ime_field(ui).map(|(id, _, hint)| (a, id, hint));
+        let field = |ui: &Ui| ime_target(a, ui).map(|(field, _)| field);
         let mut ime = Ime::default();
         assert!(ime.change(field(&ui)));
         ui.remove_children(column);
@@ -7972,6 +8020,166 @@ mod tests {
             let on_popup = requests.iter().filter(|(object, ..)| *object == popup);
             let on_popup: Vec<u16> = on_popup.map(|(_, opcode, _)| *opcode).collect();
             assert_eq!(on_popup, asked, "{offered:?}, {pressed}, {drawn}");
+        }
+        Ok(())
+    }
+
+    /// Runs `test` on the driver with a window of `ui`, over a compositor that shows menus.
+    fn on_window(
+        ui: Ui,
+        test: impl FnOnce(&mut App, SurfaceId) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let (client, server) = UnixStream::pair()?;
+        let offered = &[("wl_compositor", 4), ("wl_shm", 1), ("xdg_wm_base", 3)];
+        let thread = compositor(server, offered);
+        let conn = Connection::from_socket(client)?;
+        let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
+        let qh = queue.handle();
+        let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+        let (actions, receiver) = channel::channel();
+        let handle = event_loop.handle();
+        let mut app = new_app(Box::new(Idle), &conn, &globals, &qh, handle, false, actions)?;
+        let id = app.shell.open_window(ui, "test")?;
+        test(&mut app, id)?;
+        // The requests answered before the connection closes.
+        queue.roundtrip(&mut app)?;
+        drop((app, receiver, event_loop, qh, queue, globals));
+        conn.flush()?;
+        drop(conn);
+        thread
+            .join()
+            .map_err(|_| "the compositor's thread panicked")??;
+        Ok(())
+    }
+
+    /// A view of `names`, each a button that opens a menu and has its name as its tooltip, under
+    /// the root's key `key`.
+    fn buttons(key: &str, names: &[&str]) -> (Ui, Vec<WidgetId>) {
+        let mut ui = Ui::new("t", Theme::default(), false);
+        ui.set_key(Ui::ROOT, key);
+        let add = |name: &&str| {
+            let button = ui.add(Ui::ROOT, Kind::Button((*name).into()));
+            ui.set_tooltip(button, Some(name));
+            ui.set_has_popup(button, true);
+            button
+        };
+        let ids = names.iter().map(add).collect();
+        ui.layout();
+        (ui, ids)
+    }
+
+    /// The menu stays on the button it opened from when the view is drawn again, and on none
+    /// when that button went or another view came, whatever has its name or its slot: the button
+    /// says it is expanded, and takes the focus once the menu closes.
+    #[test]
+    fn an_open_menu_follows_its_button_in_the_same_view_alone() -> Result<(), Error> {
+        for (key, names, on) in [
+            ("page", ["New", "Files", "More"], Some(2)),
+            ("page", ["New", "Other", "Last"], None),
+            ("dialog", ["New", "More", "Last"], None),
+        ] {
+            for whole in [true, false] {
+                let (ui, ids) = buttons("page", &["Files", "More"]);
+                on_window(ui, |app, id| {
+                    let menu = buttons("menu", &["Open"]).0;
+                    app.shell
+                        .show_popup(id, ids[1], None, menu, Side::Bottom, true)?;
+                    let (ui, ids) = buttons(key, &names);
+                    let case = format!("{key}, {names:?}, replaced: {whole}");
+                    if whole {
+                        app.shell.replace_ui(id, ui);
+                        let ui = app.shell.ui(id).ok_or("the window")?;
+                        let expanded = ids.iter().position(|&id| ui.is_expanded(id));
+                        assert_eq!(expanded, on, "{case}: expanded");
+                    } else {
+                        *app.shell.ui_mut(id).ok_or("the window")? = ui;
+                    }
+                    app.shell.close_popup();
+                    let ui = app.shell.ui(id).ok_or("the window")?;
+                    let focus = ids.iter().position(|&id| ui.focus() == Some(id));
+                    assert_eq!(focus, on, "{case}: the focus");
+                    assert!(!ids.iter().any(|&id| ui.is_expanded(id)), "{case}: closed");
+                    Ok(())
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The tooltip that waited while the view was drawn again is the one of the button the
+    /// pointer was on, and no tooltip when that button went: not the one of the button in its
+    /// slot.
+    #[test]
+    fn a_waiting_tooltip_follows_its_button() -> Result<(), Error> {
+        for (names, on) in [
+            (["New", "Files", "More"], Some(2)),
+            (["New", "Other", "Last"], None),
+        ] {
+            let (ui, ids) = buttons("page", &["Files", "More"]);
+            on_window(ui, |app, id| {
+                app.point_tooltip(Some((id, ids[1])));
+                let (ui, ids) = buttons("page", &names);
+                *app.shell.ui_mut(id).ok_or("the window")? = ui;
+                // The first wait.
+                app.tooltip_due(1);
+                let ui = app.shell.ui(id).ok_or("the window")?;
+                let tip = app.shell.popup.and_then(|open| open.anchor_in(ui));
+                assert_eq!(tip, on.map(|at: usize| ids[at]), "{names:?}");
+                assert_eq!(app.shell.popup.is_some(), on.is_some(), "{names:?}");
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    /// A text still being read from the clipboard goes into the field it was asked for, wherever
+    /// that is in the view drawn again, and never into the field that has its slot, or its name in
+    /// other widgets the application put in place.
+    #[test]
+    fn a_paste_goes_into_the_field_it_was_asked_for_or_into_none() -> Result<(), Error> {
+        let view = |key: &str, names: &[&str]| {
+            let mut ui = Ui::new("t", Theme::default(), false);
+            ui.set_key(Ui::ROOT, key);
+            for name in names {
+                ui.field(Ui::ROOT, name, "");
+            }
+            ui.layout();
+            ui
+        };
+        // The view that comes while the text is read, whether the driver knows it for the same
+        // one drawn again, and the fields' texts once it was.
+        type Next<'a> = (&'a str, &'a [&'a str], bool);
+        let cases: [(Option<Next>, &[&str]); 6] = [
+            (None, &["read"]),
+            (Some(("page", &["Street", "Name"], true)), &["", "read"]),
+            (Some(("page", &["Street"], true)), &[""]),
+            (Some(("dialog", &["Name"], true)), &[""]),
+            (Some(("page", &["Street"], false)), &[""]),
+            (Some(("page", &["Name"], false)), &[""]),
+        ];
+        for (next, texts) in cases {
+            on_window(view("page", &["Name"]), |app, id| {
+                let surface = app.shell.get_mut(id).ok_or("the window")?;
+                let name = surface
+                    .ui
+                    .ids()
+                    .find(|&id| surface.ui.field_text(id).is_some());
+                surface.paste = name.map(|name| surface.ui.hold(name));
+                match next {
+                    Some((key, names, true)) => {
+                        app.shell.replace_ui(id, view(key, names));
+                    }
+                    Some((key, names, false)) => {
+                        *app.shell.ui_mut(id).ok_or("the window")? = view(key, names);
+                    }
+                    None => {}
+                }
+                app.pasted(id, "read");
+                let ui = app.shell.ui(id).ok_or("the window")?;
+                let now: Vec<String> = ui.ids().filter_map(|id| ui.field_text(id)).collect();
+                assert_eq!(now, texts, "{next:?}");
+                Ok(())
+            })?;
         }
         Ok(())
     }

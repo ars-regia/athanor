@@ -15,6 +15,7 @@
 //! place itself, through [`crate::Shell::ui_mut`], which carries nothing else ([`Ui::follow`]).
 
 use super::{Hush, Kind, Mark, Press, Ui, WidgetId, WindowButton};
+use crate::a11y::widget_of;
 use accesskit::NodeId;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -357,6 +358,16 @@ pub(crate) struct Published {
     map: Map,
 }
 
+/// A widget that the driver remembers from one turn to the next, as the one a menu opened from:
+/// its id means nothing in a `Ui` that took the place of its own ([`Ui::held`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Held {
+    /// The `Ui` it is of: [`Ui::instance`].
+    of: NodeId,
+    id: WidgetId,
+    node: NodeId,
+}
+
 impl Ui {
     /// A number that no other `Ui` of the program has: the node of the widget that stale ids
     /// read, which is in no tree.
@@ -384,6 +395,29 @@ impl Ui {
         }
         self.settle();
         self.take_nodes(&was.map, &HashSet::new());
+    }
+
+    /// Widget `id`, to remember while the application may draw its view again.
+    pub(crate) fn hold(&self, id: WidgetId) -> Held {
+        Held {
+            of: self.instance(),
+            id,
+            node: self.widgets.get(id).map_or(self.instance(), |w| w.node),
+        }
+    }
+
+    /// Widget `held` of this same `Ui`, unless it was removed; `None` in any other.
+    pub(crate) fn own(&self, held: Held) -> Option<WidgetId> {
+        (held.of == self.instance() && self.contains(held.id)).then_some(held.id)
+    }
+
+    /// The widget that `held` is here: [`Ui::own`] in the `Ui` it was of; in one that took its
+    /// place, the one with its accessibility node, which goes on as it. Another view has none.
+    pub(crate) fn held(&self, held: Held) -> Option<WidgetId> {
+        if held.of == self.instance() {
+            return self.own(held);
+        }
+        widget_of(self, held.node)
     }
 
     /// Says what widget `id` stands for among all of its view: the network a row shows, say, by
@@ -450,12 +484,6 @@ impl Ui {
         if same {
             self.carry(old);
         }
-    }
-
-    /// The widget of this view that `id` of `old` was before it was drawn again.
-    pub(crate) fn counterpart(&self, old: &Ui, id: WidgetId) -> Option<WidgetId> {
-        let was = Map::of(old);
-        was.find(was.at(id)?, &Map::of(self)).map(|item| item.id)
     }
 
     /// The item that opens the submenu whose page is `id`.
