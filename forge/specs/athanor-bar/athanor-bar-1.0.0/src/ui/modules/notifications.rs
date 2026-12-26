@@ -1024,13 +1024,10 @@ fn card(
     let title = title(notice);
     let (holder, margin) = match place {
         Place::Popup => (ui.alert(parent, &title), POPUP_MARGIN),
-        Place::List => {
-            let holder = ui.add(parent, Kind::Group(title.clone()));
-            // Two notifications may have one title and one body.
-            ui.set_key(holder, notice.id);
-            (holder, [0.0; 4])
-        }
+        Place::List => (ui.add(parent, Kind::Group(title.clone())), [0.0; 4]),
     };
+    // Two notifications may have one title and one body.
+    ui.set_key(holder, notice.id);
     let island = ui.island(holder, true, margin);
     // GTK's size request of 360 counts the popup's margin in, as Sal's least width does.
     ui.set_min_width(island, CARD_WIDTH);
@@ -1526,6 +1523,24 @@ impl Module for Notifications {
 mod tests {
     use super::*;
 
+    /// A notification whose title is always the same.
+    fn notice(id: u32, body: &str) -> Notice {
+        Notice {
+            id,
+            app_name: "Mail".into(),
+            summary: "A message".into(),
+            body: body.into(),
+            actions: Vec::new(),
+            has_default: false,
+            urgency: notices::Urgency::Normal,
+            transient: false,
+            resident: false,
+            desktop_entry: None,
+            picture: Picture::None,
+            popup_ms_left: 0,
+        }
+    }
+
     /// Runs `test` with what draws the list of the notifications of these ids, which all have one
     /// title and this body.
     fn lists(test: impl FnOnce(&mut dyn FnMut(&[u32], &str) -> (Ui, List))) {
@@ -1546,22 +1561,8 @@ mod tests {
                 cache: HashMap::new(),
             };
             let style = Style::of(&Appearance::default());
-            let notice = |id: &u32, body: &str| Notice {
-                id: *id,
-                app_name: "Mail".into(),
-                summary: "A message".into(),
-                body: body.into(),
-                actions: Vec::new(),
-                has_default: false,
-                urgency: notices::Urgency::Normal,
-                transient: false,
-                resident: false,
-                desktop_entry: None,
-                picture: Picture::None,
-                popup_ms_left: 0,
-            };
             test(&mut |ids, body| {
-                let held = ids.iter().map(|id| notice(id, body)).collect();
+                let held = ids.iter().map(|&id| notice(id, body)).collect();
                 service.held.borrow_mut().replace_all(held);
                 build_list(&mut cx, &service, &mut pictures, &style)
             });
@@ -1616,6 +1617,34 @@ mod tests {
                 }
             }
         });
+    }
+
+    /// A popup's Close stays the same when its body changes, and is not that of the next popup with
+    /// the same title: a screen reader that holds it would close one not read yet. `Ui::carry`
+    /// passes the focus by the same match as the accessible objects.
+    #[test]
+    fn a_popup_is_not_taken_for_another_with_its_title() {
+        let style = Style::of(&Appearance::default());
+        let popup = |id: u32, body: &str| {
+            let mut ui = Ui::new("", popups_theme(&Theme::default()), false);
+            let mut acts = Acts::default();
+            let paint = Paint {
+                style: &style,
+                picture: None,
+                close: None,
+            };
+            let notice = notice(id, body);
+            card(&mut ui, Ui::ROOT, &notice, Place::Popup, paint, &mut acts);
+            (ui, acts.buttons[0].0)
+        };
+        for id in [1, 2] {
+            let (mut before, was) = popup(1, "40%");
+            before.set_focus(Some(was));
+            assert_eq!(before.focus(), Some(was));
+            let (mut after, now) = popup(id, "41%");
+            after.carry(&before);
+            assert_eq!(after.focus(), (id == 1).then_some(now), "{id}");
+        }
     }
 
     /// NC8: a change the bar did not ask for, as a schedule's, moves its switch; a body of another
