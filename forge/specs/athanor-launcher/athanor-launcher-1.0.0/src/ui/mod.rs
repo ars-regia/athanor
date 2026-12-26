@@ -337,7 +337,8 @@ fn scroll_to(ui: &mut Ui, list: WidgetId, to: f32) {
 /// Replaces the rows of the panel's list with `lines`. The row the person moved to stays
 /// selected while an answer to the same query still has it; otherwise the selection is the
 /// first row, the best answer. A list the person scrolled away from its selection stays there
-/// while the query is the same.
+/// while the query is the same. `old` is the panel this one is laid out in place of, whose
+/// list is the one the person scrolled.
 fn put_rows(
     ui: &mut Ui,
     panel: Panel,
@@ -345,6 +346,7 @@ fn put_rows(
     scale: u16,
     lines: &[Line],
     listed: &mut Listed,
+    old: Option<(&Ui, Panel)>,
 ) -> Vec<WidgetId> {
     let list = panel.list;
     let query = ui.field_text(panel.field).unwrap_or_default();
@@ -353,7 +355,10 @@ fn put_rows(
         *listed = Listed { query, moved: None };
     }
     // Read before the rows leave.
-    let away = scrolled_away(ui, list);
+    let away = match old {
+        Some((old, was)) => scrolled_away(old, was.list),
+        None => scrolled_away(ui, list),
+    };
     ui.remove_children(list);
     let rows: Vec<WidgetId> = lines
         .iter()
@@ -571,8 +576,8 @@ impl Launcher {
     }
 
     /// Lays the panel out on `surface`, `size` large, with `text` in the query and its
-    /// selection at the byte offsets `range`, the rows and the card of now, and the selected
-    /// row kept.
+    /// selection at the byte offsets `range`, the rows and the card of now, the selected row
+    /// kept, and the list where the person scrolled it.
     fn build(
         &mut self,
         shell: &mut Shell,
@@ -593,6 +598,7 @@ impl Launcher {
         if self.following {
             ui.set_active_descendant(panel.field, Some(panel.list));
         }
+        let old = self.panel.and_then(|was| Some((shell.ui(surface)?, was)));
         self.rows = put_rows(
             &mut ui,
             panel,
@@ -600,6 +606,7 @@ impl Launcher {
             scale,
             &self.lines,
             &mut self.listed,
+            old,
         );
         preview::draw(
             &mut ui,
@@ -668,6 +675,7 @@ impl Launcher {
             scale,
             &self.lines,
             &mut self.listed,
+            None,
         );
         if ui
             .field_text(panel.field)
@@ -1048,6 +1056,7 @@ mod tests {
                 1,
                 lines,
                 &mut self.listed,
+                None,
             );
             let row = self
                 .ui
@@ -1132,6 +1141,25 @@ mod tests {
         launcher.step(1);
         let late = line(Group::Files, "file:///late");
         assert_eq!(launcher.answer(&[late, web]), "file:///late");
+    }
+
+    #[test]
+    fn a_panel_laid_out_again_keeps_the_list_where_the_person_scrolled_it() {
+        let lines: Vec<Line> = (0..40)
+            .map(|n| line(Group::Apps, &format!("app:{n}")))
+            .collect();
+        let mut launcher = Answers::new();
+        launcher.answer(&lines);
+        let (view, _) = offset(&launcher.ui, launcher.panel.list).expect("a scrolled list");
+        scroll_to(&mut launcher.ui, launcher.panel.list, view.h * 2.0);
+        let scrolled = offset(&launcher.ui, launcher.panel.list).map(|(_, at)| at);
+        assert!(scrolled > Some(0.0), "{scrolled:?}");
+        let look = look::look(&Appearance::default());
+        let (mut ui, again) = panel(&look, false, (1280.0, 800.0), 500.0);
+        let old = Some((&launcher.ui, launcher.panel));
+        let (icons, listed) = (&mut launcher.icons, &mut launcher.listed);
+        put_rows(&mut ui, again, icons, 1, &lines, listed, old);
+        assert_eq!(offset(&ui, again.list).map(|(_, at)| at), scrolled);
     }
 
     #[test]
