@@ -126,7 +126,9 @@ impl Map {
         let mut once = HashMap::new();
         let mut stack = vec![(Ui::ROOT, None::<usize>)];
         while let Some((id, parent)) = stack.pop() {
-            let widget = &ui.widgets[id];
+            let Some(widget) = ui.widgets.get(id) else {
+                continue;
+            };
             let at = items.len();
             stack.extend(widget.children.iter().rev().map(|&child| (child, Some(at))));
             let (kind, name) = called(&widget.kind);
@@ -290,15 +292,19 @@ impl Ui {
     /// two with the same name do.
     ///
     /// The key of [`Ui::ROOT`] says which view this is: a list and the question that takes its
-    /// place are two, and nothing passes from one to the other.
-    ///
-    /// # Panics
-    ///
-    /// When `id` names no widget of this `Ui`.
+    /// place are two, and nothing passes from one to the other. Does nothing when `id` names no
+    /// widget of this `Ui`.
     pub fn set_key(&mut self, id: WidgetId, key: impl Hash) {
         let mut bytes = Bytes::default();
         key.hash(&mut bytes);
-        self.widgets[id].key = Some(bytes.0);
+        if let Some(widget) = self.widgets.get_mut(id) {
+            widget.key = Some(bytes.0);
+        }
+    }
+
+    /// The root's key, which says which view this is.
+    fn view_key(&self) -> Option<&[u8]> {
+        self.widgets.get(Self::ROOT)?.key.as_deref()
     }
 
     /// Takes over what the user was doing in `old`, this same view before it was drawn again, by
@@ -311,7 +317,7 @@ impl Ui {
     /// that place. Only a focus that had no key gives way to the one these widgets were given. A
     /// field's text, caret and selection are never taken over.
     pub fn carry(&mut self, old: &Ui) {
-        if self.widgets[Self::ROOT].key != old.widgets[Self::ROOT].key {
+        if self.view_key() != old.view_key() {
             return;
         }
         self.settle();
@@ -330,7 +336,7 @@ impl Ui {
     pub(crate) fn carry_menu(&mut self, old: &Ui) {
         let (was, now) = (Map::of(old), Map::of(self));
         let keyed = |at: usize| was.items.get(at).is_some_and(|item| item.keyed);
-        let same = old.widgets[Self::ROOT].key.is_some()
+        let same = old.view_key().is_some()
             || old.place.is_some()
             || old.focus.and_then(|focus| was.at(focus)).is_some_and(keyed)
             || (0..was.items.len()).any(|at| keyed(at) && was.find(at, &now).is_some());
@@ -347,11 +353,11 @@ impl Ui {
 
     /// The item that opens the submenu whose page is `id`.
     fn opener(&self, id: WidgetId) -> Option<WidgetId> {
-        let widget = &self.widgets[id];
+        let widget = self.widgets.get(id)?;
         if !matches!(widget.kind, Kind::Menu) {
             return None;
         }
-        match self.widgets[*widget.children.first()?].kind {
+        match self.widgets.get(*widget.children.first()?)?.kind {
             Kind::MenuEntry {
                 mark: Mark::Back(item),
                 ..
@@ -377,7 +383,7 @@ impl Ui {
             focus: focus.and_then(|focus| map.at(focus)),
             quiet: self.quiet_focus.is_some(),
             space: self.space_held.is_some() && self.space_held == self.focus,
-            gap: place.and_then(|place| Some(map.at(place.by)? + usize::from(place.after))),
+            gap: place.and_then(|place| Some(map.at(place.by)?.saturating_add(place.after.into()))),
             press: press.and_then(|press| Some((map.at(press.widget)?, press))),
             opener: page.and_then(|page| map.at(self.opener(page)?)),
             scrolls: if self.left.is_empty() {
@@ -392,18 +398,21 @@ impl Ui {
     fn scrolled(&self, map: &Map) -> Vec<Scrolled> {
         let mut out = Vec::new();
         for item in &map.items {
-            let Kind::Scroll { offset, .. } = self.widgets[item.id].kind else {
+            let Some(widget) = self.widgets.get(item.id) else {
+                continue;
+            };
+            let Kind::Scroll { offset, .. } = widget.kind else {
                 continue;
             };
             // One at the top stays at the top, whatever comes in there.
             if offset <= 0.0 {
                 continue;
             }
-            let view = self.widgets[item.id].rect;
+            let view = widget.rect;
             // How far down the view `id` is, for a widget in view.
             let seen = |id: WidgetId| {
-                let r = self.widgets[id].rect;
-                let inside = std::iter::successors(Some(id), |&w| self.widgets[w].parent)
+                let r = self.widgets.get(id)?.rect;
+                let inside = std::iter::successors(Some(id), |&w| self.widgets.get(w)?.parent)
                     .skip(1)
                     .any(|w| w == item.id);
                 (inside && self.is_visible(id) && r.bottom() > view.y && r.y < view.bottom())
@@ -435,8 +444,13 @@ impl Ui {
     /// The scrolls whose path is `path`, in the order of the tree.
     fn scrolls(&self, map: &Map, path: &[u8]) -> Vec<WidgetId> {
         let items = map.items.iter().filter(|item| item.path == path);
-        let scrolls = items.filter(|i| matches!(self.widgets[i.id].kind, Kind::Scroll { .. }));
-        scrolls.map(|item| item.id).collect()
+        let scroll = |id| {
+            matches!(
+                self.widgets.get(id).map(|w| &w.kind),
+                Some(Kind::Scroll { .. })
+            )
+        };
+        items.map(|item| item.id).filter(|&id| scroll(id)).collect()
     }
 
     /// Records, for the next [`Ui::layout`], what the widgets that [`Ui::remove_children`] is
@@ -478,10 +492,10 @@ impl Ui {
     fn take_nodes(&mut self, was: &Map, stay: &HashSet<WidgetId>) {
         let now = Map::of(self);
         for (at, old) in was.items.iter().enumerate() {
-            let new = was.find(at, &now);
-            if let Some(new) = new.filter(|new| !stay.contains(&old.id) && !stay.contains(&new.id))
-            {
-                self.widgets[new.id].node = old.node;
+            let new = was.find(at, &now).map(|new| new.id);
+            let new = new.filter(|new| !stay.contains(&old.id) && !stay.contains(new));
+            if let Some(widget) = new.and_then(|new| self.widgets.get_mut(new)) {
+                widget.node = old.node;
             }
         }
     }
@@ -503,7 +517,8 @@ impl Ui {
             let Some(&scroll) = same.get(was.nth).filter(|_| same.len() == was.of) else {
                 continue;
             };
-            if let Kind::Scroll { offset, .. } = &mut self.widgets[scroll].kind {
+            let kind = self.widgets.get_mut(scroll).map(|w| &mut w.kind);
+            if let Some(Kind::Scroll { offset, .. }) = kind {
                 *offset = was.offset;
             }
             let mut seen = was.seen.iter();
@@ -513,11 +528,13 @@ impl Ui {
         }
         if let Some((at, press)) = left.press {
             // A press in a field selects its text, which is not taken over.
-            let acts =
-                |id: WidgetId| !matches!(self.widgets[id].kind, Kind::Field(_) | Kind::TextArea(_));
+            let types = |id| {
+                let kind = self.widgets.get(id).map(|w| &w.kind);
+                matches!(kind, Some(Kind::Field(_) | Kind::TextArea(_)))
+            };
             let to = self
                 .same(left, at, &now)
-                .filter(|&(id, keyed)| keyed && acts(id));
+                .filter(|&(id, keyed)| keyed && !types(id));
             self.press = to.map(|(widget, _)| Press { widget, ..press });
         }
         if let Some(gap) = left.gap {
@@ -540,7 +557,8 @@ impl Ui {
             return;
         }
         // The next item of its collection, else the previous one.
-        let around = (at + 1..left.map.items.len()).chain((0..at).rev());
+        let after = (at..left.map.items.len()).skip(1);
+        let around = after.chain((0..at).rev());
         let next = around.filter(|_| lost.member).find_map(|at| {
             let sibling = left.map.items.get(at)?;
             let item = left.map.find(at, now)?;
@@ -572,7 +590,8 @@ impl Ui {
     }
 
     fn takes_focus(&self, id: WidgetId) -> bool {
-        self.widgets[id].is_focusable() && self.is_visible(id) && self.is_sensitive(id)
+        let focusable = self.widgets.get(id).is_some_and(|w| w.is_focusable());
+        focusable && self.is_visible(id) && self.is_sensitive(id)
     }
 
     /// Shows the page of the submenu that was open, if the item that opens it is still there.
@@ -580,19 +599,21 @@ impl Ui {
         let Some(item) = left.opener.and_then(|at| left.map.find(at, now)) else {
             return;
         };
-        let Kind::MenuEntry {
+        let Some(&Kind::MenuEntry {
             mark: Mark::Submenu(page),
             ..
-        } = self.widgets[item.id].kind
+        }) = self.widgets.get(item.id).map(|w| &w.kind)
         else {
             return;
         };
-        let Some(parent) = self.widgets[page].parent else {
+        let parent = self.widgets.get(page).and_then(|w| w.parent);
+        let Some(parent) = parent.and_then(|parent| self.widgets.get(parent)) else {
             return;
         };
-        for menu in self.widgets[parent].children.clone() {
-            if matches!(self.widgets[menu].kind, Kind::Menu) {
-                self.widgets[menu].visible = menu == page;
+        for menu in parent.children.clone() {
+            let widget = self.widgets.get_mut(menu);
+            if let Some(widget) = widget.filter(|w| matches!(w.kind, Kind::Menu)) {
+                widget.visible = menu == page;
             }
         }
     }
@@ -600,8 +621,10 @@ impl Ui {
     /// Puts the scrolls back once the widgets are placed.
     pub(super) fn rescroll(&mut self) {
         for Rescroll { scroll, item, y } in std::mem::take(&mut self.rescrolls) {
-            let dy = self.widgets[item].rect.y - self.widgets[scroll].rect.y - y;
-            self.scroll_by(scroll, dy);
+            let top = |id| self.widgets.get(id).map(|w| w.rect.y);
+            if let (Some(item), Some(view)) = (top(item), top(scroll)) {
+                self.scroll_by(scroll, item - view - y);
+            }
         }
         if let Some(id) = self.revealed.take().filter(|&id| self.focus == Some(id)) {
             self.reveal(id);
