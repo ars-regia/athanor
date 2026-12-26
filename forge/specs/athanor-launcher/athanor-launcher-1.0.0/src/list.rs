@@ -10,7 +10,10 @@ use athanor_search::item::{Group, Hit};
 pub enum Line {
     Top(Hit),
     /// A provider's group carries its application's name; the others are named by the UI.
-    Header { group: Group, title: String },
+    Header {
+        group: Group,
+        title: String,
+    },
     Hit(Hit),
     Indexing,
     /// Not selectable: Enter does nothing on a refused command.
@@ -28,13 +31,25 @@ impl Line {
     /// What identifies the row across answers: the usage key, or the title for rows that
     /// have none.
     pub fn id(&self) -> Option<&str> {
-        self.hit().map(|hit| if hit.key.is_empty() { hit.title.as_str() } else { hit.key.as_str() })
+        self.hit().map(|hit| {
+            if hit.key.is_empty() {
+                hit.title.as_str()
+            } else {
+                hit.key.as_str()
+            }
+        })
     }
 }
 
 pub fn lines(rows: &Rows) -> Vec<Line> {
     if let Some(why) = rows.refused {
-        return vec![Line::Header { group: Group::Command, title: String::new() }, Line::Refused(why)];
+        return vec![
+            Line::Header {
+                group: Group::Command,
+                title: String::new(),
+            },
+            Line::Refused(why),
+        ];
     }
     let mut lines: Vec<Line> = rows.top.iter().cloned().map(Line::Top).collect();
     let mut indexing = rows.indexing;
@@ -43,7 +58,10 @@ pub fn lines(rows: &Rows) -> Vec<Line> {
             lines.push(Line::Indexing);
             indexing = false;
         }
-        lines.push(Line::Header { group: section.group, title: section.title.clone() });
+        lines.push(Line::Header {
+            group: section.group,
+            title: section.title.clone(),
+        });
         lines.extend(section.hits.iter().cloned().map(Line::Hit));
         if indexing && section.group == Group::Files {
             lines.push(Line::Indexing);
@@ -59,8 +77,11 @@ pub fn lines(rows: &Rows) -> Vec<Line> {
 /// The selectable row `delta` rows away from `from`, stopping at the ends; the first one
 /// when nothing is selected.
 pub fn step(lines: &[Line], from: Option<usize>, delta: i32) -> Option<usize> {
-    let selectable: Vec<usize> = (0..lines.len()).filter(|&index| lines[index].hit().is_some()).collect();
-    let Some(from) = from.and_then(|from| selectable.iter().position(|&index| index == from)) else {
+    let selectable: Vec<usize> = (0..lines.len())
+        .filter(|&index| lines[index].hit().is_some())
+        .collect();
+    let Some(from) = from.and_then(|from| selectable.iter().position(|&index| index == from))
+    else {
         return selectable.first().copied();
     };
     let last = selectable.len().saturating_sub(1);
@@ -96,7 +117,9 @@ mod tests {
             tier: Tier::Prefix,
             score: 0,
             learned: false,
-            action: Action::Copy { text: key.to_owned() },
+            action: Action::Copy {
+                text: key.to_owned(),
+            },
         }
     }
 
@@ -104,9 +127,21 @@ mod tests {
         Rows {
             top: Some(hit(Group::Apps, "app:firefox.desktop")),
             sections: vec![
-                Section { group: Group::Apps, title: String::new(), hits: vec![hit(Group::Apps, "app:files.desktop")] },
-                Section { group: Group::Files, title: String::new(), hits: vec![hit(Group::Files, "file:///a")] },
-                Section { group: Group::Providers, title: "Calculator".into(), hits: vec![hit(Group::Providers, "")] },
+                Section {
+                    group: Group::Apps,
+                    title: String::new(),
+                    hits: vec![hit(Group::Apps, "app:files.desktop")],
+                },
+                Section {
+                    group: Group::Files,
+                    title: String::new(),
+                    hits: vec![hit(Group::Files, "file:///a")],
+                },
+                Section {
+                    group: Group::Providers,
+                    title: "Calculator".into(),
+                    hits: vec![hit(Group::Providers, "")],
+                },
             ],
             indexing,
             refused: None,
@@ -116,36 +151,62 @@ mod tests {
     #[test]
     fn the_top_hit_comes_first_and_every_section_has_a_header() {
         let lines = lines(&rows(false));
-        let shape: Vec<&str> = lines.iter().map(|line| match line {
-            Line::Top(_) => "top",
-            Line::Header { .. } => "header",
-            Line::Hit(_) => "hit",
-            Line::Indexing => "indexing",
-            Line::Refused(_) => "refused",
-        }).collect();
-        assert_eq!(shape, ["top", "header", "hit", "header", "hit", "header", "hit"]);
-        assert!(matches!(&lines[5], Line::Header { group: Group::Providers, title } if title == "Calculator"));
+        let shape: Vec<&str> = lines
+            .iter()
+            .map(|line| match line {
+                Line::Top(_) => "top",
+                Line::Header { .. } => "header",
+                Line::Hit(_) => "hit",
+                Line::Indexing => "indexing",
+                Line::Refused(_) => "refused",
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            ["top", "header", "hit", "header", "hit", "header", "hit"]
+        );
+        assert!(
+            matches!(&lines[5], Line::Header { group: Group::Providers, title } if title == "Calculator")
+        );
     }
 
     #[test]
     fn indexing_is_said_where_the_files_are_or_would_be() {
         let with_files = lines(&rows(true));
-        assert!(matches!(with_files[5], Line::Indexing), "after the file rows, before the providers");
+        assert!(
+            matches!(with_files[5], Line::Indexing),
+            "after the file rows, before the providers"
+        );
         let mut no_files = rows(true);
         no_files.sections.remove(1);
         let without = lines(&no_files);
-        assert!(matches!(without[3], Line::Indexing), "where the file group would be");
-        let only = lines(&Rows { indexing: true, ..Rows::default() });
+        assert!(
+            matches!(without[3], Line::Indexing),
+            "where the file group would be"
+        );
+        let only = lines(&Rows {
+            indexing: true,
+            ..Rows::default()
+        });
         assert!(matches!(only.as_slice(), [Line::Indexing]));
     }
 
     #[test]
     fn a_refused_command_is_its_header_and_one_row_nothing_can_select() {
-        let refused = Rows { refused: Some(Refusal::Quoting), ..rows(true) };
+        let refused = Rows {
+            refused: Some(Refusal::Quoting),
+            ..rows(true)
+        };
         let lines = lines(&refused);
         assert!(matches!(
             lines.as_slice(),
-            [Line::Header { group: Group::Command, .. }, Line::Refused(Refusal::Quoting)]
+            [
+                Line::Header {
+                    group: Group::Command,
+                    ..
+                },
+                Line::Refused(Refusal::Quoting)
+            ]
         ));
         assert_eq!(reselect(&lines, None), None, "Enter has nothing to run");
     }
@@ -158,7 +219,11 @@ mod tests {
         assert_eq!(step(&lines, Some(6), 1), Some(6), "the last row stays");
         assert_eq!(step(&lines, Some(2), -1), Some(0));
         assert_eq!(step(&lines, Some(0), -5), Some(0));
-        assert_eq!(step(&lines, Some(0), 5), Some(6), "a page moves over five rows at most");
+        assert_eq!(
+            step(&lines, Some(0), 5),
+            Some(6),
+            "a page moves over five rows at most"
+        );
         assert_eq!(step(&[], None, 1), None);
     }
 
@@ -166,7 +231,11 @@ mod tests {
     fn a_new_answer_keeps_the_selected_row_when_it_is_still_there() {
         let lines = lines(&rows(false));
         assert_eq!(reselect(&lines, Some("file:///a")), Some(4));
-        assert_eq!(reselect(&lines, Some("gone")), Some(0), "else the first row");
+        assert_eq!(
+            reselect(&lines, Some("gone")),
+            Some(0),
+            "else the first row"
+        );
         assert_eq!(reselect(&lines, None), Some(0));
         assert_eq!(reselect(&[Line::Indexing], None), None, "nothing to select");
     }
