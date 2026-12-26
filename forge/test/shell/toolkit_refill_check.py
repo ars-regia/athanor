@@ -9,7 +9,7 @@ names.
   the focus on the way;
 - Enter there again moves the item to the end, in a `Ui` put in place of the other as it is, with
   the focus set by the application: the same object still, and no change of the focus;
-- Enter on "Forget" of the second item removes it, by filling the list again: no control has the
+- Enter on "Forget" of the first item removes it, by filling the list again: no control has the
   focus, Enter then acts on nothing, and Tab goes to the item that followed.
 """
 
