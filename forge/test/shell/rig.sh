@@ -953,6 +953,7 @@ build-layout)
         -e CARGO_TARGET_DIR=/out/target -w /repo "$(build_image)" \
         bash -c 'cargo clippy --locked -p athanor-layout -p athanor-layout-chooser -p athanor-unit --all-targets -- -D warnings \
                  && cargo test --locked -p athanor-layout -p athanor-layout-chooser -p athanor-unit \
+                 && dbus-run-session -- cargo test --locked -p athanor-layout-chooser -- --ignored \
                  && cargo build --release --locked -p athanor-layout-chooser \
                  && install -m 0755 /out/target/release/athanor-layout-chooser /out/bin/'
     ;;
