@@ -85,8 +85,9 @@ struct Choices {
 struct Buttons {
     /// The dialog these answer.
     id: u64,
-    /// The action the confirming button carries out, what blocks it and what it says.
-    confirms: (Ask, Vec<String>, String),
+    /// What the buttons that act would do: the action, what blocks it, what the confirming
+    /// button says and what the firmware button says.
+    confirms: (Ask, Vec<String>, String, Option<String>),
     cancel: WidgetId,
     confirm: WidgetId,
     firmware: Option<WidgetId>,
@@ -1257,7 +1258,12 @@ fn dialog_ui(appearance: &Appearance, view: &DialogView) -> (Ui, Buttons) {
         ui,
         Buttons {
             id: view.id,
-            confirms: (view.ask, view.blockers.clone(), view.confirm.clone()),
+            confirms: (
+                view.ask,
+                view.blockers.clone(),
+                view.confirm.clone(),
+                view.firmware.clone(),
+            ),
             cancel,
             confirm,
             firmware,
@@ -1270,11 +1276,12 @@ fn dialog_ui(appearance: &Appearance, view: &DialogView) -> (Ui, Buttons) {
 fn carry_dialog(shown: Option<(&Ui, &Buttons)>, ui: &mut Ui, new: &Buttons) {
     let kept = shown.and_then(|(shown, buttons)| {
         let focus = shown.focus()?;
+        // Another action, another blocker or another label makes another button.
+        let unchanged = buttons.confirms == new.confirms;
         let same = if Some(focus) == buttons.firmware {
-            new.firmware
+            new.firmware.filter(|_| unchanged)
         } else if focus == buttons.confirm {
-            // Another action, another blocker or another label is another button.
-            (buttons.confirms == new.confirms).then_some(new.confirm)
+            unchanged.then_some(new.confirm)
         } else {
             Some(new.cancel)
         };
@@ -1646,6 +1653,25 @@ mod tests {
         carry_dialog(Some((&shown, &open)), &mut drawn, &buttons);
         assert_eq!(drawn.release_key(Key::Text(" ".into())), None);
         assert_eq!(drawn.focus(), Some(buttons.cancel));
+
+        // The firmware button the same: a new blocker, or another label, is another button.
+        let blocked = DialogView {
+            blockers: anyway.blockers.clone(),
+            ..power_off(10, true)
+        };
+        let relabelled = DialogView {
+            firmware: Some("Restart to Firmware Setup Anyway".into()),
+            ..power_off(10, true)
+        };
+        for next in [blocked, relabelled] {
+            let (mut shown, open) = dialog_ui(&appearance, &power_off(10, true));
+            let (x, y) = centre(&shown, open.firmware.expect("offered"));
+            shown.pointer_press(x, y, PointerButton::Primary);
+            let (mut drawn, buttons) = dialog_ui(&appearance, &next);
+            carry_dialog(Some((&shown, &open)), &mut drawn, &buttons);
+            let (x, y) = centre(&drawn, buttons.firmware.expect("offered"));
+            assert_eq!(drawn.pointer_release(x, y, PointerButton::Primary), None);
+        }
     }
 
     /// M25f: the same for a Space held on the focused button.
