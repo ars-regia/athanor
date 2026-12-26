@@ -38,6 +38,8 @@ use crate::network::{password_acceptable, Secrets, Security};
 
 /// The namespace of the dialog's layer surface, and of the dimmed overlays.
 pub const NAMESPACE: &str = "athanor-polkit-agent";
+/// The namespace of the surface that asks for the overlay layer at the start ([`probe`]).
+pub const PROBE_NAMESPACE: &str = "athanor-polkit-agent-probe";
 /// The dialog's least width, in logical pixels.
 const WIDTH: f32 = 420.0;
 /// Between the island's fill and its children.
@@ -88,9 +90,20 @@ impl View {
                 .collect(),
             selected,
             action_id: text::line(action_id, text::SUMMARY_CHARS),
-            command_line: command_line.map(|line| text::line(line, text::SUMMARY_CHARS)),
+            command_line: command_line.map(command),
         }
     }
+}
+
+/// The command line as one safe line, with an ellipsis after it when it is longer than what is
+/// shown: the person is told that they do not see all of it.
+fn command(line: &str) -> String {
+    let mut shown = text::line(line, text::SUMMARY_CHARS + 1);
+    if let Some((cut, _)) = shown.char_indices().nth(text::SUMMARY_CHARS) {
+        shown.truncate(cut);
+        shown.push('…');
+    }
+    shown
 }
 
 /// The widgets the agent changes once the dialog is open.
@@ -151,6 +164,28 @@ pub fn dim_options() -> LayerOptions {
     options.namespace = NAMESPACE.to_owned();
     options.anchor = Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT;
     options.exclusive_zone = -1;
+    options.keyboard = KeyboardInteractivity::None;
+    options.input_region = Some(Vec::new());
+    options
+}
+
+/// The surface by which the agent learns, before it registers, whether the compositor lets it show
+/// a password window (LP11): one transparent pixel, with no widget.
+#[must_use]
+pub fn probe() -> Ui {
+    let mut theme = Theme::default();
+    theme.background = Rgba([0, 0, 0, 0]);
+    theme.margin = 0.0;
+    Ui::new("", theme, i18n::is_rtl())
+}
+
+/// The layer of [`probe`]: the dialog's, with neither the keyboard nor the pointer.
+#[must_use]
+pub fn probe_options() -> LayerOptions {
+    let mut options = LayerOptions::new(Layer::Overlay);
+    options.namespace = PROBE_NAMESPACE.to_owned();
+    options.anchor = Anchor::empty();
+    options.exclusive_zone = 0;
     options.keyboard = KeyboardInteractivity::None;
     options.input_region = Some(Vec::new());
     options
@@ -631,6 +666,23 @@ mod tests {
     }
 
     #[test]
+    fn a_command_line_that_is_cut_says_so() {
+        let shown = |line: &str| {
+            View::new("m", "a", Some(line), None, &["ada"], 0)
+                .command_line
+                .expect("a command line")
+        };
+        let whole = "é".repeat(text::SUMMARY_CHARS);
+        assert_eq!(shown(&whole), whole, "at the limit, all of it is shown");
+        assert_eq!(
+            shown(&format!("{whole}\u{202E}\n")),
+            whole,
+            "hidden ones do not count"
+        );
+        assert_eq!(shown(&format!("{whole}x")), format!("{whole}…"));
+    }
+
+    #[test]
     fn the_program_line_is_shown_only_when_polkitd_names_the_program() {
         let named = view(&["ada"]);
         let mut unnamed = named.clone();
@@ -886,5 +938,15 @@ mod tests {
         assert_eq!(dim_options.layer, Layer::Overlay);
         assert_eq!(dim_options.keyboard, KeyboardInteractivity::None);
         assert_eq!(dim_options.input_region, Some(Vec::new()));
+    }
+
+    #[test]
+    fn the_probe_asks_for_the_dialogs_layer_and_shows_and_takes_nothing() {
+        let options = probe_options();
+        assert_eq!(options.layer, dialog_options().layer);
+        assert_eq!(options.keyboard, KeyboardInteractivity::None);
+        assert_eq!(options.input_region, Some(Vec::new()));
+        let (width, height) = probe().layout();
+        assert!(width <= 1.0 && height <= 1.0, "{width}x{height}");
     }
 }

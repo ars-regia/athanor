@@ -3,11 +3,13 @@
 //! attempt with polkit's helper.
 //!
 //! **Start** (D42). `Application::start` runs after Sal's connection and first roundtrip, once
-//! Sulphur has read the executable: the process turns non-dumpable there, and only then asks the
-//! bus thread to register, so no cookie reaches the agent before. `READY=1` follows polkitd's
-//! acceptance of the registration (doc_session.md, readiness); a failure of either step, or any
-//! fatal report of the bus thread, ends the run non-zero, and the guard's restart registers the
-//! agent again (LP11, SN6).
+//! Sulphur has read the executable: the process turns non-dumpable there. Then an invisible
+//! surface on the overlay layer asks whether the compositor lets this process show a password
+//! window ([`Grant`]), and only once it does is the bus thread asked to register, so no cookie
+//! reaches the agent before. `READY=1` follows polkitd's acceptance of the registration
+//! (doc_session.md, readiness), so it says both; a failure of any step, or any fatal report of the
+//! bus thread, ends the run non-zero, and the guard's restart registers the agent again (LP11,
+//! SN6): its new connection is checked again by the compositor.
 //!
 //! **A request** is shown while it is the queue's current one: a dimmed overlay on every output,
 //! then the dialog, opened with no output so that Sulphur places it on the active one (plan,
@@ -113,6 +115,41 @@ impl Turn {
     }
 }
 
+/// Whether the compositor grants this process the overlay layer, which it settles once for each
+/// connection (doc_own_stack.md, OS4) and tells only by closing a surface it refuses. `S` is the
+/// surface's id.
+#[derive(Debug, PartialEq, Eq)]
+enum Grant<S> {
+    /// No surface was opened yet.
+    Untried,
+    /// The surface that asks is open.
+    Asked(S),
+    /// The compositor accepted it: the agent may register.
+    Held,
+}
+
+impl<S: Copy + PartialEq> Grant<S> {
+    /// Whether to open the surface that asks: not yet done, and with an output to open it on.
+    fn untried(&self, outputs: usize) -> bool {
+        *self == Grant::Untried && outputs > 0
+    }
+
+    /// `surface` was drawn, which follows the compositor's configure: `true` when it is the one
+    /// that asks, and the grant is held from now on.
+    fn accepted(&mut self, surface: S) -> bool {
+        let accepted = *self == Grant::Asked(surface);
+        if accepted {
+            *self = Grant::Held;
+        }
+        accepted
+    }
+
+    /// Whether the compositor's close of `surface` refuses the grant.
+    fn refused_by(&self, surface: S) -> bool {
+        *self == Grant::Asked(surface)
+    }
+}
+
 /// The dialog of the current request.
 struct Shown {
     dialog: Option<SurfaceId>,
@@ -138,11 +175,12 @@ struct Asked {
 pub struct Agent {
     reports: Receiver<Report>,
     bus: Bus,
-    /// Wakes the loop, for a failure of `start` to reach the first turn at once.
+    /// Wakes the loop, for the first turn to follow `start` at once.
     ping: Ping,
     watch: Watch,
-    /// What `start` could not do, which ends the run at the first turn.
+    /// What ends the run at the next turn: what `start` could not do, or a fatal report.
     failure: Option<String>,
+    grant: Grant<SurfaceId>,
     queue: Queue,
     /// The answer polkitd waits for, by request.
     replies: Vec<(Cookie, Reply)>,
@@ -173,6 +211,7 @@ impl Agent {
             ping,
             watch,
             failure: None,
+            grant: Grant::Untried,
             // Locked until logind's hint is read (plan, section 3.3).
             queue: Queue::new(true),
             replies: Vec::new(),
@@ -192,6 +231,18 @@ impl Agent {
     #[must_use]
     pub fn failure(&self) -> Option<&str> {
         self.failure.as_deref()
+    }
+
+    /// Opens the surface that asks the compositor for the overlay layer, once an output is known.
+    fn ask_grant(&mut self, shell: &mut Shell) {
+        if !self.grant.untried(shell.outputs().count()) {
+            return;
+        }
+        match shell.open_layer(dialog::probe(), dialog::probe_options(), None) {
+            Ok(probe) => self.grant = Grant::Asked(probe),
+            Err(error) => shell
+                .fail(format!("cannot ask the compositor for the overlay layer: {error}").into()),
+        }
     }
 
     fn report(&mut self, shell: &mut Shell, report: Report) {
@@ -705,17 +756,13 @@ fn dims(shell: &mut Shell) -> Vec<SurfaceId> {
 impl Application for Agent {
     /// Sal calls it once, after the connection to the compositor and its first roundtrip and
     /// before any surface opens. Sulphur has read the agent's executable by then, so the process
-    /// turns non-dumpable here, then asks the bus thread to register (D42). A failure of either
-    /// is fatal at the first turn: the agent never runs unregistered nor dumpable.
+    /// turns non-dumpable here, before the registration that `drawn` asks for (D42). A failure is
+    /// fatal at the first turn, which the ping brings at once: the agent never runs dumpable.
     fn start(&mut self) -> Vec<(athanor_sal::Ui, athanor_sal::driver::Role)> {
         if let Err(error) = nix::sys::prctl::set_dumpable(false) {
             self.failure = Some(format!("cannot make the process non-dumpable: {error}"));
-        } else if !self.bus.register() {
-            self.failure = Some("the bus thread has ended before the registration".into());
         }
-        if self.failure.is_some() {
-            self.ping.ping();
-        }
+        self.ping.ping();
         Vec::new()
     }
 
@@ -761,9 +808,21 @@ impl Application for Agent {
         if let Some(failure) = self.failure.take() {
             return shell.fail(failure.into());
         }
+        self.ask_grant(shell);
         self.step(shell);
         self.show(shell);
         self.follow_keyboard(shell);
+    }
+
+    /// The compositor accepted the surface that asked for the overlay layer: it closes, and the
+    /// agent registers.
+    fn drawn(&mut self, shell: &mut Shell, surface: SurfaceId) {
+        if self.grant.accepted(surface) {
+            shell.close(surface);
+            if !self.bus.register() {
+                shell.fail("the bus thread has ended before the registration".into());
+            }
+        }
     }
 
     /// The control is active again as the keyboard enters, before Sal draws it. That it left is
@@ -777,10 +836,18 @@ impl Application for Agent {
         }
     }
 
-    /// The compositor closed the dialog, as Sulphur does for a client its allow-list does not
-    /// grant the overlay layer, or its output left: the request fails, a network one with
-    /// `NoSecrets`.
+    /// The surface that asks for the overlay layer closed: the compositor does not grant it, as
+    /// Sulphur does not to a client its allow-list does not name, or its output left before the
+    /// answer. The two look the same here, and either ends the run before the agent registers. The
+    /// dialog closed later: its output left, since a grant holds for as long as the connection, and
+    /// the request fails, a network one with `NoSecrets`.
     fn closed(&mut self, shell: &mut Shell, surface: SurfaceId) {
+        if self.grant.refused_by(surface) {
+            return shell.fail(
+                "the surface that asks for the overlay layer was closed, refused by the compositor or gone with its output: exiting (LP11)"
+                    .into(),
+            );
+        }
         if let Some(asked) = &mut self.asked {
             asked.dims.retain(|&dim| dim != surface);
             if asked.dialog == Some(surface) {
@@ -824,6 +891,29 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn the_agent_registers_only_once_the_overlay_layer_is_granted() {
+        let mut grant = Grant::Untried;
+        assert!(!grant.untried(0), "no output, nothing to ask on");
+        assert!(grant.untried(1));
+        assert!(!grant.accepted(1) && !grant.refused_by(1), "nothing asked");
+
+        grant = Grant::Asked(1);
+        assert!(!grant.untried(1), "asked once");
+        assert!(grant.refused_by(1), "a close while it asks refuses");
+        assert!(
+            !grant.refused_by(2) && !grant.accepted(2),
+            "another surface"
+        );
+        assert_eq!(grant, Grant::Asked(1));
+
+        assert!(grant.accepted(1));
+        assert_eq!(grant, Grant::Held);
+        assert!(!grant.accepted(1), "it registers once");
+        assert!(!grant.refused_by(1), "a close once held refuses nothing");
+        assert!(!grant.untried(1));
+    }
 
     /// What the helper received since the last read, waiting at most 200 ms for it.
     fn received(helper: &mut UnixStream) -> Vec<u8> {

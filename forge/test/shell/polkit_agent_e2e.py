@@ -35,15 +35,24 @@ with NOTIFY_SOCKET at a datagram socket of this script's. It must show, in order
   it shown; at Super+Escape with the menu open again the field is not focused, its text is hidden
   and the keys typed do not reach it; shown again after the unlock, Escape cancels it.
 
-Then the same binary runs from rig-other-polkit-agent.service, a unit no allow-list line names:
-the compositor refuses its dialog the overlay layer and closes it, and polkitd's call is
-answered Failed.
+Then, READY=1 only from an agent that can show a prompt:
+
+- the agent's origin check is left unanswered by the fake user manager, so the compositor refuses
+  it the overlay layer: it ends with an error within the unit's TimeoutStartSec=, never registered
+  and never ready; started again with the check answered, it is ready and shows a dialog;
+- killed while the session is locked and started again, it is ready while locked, and a request
+  made then is shown after the unlock. The compositor itself is locked, through
+  ext-session-lock-v1, and logind's hint says so too;
+- the same binary from rig-other-polkit-agent.service, a unit no allow-list line names: the
+  compositor closes its surface on the overlay layer, and it ends as the first one did.
 """
 
 import os
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -60,10 +69,12 @@ from atspi_check import (
     walk,
 )
 from polkit_agent_session import (
+    IN_UNIT,
     LOCKED,
     LOCKOUT,
     PKEXEC,
     PASSWORD,
+    UNIT,
     QUIET,
     REFUSAL,
     SECURITY,
@@ -75,6 +86,7 @@ from polkit_agent_session import (
     start_agent,
     until,
 )
+from fake_systemd import UNANSWERED
 from ring_check import MINIMUM, luminance, read_png
 
 TAG = os.environ.get("RIG_TAG", "polkit-agent-e2e")
@@ -82,10 +94,11 @@ LOG = Path(f"/out/{TAG}-check.log")
 NOTIFY = "/run/polkit-agent-notify.socket"
 # Under the agent's 2 s timeout for a call of its own (bus.rs, ASK).
 HOLD = 1.5
+# The unit's TimeoutStartSec=, in seconds.
+START = 15
 WTYPE = ["/repo/forge/test/shell/in-unit.sh", "rig-wtype.service", "/usr/bin/wtype"]
 GRIM = ["/repo/forge/test/shell/in-unit.sh", "rig-grim.service", "/usr/bin/grim"]
 CANCELLED = "org.freedesktop.PolicyKit1.Error.Cancelled"
-FAILED = "org.freedesktop.PolicyKit1.Error.Failed"
 GENERIC = "Sorry, that did not work. Try again."
 # A test value, long enough for WPA.
 WIFI_PASSWORD = "rigwifitest"
@@ -108,6 +121,64 @@ if libc.ptrace(PTRACE_ATTACH, pid, None, None) == 0:
 else:
     attach = errno.errorcode.get(ctypes.get_errno(), "error")
 print(environ, attach)
+"""
+# Locks the compositor's session, and unlocks it at a line on stdin: Wayland's raw wire protocol,
+# as dumpable_client.py, since the rig has no Wayland binding for Python. It shows no surface, so
+# the outputs are blank while it holds the lock.
+LOCKER = r"""
+import os, socket, struct, sys
+
+wire = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+wire.settimeout(20)
+wire.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], os.environ["WAYLAND_DISPLAY"]))
+DISPLAY, REGISTRY, LISTED, MANAGER, LOCK, UNLOCKED = range(1, 7)
+NAME = b"ext_session_lock_manager_v1\0"
+
+def request(obj, opcode, payload=b""):
+    wire.sendall(struct.pack("=II", obj, (8 + len(payload)) << 16 | opcode) + payload)
+
+def read():
+    data = b""
+    while True:
+        while len(data) < 8 or len(data) < struct.unpack_from("=I", data, 4)[0] >> 16:
+            chunk = wire.recv(4096)
+            if not chunk:
+                sys.exit("the compositor closed the connection")
+            data += chunk
+        obj, word = struct.unpack_from("=II", data)
+        opcode, body, data = word & 0xFFFF, data[8 : word >> 16], data[word >> 16 :]
+        if (obj, opcode) == (DISPLAY, 0):
+            sys.exit(f"the compositor sent wl_display.error: {body!r}")
+        if (obj, opcode) == (LOCK, 1):
+            sys.exit("the compositor finished the lock")
+        yield obj, opcode, body
+
+events = read()
+# get_registry, then sync: the globals are listed before it is done.
+request(DISPLAY, 1, struct.pack("=I", REGISTRY))
+request(DISPLAY, 0, struct.pack("=I", LISTED))
+manager = None
+for obj, opcode, body in events:
+    if obj == LISTED:
+        break
+    if (obj, opcode) == (REGISTRY, 0) and body[8 : 8 + len(NAME)] == NAME:
+        manager = body[:4]
+if manager is None:
+    sys.exit("the session lock is not offered")
+padded = NAME.ljust(-(-len(NAME) // 4) * 4, b"\0")
+bound = struct.pack("=I", len(NAME)) + padded + struct.pack("=II", 1, MANAGER)
+request(REGISTRY, 0, manager + bound)
+request(MANAGER, 1, struct.pack("=I", LOCK))
+while next(events)[:2] != (LOCK, 0):
+    pass
+print("locked", flush=True)
+sys.stdin.readline()
+# unlock_and_destroy, then sync: `finished` in the meantime ends the script with an error.
+request(LOCK, 2)
+request(DISPLAY, 0, struct.pack("=I", UNLOCKED))
+while next(events)[0] != UNLOCKED:
+    pass
+print("unlocked", flush=True)
 """
 
 
@@ -166,17 +237,20 @@ class Notifications:
             datagram = self.notify.recv(4096)
             self.received.append((time.monotonic(), datagram))
 
+    def ready(self):
+        """The times of arrival of READY=1; a run of a minute sends RESTART_RESET=1 too."""
+        return [time for time, datagram in self.received if datagram == b"READY=1"]
 
-def ready_after_registration(system, notifications):
-    """READY=1 arrives once polkitd has answered the registration, never while it is held."""
-    name = system.registered()
-    called, answered = system.registrations[0][:2]
+
+def ready_after_registration(system, notifications, count=1):
+    """The `count`th READY=1 arrives once polkitd has answered the `count`th registration, never
+    while it is held."""
+    name = system.registered(count)
+    called, answered = system.registrations[count - 1][:2]
     if answered - called < HOLD - 0.25:
         fail(f"polkitd's hold of {HOLD} s did not hold the registration")
-    until("the agent sent no notification", lambda: notifications.received)
-    received, datagram = notifications.received[0]
-    if datagram != b"READY=1":
-        fail(f"the first notification is {datagram!r}, not READY=1")
+    until("the agent never said READY=1", lambda: len(notifications.ready()) >= count)
+    received = notifications.ready()[count - 1]
     if received < answered:
         fail("READY=1 came before polkitd accepted the registration")
     note(
@@ -471,23 +545,135 @@ def field_menu(system, helper, name, Atspi):
         fail("Escape did not cancel the request")
 
 
-def refused_from_another_unit(system):
-    other = start_agent("rig-other-polkit-agent.service")
+def start_ready_agent(unit=UNIT):
+    return start_agent(unit, env=dict(os.environ, NOTIFY_SOCKET=NOTIFY))
+
+
+def ends_without_ready(system, notifications, unit, why):
+    """The agent of `unit`, refused the overlay layer because `why`, ends with an error of its own
+    within the unit's bound, and neither asks polkitd to register it nor says READY=1."""
+    calls, ready = len(system.registration_calls), len(notifications.ready())
+    agent = start_ready_agent(unit)
+    started = time.monotonic()
     try:
-        name = system.registered(2)
-        system.begin(name, "rig-cookie-3", {}, [0])
-        result = system.answered("rig-cookie-3")
-        if result != FAILED:
-            fail(f"the agent of another unit answered {result}, not Failed")
-        log = Path(f"/out/{TAG}-compositor.log").read_text(errors="replace")
-        if "not granted them was closed" not in log:
-            fail("the compositor did not close the dialog of the agent of another unit")
-        note(
-            "from rig-other-polkit-agent.service: the overlay layer refused, the request Failed"
+        status = agent.wait(START)
+    except subprocess.TimeoutExpired:
+        status = None
+        agent.terminate()
+        agent.wait(TIMEOUT)
+    took = time.monotonic() - started
+    # What the agent sent just before it ended may still be on its way here.
+    time.sleep(1)
+    calls = len(system.registration_calls) - calls
+    ready = len(notifications.ready()) - ready
+    if calls or ready:
+        fail(
+            f"{why}: the agent asked to register {calls} times and said READY=1 {ready} times"
+        )
+    if status is None or status <= 0:
+        fail(f"{why}: the agent did not end with an error in {START} s: {status}")
+    note(
+        f"{why}: it ended with {status} after {took:.1f} s, never asked to register and not"
+        " ready"
+    )
+
+
+def cancelled_dialog(system, cookie, Atspi):
+    """The dialog of `cookie` is open with its field focused, and Escape cancels it."""
+    until(
+        f"{cookie}: no dialog with its field focused", lambda: field(Atspi) == (True, 0)
+    )
+    press("-k", "Escape")
+    if system.answered(cookie) != CANCELLED:
+        fail(f"Escape answered {cookie} {system.results[cookie]}")
+
+
+def an_unanswered_check_is_not_ready(system, notifications, Atspi):
+    """Returns the agent started once the check is answered again, which runs on."""
+    UNANSWERED.write_text(UNIT, encoding="utf-8")
+    try:
+        ends_without_ready(
+            system, notifications, UNIT, "the origin check left unanswered"
         )
     finally:
-        other.terminate()
-        other.wait(TIMEOUT)
+        UNANSWERED.unlink()
+    count = len(system.registrations) + 1
+    agent = start_ready_agent()
+    try:
+        name = ready_after_registration(system, notifications, count)
+        system.begin(name, "rig-cookie-6", {}, [0])
+        cancelled_dialog(system, "rig-cookie-6", Atspi)
+    except BaseException:
+        agent.terminate()
+        raise
+    note("started again with the check answered: ready, and its dialog shown")
+    return agent
+
+
+def lock_compositor():
+    """The compositor's session locked by a client of the allow-list's athanor-lock line, a copy of
+    this interpreter at /usr/bin/athanor-lock as in compositor_e2e.py's dumpable()."""
+    with tempfile.TemporaryDirectory() as directory:
+        interpreter = Path(directory) / "athanor-lock"
+        shutil.copy2(os.path.realpath(sys.executable), interpreter)
+        locker = subprocess.Popen(
+            [IN_UNIT, "athanor-lock.service", str(interpreter), "-I", "-c", LOCKER],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        # The client waits at most 20 s for the compositor, and then ends.
+        if locker.stdout.readline() != "locked\n":
+            locker.kill()
+            fail(f"the compositor did not lock: {locker.wait(TIMEOUT)}")
+    return locker
+
+
+def unlock_compositor(locker):
+    """The lock was held until now: the client ends with an error if the compositor took it."""
+    out, _ = locker.communicate("\n", timeout=TIMEOUT)
+    if locker.returncode != 0 or out != "unlocked\n":
+        fail(f"the lock did not last until the unlock: {locker.returncode}")
+
+
+def ready_while_locked(system, notifications, agent, Atspi):
+    """`agent`, killed while the session is locked, is ready again before the unlock. The lock is
+    the compositor's own, so READY=1 proves that the overlay layer is granted under it; logind's
+    hint, which the agent holds its requests on, follows it as athanor-lock sets it."""
+    locker = lock_compositor()
+    system.lock(True)
+    agent.kill()
+    agent.wait(TIMEOUT)
+    count = len(system.registrations) + 1
+    agent = start_ready_agent()
+    try:
+        name = ready_after_registration(system, notifications, count)
+        system.begin(name, "rig-cookie-7", {}, [0])
+        time.sleep(1)
+        if field(Atspi) is not None:
+            fail("a dialog is shown while the session is locked")
+        unlock_compositor(locker)
+        system.lock(False)
+        cancelled_dialog(system, "rig-cookie-7", Atspi)
+    finally:
+        locker.kill()
+        system.lock(False)
+        agent.terminate()
+        agent.wait(TIMEOUT)
+    note(
+        "killed while the compositor is locked: ready again under the lock, the request shown"
+        " after the unlock"
+    )
+
+
+def refused_from_another_unit(system, notifications):
+    log = Path(f"/out/{TAG}-compositor.log")
+    closed = "not granted them was closed"
+    before = log.read_text(errors="replace").count(closed)
+    unit = "rig-other-polkit-agent.service"
+    ends_without_ready(system, notifications, unit, f"from {unit}")
+    if log.read_text(errors="replace").count(closed) <= before:
+        fail("the compositor did not close the surface of the agent of another unit")
 
 
 def main():
@@ -515,7 +701,7 @@ def main():
     notify = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
     notify.bind(NOTIFY)
     notifications = Notifications(notify)
-    agent = start_agent(env=dict(os.environ, NOTIFY_SOCKET=NOTIFY))
+    agent = start_ready_agent()
     try:
         name = ready_after_registration(system, notifications)
         not_attachable(agent)
@@ -529,7 +715,9 @@ def main():
     finally:
         agent.terminate()
         agent.wait(TIMEOUT)
-    refused_from_another_unit(system)
+    agent = an_unanswered_check_is_not_ready(system, notifications, Atspi)
+    ready_while_locked(system, notifications, agent, Atspi)
+    refused_from_another_unit(system, notifications)
 
 
 if __name__ == "__main__":

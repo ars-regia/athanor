@@ -1,16 +1,21 @@
 //! The bus thread against a private `dbus-daemon`, a fake logind and a fake polkitd (the plan of
 //! LP18 step 5, P4): the registration and what it carries, readiness only after it, calls in
 //! flight, each answer under the name polkitd reads, the sender check (T4), the exit on a change
-//! of polkitd, and the session's `LockedHint`; and against a fake NetworkManager, the secret
-//! agent of LP12: its registration, the sender check and what each request answers.
+//! of polkitd or the end of any connection, and the session's `LockedHint`; and against a fake
+//! NetworkManager, the secret agent of LP12: its registration, the sender check and what each
+//! request answers.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::future::poll_fn;
+use std::io::{self, BufRead, BufReader};
+use std::net::Shutdown;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::{env, fs, process};
 
@@ -24,8 +29,9 @@ use athanor_polkit_agent::network::{
 use tokio::runtime::Runtime;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
+use zbus::export::futures_core::Stream;
 use zbus::message::Header;
-use zbus::{Connection, DBusError, Message, OwnedObjectPath, OwnedVariant, Variant};
+use zbus::{Connection, DBusError, Message, MessageStream, OwnedObjectPath, OwnedVariant, Variant};
 use zeroize::Zeroizing;
 
 const SESSION_PATH: &str = "/org/freedesktop/login1/session/c1";
@@ -57,17 +63,7 @@ impl TestBus {
         fs::create_dir_all(&dir).expect("mkdir");
         // A configuration of its own: `--session` reads the host's, which on a system running
         // dbus-broker has no <listen> element.
-        let config = dir.join("bus.conf");
-        fs::write(
-            &config,
-            format!(
-                "<busconfig><type>session</type><listen>unix:path={}</listen>\
-                 <policy context=\"default\"><allow send_destination=\"*\"/>\
-                 <allow receive_sender=\"*\"/><allow own=\"*\"/></policy></busconfig>",
-                dir.join("bus").display()
-            ),
-        )
-        .expect("bus.conf");
+        let config = Self::configure(&dir, "");
         let mut daemon = Command::new("dbus-daemon")
             .args(["--nofork", "--nopidfile", "--print-address"])
             .arg(format!("--config-file={}", config.display()))
@@ -84,13 +80,84 @@ impl TestBus {
             dir,
         }
     }
+
+    /// Writes the daemon's configuration, with `rule` last in its policy, and returns its path.
+    fn configure(dir: &Path, rule: &str) -> PathBuf {
+        let config = dir.join("bus.conf");
+        fs::write(
+            &config,
+            format!(
+                "<busconfig><type>session</type><listen>unix:path={}</listen>\
+                 <policy context=\"default\"><allow send_destination=\"*\"/>\
+                 <allow receive_sender=\"*\"/><allow own=\"*\"/>{rule}</policy></busconfig>",
+                dir.join("bus").display()
+            ),
+        )
+        .expect("bus.conf");
+        config
+    }
+
+    fn kill(&mut self) {
+        let _ = self.daemon.kill();
+        let _ = self.daemon.wait();
+    }
 }
 
 impl Drop for TestBus {
     fn drop(&mut self) {
-        let _ = self.daemon.kill();
-        let _ = self.daemon.wait();
+        self.kill();
         let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// A socket in front of the private bus: it forwards every connection byte for byte, in the order
+/// they were made, and cuts one when told. The daemon and the other connections stay up.
+struct Relay {
+    address: String,
+    clients: Arc<Mutex<Vec<UnixStream>>>,
+}
+
+impl Relay {
+    fn start(bus: &TestBus) -> Relay {
+        let path = bus.dir.join("relay");
+        let listener = UnixListener::bind(&path).expect("the relay's socket");
+        let upstream = bus.dir.join("bus");
+        let clients = Arc::new(Mutex::new(Vec::new()));
+        let accepted = Arc::clone(&clients);
+        std::thread::spawn(move || {
+            for client in listener.incoming() {
+                let client = client.expect("a connection to the relay");
+                let bus = UnixStream::connect(&upstream).expect("the private bus");
+                let copy = |stream: &UnixStream| stream.try_clone().expect("a descriptor");
+                accepted.lock().expect("clients").push(copy(&client));
+                Self::forward(copy(&client), copy(&bus));
+                Self::forward(bus, client);
+            }
+        });
+        Relay {
+            address: format!("unix:path={}", path.display()),
+            clients,
+        }
+    }
+
+    /// Forwards until either side ends, then ends the other.
+    fn forward(mut from: UnixStream, mut to: UnixStream) {
+        std::thread::spawn(move || {
+            // An end or an error of either side both end the pair.
+            let _ = io::copy(&mut from, &mut to);
+            let _ = to.shutdown(Shutdown::Both);
+        });
+    }
+
+    fn connections(&self) -> usize {
+        self.clients.lock().expect("clients").len()
+    }
+
+    /// Cuts the connection made `n`th, counted from 0.
+    fn cut(&self, n: usize) {
+        self.clients.lock().expect("clients")[n]
+            .shutdown(Shutdown::Both)
+            .expect("cut");
     }
 }
 
@@ -245,6 +312,26 @@ impl World {
     /// As `start`; with `hold`, polkitd answers the registration only once `release` is
     /// notified.
     fn start_held(locked: Option<bool>, refuse: bool, named: bool, hold: bool) -> World {
+        World::start_at(locked, refuse, named, hold, |bus| bus.address.clone())
+    }
+
+    /// An unlocked session and a named polkitd, with the agent alone behind a relay.
+    fn start_relayed() -> (World, Relay) {
+        let mut relay = None;
+        let world = World::start_at(Some(false), false, true, false, |bus| {
+            relay.insert(Relay::start(bus)).address.clone()
+        });
+        (world, relay.expect("the relay"))
+    }
+
+    /// As `start_held`, with the agent on the bus's address that `address` gives.
+    fn start_at(
+        locked: Option<bool>,
+        refuse: bool,
+        named: bool,
+        hold: bool,
+        address: impl FnOnce(&TestBus) -> String,
+    ) -> World {
         let release = Arc::new(Notify::new());
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -288,7 +375,7 @@ impl World {
             (logind, polkitd)
         });
         let (reports_tx, reports) = channel();
-        let agent = Bus::spawn(&bus.address, LOCALE, reports_tx, || {}).expect("bus thread");
+        let agent = Bus::spawn(&address(&bus), LOCALE, reports_tx, || {}).expect("bus thread");
         World {
             agent: Some(agent),
             reports,
@@ -335,6 +422,11 @@ impl World {
 
     /// logind's `LockedHint` turns `locked`, with its `PropertiesChanged`.
     fn change_locked(&self, locked: bool) {
+        self.write_locked(locked, true);
+    }
+
+    /// logind's `LockedHint` turns `locked`, with its `PropertiesChanged` if `announced`.
+    fn write_locked(&self, locked: bool, announced: bool) {
         self.runtime.block_on(async {
             let session = self
                 .logind
@@ -343,6 +435,9 @@ impl World {
                 .await
                 .expect("session");
             session.get_mut().await.locked = Some(locked);
+            if !announced {
+                return;
+            }
             session
                 .get()
                 .await
@@ -350,6 +445,64 @@ impl World {
                 .await
                 .expect("PropertiesChanged");
         });
+    }
+
+    /// The bus takes `rule` as the last of its policy, for the connections it already has too.
+    fn reconfigure(&self, rule: &str) {
+        TestBus::configure(&self.bus.dir, rule);
+        self.runtime
+            .block_on(self.logind.call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "ReloadConfig",
+                &(),
+            ))
+            .expect("ReloadConfig");
+    }
+
+    /// Every error the bus itself answers from now on, to any connection.
+    fn bus_errors(&self) -> MessageStream {
+        self.runtime.block_on(async {
+            let monitor = Self::connect(&self.bus).await;
+            let errors = MessageStream::from(&monitor);
+            monitor
+                .call_method(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    Some("org.freedesktop.DBus.Monitoring"),
+                    "BecomeMonitor",
+                    &(vec!["type='error',sender='org.freedesktop.DBus'"], 0u32),
+                )
+                .await
+                .expect("BecomeMonitor");
+            errors
+        })
+    }
+
+    /// Waits until the bus has refused a subscription, a call of `AddMatch`.
+    fn subscription_refused(&self, errors: &mut MessageStream) {
+        let refused = async {
+            loop {
+                let message = poll_fn(|cx| Pin::new(&mut *errors).poll_next(cx))
+                    .await
+                    .expect("the monitor's connection")
+                    .expect("a message");
+                let header = message.header();
+                if header
+                    .error_name()
+                    .is_some_and(|name| *name == ACCESS_DENIED)
+                {
+                    let text: String = message.body().deserialize().expect("the error's text");
+                    if text.contains("member=\"AddMatch\"") {
+                        return;
+                    }
+                }
+            }
+        };
+        self.runtime
+            .block_on(async { tokio::time::timeout(WAIT, refused).await })
+            .expect("no subscription was refused");
     }
 
     fn seen(&self) -> Seen {
@@ -780,6 +933,59 @@ fn polkitd_taking_its_name_after_the_agent_started_ends_nothing() {
     });
 }
 
+/// Any connection that ends, ends the agent, whatever still works on the others: its restart opens
+/// them all again. The relay counts what the agent opens, so this test fails for a connection added
+/// later until it is cut here too.
+#[test]
+fn each_connection_the_agent_holds_ends_it_when_it_is_cut() {
+    within_30s(|| {
+        let ended = [0, 1, 2].map(|n| {
+            let (world, relay) = World::start_relayed();
+            assert!(matches!(world.next(), Report::Locked(false)));
+            let agent = world.registered();
+            // With nothing cut, the agent answers.
+            world.probe(&agent);
+            assert_eq!(relay.connections(), 3);
+            relay.cut(n);
+            let report = world.reports.recv_timeout(Duration::from_secs(5));
+            matches!(report, Ok(Report::Fatal(Fatal::BusLost)))
+        });
+        assert_eq!(
+            ended, [true; 3],
+            "ended by the cut of each connection, in the order the agent opens them"
+        );
+    });
+}
+
+#[test]
+fn a_lost_bus_ends_the_agent() {
+    within_30s(|| {
+        let mut world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        world.registered();
+        world.bus.kill();
+        assert!(matches!(world.next(), Report::Fatal(Fatal::BusLost)));
+    });
+}
+
+/// polkitd's call ends with an error, never with a completion, and the answer the main loop gives
+/// afterwards reaches no one.
+#[test]
+fn a_request_open_when_the_connection_is_cut_is_refused_once() {
+    within_30s(|| {
+        let (world, relay) = World::start_relayed();
+        assert!(matches!(world.next(), Report::Locked(false)));
+        let agent = world.registered();
+        let call = world.begin(&world.polkitd, &agent, "a");
+        let begin = world.begun();
+        relay.cut(0);
+        assert!(matches!(world.next(), Report::Fatal(Fatal::BusLost)));
+        assert!(matches!(world.next(), Report::Fatal(Fatal::Ended)));
+        assert!(world.outcome(call).is_err());
+        assert!(!begin.reply.send(Answer::Completed), "someone still waits");
+    });
+}
+
 #[test]
 fn the_locked_hint_is_read_at_start_and_followed() {
     within_30s(|| {
@@ -795,6 +1001,17 @@ fn a_locked_hint_that_cannot_be_read_counts_as_locked() {
     within_30s(|| {
         let world = World::start(None, false, true);
         assert!(matches!(world.next(), Report::Locked(true)));
+    });
+}
+
+/// A failed read is tried again: the hint logind then has is reported, with no signal of a change.
+#[test]
+fn a_locked_hint_read_again_after_a_failure_is_reported() {
+    within_30s(|| {
+        let world = World::start(None, false, true);
+        assert!(matches!(world.next(), Report::Locked(true)));
+        world.write_locked(false, false);
+        assert!(matches!(world.next(), Report::Locked(false)));
     });
 }
 
@@ -1159,6 +1376,28 @@ fn without_networkmanager_polkit_is_ready_and_a_refused_registration_is_tried_ag
         assert_eq!(nm.registration().0, agent, "the refused one");
         assert_eq!(nm.registration().0, agent, "tried again");
         // Still polkit's agent: a cancel reaches the main loop.
+        world.probe(&agent);
+    });
+}
+
+/// LP12: a failure of the agent's own side is tried again too. Here the bus refuses the
+/// subscription to NetworkManager's owner, then allows it.
+#[test]
+fn the_network_agent_registers_again_after_its_task_failed() {
+    within_30s(|| {
+        let world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        let nm = world.networkmanager(0);
+        let mut errors = world.bus_errors();
+        world.reconfigure(
+            "<deny send_interface=\"org.freedesktop.DBus\" send_member=\"AddMatch\"/>",
+        );
+        let agent = world.registered();
+        world.subscription_refused(&mut errors);
+        assert!(nm.registered.try_recv().is_err(), "the task did not fail");
+        world.reconfigure("");
+        assert_eq!(nm.registration(), (agent.clone(), AGENT_ID.to_owned()));
+        // polkit was served all along.
         world.probe(&agent);
     });
 }

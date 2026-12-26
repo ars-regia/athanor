@@ -8,11 +8,16 @@
 //! (D42): no cookie reaches the agent before then. Three connections, so that no reply is awaited
 //! on a connection whose messages the same task drains (issue #1035):
 //! - `serve` serves the object and sends the registration, since polkitd calls back the sender of
-//!   the registration; it subscribes to nothing. NetworkManager's secret agent is served and
-//!   registered on it too, once polkitd has accepted the agent (`network`, LP12);
+//!   the registration. NetworkManager's secret agent is served and registered on it too, once
+//!   polkitd has accepted the agent (`network`, LP12);
 //! - `query` asks logind and the bus;
 //! - `watch` receives `NameOwnerChanged` for polkitd's and NetworkManager's names and the
 //!   session's `PropertiesChanged`.
+//!
+//! **The end of a connection.** Each one is opened with a signal stream on its own unique name
+//! ([`open`]), and the end of any of them ends the thread: polkitd and NetworkManager forget an
+//! agent whose connection has gone, and only a new start registers it again. No signal matches
+//! while the connection lives, so the stream holds back no reply on it.
 //!
 //! **Who may call the object** (plan, section 1, item 4; T4). polkit's bus policy lets only the
 //! user `polkitd` call the interface; the object checks too, on every call, that the sender is
@@ -26,7 +31,8 @@
 //!
 //! **The lock** (plan, section 3.3; T5). The session's `LockedHint` is read once the thread
 //! watches its changes, and again on each `PropertiesChanged` of the session. A hint that cannot
-//! be read counts as locked, which only delays a dialog.
+//! be read counts as locked, which only delays a dialog, and is read again with back-off until
+//! logind answers ([`Hint`]).
 //!
 //! **The answer** (plan, section 1, item 2). Each `BeginAuthentication` hands its request to the
 //! main loop with a [`Reply`] and waits for it, so calls in flight do not block one another. The
@@ -35,9 +41,10 @@
 //! Cancelled`).
 //!
 //! Every report goes on a channel, then `wake` wakes the main loop. The thread ends on a lost
-//! bus, a session that is not ours, a failed registration or a change of polkitd, each reported
-//! as a [`Fatal`], and a guard dropped as it ends sends [`Fatal::Ended`] whatever the cause: the
-//! main loop exits non-zero, and the guard's restart registers the agent again (LP11, SN6).
+//! connection to the bus, a session that is not ours, a failed registration or a change of polkitd,
+//! each reported as a [`Fatal`], and a guard dropped as it ends sends [`Fatal::Ended`] whatever the
+//! cause: the main loop exits non-zero, and the guard's restart registers the agent again (LP11,
+//! SN6).
 
 use std::collections::HashMap;
 use std::future::poll_fn;
@@ -52,6 +59,7 @@ use athanor_bus_api::polkit::PolkitSubject;
 use athanor_unit::logind::{our_session, SessionProxy, SESSION};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
+use tokio::time::{sleep_until, Instant};
 use zbus::export::futures_core::Stream;
 use zbus::message::Header;
 use zbus::names::{ErrorName, OwnedUniqueName};
@@ -279,13 +287,14 @@ async fn run(
     mut asked: UnboundedReceiver<()>,
 ) -> zbus::Result<Option<Fatal>> {
     let builder = || zbus::connection::Builder::address(address).method_timeout(ASK);
-    let Some(serve) = connect(builder()).await else {
+    let Some((serve, mut serve_end)) = open(builder()).await else {
         return Ok(Some(Fatal::BusLost));
     };
-    let Some(query) = connect(builder()).await else {
+    let Some((query, mut query_end)) = open(builder()).await else {
         return Ok(Some(Fatal::BusLost));
     };
-    let Some(watch) = connect(zbus::connection::Builder::address(address)).await else {
+    let Some((watch, mut watch_end)) = open(zbus::connection::Builder::address(address)).await
+    else {
         return Ok(Some(Fatal::BusLost));
     };
 
@@ -322,7 +331,12 @@ async fn run(
         .await?
         .receive_properties_changed_with_args(&[(0, SESSION)])
         .await?;
-    if !outbox.send(Report::Locked(locked_hint(&session).await)) {
+    let mut hint = Hint {
+        session,
+        again: None,
+        attempts: 0,
+    };
+    if !outbox.send(Report::Locked(hint.read().await)) {
         return Ok(None);
     }
 
@@ -361,7 +375,7 @@ async fn run(
                 // The session's changes were not read while the registration was awaited: the
                 // hint is read again before the agent is ready, so that its first request is
                 // gated on the hint of now.
-                if !outbox.send(Report::Locked(locked_hint(&session).await))
+                if !outbox.send(Report::Locked(hint.read().await))
                     || !outbox.send(Report::Registered)
                 {
                     break;
@@ -376,9 +390,8 @@ async fn run(
                 ));
             }
             changed = next(&mut owners) => {
-                // A signal stream ends only with its connection.
                 let Some(changed) = changed else {
-                    return Ok(Some(Fatal::BusLost));
+                    return Ok(lost("watch"));
                 };
                 if changed.args()?.old_owner().is_some() {
                     eprintln!("<3>athanor-polkit-agent: polkitd's name lost its owner or changed it");
@@ -387,12 +400,22 @@ async fn run(
             }
             changed = next(&mut changes) => {
                 if changed.is_none() {
-                    return Ok(Some(Fatal::BusLost));
+                    return Ok(lost("watch"));
                 }
-                if !outbox.send(Report::Locked(locked_hint(&session).await)) {
+                if !outbox.send(Report::Locked(hint.read().await)) {
                     break;
                 }
             }
+            () = hint.due() => {
+                let locked = hint.read().await;
+                // A read that fails again changes nothing: the session already counts as locked.
+                if hint.again.is_none() && !outbox.send(Report::Locked(locked)) {
+                    break;
+                }
+            }
+            _ = next(&mut serve_end) => return Ok(lost("serve")),
+            _ = next(&mut query_end) => return Ok(lost("query")),
+            _ = next(&mut watch_end) => return Ok(lost("watch")),
         }
     }
 
@@ -435,28 +458,80 @@ async fn register(
     Ok(sender.to_owned().into())
 }
 
-/// The session's `LockedHint`, or `true`, logged, when it cannot be read.
-async fn locked_hint(session: &SessionProxy<'_>) -> bool {
-    match session.locked_hint().await {
-        Ok(locked) => locked,
-        Err(error) => {
-            eprintln!(
-                "<4>athanor-polkit-agent: logind's LockedHint cannot be read, so the session counts as locked: {error}"
-            );
-            true
+/// The session's `LockedHint`, and when it is read again after a read that failed.
+struct Hint<'a> {
+    session: SessionProxy<'a>,
+    /// Set while the last read failed.
+    again: Option<Instant>,
+    /// The reads that failed since the last that succeeded.
+    attempts: u32,
+}
+
+impl Hint<'_> {
+    /// The hint, or `true` when it cannot be read: the first failure is logged, and each one
+    /// sets when to read it again.
+    async fn read(&mut self) -> bool {
+        match self.session.locked_hint().await {
+            Ok(locked) => {
+                self.again = None;
+                self.attempts = 0;
+                locked
+            }
+            Err(error) => {
+                if self.attempts == 0 {
+                    eprintln!(
+                        "<4>athanor-polkit-agent: logind's LockedHint cannot be read, so the session counts as locked; trying again: {error}"
+                    );
+                }
+                // At most 30 s past now: an Instant does not overflow there.
+                self.again = Instant::now().checked_add(network::backoff(self.attempts));
+                self.attempts = self.attempts.saturating_add(1);
+                true
+            }
+        }
+    }
+
+    /// Returns when the hint is to be read again, never while the last read stands.
+    async fn due(&self) {
+        match self.again {
+            Some(at) => sleep_until(at).await,
+            None => std::future::pending().await,
         }
     }
 }
 
-/// A connection to the bus, or `None`, logged, when the bus cannot be reached.
-async fn connect(builder: zbus::connection::Builder<'_>) -> Option<Connection> {
-    match builder.build().await {
-        Ok(connection) => Some(connection),
+/// A connection to the bus with the stream that ends as it does, or `None`, logged, when the bus
+/// cannot be reached. The one way the thread opens a connection, so that none ends unnoticed. The
+/// stream is of the signals about the connection's own unique name, none of which comes while it
+/// lives.
+async fn open(
+    builder: zbus::connection::Builder<'_>,
+) -> Option<(Connection, zbus::fdo::NameOwnerChangedStream)> {
+    let opened = async {
+        let connection = builder.build().await?;
+        let name = connection
+            .unique_name()
+            .ok_or_else(|| zbus::Error::Failure("the bus gave no unique name".into()))?
+            .to_string();
+        let end = zbus::fdo::DBusProxy::new(&connection)
+            .await?
+            .receive_name_owner_changed_with_args(&[(0, name.as_str())])
+            .await?;
+        Ok::<_, zbus::Error>((connection, end))
+    };
+    match opened.await {
+        Ok(opened) => Some(opened),
         Err(error) => {
             eprintln!("<3>athanor-polkit-agent: cannot connect to the system bus: {error}");
             None
         }
     }
+}
+
+/// The end of the thread's connection `name`, logged.
+fn lost(name: &str) -> Option<Fatal> {
+    eprintln!("<3>athanor-polkit-agent: the connection {name} to the system bus ended");
+    Some(Fatal::BusLost)
 }
 
 pub(crate) async fn next<S: Stream + Unpin>(stream: &mut S) -> Option<S::Item> {
