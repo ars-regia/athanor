@@ -660,7 +660,9 @@ fn build(
     let mut acts = Vec::new();
     let mut switch = None;
     match page.confirm() {
+        // The roots' keys tell the sheet from the question: no focus or press passes between them.
         None => {
+            ui.set_key(Ui::ROOT, "sheet");
             let heading = ui.inline(frame, [0.0, 0.0]);
             ui.set_spacing(heading, Some(HEADING_SPACING));
             // The seal is decoration: the title says it.
@@ -708,6 +710,7 @@ fn build(
             focus_back(&mut ui, switch, &acts, back_to);
         }
         Some((request, (asked, label))) => {
+            ui.set_key(Ui::ROOT, "question");
             let text = ui.add(frame, Kind::Label(asked));
             wrap(&mut ui, text);
             ui.set_text_style(text, style.title.clone());
@@ -994,6 +997,35 @@ mod tests {
             after.set_focus(None);
             after.carry(&before);
             assert_eq!(after.focus(), Some(now[at]), "control {at}");
+        }
+    }
+
+    /// The sheet and the question that takes its place are two views, by their roots' keys: the
+    /// focus on "Restart to update", which both have, never passes from one to the other.
+    #[test]
+    fn the_sheet_and_its_question_are_two_views() {
+        let pages = [
+            (Page::Sheet, "sheet"),
+            (Page::Confirm(Request::Apply), "question"),
+        ];
+        let restart = |widgets: &Widgets| {
+            let mut acts = widgets.acts.iter();
+            let found = acts.find(|(_, act)| {
+                matches!(act, Act::Ask(Request::Apply) | Act::Send(Request::Apply))
+            });
+            found.map(|(button, _)| *button)
+        };
+        for (from, key) in pages {
+            for (to, _) in pages {
+                let (mut before, was) = built(&shown([true; 3]), from, None);
+                before.set_key(Ui::ROOT, key);
+                before.set_focus(restart(&was));
+                assert!(before.focus().is_some());
+                let (mut after, now) = built(&shown([true; 3]), to, None);
+                after.carry(&before);
+                let kept = restart(&now).filter(|_| from == to);
+                assert_eq!(after.focus(), kept, "{from:?} to {to:?}");
+            }
         }
     }
 
