@@ -24,7 +24,9 @@ as_unit exec the client inside it, so it is the first process there), ExecStart 
 of the line of LIST, the compositor's allow-list, that names the unit, FragmentPath
 /usr/lib/systemd/user/<unit> and the image's one drop-in. A unit whose name starts with
 "rig-user-" is answered as one the user defined, under ~/.config/systemd/user, which the
-compositor refuses. Each answer of GetUnitByPIDFD is a JSON line in LOG: {"origin": unit or
+compositor refuses. While the file UNANSWERED holds the name of a unit, GetUnitByPIDFD for that
+unit is recorded and never answered, as by a user manager that hangs; there is no such file
+unless a scene writes one. Each answer of GetUnitByPIDFD is a JSON line in LOG: {"origin": unit or
 null, "pid", "bus"}. With --origin it starts no unit: StartTransientUnit and Subscribe fail, as
 they do in a rig without the fake, so that only the origin check sees it.
 """
@@ -48,6 +50,8 @@ IMAGE_UNITS = "/usr/lib/systemd/user"
 DROP_IN = f"{IMAGE_UNITS}/service.d/10-timeout-abort.conf"
 USER_UNITS = "rig-user-"
 TEMPLATES = "*@.service"
+# session.sh starts this program, so a scene that wants a unit left unanswered writes a file.
+UNANSWERED = Path("/run/fake-systemd-unanswered")
 
 NODE = Gio.DBusNodeInfo.new_for_xml(f"""
 <node>
@@ -105,6 +109,14 @@ def unit_of(pid):
                 return part, "/".join(parts[: index + 1])
             return None
     return None
+
+
+def unanswered(unit):
+    """Whether the scene asked for `unit` to be left without an answer."""
+    try:
+        return UNANSWERED.read_text(encoding="utf-8").strip() == unit
+    except FileNotFoundError:
+        return False
 
 
 def main_pid(cgroup):
@@ -181,6 +193,8 @@ class Origin:
             )
             return
         unit, cgroup = found
+        if unanswered(unit):
+            return
         path = f"{PATH}/unit/{escape(unit)}"
         self.units[path] = (unit, cgroup)
         self.publish(bus, path, self.on_property)

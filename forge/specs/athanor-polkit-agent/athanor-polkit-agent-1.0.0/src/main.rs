@@ -2,8 +2,9 @@
 //! panic hook first, then starts in the order of LP11, D42 and the plan of LP18 step 5 (section
 //! 3.2): the locale from `LANG`, the confinement while the process has one thread, the event
 //! source, the bus thread, which inherits the confinement, then Sal's loop, whose `start` makes
-//! the process non-dumpable once the compositor has identified it and only then asks the bus
-//! thread to register with polkitd (`athanor_polkit_agent::agent`). Any failure ends it
+//! the process non-dumpable once the compositor has identified it. The bus thread registers with
+//! polkitd only after that, and once the compositor has granted the overlay layer
+//! (`athanor_polkit_agent::agent`). Any failure ends it
 //! non-zero, and the guard's restart brings it back (SN6).
 
 use std::process::ExitCode;
@@ -76,8 +77,8 @@ mod tests {
 
     /// Sal's run needs a compositor, so the hook it calls after the connection is driven here
     /// alone: the only test of this binary, as the flag is the process's. The bus thread, on a
-    /// bus that does not exist, may have ended by the time `start` asks it to register: the
-    /// process turns non-dumpable whatever the bus does, and before it asks.
+    /// bus that does not exist, may have ended by then: the process turns non-dumpable whatever
+    /// the bus does, and `start` does not ask it to register.
     #[test]
     fn the_agent_is_not_dumpable_once_sal_has_connected() {
         let (_source, ping, watch) = Source::new().expect("source");
@@ -90,12 +91,6 @@ mod tests {
             "the agent opens no surface at start"
         );
         assert!(!nix::sys::prctl::get_dumpable().expect("get_dumpable"));
-        assert!(
-            !agent
-                .failure()
-                .is_some_and(|failure| failure.contains("dumpable")),
-            "{:?}",
-            agent.failure()
-        );
+        assert_eq!(agent.failure(), None);
     }
 }
