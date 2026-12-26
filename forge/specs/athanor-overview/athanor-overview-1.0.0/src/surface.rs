@@ -533,6 +533,7 @@ impl Overview {
                 }
                 output.mode = Mode::Leaving;
             }
+            self.forget(surface);
             let from = shell.pose(surface).unwrap_or(Pose::REST);
             let leaving = [
                 shell.set_layer(surface, &options(Mode::Leaving)),
@@ -560,6 +561,7 @@ impl Overview {
             output.mode = Mode::Hidden;
             output.drawn = Drawn::default();
         }
+        self.forget(surface);
         if let Some(ui) = shell.ui_mut(surface) {
             *ui = hidden(&self.appearance);
         }
@@ -572,6 +574,19 @@ impl Overview {
                 tracing::error!(%error, "an overview surface cannot hide");
             }
         }
+    }
+
+    /// Drops what an earlier action left for `surface`, which stops showing the overview.
+    fn forget(&mut self, surface: SurfaceId) {
+        if let Some(output) = self.outputs.get_mut(&surface) {
+            output.notice = None;
+        }
+        self.moving.forget(|m| m.surface == surface);
+    }
+
+    /// Whether `surface` shows the overview now.
+    fn shows(&self, surface: SurfaceId) -> bool {
+        self.outputs.get(&surface).map(|o| o.mode) == Some(Mode::Shown)
     }
 
     /// The session locked (OV10): hidden at once on every output, and every thumbnail gone,
@@ -609,6 +624,9 @@ impl Overview {
     /// Draws the shown overview on `surface` again from the model, keeping the selection and
     /// the keyboard's place.
     fn rebuild(&mut self, shell: &mut Shell, surface: SurfaceId) {
+        if !self.shows(surface) {
+            return;
+        }
         let Some(output) = self.outputs.get(&surface) else {
             return;
         };
@@ -842,6 +860,9 @@ impl Overview {
 
     /// Shows `message` on `surface` and says it.
     fn tell(&mut self, shell: &mut Shell, surface: SurfaceId, message: String) {
+        if !self.shows(surface) {
+            return;
+        }
         if let Some(output) = self.outputs.get_mut(&surface) {
             output.notice = Some(message.clone());
         }
@@ -851,6 +872,9 @@ impl Overview {
 
     /// Says what an action did, and takes away what an earlier one could not do.
     fn did(&mut self, shell: &mut Shell, surface: SurfaceId, message: &str) {
+        if !self.shows(surface) {
+            return;
+        }
         let cleared = self.outputs.get_mut(&surface).and_then(|o| o.notice.take());
         if cleared.is_some() {
             self.rebuild(shell, surface);

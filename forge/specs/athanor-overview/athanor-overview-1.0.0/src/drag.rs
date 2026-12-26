@@ -129,6 +129,11 @@ impl<W: Copy + Eq, S: Copy + Eq, T> Pending<W, S, T> {
         self.moves.push((drop, serial, what));
     }
 
+    /// Forgets the moves `gone` names: there is no surface left to say them on.
+    pub fn forget(&mut self, gone: impl Fn(&T) -> bool) {
+        self.moves.retain(|(.., what)| !gone(what));
+    }
+
     /// Takes the moves the strips now show.
     pub fn shown(&mut self, strips: &[Strip<W, S>]) -> Vec<T> {
         let (done, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.moves)
@@ -268,5 +273,15 @@ mod tests {
         assert_eq!(dropped(&fixed_target, Grab::Workspace(0), Some(2)), None);
         let fixed_source = strip([false, true, true]);
         assert_eq!(dropped(&fixed_source, Grab::Workspace(0), Some(1)), None);
+    }
+
+    #[test]
+    fn a_forgotten_move_is_neither_shown_nor_late() {
+        let mut pending = Pending::default();
+        let strips = [strip([true; 3])];
+        pending.send(Drop::MoveWindow { window: 1, to: 10 }, 1, "gone");
+        pending.forget(|what| *what == "gone");
+        assert!(pending.shown(&strips).is_empty());
+        assert!(pending.due(1).is_none());
     }
 }
