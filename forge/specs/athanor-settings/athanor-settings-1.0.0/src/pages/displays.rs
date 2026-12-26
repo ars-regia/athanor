@@ -594,6 +594,8 @@ impl Displays {
             None => output_name(head),
         };
         let group = ui.add(body, Kind::Group(title.clone()));
+        // The title of a display of the same model may pass to it.
+        ui.set_key(group, &head.name);
         row::heading(ui, group, ctx.look, &title);
         if let Some((_, said)) = self.note.as_ref().filter(|(at, _)| *at == head.name) {
             let note = ui.add(group, Kind::Label(said.clone()));
@@ -1402,6 +1404,36 @@ mod tests {
         assert!(rig.harness.labels().contains(&said));
         let now = rig.harness.switch("Use this display");
         assert_eq!(rig.harness.ui.focus(), Some(now));
+    }
+
+    /// The numbers follow the connected displays, so the name of the first of two of one model
+    /// passes to the second when the first is unplugged. The focus does not pass with it.
+    #[test]
+    fn the_focus_never_passes_to_another_display_of_the_same_model() {
+        let same = |name: &str, x| Head {
+            model: "U2720Q".into(),
+            ..head(name, x)
+        };
+        let both = vec![same("DP-1", 0), same("DP-2", 1920)];
+        let mut rig = rig("same-model", both, false);
+        let switch = |rig: &Rig, name: &str| {
+            let mut controls = rig.page.controls.iter();
+            let found = controls.find(|(_, control)| *control == Control::Enable(name.into()));
+            found.map(|(id, _)| *id)
+        };
+        for gone in ["DP-1", "DP-2"] {
+            let on = switch(&rig, "DP-1");
+            rig.harness.ui.set_focus(on);
+            assert!(on.is_some() && rig.harness.ui.focus() == on);
+            let heads = rig.fake.borrow().heads.clone();
+            rig.fake.borrow_mut().heads.retain(|head| head.name != gone);
+            let before = std::mem::replace(&mut rig.harness, Harness::new());
+            rig.harness.draw(&mut rig.page);
+            rig.harness.ui.carry(&before.ui);
+            assert_eq!(rig.harness.ui.focus(), switch(&rig, "DP-1"), "{gone} went");
+            rig.fake.borrow_mut().heads = heads;
+            rig.harness.draw(&mut rig.page);
+        }
     }
 
     #[test]
