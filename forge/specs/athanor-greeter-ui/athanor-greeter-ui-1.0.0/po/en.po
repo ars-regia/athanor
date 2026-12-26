@@ -13,27 +13,27 @@ msgstr ""
 msgid "The sign-in service sent a reply of {size} bytes, too large to read"
 msgstr "The sign-in service sent a reply of {size} bytes, too large to read"
 
-#: src/auth.rs:229
+#: src/auth.rs:230
 msgid "Checking your credentials…"
 msgstr "Checking your credentials…"
 
-#: src/auth.rs:270
+#: src/auth.rs:271
 msgid "The login service gave an unexpected answer."
 msgstr "The login service gave an unexpected answer."
 
-#: src/auth.rs:280
+#: src/auth.rs:281
 msgid "Too many authentication steps."
 msgstr "Too many authentication steps."
 
-#: src/auth.rs:291
+#: src/auth.rs:292
 msgid "Wrong password"
 msgstr "Wrong password"
 
-#: src/auth.rs:294
+#: src/auth.rs:295
 msgid "The login service refused the sign-in."
 msgstr "The login service refused the sign-in."
 
-#: src/auth.rs:305
+#: src/auth.rs:306
 msgid "The login service cannot be reached."
 msgstr "The login service cannot be reached."
 
@@ -182,36 +182,36 @@ msgstr "Cancel"
 msgid "Keyboard layout: {layout}"
 msgstr "Keyboard layout: {layout}"
 
-#: src/ui.rs:1019
+#: src/ui.rs:1024
 msgid "Enter a user name of at most 256 bytes, without control characters."
 msgstr "Enter a user name of at most 256 bytes, without control characters."
 
-#: src/ui.rs:1030
+#: src/ui.rs:1035
 msgid "The previous sign-in has not ended yet. Wait, or restart the computer."
 msgstr "The previous sign-in has not ended yet. Wait, or restart the computer."
 
-#: src/ui.rs:1043
+#: src/ui.rs:1048
 msgid "Signing in…"
 msgstr "Signing in…"
 
-#: src/ui.rs:1181
+#: src/ui.rs:1186
 msgid "Sign-in was cancelled."
 msgstr "Sign-in was cancelled."
 
-#: src/ui.rs:1189
+#: src/ui.rs:1194
 #, rust-format
 msgid "Sign-in failed: {reason}"
 msgstr "Sign-in failed: {reason}"
 
-#: src/ui.rs:1595
+#: src/ui.rs:1600
 msgid "%A %-d %B"
 msgstr "%A %-d %B"
 
-#: src/ui.rs:1618
+#: src/ui.rs:1623
 msgid "This is taking longer than usual. You can wait, or restart the computer."
 msgstr "This is taking longer than usual. You can wait, or restart the computer."
 
-#: src/ui.rs:1624
+#: src/ui.rs:1629
 #, rust-format
 msgid "Password for {name}"
 msgstr "Password for {name}"

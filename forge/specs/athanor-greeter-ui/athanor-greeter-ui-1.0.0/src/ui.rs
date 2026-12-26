@@ -992,6 +992,11 @@ impl Greeter {
         if self.waiting {
             return;
         }
+        // PAM would count an empty password as a wrong one, towards the lockout: nothing is sent,
+        // and a question stays open.
+        if secret && ui.password_text(field).is_none_or(str::is_empty) {
+            return;
+        }
         // A question of PAM's is open: this is its answer, not a new sign-in.
         if let Some(reply) = self.pending.take() {
             let answer = if secret {
@@ -1987,6 +1992,55 @@ mod tests {
         typed(&greeter, &mut ui, "hunter2");
         greeter.sign_in(&mut ui);
         assert_eq!(request(&greetd).1["type"], "create_session");
+    }
+
+    #[test]
+    fn enter_on_an_empty_password_field_starts_no_sign_in() {
+        let (mut greeter, _runtime, _ping) = greeter_that_runs();
+        let greetd = greetd(&mut greeter, "empty-password");
+        let mut ui = greeter.build().expect("the card");
+        greeter.sign_in(&mut ui);
+        assert!(!greeter.waiting, "nothing was sent");
+        assert!(
+            greeter.status.is_none() && greeter.error.is_none(),
+            "nothing is said"
+        );
+        assert_eq!(ui.announcement(), None);
+        // The same field, filled, signs in: the first request is this one's.
+        typed(&greeter, &mut ui, "hunter2");
+        greeter.sign_in(&mut ui);
+        assert!(greeter.waiting && greeter.turn.owns(1), "the first sign-in");
+        let (_stream, request) = request(&greetd);
+        assert_eq!(request["type"], "create_session");
+        assert_eq!(request["username"], "rig");
+    }
+
+    #[test]
+    fn enter_on_an_empty_hidden_question_leaves_it_open() {
+        let (mut greeter, _runtime, _ping) = greeter();
+        let mut ui = greeter.build().expect("the card");
+        let (reply, mut answer) = oneshot::channel();
+        greeter.ask(&mut ui, Prompt::Secret("Code".into()), reply);
+        greeter.sign_in(&mut ui);
+        assert!(!greeter.waiting && greeter.notices.cancellable);
+        assert_eq!(
+            answer.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty),
+            "neither answered nor dropped"
+        );
+        typed(&greeter, &mut ui, "493021");
+        greeter.sign_in(&mut ui);
+        assert_eq!(answer.try_recv().expect("the answer").as_str(), "493021");
+    }
+
+    #[test]
+    fn an_empty_visible_answer_is_sent() {
+        let (mut greeter, _runtime, _ping) = greeter();
+        let mut ui = greeter.build().expect("the card");
+        let (reply, mut answer) = oneshot::channel();
+        greeter.ask(&mut ui, Prompt::Visible("Press Enter".into()), reply);
+        greeter.sign_in(&mut ui);
+        assert_eq!(answer.try_recv().expect("the answer").as_str(), "");
     }
 
     #[test]

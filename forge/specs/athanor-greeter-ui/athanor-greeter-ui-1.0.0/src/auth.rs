@@ -201,8 +201,9 @@ async fn exchange<C: Conversation>(
         },
     )?;
     // The password typed on the card answers PAM's first secret question and no other: a
-    // further one (a new password, its confirmation) is put to the person in PAM's words.
-    let mut password = password;
+    // further one (a new password, its confirmation) is put to the person in PAM's words. An
+    // empty one answers nothing: PAM would count it as a wrong password.
+    let mut password = password.filter(|password| !password.is_empty());
     // PAM's own error lines, which are the reason of a refusal that follows them.
     let mut pam_errors = Vec::new();
     for _ in 0..MAX_AUTH_STEPS {
@@ -706,6 +707,27 @@ mod tests {
             expected.push(last);
             assert_eq!(kinds(&requests), expected, "left at {leaves_at:?}");
         }
+    }
+
+    #[test]
+    fn an_empty_card_password_is_never_an_answer() {
+        let person = Person::answering(&[PASSWORD]);
+        let (result, requests) = logins(
+            vec![
+                message(AuthMessageType::Secret, "Password: "),
+                Response::Success,
+                Response::Success,
+            ],
+            &person,
+            &[("tester", Some(""))],
+        );
+        assert_eq!(result, Ok(Outcome::SignedIn));
+        assert_eq!(answers(&requests), [Some(PASSWORD.to_string())]);
+        assert_eq!(
+            *person.asked.borrow(),
+            [Prompt::Secret("Password: ".to_string())],
+            "the person is asked instead"
+        );
     }
 
     #[test]

@@ -13,27 +13,27 @@ msgstr ""
 msgid "The sign-in service sent a reply of {size} bytes, too large to read"
 msgstr "Il servizio di accesso ha inviato una risposta di {size} byte, troppo grande da leggere"
 
-#: src/auth.rs:229
+#: src/auth.rs:230
 msgid "Checking your credentials…"
 msgstr "Verifica delle credenziali…"
 
-#: src/auth.rs:270
+#: src/auth.rs:271
 msgid "The login service gave an unexpected answer."
 msgstr "Il servizio di accesso ha dato una risposta inattesa."
 
-#: src/auth.rs:280
+#: src/auth.rs:281
 msgid "Too many authentication steps."
 msgstr "Troppi passaggi di autenticazione."
 
-#: src/auth.rs:291
+#: src/auth.rs:292
 msgid "Wrong password"
 msgstr "Password errata"
 
-#: src/auth.rs:294
+#: src/auth.rs:295
 msgid "The login service refused the sign-in."
 msgstr "Il servizio di accesso ha rifiutato l'accesso."
 
-#: src/auth.rs:305
+#: src/auth.rs:306
 msgid "The login service cannot be reached."
 msgstr "Il servizio di accesso non è raggiungibile."
 
@@ -182,36 +182,36 @@ msgstr "Annulla"
 msgid "Keyboard layout: {layout}"
 msgstr "Disposizione della tastiera: {layout}"
 
-#: src/ui.rs:1019
+#: src/ui.rs:1024
 msgid "Enter a user name of at most 256 bytes, without control characters."
 msgstr "Inserisci un nome utente di al massimo 256 byte, senza caratteri di controllo."
 
-#: src/ui.rs:1030
+#: src/ui.rs:1035
 msgid "The previous sign-in has not ended yet. Wait, or restart the computer."
 msgstr "L'accesso precedente non è ancora terminato. Attendi o riavvia il computer."
 
-#: src/ui.rs:1043
+#: src/ui.rs:1048
 msgid "Signing in…"
 msgstr "Accesso in corso…"
 
-#: src/ui.rs:1181
+#: src/ui.rs:1186
 msgid "Sign-in was cancelled."
 msgstr "Accesso annullato."
 
-#: src/ui.rs:1189
+#: src/ui.rs:1194
 #, rust-format
 msgid "Sign-in failed: {reason}"
 msgstr "Accesso non riuscito: {reason}"
 
-#: src/ui.rs:1595
+#: src/ui.rs:1600
 msgid "%A %-d %B"
 msgstr "%A %-d %B"
 
-#: src/ui.rs:1618
+#: src/ui.rs:1623
 msgid "This is taking longer than usual. You can wait, or restart the computer."
 msgstr "Sta richiedendo più tempo del solito. Puoi attendere o riavviare il computer."
 
-#: src/ui.rs:1624
+#: src/ui.rs:1629
 #, rust-format
 msgid "Password for {name}"
 msgstr "Password di {name}"
