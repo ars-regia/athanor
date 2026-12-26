@@ -4,7 +4,7 @@
 
 use athanor_search::board::Rows;
 use athanor_search::command::Refusal;
-use athanor_search::item::{Group, Hit};
+use athanor_search::item::{Action, Group, Hit};
 
 #[derive(Clone, Debug)]
 pub enum Line {
@@ -28,18 +28,17 @@ impl Line {
         }
     }
 
-    /// What identifies the row across answers: the usage key, or the title for rows that
-    /// have none.
-    pub fn id(&self) -> Option<&str> {
-        self.hit().map(|hit| {
-            if hit.key.is_empty() {
-                hit.title.as_str()
-            } else {
-                hit.key.as_str()
-            }
-        })
+    /// What identifies the row across the answers to one query: its group and what Enter does.
+    /// Not the usage key, which every window of one application shares. A window's index
+    /// holds, as the snapshot is taken once at Show. Two rows equal in both do the same
+    /// thing, so the first stands for either.
+    pub fn id(&self) -> Option<RowId> {
+        self.hit().map(|hit| (hit.group, hit.action.clone()))
     }
 }
+
+/// A row's identity for the selection ([`Line::id`]).
+pub type RowId = (Group, Action);
 
 pub fn lines(rows: &Rows) -> Vec<Line> {
     if let Some(why) = rows.refused {
@@ -94,9 +93,9 @@ pub fn step(lines: &[Line], from: Option<usize>, delta: i32) -> Option<usize> {
 }
 
 /// The row to select in a new answer: the same row when it is still there, else the first.
-pub fn reselect(lines: &[Line], selected: Option<&str>) -> Option<usize> {
+pub fn reselect(lines: &[Line], selected: Option<&RowId>) -> Option<usize> {
     selected
-        .and_then(|id| lines.iter().position(|line| line.id() == Some(id)))
+        .and_then(|id| lines.iter().position(|line| line.id().as_ref() == Some(id)))
         .or_else(|| step(lines, None, 0))
 }
 
@@ -230,9 +229,10 @@ mod tests {
     #[test]
     fn a_new_answer_keeps_the_selected_row_when_it_is_still_there() {
         let lines = lines(&rows(false));
-        assert_eq!(reselect(&lines, Some("file:///a")), Some(4));
+        let id = |key| Line::Hit(hit(Group::Files, key)).id();
+        assert_eq!(reselect(&lines, id("file:///a").as_ref()), Some(4));
         assert_eq!(
-            reselect(&lines, Some("gone")),
+            reselect(&lines, id("gone").as_ref()),
             Some(0),
             "else the first row"
         );

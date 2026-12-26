@@ -17,7 +17,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use athanor_launcher::keys::{self, Command, Key};
-use athanor_launcher::list::{self, Line};
+use athanor_launcher::list::{self, Line, RowId};
 use athanor_launcher::menu::Choice;
 use athanor_launcher::place;
 use athanor_launcher::query::Memory;
@@ -309,7 +309,7 @@ fn put_query(ui: &mut Ui, field: WidgetId, query: &str) -> String {
 #[derive(Default)]
 struct Listed {
     query: String,
-    moved: Option<String>,
+    moved: Option<RowId>,
 }
 
 /// How far the list is scrolled.
@@ -365,13 +365,10 @@ fn put_rows(
         .map(|line| rows::row(ui, list, icons, scale, line))
         .collect();
     ui.layout();
-    if !lines
-        .iter()
-        .any(|line| line.id() == listed.moved.as_deref())
-    {
+    if !lines.iter().any(|line| line.id() == listed.moved) {
         listed.moved = None;
     }
-    let id = listed.moved.as_deref();
+    let id = listed.moved.as_ref();
     if let Some(row) = list::reselect(lines, id).and_then(|index| rows.get(index)) {
         ui.select_row(*row);
     }
@@ -393,16 +390,16 @@ fn tab_row(
     let row = ui.selected(list)?;
     let line = lines.get(rows.iter().position(|id| *id == row)?)?;
     let hit = line.hit()?.clone();
-    listed.moved = line.id().map(str::to_owned);
+    listed.moved = line.id();
     Some((row, hit))
 }
 
 /// An arrow moves the selection to `row`, the line `id`; the row is chosen only when the
 /// selection really moved. Whether it did.
-fn arrow_to(ui: &mut Ui, row: WidgetId, id: Option<&str>, listed: &mut Listed) -> bool {
+fn arrow_to(ui: &mut Ui, row: WidgetId, id: Option<RowId>, listed: &mut Listed) -> bool {
     let moved = ui.select_row(row).is_some();
     if moved {
-        listed.moved = id.map(str::to_owned);
+        listed.moved = id;
     }
     moved
 }
@@ -1067,8 +1064,13 @@ mod tests {
                 .iter()
                 .position(|id| *id == row)
                 .expect("a row of this answer");
-            self.lines[at].id().expect("a selectable row")
+            name(&self.lines[at])
         }
+    }
+
+    /// The key a test's row was made with.
+    fn name(line: &Line) -> &str {
+        &line.hit().expect("a selectable row").key
     }
 
     #[test]
@@ -1083,9 +1085,9 @@ mod tests {
             ),
         ] {
             let mut launcher = Answers::new();
-            let old = first.id().expect("an id").to_owned();
+            let old = name(&first).to_owned();
             assert_eq!(launcher.answer(std::slice::from_ref(&first)), old);
-            let best = better.id().expect("an id").to_owned();
+            let best = name(&better).to_owned();
             assert_eq!(launcher.answer(&[better, first]), best);
         }
     }
@@ -1190,6 +1192,88 @@ mod tests {
             launcher.answer(&[first, line(Group::Apps, "app:b")]),
             "app:a"
         );
+    }
+
+    /// A row whose usage key names more than it: every window of one application has one key,
+    /// and provider rows have none.
+    fn row(group: Group, key: &str, action: Action) -> Line {
+        let Line::Hit(mut hit) = line(group, key) else {
+            unreachable!()
+        };
+        hit.action = action;
+        Line::Hit(hit)
+    }
+
+    fn window(index: usize) -> Line {
+        row(Group::Windows, "window:term", Action::Window { index })
+    }
+
+    fn chosen(launcher: &Answers) -> Action {
+        let at = launcher.ui.selected(launcher.panel.list);
+        let at = launcher.rows.iter().position(|id| Some(*id) == at);
+        let line = &launcher.lines[at.expect("a row is highlighted")];
+        line.hit().expect("a selectable row").action.clone()
+    }
+
+    #[test]
+    fn a_late_answer_keeps_the_window_the_person_moved_to() {
+        let late = line(Group::Files, "file:///late");
+        for after in [
+            [late.clone(), window(0), window(1)],
+            [window(0), window(1), late],
+        ] {
+            let mut launcher = Answers::new();
+            launcher.answer(&[window(0), window(1)]);
+            launcher.step(1);
+            launcher.answer(&after);
+            assert_eq!(chosen(&launcher), Action::Window { index: 1 });
+        }
+    }
+
+    #[test]
+    fn a_panel_laid_out_again_keeps_the_window_the_person_moved_to() {
+        let lines = [window(0), window(1)];
+        let mut launcher = Answers::new();
+        launcher.answer(&lines);
+        launcher.step(1);
+        let look = look::look(&Appearance::default());
+        let (mut ui, again) = panel(&look, false, (1280.0, 800.0), 500.0);
+        let old = Some((&launcher.ui, launcher.panel));
+        let (icons, listed) = (&mut launcher.icons, &mut launcher.listed);
+        launcher.rows = put_rows(&mut ui, again, icons, 1, &lines, listed, old);
+        (launcher.ui, launcher.panel) = (ui, again);
+        assert_eq!(chosen(&launcher), Action::Window { index: 1 });
+    }
+
+    #[test]
+    fn a_window_gone_from_the_answer_hands_the_selection_to_the_best_one() {
+        let late = line(Group::Files, "file:///late");
+        let mut launcher = Answers::new();
+        launcher.answer(&[window(0), window(1)]);
+        launcher.step(1);
+        assert_eq!(launcher.answer(&[late, window(0)]), "file:///late");
+    }
+
+    #[test]
+    fn a_late_answer_keeps_the_provider_row_among_equal_titles() {
+        let provider = |result: &str| {
+            let action = Action::Provider {
+                bus_name: "org.example.Notes".into(),
+                object_path: "/search".into(),
+                result_id: result.into(),
+                terms: vec!["a".into()],
+            };
+            row(Group::Providers, "", action)
+        };
+        let mut launcher = Answers::new();
+        launcher.answer(&[provider("1"), provider("2")]);
+        launcher.step(1);
+        launcher.answer(&[
+            line(Group::Files, "file:///late"),
+            provider("1"),
+            provider("2"),
+        ]);
+        assert_eq!(chosen(&launcher), provider("2").hit().unwrap().action);
     }
 
     #[test]
