@@ -752,15 +752,16 @@ with `Shell::replace_ui`, keeps the focus on the same item, known by its key, or
 name and the labels beside it, and never by its position. An item that cannot be told apart from
 another counts as gone. When the item that had the focus went and it was a row, a menu item or a
 control with a key, the focus passes to its neighbour in the collection; otherwise no control has
-the focus, unless the item had no key and the application gave the focus to another, and Tab goes
-on from that place. A keyed item that is still there but cannot be used keeps the place, and has
-the focus again at the next redraw that finds it usable, unless the person moved on. Its accessible
-object follows the same match. A text field moves and deletes by words, goes to its ends, and
-undoes and redoes its edits; a field that holds a secret is one word to those keys and keeps no
-edit to take back. The Ctrl shortcuts work while a layout that types no Latin letters is active,
-when the keymap also holds one that does. A text reads the way of its first letter, but a field
-that holds a secret reads the way of the interface. `Ui::set_control_names` takes the names of the
-title bar's buttons and of the field menu's items in the application's language; until an
+the focus, unless neither the item nor a container around it had a key and the application gave the
+focus to another, and Tab goes on from that place. A focus that the application sets while it fills
+the view again always wins. A keyed item that is still there but cannot be used keeps the place,
+and has the focus again at the next redraw that finds it usable, unless the person moved on. Its
+accessible object follows the same match. A text field moves and deletes by words, goes to its
+ends, and undoes and redoes its edits; a field that holds a secret is one word to those keys and
+keeps no edit to take back. The Ctrl shortcuts work while a layout that types no Latin letters is
+active, when the keymap also holds one that does. A text reads the way of its first letter, but a
+field that holds a secret reads the way of the interface. `Ui::set_control_names` takes the names
+of the title bar's buttons and of the field menu's items in the application's language; until an
 application calls it they stay in English.
 
 **OS8. The accessibility gate.** No surface moves from GTK4 to the toolkit until, for that surface,
