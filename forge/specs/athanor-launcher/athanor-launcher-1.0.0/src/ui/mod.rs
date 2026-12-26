@@ -392,6 +392,16 @@ fn tab_row(
     Some((row, hit))
 }
 
+/// An arrow moves the selection to `row`, the line `id`; the row is chosen only when the
+/// selection really moved. Whether it did.
+fn arrow_to(ui: &mut Ui, row: WidgetId, id: Option<&str>, listed: &mut Listed) -> bool {
+    let moved = ui.select_row(row).is_some();
+    if moved {
+        listed.moved = id.map(str::to_owned);
+    }
+    moved
+}
+
 /// What a turn opens once an output is known.
 #[derive(Debug, PartialEq)]
 enum Opening {
@@ -711,11 +721,8 @@ impl Launcher {
             self.following = true;
             ui.set_active_descendant(panel.field, Some(panel.list));
         }
-        self.listed.moved = self
-            .lines
-            .get(target)
-            .and_then(|line| line.id().map(str::to_owned));
-        if ui.select_row(row).is_some() {
+        let id = self.lines.get(target).and_then(Line::id);
+        if arrow_to(ui, row, id, &mut self.listed) {
             // The menu belongs to the row it opened on: Enter must never run its choice for
             // another.
             self.close_menu(shell);
@@ -1024,8 +1031,12 @@ mod tests {
         }
 
         /// As the arrows do.
-        fn move_to(&mut self, id: &str) {
-            self.listed.moved = Some(id.to_owned());
+        fn step(&mut self, delta: i32) {
+            let row = self.ui.selected(self.panel.list);
+            let at = self.rows.iter().position(|id| Some(*id) == row);
+            let to = list::step(&self.lines, at, delta).expect("a row to move to");
+            let id = self.lines[to].id();
+            arrow_to(&mut self.ui, self.rows[to], id, &mut self.listed);
         }
 
         fn answer(&mut self, lines: &[Line]) -> &str {
@@ -1114,12 +1125,22 @@ mod tests {
     }
 
     #[test]
+    fn an_arrow_that_moves_nothing_leaves_the_choice_to_the_best_answer() {
+        let web = line(Group::Web, "web");
+        let mut launcher = Answers::new();
+        launcher.answer(std::slice::from_ref(&web));
+        launcher.step(1);
+        let late = line(Group::Files, "file:///late");
+        assert_eq!(launcher.answer(&[late, web]), "file:///late");
+    }
+
+    #[test]
     fn an_edited_query_forgets_the_row_the_person_moved_to() {
         let (first, second) = (line(Group::Apps, "app:a"), line(Group::Apps, "app:b"));
         let mut launcher = Answers::new();
         put_query(&mut launcher.ui, launcher.panel.field, "c");
         launcher.answer(&[first.clone(), second.clone()]);
-        launcher.move_to("app:b");
+        launcher.step(1);
         put_query(&mut launcher.ui, launcher.panel.field, "co");
         assert_eq!(launcher.answer(&[first, second]), "app:a");
     }
@@ -1130,7 +1151,7 @@ mod tests {
         let late = line(Group::Files, "file:///late");
         let mut launcher = Answers::new();
         launcher.answer(&[first.clone(), second.clone()]);
-        launcher.move_to("app:b");
+        launcher.step(1);
         assert_eq!(
             launcher.answer(&[late.clone(), first.clone(), second]),
             "app:b"
