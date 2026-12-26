@@ -1117,6 +1117,8 @@ fn build_list(
         let empty = ui.add(content, Kind::Label(tr("No notifications")));
         ui.set_text_style(empty, style.note.clone());
         ui.set_ink(empty, Some(style.secondary));
+        // It comes and goes, and the switch below stays the same.
+        ui.set_key(empty, "empty");
     } else {
         let scroll = ui.scroll(content, LIST_HEIGHT);
         ui.set_natural_height(scroll, true);
@@ -1514,6 +1516,54 @@ impl Module for Notifications {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The last notification that goes leaves its place to a line of text, over a switch that
+    /// stays. `Ui::carry` passes the focus by the same match as the accessible objects.
+    #[test]
+    fn an_emptied_list_leaves_the_do_not_disturb_switch_the_same() {
+        live(|service, _| {
+            let theme = Theme::default();
+            let mut icons = athanor_apps::sal::Icons::new("Adwaita", theme.text);
+            let mut cx = Cx {
+                icons: &mut icons,
+                theme: &theme,
+                secondary: theme.text,
+                rtl: false,
+                top: true,
+                scale: 1,
+                connector: None,
+            };
+            let mut pictures = Pictures {
+                theme: IconTheme::system("Adwaita"),
+                cache: HashMap::new(),
+            };
+            let style = Style::of(&Appearance::default());
+            let notice = Notice {
+                id: 1,
+                app_name: "Mail".into(),
+                summary: "A message".into(),
+                body: String::new(),
+                actions: Vec::new(),
+                has_default: false,
+                urgency: notices::Urgency::Normal,
+                transient: false,
+                resident: false,
+                desktop_entry: None,
+                picture: Picture::None,
+                popup_ms_left: 0,
+            };
+            service.held.borrow_mut().replace_all(vec![notice]);
+            let (mut before, full) = build_list(&mut cx, &service, &mut pictures, &style);
+            assert!(full.scroll.is_some());
+            before.set_focus(Some(full.switch));
+            assert_eq!(before.focus(), Some(full.switch));
+            service.held.borrow_mut().replace_all(Vec::new());
+            let (mut after, empty) = build_list(&mut cx, &service, &mut pictures, &style);
+            assert!(empty.scroll.is_none());
+            after.carry(&before);
+            assert_eq!(after.focus(), Some(empty.switch));
+        });
+    }
 
     /// NC8: a change the bar did not ask for, as a schedule's, moves its switch; a body of another
     /// type moves nothing. Turned on, it ends the popups the daemon says it silences and no other,

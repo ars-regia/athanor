@@ -540,7 +540,7 @@ fn question(request: Request) -> Option<(String, String)> {
 }
 
 /// What the sheet shows: a change of the state draws it again only when this changes, since a
-/// new drawing moves the focus and announces the refusal again.
+/// new drawing announces the refusal again.
 #[derive(Clone, Debug, PartialEq)]
 struct Shown {
     badge: Badge,
@@ -669,15 +669,15 @@ fn build(
             }
             let title = ui.add(heading, Kind::Label(header(shown.badge)));
             ui.set_text_style(title, style.title.clone());
-            match &shown.sheet {
-                Sheet::Unreadable(why) => {
-                    note(&mut ui, frame, &unreadable_words(*why), style);
-                }
-                Sheet::Read(rows) => {
-                    for line in lines(rows) {
-                        note(&mut ui, frame, &line, style);
-                    }
-                }
+            // The title and the lines change on their own, and the actions below stay the same.
+            ui.set_key(title, "title");
+            let lines = match &shown.sheet {
+                Sheet::Unreadable(why) => vec![unreadable_words(*why)],
+                Sheet::Read(rows) => lines(rows),
+            };
+            for (at, line) in lines.iter().enumerate() {
+                let line = note(&mut ui, frame, line, style);
+                ui.set_key(line, format!("line {at}"));
             }
             if let Some(refusal) = shown.refusal {
                 let words = refusal_words(refusal);
@@ -947,6 +947,54 @@ mod tests {
 
     fn acts(widgets: &Widgets) -> Vec<Act> {
         widgets.acts.iter().map(|(_, act)| *act).collect()
+    }
+
+    /// A check that ends changes the title and the lines, over the switch and the actions that
+    /// stay. `Ui::carry` passes the focus by the same match as the accessible objects.
+    #[test]
+    fn the_end_of_a_check_leaves_the_actions_of_the_sheet_the_same() {
+        let sheet = |checked: bool| {
+            let rows = Rows {
+                version: "1.0".into(),
+                build_time: 1_700_000_000,
+                reason: Reason::Signature,
+                last_check: checked.then_some(1_700_100_000),
+                update: UpdateState::Available,
+                error: None,
+                policy_in_force: true,
+                policy_shipped: true,
+                secure_boot_on: true,
+                restart_to_update: true,
+                go_back: true,
+                automatic_security_updates: true,
+                postponed_until: None,
+                postpone_offered: true,
+            };
+            let badge = if checked {
+                Badge::Check
+            } else {
+                Badge::Attention
+            };
+            let sheet = Sheet::Read(rows);
+            let shown = Shown {
+                badge,
+                sheet,
+                ..shown([true; 3])
+            };
+            let (ui, widgets) = built(&shown, Page::Sheet, None);
+            let acts = widgets.acts.iter().map(|(id, _)| *id);
+            let controls: Vec<WidgetId> = widgets.switch.into_iter().chain(acts).collect();
+            (ui, controls)
+        };
+        for at in 0..4 {
+            let (mut before, was) = sheet(false);
+            before.set_focus(Some(was[at]));
+            assert_eq!(before.focus(), Some(was[at]));
+            let (mut after, now) = sheet(true);
+            after.set_focus(None);
+            after.carry(&before);
+            assert_eq!(after.focus(), Some(now[at]), "control {at}");
+        }
     }
 
     #[test]
