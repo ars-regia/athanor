@@ -14,7 +14,9 @@ StartLimitIntervalSec=0
 Type=notify
 # LP11: a start that never becomes ready ends well before the 60 s athanor-sulphur.service gives
 # the whole session, so it delays the login and never fails it. The compositor's longest check of
-# a client (10 s, OS4) and the registration (2 s) fit.
+# a client (10 s, OS4), then the registration and the read of the hint (2 s each) fit. The agent's
+# first calls to the bus run beside the check and have no bound of their own together: a bus or a
+# logind that answers nearly all of them late ends the start here, and Restart= tries again.
 TimeoutStartSec=15s
 ExecStart=/usr/bin/athanor-polkit-agent
 # LP15: the agent draws with vello_cpu only. Sal's renderer switches would make this build, which
