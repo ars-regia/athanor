@@ -90,9 +90,20 @@ impl View {
                 .collect(),
             selected,
             action_id: text::line(action_id, text::SUMMARY_CHARS),
-            command_line: command_line.map(|line| text::line(line, text::SUMMARY_CHARS)),
+            command_line: command_line.map(command),
         }
     }
+}
+
+/// The command line as one safe line, with an ellipsis after it when it is longer than what is
+/// shown: the person is told that they do not see all of it.
+fn command(line: &str) -> String {
+    let mut shown = text::line(line, text::SUMMARY_CHARS + 1);
+    if let Some((cut, _)) = shown.char_indices().nth(text::SUMMARY_CHARS) {
+        shown.truncate(cut);
+        shown.push('…');
+    }
+    shown
 }
 
 /// The widgets the agent changes once the dialog is open.
@@ -652,6 +663,23 @@ mod tests {
         assert_eq!(hostile.command_line.as_deref(), Some("rm -rf /x"));
         assert_eq!(hostile.program.as_deref(), Some("/usr/bin/evil"));
         assert_eq!(hostile.identities, ["root"]);
+    }
+
+    #[test]
+    fn a_command_line_that_is_cut_says_so() {
+        let shown = |line: &str| {
+            View::new("m", "a", Some(line), None, &["ada"], 0)
+                .command_line
+                .expect("a command line")
+        };
+        let whole = "é".repeat(text::SUMMARY_CHARS);
+        assert_eq!(shown(&whole), whole, "at the limit, all of it is shown");
+        assert_eq!(
+            shown(&format!("{whole}\u{202E}\n")),
+            whole,
+            "hidden ones do not count"
+        );
+        assert_eq!(shown(&format!("{whole}x")), format!("{whole}…"));
     }
 
     #[test]
