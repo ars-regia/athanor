@@ -1727,7 +1727,10 @@ mod tests {
         let said =
             "The previous settings could not be restored: each display is at its preferred mode";
         assert!(rig.harness.labels().contains(&said.to_owned()));
-        assert_eq!(rig.harness.ui.announcement().map(|(text, _)| text), Some(said));
+        assert_eq!(
+            rig.harness.ui.announcement().map(|(text, _)| text),
+            Some(said)
+        );
     }
 
     /// Settings keeps no output file: the state, configuration and data homes stand for the

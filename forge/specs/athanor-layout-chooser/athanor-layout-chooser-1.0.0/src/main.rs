@@ -193,5 +193,4 @@ mod tests {
         assert!(matches!(second(None)?, Claim::First(Some(_))));
         Ok(())
     }
-
 }

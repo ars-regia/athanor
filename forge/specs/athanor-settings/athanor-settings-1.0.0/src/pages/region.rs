@@ -1093,10 +1093,19 @@ territory | Uzbekistan
                    de_DE.iso885915@euro\nuz_UZ.utf8\nuz_UZ.utf8@cyrillic\n";
         let names = language_names(listing, all, |_, word| word.to_owned());
         let name = |locale: &str| names.get(&normalised(locale)).map(String::as_str);
-        assert_eq!(name("be_BY.utf8@latin"), Some("Belarusian (Belarus, latin)"));
-        assert_eq!(name("ca_ES.utf8@valencia"), Some("Catalan (Spain, valencia)"));
+        assert_eq!(
+            name("be_BY.utf8@latin"),
+            Some("Belarusian (Belarus, latin)")
+        );
+        assert_eq!(
+            name("ca_ES.utf8@valencia"),
+            Some("Catalan (Spain, valencia)")
+        );
         assert_eq!(name("de_DE.iso885915@euro"), Some("German (Germany, euro)"));
-        assert_eq!(name("uz_UZ.utf8@cyrillic"), Some("Uzbek (Uzbekistan, cyrillic)"));
+        assert_eq!(
+            name("uz_UZ.utf8@cyrillic"),
+            Some("Uzbek (Uzbekistan, cyrillic)")
+        );
 
         // Two locales that share the 15 characters: neither takes a name that may be the
         // other's.

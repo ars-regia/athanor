@@ -852,7 +852,11 @@ fn localed_is_called_once_per_click_with_the_layouts_the_page_holds() {
     assert_eq!(page.refusal(), None);
     page.leave();
     let ui = window.draw(&mut page);
-    assert!(!has_label(&ui, |text| text.starts_with("Not saved: ")), "{:?}", labels(&ui));
+    assert!(
+        !has_label(&ui, |text| text.starts_with("Not saved: ")),
+        "{:?}",
+        labels(&ui)
+    );
     assert_eq!(snapshot(&config), record);
     assert_eq!(fake.calls.borrow().len(), 2, "once per click");
 }
