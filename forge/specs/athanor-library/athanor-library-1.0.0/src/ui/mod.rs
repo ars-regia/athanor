@@ -290,6 +290,30 @@ fn note_text(failure: Option<&str>, unread: bool, empty: bool) -> String {
         .join("\n")
 }
 
+/// Says what the grid holds: that it is empty, or while the user types how many it shows.
+fn announce_grid(ui: &mut Ui, tiles: usize, typing: bool) {
+    if tiles == 0 {
+        ui.announce(&tr("No applications found"), Priority::Polite);
+    } else if typing {
+        let count = tiles.to_string();
+        ui.announce(
+            &tr_with("Applications: {count}", "count", &count),
+            Priority::Polite,
+        );
+    }
+}
+
+/// Says why the groups are missing together with what the grid has queued: `Ui::announce`
+/// holds one text, so both go in one.
+fn announce_unread(ui: &mut Ui, empty: bool) {
+    let note = note_text(None, true, empty);
+    let text = match ui.announcement() {
+        Some((grid, _)) if !note.contains(grid) => format!("{note}\n{grid}"),
+        _ => note,
+    };
+    ui.announce(&text, Priority::Assertive);
+}
+
 fn put_note(ui: &mut Ui, note: WidgetId, text: &str) {
     ui.set_text(note, text);
     ui.set_visible(note, !text.is_empty());
@@ -428,7 +452,10 @@ impl Library {
         self.fill_sidebar(shell);
         self.set_query(shell, query);
         if self.unread {
-            self.say(shell);
+            let empty = self.tiles.is_empty();
+            if let Some((ui, _)) = self.shown_ui(shell) {
+                announce_unread(ui, empty);
+            }
         }
         shell.report_next_frame(surface);
         self.asked = Some(asked);
@@ -547,15 +574,7 @@ impl Library {
         if let (true, Some(&(first, _))) = (typing, self.tiles.first()) {
             ui.select_row(first);
         }
-        if self.tiles.is_empty() {
-            ui.announce(&tr("No applications found"), Priority::Polite);
-        } else if typing {
-            let count = self.tiles.len().to_string();
-            ui.announce(
-                &tr_with("Applications: {count}", "count", &count),
-                Priority::Polite,
-            );
-        }
+        announce_grid(ui, self.tiles.len(), typing);
     }
 
     /// Shows the note as it is now, and speaks it.
@@ -912,6 +931,21 @@ mod tests {
         assert!(ui.widget(panel.note).rect.h > 0.0);
         put_note(&mut ui, panel.note, &note_text(None, false, false));
         assert!(!ui.is_visible(panel.note));
+    }
+
+    #[test]
+    fn unreadable_groups_and_the_count_are_announced_together() {
+        let look = look::look(&Appearance::default());
+        let (mut ui, _) = panel(&look, false, (1280.0, 800.0));
+        announce_grid(&mut ui, 3, true);
+        announce_unread(&mut ui, false);
+        let both = "Your groups could not be read; the file is left as it is\nApplications: 3";
+        assert_eq!(ui.announcement(), Some((both, Priority::Assertive)));
+        announce_grid(&mut ui, 0, true);
+        announce_unread(&mut ui, true);
+        let once =
+            "Your groups could not be read; the file is left as it is\nNo applications found";
+        assert_eq!(ui.announcement(), Some((once, Priority::Assertive)));
     }
 
     #[test]
