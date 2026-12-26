@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use athanor_layout::favorites;
-use athanor_library::groups::{self, Unchanged};
+use athanor_library::groups::{self, Group, Unchanged};
 use athanor_library::menu::{self, Choice};
 use athanor_library::view::View;
 use athanor_sal::driver::{Shell, SurfaceId};
@@ -158,12 +158,9 @@ impl Library {
             Choice::Open => self.start(shell, app, None),
             Choice::Action(action) => self.start(shell, app, Some(action)),
             Choice::Pin => {
-                let failed = self
-                    .favorites_file
-                    .as_deref()
-                    .and_then(|file| pin(file, &id));
-                if let Some(message) = failed {
-                    self.fail(shell, message);
+                if let Some(file) = self.favorites_file.as_deref() {
+                    pin_into(&mut self.failure, file, &id);
+                    self.say(shell);
                 }
             }
             Choice::AddTo(name) => self.add_to_group(shell, app, &name),
@@ -259,7 +256,7 @@ impl Library {
         let Some(new) = shell.ui(popup).and_then(|ui| ui.field_text(field)) else {
             return;
         };
-        match groups::rename_in(&file, &old, &new) {
+        match rename_group(&mut self.failure, &file, &old, &new) {
             Ok((next, name)) => {
                 if self.view == View::Group(old.clone()) {
                     self.view = View::Group(name);
@@ -302,6 +299,23 @@ fn failure(unchanged: &Unchanged, refused: String) -> String {
         Unchanged::Refused(_) => refused,
         Unchanged::Unsaved(_) => tr("The groups could not be saved"),
     }
+}
+
+/// Pins `id`: `failure` says what this attempt left, nothing when it landed.
+fn pin_into(failure: &mut Option<String>, file: &Path, id: &str) {
+    *failure = pin(file, id);
+}
+
+/// Renames a group in `file`; a rename that lands clears what an earlier attempt said.
+fn rename_group(
+    failure: &mut Option<String>,
+    file: &Path,
+    old: &str,
+    new: &str,
+) -> Result<(Vec<Group>, String), Unchanged> {
+    let done = groups::rename_in(file, old, new)?;
+    *failure = None;
+    Ok(done)
 }
 
 /// Adds `id` to the dock's favourites in `file`; what to tell the user when it was not.
@@ -452,6 +466,27 @@ mod tests {
             said.as_deref(),
             Some("The application could not be added to the dock favourites")
         );
+    }
+
+    #[test]
+    fn a_pin_that_lands_clears_the_earlier_failure() {
+        let file = std::env::temp_dir().join(format!("library-pinned-{}", std::process::id()));
+        let mut failure = Some("an earlier failure".to_owned());
+        pin_into(&mut failure, &file, "org.example.App.desktop");
+        std::fs::remove_file(&file).expect("written and removed");
+        assert_eq!(failure, None);
+    }
+
+    #[test]
+    fn a_rename_that_lands_clears_the_earlier_failure() {
+        let file = std::env::temp_dir().join(format!("library-renamed-{}", std::process::id()));
+        groups::add_in(&file, "Work", "org.example.App.desktop").expect("a group");
+        let mut failure = Some("an earlier failure".to_owned());
+        let refused = rename_group(&mut failure, &file, "Work", "");
+        assert!(refused.is_err() && failure.is_some(), "a refusal leaves it");
+        rename_group(&mut failure, &file, "Work", "Games").expect("renamed");
+        std::fs::remove_file(&file).expect("removed");
+        assert_eq!(failure, None);
     }
 
     #[test]
