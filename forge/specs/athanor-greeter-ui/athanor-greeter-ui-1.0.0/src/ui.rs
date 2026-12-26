@@ -422,6 +422,8 @@ pub struct Greeter {
     pending: Option<oneshot::Sender<Zeroizing<String>>>,
     status: Option<String>,
     error: Option<String>,
+    /// `error` says that the previous sign-in has not ended yet, which stops being true.
+    refused: bool,
     seal: Result<State, ReadError>,
 }
 
@@ -473,6 +475,7 @@ impl Greeter {
             pending: None,
             status: None,
             error: None,
+            refused: false,
             // Until the service answers, nothing backs the badge.
             seal: Err(ReadError::Io(std::io::ErrorKind::NotConnected)),
         }
@@ -1025,22 +1028,18 @@ impl Greeter {
         };
         if other && !typed_name_is_valid(&username) {
             ui.set_field_text(field, "");
-            self.error = Some(tr(
-                "Enter a user name of at most 256 bytes, without control characters.",
-            ));
-            self.show_lines(ui);
-            self.announce_error(ui);
-            return;
+            let text = tr("Enter a user name of at most 256 bytes, without control characters.");
+            return self.show_error(ui, text);
         }
         // greetd still has the previous sign-in, which the person left: never two at once.
         let Some(sign_in) = self.turn.begin() else {
             ui.set_field_text(field, "");
             self.status = None;
-            self.error = Some(tr(
-                "The previous sign-in has not ended yet. Wait, or restart the computer.",
-            ));
-            self.show_lines(ui);
-            self.announce_error(ui);
+            self.show_error(
+                ui,
+                tr("The previous sign-in has not ended yet. Wait, or restart the computer."),
+            );
+            self.refused = true;
             return;
         };
         // "Other user" has typed no password yet: PAM asks for it in its own words.
@@ -1114,10 +1113,12 @@ impl Greeter {
         true
     }
 
-    fn announce_error(&self, ui: &mut Ui) {
-        if let Some(error) = &self.error {
-            ui.announce(error, Priority::Assertive);
-        }
+    /// Shows and announces a failure in the greeter's own words, in place of the one shown.
+    fn show_error(&mut self, ui: &mut Ui, text: String) {
+        ui.announce(&text, Priority::Assertive);
+        self.error = Some(text);
+        self.refused = false;
+        self.show_lines(ui);
     }
 
     /// The time and the date on the outputs without the card.
@@ -1181,6 +1182,11 @@ impl Greeter {
             ToScreen::Ended(attempt, outcome) => {
                 // The person went back to the list meanwhile: the card is another's now.
                 if !self.turn.end(attempt) {
+                    // greetd is free again: a card that said it was not can be used.
+                    if std::mem::take(&mut self.refused) {
+                        self.error = None;
+                        self.show_lines(ui);
+                    }
                     return false;
                 }
                 match outcome {
@@ -1196,9 +1202,7 @@ impl Greeter {
                         self.reset(ui);
                         self.status = None;
                         let reason = athanor_unit::text::lines(&reason, TEXT_CHARS);
-                        self.error = Some(tr_with("Sign-in failed: {reason}", "reason", &reason));
-                        self.show_lines(ui);
-                        self.announce_error(ui);
+                        self.show_error(ui, tr_with("Sign-in failed: {reason}", "reason", &reason));
                     }
                 }
             }
@@ -1210,9 +1214,7 @@ impl Greeter {
                 }
             }
             ToScreen::Power(which, failure) => {
-                self.error = Some(power_text(which, failure));
-                self.show_lines(ui);
-                self.announce_error(ui);
+                self.show_error(ui, power_text(which, failure));
             }
             ToScreen::Tick => self.show_clock(ui),
             ToScreen::Seal(read) => {
@@ -2012,9 +2014,30 @@ mod tests {
         assert_eq!(read(&mut stream)["type"], "cancel_session");
         reply(&mut stream, &Response::Success);
         assert!(!draw(&mut greeter, &mut ui), "no session started");
+        assert_eq!(shown(&ui, error), None, "the person can go on");
         typed(&greeter, &mut ui, "hunter2");
         greeter.sign_in(&mut ui);
         assert_eq!(request(&greetd).1["type"], "create_session");
+    }
+
+    #[test]
+    fn a_left_sign_in_that_ends_clears_no_other_error() {
+        let ((mut greeter, _runtime, _ping), mut ui, _greetd, mut stream) = slow_sign_in("other");
+        greeter.go_back(&mut ui);
+        greeter.open(&mut ui, Some(0));
+        typed(&greeter, &mut ui, "hunter2");
+        greeter.sign_in(&mut ui);
+        let error = greeter.widgets.as_ref().expect("the widgets").error_text;
+        assert!(shown(&ui, error).is_some(), "refused");
+        // A power request fails meanwhile: its text takes the place of the refusal.
+        greeter.take(&mut ui, ToScreen::Power(Power::Suspend, Failure::Refused));
+        let failed = "The computer could not be suspended.";
+        assert_eq!(shown(&ui, error), Some(failed));
+        reply(&mut stream, &Response::Success);
+        assert_eq!(read(&mut stream)["type"], "cancel_session");
+        reply(&mut stream, &Response::Success);
+        assert!(!draw(&mut greeter, &mut ui), "no session started");
+        assert_eq!(shown(&ui, error), Some(failed));
     }
 
     /// A logind that suspends, refuses to shut down and never answers a restart.

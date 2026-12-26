@@ -129,68 +129,68 @@ msgstr ""
 msgid "Signed with a key of the policy in force"
 msgstr ""
 
-#: src/ui.rs:442 src/ui.rs:637 src/ui.rs:829
+#: src/ui.rs:444 src/ui.rs:640 src/ui.rs:832
 msgid "Other user"
 msgstr ""
 
-#: src/ui.rs:582 src/ui.rs:585
+#: src/ui.rs:585 src/ui.rs:588
 msgid "Show Text"
 msgstr ""
 
-#: src/ui.rs:583
+#: src/ui.rs:586
 msgid "Hide Text"
 msgstr ""
 
-#: src/ui.rs:584
+#: src/ui.rs:587
 msgid "Caps Lock is on"
 msgstr ""
 
-#: src/ui.rs:620
+#: src/ui.rs:623
 msgid "Accounts"
 msgstr ""
 
-#: src/ui.rs:681
+#: src/ui.rs:684
 msgid "High contrast"
 msgstr ""
 
-#: src/ui.rs:698
+#: src/ui.rs:701
 msgid "Suspend"
 msgstr ""
 
-#: src/ui.rs:699
+#: src/ui.rs:702
 msgid "Restart"
 msgstr ""
 
-#: src/ui.rs:700
+#: src/ui.rs:703
 msgid "Shut down"
 msgstr ""
 
-#: src/ui.rs:748
+#: src/ui.rs:751
 msgid "Back to the list"
 msgstr ""
 
-#: src/ui.rs:756 src/ui.rs:763
+#: src/ui.rs:759 src/ui.rs:766
 msgid "User name"
 msgstr ""
 
-#: src/ui.rs:762
+#: src/ui.rs:765
 msgid "Password"
 msgstr ""
 
-#: src/ui.rs:768
+#: src/ui.rs:771
 msgid "Sign in"
 msgstr ""
 
-#: src/ui.rs:770
+#: src/ui.rs:773
 msgid "Cancel"
 msgstr ""
 
-#: src/ui.rs:899
+#: src/ui.rs:902
 #, rust-format
 msgid "Keyboard layout: {layout}"
 msgstr ""
 
-#: src/ui.rs:1029
+#: src/ui.rs:1031
 msgid "Enter a user name of at most 256 bytes, without control characters."
 msgstr ""
 
@@ -198,44 +198,44 @@ msgstr ""
 msgid "The previous sign-in has not ended yet. Wait, or restart the computer."
 msgstr ""
 
-#: src/ui.rs:1053
+#: src/ui.rs:1052
 msgid "Signing in…"
 msgstr ""
 
-#: src/ui.rs:1191
+#: src/ui.rs:1197
 msgid "Sign-in was cancelled."
 msgstr ""
 
-#: src/ui.rs:1199
+#: src/ui.rs:1205
 #, rust-format
 msgid "Sign-in failed: {reason}"
 msgstr ""
 
-#: src/ui.rs:1613
+#: src/ui.rs:1615
 msgid "%A %-d %B"
 msgstr ""
 
-#: src/ui.rs:1636
+#: src/ui.rs:1638
 msgid "This is taking longer than usual. You can wait, or restart the computer."
 msgstr ""
 
-#: src/ui.rs:1642
+#: src/ui.rs:1644
 msgid "The computer did not answer the request."
 msgstr ""
 
-#: src/ui.rs:1643
+#: src/ui.rs:1645
 msgid "The computer could not be suspended."
 msgstr ""
 
-#: src/ui.rs:1644
+#: src/ui.rs:1646
 msgid "The computer could not be restarted."
 msgstr ""
 
-#: src/ui.rs:1645
+#: src/ui.rs:1647
 msgid "The computer could not be shut down."
 msgstr ""
 
-#: src/ui.rs:1652
+#: src/ui.rs:1654
 #, rust-format
 msgid "Password for {name}"
 msgstr ""
