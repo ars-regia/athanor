@@ -19,7 +19,7 @@
 //! flight, whose results are refused by the opening they belong to (OV10).
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::num::NonZeroU32;
 use std::rc::Rc;
@@ -127,6 +127,8 @@ enum Mode {
 /// The widgets of a shown surface.
 #[derive(Clone, Debug)]
 struct Drawn<W = WindowId, S = WorkspaceId> {
+    /// How many workspaces the strip had when drawn.
+    workspaces: usize,
     /// The miniature of each workspace of the strip, in its order; none without a strip.
     miniatures: Vec<WidgetId>,
     /// The card of each window of the grid, in reading order, with its window.
@@ -153,6 +155,7 @@ impl<W, S> Default for Drawn<W, S> {
             placed: Vec::new(),
             jobs: Vec::new(),
             minis: Vec::new(),
+            workspaces: 0,
             pictures: HashMap::new(),
             notice: None,
         }
@@ -199,6 +202,28 @@ fn joins(shown: bool, mode: Mode) -> bool {
 /// came while it was still leaving (OV12).
 fn owed(indicator: Option<&Indicator>, now: Duration) -> bool {
     indicator.is_some_and(|i| i.shown(now))
+}
+
+/// The miniature to select: `kept`, or the active workspace's when the surface was last drawn
+/// without any of the `drawn` workspaces it now has, as when its strip arrives after it.
+fn selection<W, S>(drawn: usize, kept: usize, strip: &Strip<W, S>) -> usize {
+    let selected = if drawn == 0 {
+        strip.workspaces.iter().position(|w| w.active).unwrap_or(0)
+    } else {
+        kept
+    };
+    selected.min(strip.workspaces.len().saturating_sub(1))
+}
+
+/// The miniatures of `jobs` not yet captured in this opening, now counted as captured.
+fn fresh<S: Copy + Eq + Hash>(
+    jobs: &[(S, u32, u32)],
+    taken: &mut HashSet<S>,
+) -> Vec<(S, u32, u32)> {
+    jobs.iter()
+        .filter(|job| taken.insert(job.0))
+        .copied()
+        .collect()
 }
 
 /// What a turn has to say on each surface, said once its rebuilds are done: a rebuild
@@ -330,6 +355,8 @@ pub struct Overview {
     corners: HashMap<String, SurfaceId>,
     /// The grid's windows the capture task refreshes, with their sizes.
     grid_jobs: Rc<RefCell<Vec<(WindowId, u32, u32)>>>,
+    /// The miniatures of every shown strip, for the capture task.
+    mini_jobs: Rc<RefCell<Vec<(WorkspaceId, u32, u32)>>>,
     /// A transparent pixel: the image of a button whose picture is drawn over it.
     clear: Image,
     appearance: Appearance,
@@ -401,6 +428,7 @@ impl Overview {
             outputs: HashMap::new(),
             corners: HashMap::new(),
             grid_jobs: Rc::default(),
+            mini_jobs: Rc::default(),
             icons: Icons::new(ICON_THEME, ink(&appearance)),
             appearance,
             apps: Apps::installed(),
@@ -635,10 +663,14 @@ impl Overview {
             axis: Axis::Horizontal,
             workspaces: Vec::new(),
         });
-        let selected = output
-            .selected
-            .min(strip.workspaces.len().saturating_sub(1));
-        let (size, scale, focus) = (output.size, output.scale, output.focus);
+        let selected = selection(output.drawn.workspaces, output.selected, &strip);
+        // A keyboard place kept from a surface with no workspace yet means nothing.
+        let focus = if output.drawn.workspaces == 0 {
+            Focus::Grid(0)
+        } else {
+            output.focus
+        };
+        let (size, scale) = (output.size, output.scale);
         let notice = output.notice.clone();
         let (mut ui, drawn) = self.build(&strip, selected, size, scale, notice.as_deref());
         let focus = match focus {
@@ -714,11 +746,7 @@ impl Overview {
     /// lasts (OV6, OV32).
     fn capture(&mut self, opening: u64) {
         self.refresh_jobs();
-        let minis: Vec<(WorkspaceId, u32, u32)> = self
-            .outputs
-            .values()
-            .flat_map(|o| o.drawn.minis.iter().copied())
-            .collect();
+        let minis = self.mini_jobs.clone();
         let client = self.client.clone();
         let inputs = self.inputs.clone();
         let current = self.thumbs.opening.clone();
@@ -734,52 +762,54 @@ impl Overview {
                     None
                 }
             };
-            for (workspace, width, height) in minis {
-                let Some(controls) = &controls else { break };
-                if !live() {
-                    return;
-                }
-                let pictured = controls.capture_workspace(workspace).await;
-                let mut found = Vec::new();
-                match pictured {
-                    Ok(WorkspacePicture::Workspace(picture)) => {
-                        if let Some(image) = scaled(&picture, width, height) {
-                            found.push((Thumb::Workspace(workspace), image));
-                        }
+            let mut taken = HashSet::new();
+            loop {
+                let due = fresh(&minis.borrow(), &mut taken);
+                for (workspace, width, height) in due {
+                    let Some(controls) = &controls else { break };
+                    if !live() {
+                        return;
                     }
-                    Ok(WorkspacePicture::Windows(windows)) => {
-                        let mut captured = Vec::new();
-                        for (window, picture) in windows {
-                            if let Some(image) = scaled(&picture, PIECE_SIDE, PIECE_SIDE) {
-                                captured.push(window);
-                                found.push((Thumb::Window(window), image));
+                    let pictured = controls.capture_workspace(workspace).await;
+                    let mut found = Vec::new();
+                    match pictured {
+                        Ok(WorkspacePicture::Workspace(picture)) => {
+                            if let Some(image) = scaled(&picture, width, height) {
+                                found.push((Thumb::Workspace(workspace), image));
                             }
                         }
-                        inputs.borrow_mut().push(Input::FellBack {
-                            opening,
-                            workspace,
-                            captured,
-                        });
+                        Ok(WorkspacePicture::Windows(windows)) => {
+                            let mut captured = Vec::new();
+                            for (window, picture) in windows {
+                                if let Some(image) = scaled(&picture, PIECE_SIDE, PIECE_SIDE) {
+                                    captured.push(window);
+                                    found.push((Thumb::Window(window), image));
+                                }
+                            }
+                            inputs.borrow_mut().push(Input::FellBack {
+                                opening,
+                                workspace,
+                                captured,
+                            });
+                        }
+                        Err(error) => {
+                            tracing::debug!(%error, "a workspace is drawn schematically");
+                            inputs.borrow_mut().push(Input::FellBack {
+                                opening,
+                                workspace,
+                                captured: Vec::new(),
+                            });
+                        }
                     }
-                    Err(error) => {
-                        tracing::debug!(%error, "a workspace is drawn schematically");
-                        inputs.borrow_mut().push(Input::FellBack {
+                    let mut queue = inputs.borrow_mut();
+                    for (thumb, image) in found {
+                        queue.push(Input::Captured {
                             opening,
-                            workspace,
-                            captured: Vec::new(),
+                            thumb,
+                            image,
                         });
                     }
                 }
-                let mut queue = inputs.borrow_mut();
-                for (thumb, image) in found {
-                    queue.push(Input::Captured {
-                        opening,
-                        thumb,
-                        image,
-                    });
-                }
-            }
-            loop {
                 let round = jobs.borrow().clone();
                 for (window, width, height) in round {
                     if !live() {
@@ -806,8 +836,16 @@ impl Overview {
         });
     }
 
-    /// The windows the capture task refreshes: those of every shown grid.
+    /// What the capture task reads: the windows of every shown grid, and the miniatures of
+    /// every shown strip.
     fn refresh_jobs(&mut self) {
+        let minis = self
+            .outputs
+            .values()
+            .filter(|o| o.mode == Mode::Shown)
+            .flat_map(|o| o.drawn.minis.iter().copied())
+            .collect();
+        self.mini_jobs.replace(minis);
         let jobs = self
             .outputs
             .values()
@@ -1399,6 +1437,7 @@ impl Application for Overview {
         let connector = output.connector.clone();
         if mode == Mode::Shown {
             self.rebuild(shell, surface);
+            self.refresh_jobs();
         } else if joins(self.shown(), mode) {
             self.show_on(shell, surface);
             self.refresh_jobs();
@@ -1824,6 +1863,7 @@ fn draw<W: Copy + Eq + Hash, S: Copy + Eq + Hash>(
         );
     }
     drawn.placed = placement.cards;
+    drawn.workspaces = strip.workspaces.len();
     if let Some(notice) = look.notice {
         let island = ui.island(fixed, true, [0.0; 4]);
         ui.set_frame(
@@ -2494,5 +2534,33 @@ mod tests {
             let fill = ui.island_fill(band).expect("a background behind the line");
             assert!(fill.y + fill.h <= 800.0, "{axis:?}: {fill:?}");
         }
+    }
+
+    #[test]
+    fn a_strip_that_arrives_late_selects_its_active_workspace() {
+        use athanor_overview::model::Space;
+        let space = |id: u32, active: bool| Space {
+            id,
+            active,
+            pinned: false,
+            can_pin: true,
+            can_reorder: true,
+            cards: Vec::new(),
+        };
+        let strip: Strip<u32, u32> = Strip {
+            output: "DP-1".into(),
+            axis: Axis::Horizontal,
+            workspaces: vec![space(1, false), space(2, true)],
+        };
+        assert_eq!(selection(0, 0, &strip), 1);
+        assert_eq!(selection(2, 0, &strip), 0, "the person's choice stands");
+    }
+
+    #[test]
+    fn each_miniature_is_captured_once_whenever_it_appears() {
+        let mut taken = HashSet::new();
+        assert_eq!(fresh(&[(1u32, 2, 2)], &mut taken), [(1, 2, 2)]);
+        // A monitor joins, or a strip arrives: its miniatures too, the others not again.
+        assert_eq!(fresh(&[(1, 2, 2), (3, 2, 2)], &mut taken), [(3, 2, 2)]);
     }
 }
