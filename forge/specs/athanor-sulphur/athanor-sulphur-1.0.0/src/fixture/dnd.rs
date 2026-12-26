@@ -456,6 +456,8 @@ fn a_lock_request_cancels_the_drag() {
     let output: wl_output::WlOutput = locker.bind(4);
     let locks: ext_session_lock_manager_v1::ExtSessionLockManagerV1 = locker.bind(1);
     let qh = locker.queue.handle();
+    // A frame drawn meanwhile would confirm the lock with no surface yet.
+    headless(&mut run).still = true;
     let lock = locks.lock(&qh, ());
     let surface = compositor.create_surface(&qh, ());
     locker.roundtrip(&mut run);
@@ -464,6 +466,7 @@ fn a_lock_request_cancels_the_drag() {
     assert!(log.sourced().cancelled, "the source is told");
     assert_eq!(to.heard.heard().left, 1, "the target is told");
     assert!(!locker.client.locked, "before the lock surface shows");
+    headless(&mut run).still = false;
 
     show_lock_surface(&mut run, &mut locker, &lock, &surface, &output);
     release(&mut run);
