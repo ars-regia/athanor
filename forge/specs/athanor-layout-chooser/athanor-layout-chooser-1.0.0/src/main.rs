@@ -10,6 +10,7 @@ mod ui;
 use std::collections::HashMap;
 use std::process::ExitCode;
 use std::sync::mpsc;
+use std::time::Duration;
 
 use athanor_layout::loader::Paths;
 use athanor_style::appearance::Appearance;
@@ -108,7 +109,7 @@ enum Claim {
 /// so that a second chooser finds the first and leaves: two would both write the layout
 /// document. Without a session bus the chooser runs alone, as GApplication does.
 fn claim(raise: Raise, token: Option<&str>) -> zbus::Result<Claim> {
-    let bus = match Connection::session() {
+    let bus = match session() {
         Ok(bus) => bus,
         Err(err) => {
             tracing::warn!(error = %err, "no session bus: another layout chooser may be open");
@@ -116,6 +117,13 @@ fn claim(raise: Raise, token: Option<&str>) -> zbus::Result<Claim> {
         }
     };
     claim_on(bus, raise, token)
+}
+
+/// The session bus, each call bounded: a first chooser that hangs does not hang the next.
+fn session() -> zbus::Result<Connection> {
+    zbus::blocking::connection::Builder::session()?
+        .method_timeout(Duration::from_secs(10))
+        .build()
 }
 
 fn claim_on(bus: Connection, raise: Raise, token: Option<&str>) -> zbus::Result<Claim> {
@@ -142,8 +150,6 @@ fn claim_on(bus: Connection, raise: Raise, token: Option<&str>) -> zbus::Result<
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
 
     fn raise() -> (Raise, mpsc::Receiver<Option<String>>) {
@@ -161,6 +167,19 @@ mod tests {
     #[test]
     #[ignore = "needs a session bus"]
     fn a_second_chooser_finds_the_name_taken_until_the_first_leaves() -> zbus::Result<()> {
+        // A first chooser that hangs: it owns the name and serves no object, so that no call
+        // to it is answered.
+        let hung = Connection::session()?;
+        hung.request_name(ui::APP_ID)?;
+        let (done, outcome) = mpsc::channel();
+        std::thread::spawn(move || {
+            let claim = session().and_then(|bus| claim_on(bus, raise().0, None));
+            let _sent = done.send(claim.is_err());
+        });
+        let failed = outcome.recv_timeout(Duration::from_secs(20));
+        assert_eq!(failed, Ok(true), "the second launch gives up");
+        hung.release_name(ui::APP_ID)?;
+
         let (raise, activations) = raise();
         let Claim::First(Some(first)) = claim_on(Connection::session()?, raise, None)? else {
             panic!("the first chooser does not own the name");
@@ -174,4 +193,5 @@ mod tests {
         assert!(matches!(second(None)?, Claim::First(Some(_))));
         Ok(())
     }
+
 }
