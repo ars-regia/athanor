@@ -15,6 +15,7 @@ libc = { workspace = true }
 futures-util = { workspace = true }
 gio = { workspace = true }
 glib = { workspace = true }
+nix = { workspace = true, features = ["poll"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
