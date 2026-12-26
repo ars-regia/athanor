@@ -338,7 +338,9 @@ fn rename_ui(
 ) -> (Ui, WidgetId, WidgetId, Option<WidgetId>) {
     let mut ui = Ui::new(group, look.menu.clone(), rtl);
     let field = ui.field(Ui::ROOT, &tr("Group name"), typed);
-    ui.set_field_range(field, (0, typed.len()));
+    // A refused name is corrected, not typed again: the caret goes to its end.
+    let anchor = if said.is_some() { typed.len() } else { 0 };
+    ui.set_field_range(field, (anchor, typed.len()));
     ui.set_focus(Some(field));
     let button = ui.add(Ui::ROOT, Kind::Button(tr("Rename")));
     let line = said.map(|said| {
@@ -496,6 +498,13 @@ mod tests {
         let (mut ui, field, _, line) = rename_ui(&look, false, "Work", "Games", Some(refused));
         ui.layout();
         assert_eq!(ui.field_text(field).as_deref(), Some("Games"));
+        assert_eq!(ui.field_range(field), Some((5, 5)), "the caret at the end");
+        let (first, fresh, ..) = rename_ui(&look, false, "Work", "Work", None);
+        assert_eq!(
+            first.field_range(fresh),
+            Some((0, 4)),
+            "a fresh name selected whole"
+        );
         let line = line.expect("a line that says why");
         assert!(matches!(&ui.widget(line).kind, Kind::Label(t) if t == refused));
         assert!(ui.widget(line).rect.h > 0.0);
