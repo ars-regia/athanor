@@ -1135,8 +1135,13 @@ mod tests {
         }
         let mut ui = settings.ui.take().expect("not started");
         let (width, _) = ui.layout();
-        // Only the pages that read no real bus: a bus read would complete in another test's turn.
+        // Every page: Region and Date and Time on the fake bus, the others with no service.
         for id in [
+            "keyboard",
+            "mouse",
+            "sound",
+            "power",
+            "displays",
             "about",
             "appearance",
             "wallpaper",
