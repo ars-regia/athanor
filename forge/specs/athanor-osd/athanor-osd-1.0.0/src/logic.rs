@@ -530,16 +530,13 @@ impl Core {
     }
 
     /// The airplane key: both radios off, or on again, from the state the key sees (OD6). The
-    /// overlay shows the state the model confirms, in place as it changes. Without
-    /// NetworkManager the key does nothing and shows nothing, unless its model ended.
+    /// overlay shows the state the model confirms, in place as it changes. With no network
+    /// state, the key says that airplane mode is not available: without NetworkManager, after
+    /// its model ended, and in the moment before the model's first state.
     fn airplane(&mut self, now: Instant) -> Vec<Effect> {
-        if self.lost.contains(&Part::Network) {
+        let Some(network) = &self.network else {
             let text = tr("Airplane mode is not available");
             return vec![self.unavailable(AIRPLANE_OFF_ICON, text, now)];
-        }
-        let Some(network) = &self.network else {
-            tracing::info!("no network state for the airplane key; nothing is done");
-            return Vec::new();
         };
         let seen = match self.airplane {
             Some((target, at)) if now.duration_since(at) < PENDING_FOR => target,
@@ -1805,9 +1802,16 @@ mod tests {
         let now = Instant::now();
         let audio = state(40.0, false);
         let mut core = Core::default();
-        assert!(
-            core.key(Key::ToggleAirplane, &audio, now).is_empty(),
-            "without NetworkManager nothing is done"
+        let effects = core.key(Key::ToggleAirplane, &audio, now);
+        assert!(airplanes(&effects).is_empty(), "no radio is switched");
+        assert_eq!(
+            notice(&effects),
+            Some((
+                Topic::Unavailable,
+                AIRPLANE_OFF_ICON,
+                "Airplane mode is not available".into()
+            )),
+            "without NetworkManager the key says so"
         );
         core.observe_network(Some(&network(false, false)), now);
         let effects = core.key(Key::ToggleAirplane, &audio, now);
