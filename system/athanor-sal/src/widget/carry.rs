@@ -368,13 +368,14 @@ impl Map {
     }
 
     /// The place in `now` of the gap before item `gap` of these: after the nearest item before
-    /// it that is still there, else before the nearest one after it.
-    fn place(&self, gap: usize, now: &Self) -> Place {
+    /// it that is still there, else before the nearest one after it. `keyed` as in [`Place`].
+    fn place(&self, gap: usize, now: &Self, keyed: bool) -> Place {
         if let Some(item) = (0..gap).rev().find_map(|at| self.find(at, now)) {
             return Place {
                 by: item.id,
                 after: true,
                 waits: None,
+                keyed,
             };
         }
         let next = (gap..self.items.len()).find_map(|at| self.find(at, now));
@@ -382,6 +383,7 @@ impl Map {
             by: next.map_or(Ui::ROOT, |item| item.id),
             after: false,
             waits: None,
+            keyed,
         }
     }
 }
@@ -395,6 +397,8 @@ pub(crate) struct Place {
     /// When `by` is the control that had the focus and is insensitive now: the view drawn again
     /// gives it the focus back, quiet when this is true.
     waits: Option<bool>,
+    /// Whether that control had a key, or was in an item that had one.
+    keyed: bool,
 }
 
 /// Where a scroll was: `nth` of the `of` scrolls that have its path.
@@ -425,8 +429,8 @@ pub(super) struct Left {
     quiet: bool,
     /// Whether Space is held on the focus.
     space: bool,
-    /// The item the remembered place is before.
-    gap: Option<usize>,
+    /// The item the remembered place is before, and whether it is that of a control with a key.
+    gap: Option<(usize, bool)>,
     press: Option<(usize, Press)>,
     /// The item whose submenu is open.
     opener: Option<usize>,
@@ -437,7 +441,7 @@ impl Left {
     fn is_empty(&self) -> bool {
         let at = [
             self.focus,
-            self.gap,
+            self.gap.map(|(at, _)| at),
             self.press.map(|(at, _)| at),
             self.opener,
         ];
@@ -574,12 +578,12 @@ impl Ui {
 
     /// [`Ui::carry`] for a menu opened where `old` was open, which may be that menu drawn again
     /// or another view, a question say: the roots' keys tell, and without them it is the same
-    /// when the focus, or an item that both have, has a key.
+    /// when the focus, or the item it was on that went, or an item that both have, has a key.
     pub(crate) fn carry_menu(&mut self, old: &Ui) {
         let (was, now) = (Map::of(old), Map::of(self));
         let keyed = |at: usize| was.items.get(at).is_some_and(|item| item.keyed);
         let same = old.view_key().is_some()
-            || old.place.is_some()
+            || old.place.is_some_and(|place| place.keyed)
             || old.focus.and_then(|focus| was.at(focus)).is_some_and(keyed)
             || (0..was.items.len()).any(|at| keyed(at) && was.find(at, &now).is_some());
         if same {
@@ -622,7 +626,10 @@ impl Ui {
             focus: focus.and_then(|focus| map.at(focus)),
             quiet: waits.map_or(self.quiet_focus.is_some(), |(_, quiet)| quiet),
             space: self.space_held.is_some() && self.space_held == self.focus,
-            gap: place.and_then(|place| Some(map.at(place.by)?.saturating_add(place.after.into()))),
+            gap: place.and_then(|place| {
+                let at = map.at(place.by)?.saturating_add(place.after.into());
+                Some((at, place.keyed))
+            }),
             press: press.and_then(|press| Some((map.at(press.widget)?, press))),
             opener: page.and_then(|page| map.at(self.opener(page)?)),
             scrolls: if self.left.is_empty() {
@@ -776,9 +783,9 @@ impl Ui {
                 .filter(|&(id, keyed)| keyed && !types(id));
             self.press = to.map(|(widget, _)| Press { widget, ..press });
         }
-        if let Some(gap) = left.gap {
+        if let Some((gap, keyed)) = left.gap {
             self.move_focus(None);
-            self.place = Some(left.map.place(gap, &now));
+            self.place = Some(left.map.place(gap, &now, keyed));
         }
         if let Some(at) = left.focus {
             self.take_focus(left, at, &now);
@@ -821,8 +828,9 @@ impl Ui {
                     by: item.id,
                     after: false,
                     waits: Some(left.quiet),
+                    keyed: lost.keyed,
                 },
-                None => left.map.place(at, now),
+                None => left.map.place(at, now, lost.keyed),
             });
         }
     }

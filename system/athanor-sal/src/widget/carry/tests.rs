@@ -671,6 +671,24 @@ fn another_view_starts_afresh() {
     let mut new = page(&["b"], Keys::Set);
     new.carry_menu(&old);
     assert_eq!(on(&new).as_deref(), Some("b/Connect"));
+    // Without a key nothing tells that a menu is the one whose focused entry went: this one opens
+    // with none, and its first takes the focus.
+    let mut old = menu(&["Lock", "Power off"]);
+    let act = old.widget(Ui::ROOT).children[1];
+    old.set_focus(Some(act));
+    let mut left = menu(&["Lock"]);
+    left.carry(&old);
+    assert!(left.place.is_some(), "the entry went");
+    let mut new = menu(&["Cancel", "Sleep"]);
+    new.carry_menu(&left);
+    assert_eq!((new.focus(), new.place), (None, None));
+    // A key on the entry that went does, with no item left of those there were: Enter then acts
+    // on none.
+    let mut left = page(&[], Keys::Set);
+    left.carry(&focused(&["a"], Keys::Set, "a", "Connect"));
+    let mut new = page(&["b"], Keys::Set);
+    new.carry_menu(&left);
+    assert!(new.focus().is_none() && new.place.is_some());
 }
 
 #[test]
