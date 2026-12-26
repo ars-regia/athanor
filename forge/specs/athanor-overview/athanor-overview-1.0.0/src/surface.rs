@@ -382,8 +382,15 @@ pub struct Overview {
 /// What to say about a move sent to the compositor, once the strips show it or too late.
 struct Moving {
     surface: SurfaceId,
-    moved: String,
+    moved: Moved,
     failed: String,
+}
+
+/// What is said once a move shows.
+enum Moved {
+    /// The window reached this workspace, numbered as it is when said.
+    To(WorkspaceId),
+    Said(String),
 }
 
 impl Overview {
@@ -1066,20 +1073,13 @@ impl Overview {
                 } => controls.move_workspace_after(workspace, other),
             });
         let (moved, failed) = match drop {
-            drag::Drop::MoveWindow { .. } => (
-                onto.map(|i| a11y::moved_to_workspace(i.saturating_add(1))),
-                a11y::not_moved(),
-            ),
+            drag::Drop::MoveWindow { to, .. } => (Moved::To(to), a11y::not_moved()),
             drag::Drop::MoveWorkspace { .. } => {
-                (Some(a11y::workspace_moved()), a11y::not_reordered())
+                (Moved::Said(a11y::workspace_moved()), a11y::not_reordered())
             }
         };
         match done {
-            Ok(()) => {
-                if let Some(moved) = moved {
-                    self.await_move(shell, surface, drop, moved, failed);
-                }
-            }
+            Ok(()) => self.await_move(shell, surface, drop, moved, failed),
             Err(error) => {
                 tracing::warn!(%error, ?drop, "the drop did nothing");
                 self.tell(shell, surface, failed);
@@ -1094,7 +1094,7 @@ impl Overview {
         shell: &mut Shell,
         surface: SurfaceId,
         drop: drag::Drop<WindowId, WorkspaceId>,
-        moved: String,
+        moved: Moved,
         failed: String,
     ) {
         self.serials = self.serials.wrapping_add(1);
@@ -1115,7 +1115,14 @@ impl Overview {
     /// The pending moves the strips now show are said.
     fn say_moves(&mut self, shell: &mut Shell) {
         for m in self.moving.shown(&self.strips) {
-            self.did(shell, m.surface, &m.moved);
+            let text = match m.moved {
+                Moved::Said(text) => text,
+                Moved::To(to) => match drag::number(&self.strips, to) {
+                    Some(n) => a11y::moved_to_workspace(n),
+                    None => continue,
+                },
+            };
+            self.did(shell, m.surface, &text);
         }
     }
 
@@ -1239,10 +1246,12 @@ impl Overview {
                     self.clear_notice(shell, open.on);
                 }
                 let moved = match &item {
-                    menu::Item::ToWorkspace(n, to) => Some((a11y::moved_to_workspace(*n), *to)),
-                    menu::Item::ToNewWorkspace(to) => Some((a11y::moved_to_new_workspace(), *to)),
+                    menu::Item::ToWorkspace(_, to) => Some((Moved::To(*to), *to)),
+                    menu::Item::ToNewWorkspace(to) => {
+                        Some((Moved::Said(a11y::moved_to_new_workspace()), *to))
+                    }
                     menu::Item::ToOutput(connector, to) => {
-                        Some((a11y::moved_to_display(connector), *to))
+                        Some((Moved::Said(a11y::moved_to_display(connector)), *to))
                     }
                     _ => None,
                 };

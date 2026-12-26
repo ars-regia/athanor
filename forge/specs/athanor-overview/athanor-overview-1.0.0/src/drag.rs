@@ -103,6 +103,14 @@ impl<W: Copy + Eq, S: Copy + Eq> Drop<W, S> {
     }
 }
 
+/// The number, from 1, of `workspace` on its strip.
+pub fn number<W, S: Copy + Eq>(strips: &[Strip<W, S>], workspace: S) -> Option<usize> {
+    strips.iter().find_map(|strip| {
+        let at = strip.workspaces.iter().position(|w| w.id == workspace)?;
+        at.checked_add(1)
+    })
+}
+
 /// The moves sent and not yet seen in the strips, each with what to say about it.
 pub struct Pending<W, S, T> {
     moves: Vec<(Drop<W, S>, u64, T)>,
@@ -283,5 +291,14 @@ mod tests {
         pending.forget(|what| *what == "gone");
         assert!(pending.shown(&strips).is_empty());
         assert!(pending.due(1).is_none());
+    }
+
+    #[test]
+    fn a_workspace_is_numbered_as_the_strips_show_it_now() {
+        let mut strips = [strip([true; 3])];
+        assert_eq!(number(&strips, 12), Some(3));
+        strips[0].workspaces.remove(0);
+        assert_eq!(number(&strips, 12), Some(2));
+        assert_eq!(number(&strips, 10), None);
     }
 }
