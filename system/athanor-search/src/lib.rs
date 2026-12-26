@@ -5,6 +5,7 @@
 pub mod apps;
 pub mod board;
 pub mod calc;
+pub mod collate;
 pub mod command;
 pub mod engine;
 pub mod files;

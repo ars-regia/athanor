@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use athanor_search::apps::{self, Entry};
+use athanor_search::collate;
 use athanor_search::item::Group as Section;
 use athanor_search::origin::{self as provenance, Provenance};
 use athanor_search::rank::Ranker;
@@ -138,7 +139,11 @@ pub fn shown(
         now,
     );
     // As the launcher's board orders a group (`athanor_search::board`).
-    hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.title.cmp(&b.title)));
+    hits.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| collate::compare(&a.title, &b.title))
+    });
     hits.iter()
         .filter_map(|hit| {
             let id = hit.key.strip_prefix("app:")?;
@@ -148,11 +153,7 @@ pub fn shown(
 }
 
 fn alphabetical(a: &App, b: &App) -> std::cmp::Ordering {
-    a.entry
-        .name
-        .to_lowercase()
-        .cmp(&b.entry.name.to_lowercase())
-        .then_with(|| a.entry.id.cmp(&b.entry.id))
+    collate::compare(&a.entry.name, &b.entry.name).then_with(|| a.entry.id.cmp(&b.entry.id))
 }
 
 #[cfg(test)]
@@ -187,6 +188,22 @@ mod tests {
 
     fn names(apps: &[App], shown: &[usize]) -> Vec<String> {
         shown.iter().map(|&i| apps[i].entry.name.clone()).collect()
+    }
+
+    /// The maintainer's and the rig's Italian: each test runs on its own thread, so the
+    /// locale stays in this one.
+    #[test]
+    fn accented_names_sort_beside_their_plain_letters() {
+        athanor_search::collate::use_locale(c"it_IT.UTF-8").expect("the rig has it_IT");
+        let apps: Vec<App> = ["Zoom", "Èrebo", "città", "Clock", "Cisco", "Eclipse"]
+            .iter()
+            .map(|name| app(name, name, &[]))
+            .collect();
+        let order = shown(&View::All, "", &apps, &[], &Usage::default(), 0);
+        assert_eq!(
+            names(&apps, &order),
+            ["Cisco", "città", "Clock", "Eclipse", "Èrebo", "Zoom"]
+        );
     }
 
     #[test]
