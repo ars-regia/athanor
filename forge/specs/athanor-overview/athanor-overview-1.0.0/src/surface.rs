@@ -1753,7 +1753,13 @@ fn draw<W: Copy + Eq + Hash, S: Copy + Eq + Hash>(
             minimised: card.minimised,
         })
         .collect();
-    let grid = plan.grid;
+    let mut grid = plan.grid;
+    // The failure line's band, which the grid makes room for while there is one.
+    let band = f64::from(sal::space::XL) + 2.0 * f64::from(sal::space::L);
+    let band_y = size.1 - band - f64::from(sal::space::L);
+    if look.notice.is_some() {
+        grid.height = grid.height.min(band_y - grid.y).max(1.0);
+    }
     let placement = place::place(&items, grid.width, grid.height, rtl);
     for placed in &placement.cards {
         let Some(card) = cards.get(placed.index) else {
@@ -1819,18 +1825,17 @@ fn draw<W: Copy + Eq + Hash, S: Copy + Eq + Hash>(
     }
     drawn.placed = placement.cards;
     if let Some(notice) = look.notice {
-        let line = f64::from(sal::space::XL);
-        let label = text(&mut ui, fixed, notice, size.0);
-        drawn.notice = Some(label);
+        let island = ui.island(fixed, true, [0.0; 4]);
         ui.set_frame(
-            label,
+            island,
             rect(Frame {
-                x: 0.0,
-                y: size.1 - 2.0 * line,
-                width: size.0,
-                height: line,
+                y: band_y,
+                height: band,
+                ..grid
             }),
         );
+        let inside = grid.width - 2.0 * f64::from(sal::space::L);
+        drawn.notice = Some(text(&mut ui, island, notice, inside));
     }
     ui.layout();
     (ui, drawn)
@@ -2423,5 +2428,71 @@ mod tests {
         assert_eq!(ctrl_digit("0"), None);
         assert_eq!(ctrl_digit("12"), None);
         assert_eq!(ctrl_digit("a"), None);
+    }
+
+    #[test]
+    fn the_failure_line_covers_nothing() {
+        use athanor_overview::model::{Card, Space};
+        use athanor_sulphur_client::Rect as Place;
+        let card = |window: u32| Card {
+            window,
+            app_id: "org.example.Notes".into(),
+            title: format!("Note {window}"),
+            rect: Place {
+                x: 0,
+                y: 0,
+                width: 400,
+                height: 1200,
+            },
+            minimised: false,
+            fullscreen: false,
+        };
+        for axis in [Axis::Horizontal, Axis::Vertical] {
+            let strip = Strip {
+                output: "DP-1".into(),
+                axis,
+                workspaces: vec![Space {
+                    id: 1u32,
+                    active: true,
+                    pinned: false,
+                    can_pin: true,
+                    can_reorder: true,
+                    cards: vec![card(1), card(2)],
+                }],
+            };
+            let mut thumbs = Thumbs::<u32, u32>::new();
+            thumbs.state.show();
+            let clear = Image::from_rgba8(1, 1, vec![0; 4]).expect("a transparent pixel");
+            let appearance = Appearance::default();
+            let mut icons = Icons::new(ICON_THEME, ink(&appearance));
+            let describe = |_: &str| ("Notes".to_owned(), "org.example.Notes".to_owned());
+            let look = Look {
+                notice: Some("The window could not be moved"),
+                icons: &mut icons,
+                describe: &describe,
+                clear: &clear,
+                appearance: &appearance,
+            };
+            let (mut ui, drawn) = draw(look, &thumbs, &strip, 0, (1280.0, 800.0), 1);
+            ui.layout();
+            assert_eq!(drawn.cards.len(), 2);
+            let line = drawn.notice.expect("shown");
+            let band = ui.widget(line).parent.expect("in the tree");
+            let at = ui.widget(line).rect;
+            let fixed = ui.widget(Ui::ROOT).children[0];
+            for &other in &ui.widget(fixed).children {
+                let r = ui.widget(other).rect;
+                let apart = r.y + r.h <= at.y
+                    || at.y + at.h <= r.y
+                    || r.x + r.w <= at.x
+                    || at.x + at.w <= r.x;
+                assert!(
+                    other == line || other == band || apart,
+                    "{axis:?}: {r:?} {at:?}"
+                );
+            }
+            let fill = ui.island_fill(band).expect("a background behind the line");
+            assert!(fill.y + fill.h <= 800.0, "{axis:?}: {fill:?}");
+        }
     }
 }
