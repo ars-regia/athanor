@@ -276,15 +276,28 @@ mod tests {
         }
     }
 
+    /// A fake logind that serves `user` and, at [`SESSION`], `session`. The builder waits until the
+    /// object server listens; one first asked for on a live connection starts in the background,
+    /// and a call that comes before it listens is never answered.
+    async fn fake_logind(
+        bus: &Bus,
+        user: FakeUser,
+        session: impl zbus::object_server::Interface,
+    ) -> zbus::Connection {
+        zbus::connection::Builder::address(bus.address.as_str())
+            .serve_at("/org/freedesktop/login1/user/self", user)
+            .serve_at(SESSION, session)
+            .name("org.freedesktop.login1")
+            .build()
+            .await
+            .expect("fake logind's connection")
+    }
+
     /// `our_session`'s answer and the test's uid, with a fake logind that names session `id`
     /// of type `kind` as the user's `Display`, owned by the test's uid plus `uid_offset`.
     fn ask(id: &str, kind: &str, uid_offset: u32) -> (Result<OwnedObjectPath, Refused>, u32) {
         let bus = Bus::start();
         zbus::block_on(async {
-            let logind = zbus::connection::Builder::address(bus.address.as_str())
-                .build()
-                .await
-                .expect("fake logind's connection");
             let query = zbus::connection::Builder::address(bus.address.as_str())
                 .build()
                 .await
@@ -296,34 +309,18 @@ mod tests {
                 .get_connection_unix_user(me.as_ref().into())
                 .await
                 .expect("own uid");
-            let server = logind.object_server();
             let path = if id.is_empty() { "/" } else { SESSION };
-            server
-                .at(
-                    "/org/freedesktop/login1/user/self",
-                    FakeUser {
-                        display: (
-                            id.to_owned(),
-                            OwnedObjectPath::try_from(path).expect("path"),
-                        ),
-                    },
-                )
-                .await
-                .expect("user");
-            server
-                .at(
-                    SESSION,
-                    FakeSession {
-                        kind: kind.to_owned(),
-                        uid: uid.wrapping_add(uid_offset),
-                    },
-                )
-                .await
-                .expect("session");
-            logind
-                .request_name("org.freedesktop.login1")
-                .await
-                .expect("name");
+            let user = FakeUser {
+                display: (
+                    id.to_owned(),
+                    OwnedObjectPath::try_from(path).expect("path"),
+                ),
+            };
+            let session = FakeSession {
+                kind: kind.to_owned(),
+                uid: uid.wrapping_add(uid_offset),
+            };
+            let _logind = fake_logind(&bus, user, session).await;
             let answer = our_session(&query).await.expect("logind answered");
             (answer, uid)
         })
@@ -395,33 +392,17 @@ mod tests {
     fn read(id: &str, locked: bool) -> (Option<(String, OwnedObjectPath)>, Option<bool>) {
         let bus = Bus::start();
         zbus::block_on(async {
-            let logind = zbus::connection::Builder::address(bus.address.as_str())
-                .build()
-                .await
-                .expect("fake logind's connection");
             let query = zbus::connection::Builder::address(bus.address.as_str())
                 .build()
                 .await
                 .expect("query connection");
-            let server = logind.object_server();
             let user = FakeUser {
                 display: (
                     id.to_owned(),
                     OwnedObjectPath::try_from(SESSION).expect("path"),
                 ),
             };
-            server
-                .at("/org/freedesktop/login1/user/self", user)
-                .await
-                .expect("user");
-            server
-                .at(SESSION, FakeLocked(locked))
-                .await
-                .expect("session");
-            logind
-                .request_name("org.freedesktop.login1")
-                .await
-                .expect("name");
+            let _logind = fake_logind(&bus, user, FakeLocked(locked)).await;
             let found = display(&query).await.expect("logind answered");
             let path = display_session(&query).await.expect("logind answered");
             let hint = match path {
