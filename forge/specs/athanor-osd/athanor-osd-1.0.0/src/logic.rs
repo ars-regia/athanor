@@ -115,8 +115,11 @@ pub enum Topic {
 /// A model beside the audio one, whose end [`Core::lost`] is told.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
+    /// The battery model: the backlights, the charge and the power source.
     Battery,
+    /// The connections and airplane mode.
     Network,
+    /// The players.
     Media,
 }
 

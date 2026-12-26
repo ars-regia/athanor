@@ -110,6 +110,7 @@ impl Dialog {
         self.ask
     }
 
+    /// The number of this dialog, which an answer names.
     pub fn id(&self) -> u64 {
         self.id
     }
