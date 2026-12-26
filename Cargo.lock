@@ -571,6 +571,7 @@ dependencies = [
 name = "athanor-idle"
 version = "1.0.0"
 dependencies = [
+ "athanor-i18n",
  "athanor-sulphur-client",
  "athanor-unit",
  "futures-util",

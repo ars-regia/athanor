@@ -9,6 +9,7 @@ authors = ["Athanor Forge <forge@athanor.os>"]
 [dependencies]
 # The one COSMIC store the daemon reads, the Power page's (SD3); without its gtk feature.
 athanor-sulphur-client = { path = "../athanor-sulphur-client", default-features = false }
+athanor-i18n = { path = "../athanor-i18n" }
 athanor-unit = { path = "../athanor-unit", features = ["bus-caller", "logind", "watchdog"] }
 libc = { workspace = true }
 futures-util = { workspace = true }

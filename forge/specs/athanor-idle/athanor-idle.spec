@@ -6,7 +6,7 @@ Release:        1%{?athanor_content}%{?dist}
 Summary:        The Athanor idle daemon: blank, lock and suspend after inactivity
 License:        GPL-3.0-or-later
 
-BuildRequires:  rust cargo gcc pkgconf-pkg-config glib2-devel
+BuildRequires:  rust cargo gcc pkgconf-pkg-config glib2-devel gettext
 # org.gnome.desktop.interface, whose enable-animations key makes the blank skip its fade.
 # The schema org.athanor.desktop.idle is installed by athanor-system-config, which requires
 # this package. dconf is the store GSettings reads the user's choices from.
@@ -27,6 +27,13 @@ of its names first.
 %set_build_flags
 cargo build --release --locked -p %{name}
 
+while IFS= read -r lang || [ -n "$lang" ]; do
+    case "$lang" in ""|\#*) continue ;; esac
+    mkdir -p "locale-build/$lang/LC_MESSAGES"
+    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-idle.mo" \
+        "forge/specs/athanor-idle/athanor-idle-1.0.0/po/$lang.po"
+done < forge/specs/athanor-idle/athanor-idle-1.0.0/po/LINGUAS
+
 %install
 install -D -m 0755 target/release/athanor-idle %{buildroot}/usr/bin/athanor-idle
 install -D -m 0644 forge/specs/athanor-idle/athanor-idle-1.0.0/data/athanor-idle.service \
@@ -38,7 +45,11 @@ for name in org.freedesktop.ScreenSaver os.athanor.Idle1; do
         "%{buildroot}/usr/share/dbus-1/services/$name.service"
 done
 
-%files
+mkdir -p %{buildroot}/usr/share/locale
+cp -a locale-build/. %{buildroot}/usr/share/locale/
+%find_lang athanor-idle
+
+%files -f athanor-idle.lang
 /usr/bin/athanor-idle
 /usr/lib/systemd/user/athanor-idle.service
 /usr/lib/systemd/user-preset/80-athanor-idle.preset

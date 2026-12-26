@@ -1,13 +1,19 @@
-//! The sequence blank, off, lock request and its cancellation (SD4). A pure state machine:
-//! events in, actions out. The caller owns the clocks, the surfaces, the outputs and logind;
-//! a timer it was told to arm comes back as `FadeDone`, `LockDue` or `LockRetryDue`.
+//! The sequence blank, off, lock request and its cancellation, and the check of every order to
+//! lock (SD4). A pure state machine: events in, actions out. The caller owns the clocks, the
+//! surfaces, the outputs and logind; a timer it was told to arm comes back as `FadeDone`,
+//! `LockDue`, `LockCheckDue` or `LockLimit`.
 //!
 //! The lock request outlives the blank: input during the fade cancels it, input after the
 //! outputs went off does not (the `LockDelay` timer keeps running).
 //!
+//! logind answers `LockSession` once it has sent the signal `Lock`, whether or not a lock
+//! listens. So an order, the daemon's own or another program's, stays open until the session's
+//! `LockedHint` is seen true, and an open order is sent again and again.
+//!
 //! Caller contract:
-//! - one `Sequence` lives as long as the daemon, so the `attempt` counter never restarts;
-//! - a timer for which the sequence emitted `Cancel` must never deliver its event late.
+//! - a timer for which the sequence emitted `Cancel`, or that it armed again, must never deliver
+//!   its earlier event late;
+//! - logind's signals come in the order logind sent them.
 
 use crate::timers::Hold;
 use std::time::Duration;
@@ -16,22 +22,21 @@ use std::time::Duration;
 pub const FADE: Duration = Duration::from_secs(5);
 /// From the outputs going off to the lock request (SD4, "Lock request").
 pub const LOCK_DELAY: Duration = Duration::from_millis(500);
-/// From a failed `LockSession` to its single retry.
-pub const LOCK_RETRY: Duration = Duration::from_secs(1);
-/// How long `LockSession` may take before it counts as failed. Shorter than D-Bus's 25 s
-/// default: the lock is the point of the blank and the retry needs room, and logind answers
-/// `LockSession` at once (it only emits a signal). The caller also sets a bounded method
-/// timeout on the call.
-pub const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
-/// The notification shown on wake after the lock failed twice. The caller shows it.
-pub const LOCK_FAILED_NOTICE: &str = "Automatic lock failed";
+/// How long an open order is repeated while the outputs are on. Longer than a lock that hangs
+/// takes to be back: 60 s of its watchdog, 30 s of restart wait, 15 s of start.
+pub const LOCK_LIMIT: Duration = Duration::from_secs(120);
+/// The failed check, counted from the order, at which the person is told: the third, about 14 s
+/// after it.
+const TOLD_AT: u8 = 3;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Timer {
     Fade,
     LockDelay,
-    LockRetry,
-    LockTimeout,
+    /// The next read of the hint of an open order.
+    LockCheck,
+    /// The end of an open order while the outputs are on.
+    LockLimit,
 }
 
 /// The session's `LockedHint` as the caller read it. A failed read is `Unknown`, which counts
@@ -47,6 +52,17 @@ impl Hint {
     fn locked(self) -> bool {
         self == Hint::Locked
     }
+}
+
+/// What gave an order to lock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Origin {
+    /// The idle sequence.
+    Idle,
+    /// A `Lock` signal the sequence did not cause: a person, through any program.
+    Person,
+    /// A sleep that began with the session not locked.
+    Sleep,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,15 +84,22 @@ pub enum Event {
     /// `Timer::LockDelay` has elapsed; `hint` is the `LockedHint` read just now, so a session
     /// that locked during the fade is not asked to lock again.
     LockDue { hint: Hint },
-    /// `Timer::LockRetry` has elapsed; `hint` is read just now.
-    LockRetryDue { hint: Hint },
-    /// `LockSession` returned; `attempt` is the number the action carried. An answer for an
-    /// attempt that already timed out or was replaced is ignored.
-    LockDone { attempt: u32 },
-    /// `LockSession` failed.
-    LockFailed { attempt: u32 },
-    /// `Timer::LockTimeout` has elapsed: the call never returned, which counts as a failure.
-    LockTimeout,
+    /// `Timer::LockCheck` has elapsed; `hint` is read just now.
+    LockCheckDue { hint: Hint },
+    /// `Timer::LockLimit` has elapsed.
+    LockLimit,
+    /// The daemon's own `LockSession` failed or was not answered in time.
+    LockFailed,
+    /// The session's `LockedHint` changed to this value.
+    LockedHint(bool),
+    /// logind's signal `Lock` for the session, whoever asked for it.
+    LockSignal,
+    /// logind's signal `Unlock` for the session.
+    UnlockSignal,
+    /// logind's `PrepareForSleep`: true as a sleep begins, false at the resume.
+    Sleep(bool),
+    /// logind is on the bus, at the start or again after it left; `hint` is read just now.
+    Logind { hint: Hint },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,52 +113,71 @@ pub enum Action {
     /// `zwlr_output_power_v1` off / on on every output.
     OutputsOff,
     OutputsOn,
+    /// Arms `timer`, in place of the time it was armed for, if any.
     Arm {
         timer: Timer,
         after: Duration,
     },
     Cancel(Timer),
-    /// logind `LockSession(<id>)`, with a `LockTimeout` armed beside it; the caller answers
-    /// `LockDone` or `LockFailed` with the same `attempt`.
-    LockSession {
-        attempt: u32,
-    },
+    /// logind `LockSession(<id>)`; the caller answers `LockFailed` if it fails.
+    LockSession,
     /// logind `Suspend(false)`.
     Suspend,
-    /// The lock failed twice: log a warning.
+    /// The session is not locked about 14 s after the order: log a warning.
     LogLockFailure,
-    /// Show this notification now (the outputs are on).
-    Notify(&'static str),
+    /// Show now the notice of an order that was not carried out (the outputs are on).
+    Notify(Origin),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Lock {
-    /// Nothing in flight.
-    Settled,
-    /// `LockDelay` is armed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Order {
+    None,
+    /// The idle order, not sent yet: `LockDelay` is armed.
     Pending,
-    /// `LockSession` was issued and its outcome is not known.
-    Requested { retried: bool },
-    /// The first attempt failed and `LockRetry` is armed.
-    Retrying,
+    /// The session's `LockedHint` has not been seen true since the order. `LockCheck` is armed,
+    /// or a sleep is in progress.
+    Open {
+        origin: Origin,
+        /// How many times the lock was asked for: each one is followed by one check.
+        asked: u8,
+        /// The person was told, or will be at the wake.
+        told: bool,
+    },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Phase {
     Awake,
     Fading,
     Off,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Sequence {
     phase: Phase,
-    lock: Lock,
+    order: Order,
+    /// The latest `LockedHint` seen.
+    locked: bool,
+    /// Between `PrepareForSleep` true and false.
+    sleeping: bool,
+    /// The daemon's own calls whose `Lock` signal has not come back yet. A signal beyond them
+    /// is another program's.
+    echoes: u8,
     overlay: bool,
-    /// The lock failed twice while the outputs were off: the notice waits for the wake.
-    notice_due: bool,
-    /// The number of the latest `LockSession` attempt.
-    attempt: u32,
+    /// An order was not carried out while the outputs were off or fading: its notice waits for
+    /// the wake.
+    notice_due: Option<Origin>,
+}
+
+/// From the time number `asked` that the lock was asked for to its check: 2, 4, 8, 16, then 30 s.
+fn check_after(asked: u8) -> Duration {
+    Duration::from_secs(match asked {
+        0 | 1 => 2,
+        2 => 4,
+        3 => 8,
+        4 => 16,
+        _ => 30,
+    })
 }
 
 impl Default for Sequence {
@@ -148,10 +190,12 @@ impl Sequence {
     pub fn new() -> Self {
         Sequence {
             phase: Phase::Awake,
-            lock: Lock::Settled,
+            order: Order::None,
+            locked: false,
+            sleeping: false,
+            echoes: 0,
             overlay: false,
-            notice_due: false,
-            attempt: 0,
+            notice_due: None,
         }
     }
 
@@ -175,29 +219,49 @@ impl Sequence {
             }
             Event::Resumed => self.wake(),
             Event::Withdrawn { hint } => self.withdrawn(hint),
-            Event::LockDue { hint } if self.lock == Lock::Pending => self.request(hint, false),
-            Event::LockRetryDue { hint } if self.lock == Lock::Retrying => self.request(hint, true),
-            Event::LockDone { attempt } if self.answers(attempt) => {
-                self.lock = Lock::Settled;
-                vec![Action::Cancel(Timer::LockTimeout)]
-            }
-            Event::LockFailed { attempt } if self.answers(attempt) => {
-                let mut out = vec![Action::Cancel(Timer::LockTimeout)];
-                out.extend(self.failed());
+            Event::LockDue { hint } if self.order == Order::Pending => {
+                self.order = Order::None;
+                let mut out = self.saw(hint);
+                if !hint.locked() {
+                    out.extend(self.ask(Origin::Idle, 0, false));
+                }
                 out
             }
-            Event::LockTimeout => self.failed(),
+            Event::LockCheckDue { hint } => self.check(hint),
+            Event::LockLimit if self.phase != Phase::Off => self.close(),
+            Event::LockFailed => {
+                self.echoes = self.echoes.saturating_sub(1);
+                Vec::new()
+            }
+            Event::LockedHint(true) => self.saw(Hint::Locked),
+            Event::LockedHint(false) => self.saw(Hint::Unlocked),
+            Event::LockSignal => self.lock_signal(),
+            Event::UnlockSignal => self.close(),
+            Event::Sleep(true) => self.sleep(),
+            Event::Sleep(false) => self.resume(),
+            Event::Logind { hint } => {
+                // Of what the last logind was asked or began, nothing will come any more.
+                self.echoes = 0;
+                self.locked = false;
+                let mut out = self.saw(hint);
+                out.extend(self.resume());
+                out
+            }
             // A duplicate `idled`, or a timer that was cancelled in flight.
             _ => Vec::new(),
         }
     }
 
     fn arm_lock(&mut self) -> Option<Action> {
-        // A request still in flight from an earlier blank is not duplicated.
-        if self.lock != Lock::Settled {
+        // An order still open from before goes on; it is not doubled.
+        if self.order != Order::None {
             return None;
         }
-        self.lock = Lock::Pending;
+        if self.sleeping {
+            self.hold(Origin::Idle, false);
+            return None;
+        }
+        self.order = Order::Pending;
         Some(Action::Arm {
             timer: Timer::LockDelay,
             after: LOCK_DELAY,
@@ -205,84 +269,190 @@ impl Sequence {
     }
 
     fn blank(&mut self, hint: Hint, reduced_motion: bool) -> Vec<Action> {
+        let mut out = self.saw(hint);
         if hint.locked() {
             // The compositor shows only the lock surface: no overlay, no fade, outputs off
             // now, and no lock request.
             self.phase = Phase::Off;
-            return vec![Action::OutputsOff];
+            out.push(Action::OutputsOff);
+            return out;
         }
         self.overlay = true;
         if reduced_motion {
             // Opaque at once, the outputs off at once, the lock request 500 ms later.
             self.phase = Phase::Off;
-            let mut out = vec![
-                Action::ShowOverlay {
-                    fade: Duration::ZERO,
-                },
-                Action::OutputsOff,
-            ];
+            out.push(Action::ShowOverlay {
+                fade: Duration::ZERO,
+            });
+            out.push(Action::OutputsOff);
             out.extend(self.arm_lock());
             return out;
         }
         self.phase = Phase::Fading;
-        vec![
-            Action::ShowOverlay { fade: FADE },
-            Action::Arm {
-                timer: Timer::Fade,
-                after: FADE,
-            },
-        ]
+        out.push(Action::ShowOverlay { fade: FADE });
+        out.push(Action::Arm {
+            timer: Timer::Fade,
+            after: FADE,
+        });
+        out
     }
 
-    /// Issues `LockSession` unless the session is already locked.
-    fn request(&mut self, hint: Hint, retried: bool) -> Vec<Action> {
-        if hint.locked() {
-            self.lock = Lock::Settled;
+    /// The hint as read or as its signal tells it. True closes the order; a failed read tells
+    /// nothing.
+    fn saw(&mut self, hint: Hint) -> Vec<Action> {
+        match hint {
+            Hint::Locked => {
+                self.locked = true;
+                self.close()
+            }
+            Hint::Unlocked => {
+                self.locked = false;
+                Vec::new()
+            }
+            Hint::Unknown => Vec::new(),
+        }
+    }
+
+    /// The order was carried out, revoked, or repeated for as long as it is.
+    fn close(&mut self) -> Vec<Action> {
+        self.echoes = 0;
+        match std::mem::replace(&mut self.order, Order::None) {
+            Order::None => Vec::new(),
+            Order::Pending => vec![Action::Cancel(Timer::LockDelay)],
+            Order::Open { .. } => vec![
+                Action::Cancel(Timer::LockCheck),
+                Action::Cancel(Timer::LockLimit),
+            ],
+        }
+    }
+
+    /// Calls `LockSession`, for the time number `asked` + 1 of this order.
+    fn ask(&mut self, origin: Origin, asked: u8, told: bool) -> Vec<Action> {
+        let asked = asked.saturating_add(1);
+        self.echoes = self.echoes.saturating_add(1);
+        let mut out = vec![Action::LockSession];
+        out.extend(self.opened(origin, asked, told));
+        out
+    }
+
+    /// The order was given now for the time number `asked`: the check of it, and for the first
+    /// time the limit.
+    fn opened(&mut self, origin: Origin, asked: u8, told: bool) -> Vec<Action> {
+        self.order = Order::Open {
+            origin,
+            asked,
+            told,
+        };
+        let mut out = vec![Action::Arm {
+            timer: Timer::LockCheck,
+            after: check_after(asked),
+        }];
+        if asked == 1 {
+            out.extend(self.arm_limit());
+        }
+        out
+    }
+
+    /// Two minutes from now, for an open order with the outputs on. With the outputs off the
+    /// order has no end; the wake arms the limit.
+    fn arm_limit(&self) -> Option<Action> {
+        let open = matches!(self.order, Order::Open { .. }) && !self.sleeping;
+        (open && self.phase != Phase::Off).then_some(Action::Arm {
+            timer: Timer::LockLimit,
+            after: LOCK_LIMIT,
+        })
+    }
+
+    /// The hint read for an open order.
+    fn check(&mut self, hint: Hint) -> Vec<Action> {
+        let mut out = self.saw(hint);
+        let Order::Open {
+            origin,
+            asked,
+            told,
+        } = self.order
+        else {
+            return out;
+        };
+        if self.sleeping {
+            return out;
+        }
+        let failed = asked >= TOLD_AT && !told;
+        out.extend(self.ask(origin, asked, told || failed));
+        if failed {
+            out.push(Action::LogLockFailure);
+            if self.phase == Phase::Awake {
+                out.push(Action::Notify(origin));
+            } else {
+                // Under the overlay of a fade, or with the outputs off, nobody would see it.
+                self.notice_due = Some(origin);
+            }
+        }
+        out
+    }
+
+    /// logind told the lock to lock: the answer to a call of the daemon's own, or the order of
+    /// another program.
+    fn lock_signal(&mut self) -> Vec<Action> {
+        if self.echoes > 0 {
+            self.echoes -= 1;
             return Vec::new();
         }
-        self.lock = Lock::Requested { retried };
-        self.attempt = self.attempt.wrapping_add(1);
-        vec![
-            Action::LockSession {
-                attempt: self.attempt,
-            },
-            Action::Arm {
-                timer: Timer::LockTimeout,
-                after: LOCK_TIMEOUT,
-            },
-        ]
-    }
-
-    /// Whether an answer belongs to the request in flight.
-    fn answers(&self, attempt: u32) -> bool {
-        matches!(self.lock, Lock::Requested { .. }) && attempt == self.attempt
-    }
-
-    fn failed(&mut self) -> Vec<Action> {
-        match self.lock {
-            Lock::Requested { retried: false } => {
-                self.lock = Lock::Retrying;
-                vec![Action::Arm {
-                    timer: Timer::LockRetry,
-                    after: LOCK_RETRY,
-                }]
-            }
-            Lock::Requested { retried: true } => {
-                self.lock = Lock::Settled;
-                let mut out = vec![Action::LogLockFailure];
-                if self.phase != Phase::Awake {
-                    self.notice_due = true;
-                } else {
-                    out.push(Action::Notify(LOCK_FAILED_NOTICE));
-                }
-                out
-            }
-            _ => Vec::new(),
+        if self.locked {
+            return Vec::new();
         }
+        if let Order::Open { .. } = self.order {
+            // Repeated already; the time it is repeated for counts from the latest order.
+            return self.arm_limit().into_iter().collect();
+        }
+        let mut out = self.close();
+        if self.sleeping {
+            self.hold(Origin::Person, false);
+        } else {
+            out.extend(self.opened(Origin::Person, 1, false));
+        }
+        out
+    }
+
+    /// A sleep begins. No call is made before the resume, where an order that is still open is
+    /// checked first.
+    fn sleep(&mut self) -> Vec<Action> {
+        let (origin, told) = match self.order {
+            Order::Open { origin, told, .. } => (origin, told),
+            _ => (Origin::Sleep, false),
+        };
+        let out = self.close();
+        self.sleeping = true;
+        self.hold(origin, told);
+        out
+    }
+
+    /// An order in a sleep: nothing is sent before the resume, which reads the hint first. A
+    /// session that is locked already needs none.
+    fn hold(&mut self, origin: Origin, told: bool) {
+        if !self.locked {
+            self.order = Order::Open {
+                origin,
+                asked: 0,
+                told,
+            };
+        }
+    }
+
+    /// The sleep is over, or its logind is gone: the hint of an open order is read at once.
+    fn resume(&mut self) -> Vec<Action> {
+        self.sleeping = false;
+        if !matches!(self.order, Order::Open { .. }) {
+            return Vec::new();
+        }
+        vec![Action::Arm {
+            timer: Timer::LockCheck,
+            after: Duration::ZERO,
+        }]
     }
 
     /// Input. During the fade it cancels everything; once the outputs are off it only wakes
-    /// them, and a lock request already armed still happens.
+    /// them, and a lock request already armed still happens. It never ends an open order.
     fn wake(&mut self) -> Vec<Action> {
         let mut out = Vec::new();
         match self.phase {
@@ -296,14 +466,14 @@ impl Sequence {
 
     /// The notification is gone, so no `resumed` will come. Fails closed.
     fn withdrawn(&mut self, hint: Hint) -> Vec<Action> {
-        let mut out = Vec::new();
+        let mut out = self.saw(hint);
         match self.phase {
             Phase::Awake => return out,
             Phase::Fading => out.push(Action::Cancel(Timer::Fade)),
             Phase::Off => {
-                if self.lock == Lock::Pending {
-                    out.push(Action::Cancel(Timer::LockDelay));
-                    out.extend(self.request(hint, false));
+                if self.order == Order::Pending {
+                    out.extend(self.close());
+                    out.extend(self.ask(Origin::Idle, 0, false));
                 }
             }
         }
@@ -312,24 +482,27 @@ impl Sequence {
     }
 
     fn finish_wake(&mut self, out: &mut Vec<Action>) {
-        if self.phase == Phase::Off {
+        let was = std::mem::replace(&mut self.phase, Phase::Awake);
+        if was == Phase::Off {
             out.push(Action::OutputsOn);
         }
         if self.overlay {
             out.push(Action::RemoveOverlay);
         }
-        if self.notice_due {
-            out.push(Action::Notify(LOCK_FAILED_NOTICE));
+        if let Some(origin) = self.notice_due.take() {
+            out.push(Action::Notify(origin));
         }
-        self.phase = Phase::Awake;
         self.overlay = false;
-        self.notice_due = false;
+        if was == Phase::Off {
+            out.extend(self.arm_limit());
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::{BTreeSet, HashSet};
 
     const BLANK: Event = Event::BlankIdled {
         hint: Hint::Unlocked,
@@ -347,22 +520,43 @@ mod tests {
         after: LOCK_DELAY,
     };
 
-    fn req(attempt: u32) -> Vec<Action> {
-        vec![
-            Action::LockSession { attempt },
-            Action::Arm {
-                timer: Timer::LockTimeout,
-                after: LOCK_TIMEOUT,
-            },
-        ]
+    /// The lock asked for the time number `asked`, and its check.
+    fn ask(asked: u8) -> Vec<Action> {
+        vec![Action::LockSession, arm_check(check_after(asked))]
     }
 
-    fn fail(attempt: u32) -> Event {
-        Event::LockFailed { attempt }
+    fn arm_check(after: Duration) -> Action {
+        Action::Arm {
+            timer: Timer::LockCheck,
+            after,
+        }
     }
 
-    fn done(attempt: u32) -> Event {
-        Event::LockDone { attempt }
+    const ARM_LIMIT: Action = Action::Arm {
+        timer: Timer::LockLimit,
+        after: LOCK_LIMIT,
+    };
+    const NOT_LOCKED: Event = Event::LockCheckDue {
+        hint: Hint::Unlocked,
+    };
+    const CLOSED: [Action; 2] = [
+        Action::Cancel(Timer::LockCheck),
+        Action::Cancel(Timer::LockLimit),
+    ];
+
+    /// An idle order sent with the outputs off.
+    fn off_and_asked() -> Sequence {
+        let mut s = Sequence::new();
+        assert_eq!(run(&mut s, &[BLANK, Event::FadeDone, DUE])[4..], ask(1));
+        s
+    }
+
+    /// How many times the lock is asked for in `actions`.
+    fn asks(actions: &[Action]) -> usize {
+        actions
+            .iter()
+            .filter(|a| **a == Action::LockSession)
+            .count()
     }
 
     fn run(s: &mut Sequence, evs: &[Event]) -> Vec<Action> {
@@ -387,7 +581,7 @@ mod tests {
             s.handle(Event::FadeDone),
             vec![Action::OutputsOff, ARM_LOCK]
         );
-        assert_eq!(s.handle(DUE), req(1));
+        assert_eq!(s.handle(DUE), ask(1));
         assert!(s.handle(DUE).is_empty());
     }
 
@@ -412,7 +606,9 @@ mod tests {
             vec![Action::OutputsOn, Action::RemoveOverlay]
         );
         assert_eq!(s.phase(), Phase::Awake);
-        assert_eq!(s.handle(DUE), req(1));
+        let mut asked = ask(1);
+        asked.push(ARM_LIMIT);
+        assert_eq!(s.handle(DUE), asked);
     }
 
     #[test]
@@ -423,7 +619,9 @@ mod tests {
             s.handle(Event::Resumed),
             vec![Action::OutputsOn, Action::RemoveOverlay]
         );
-        assert_eq!(s.handle(DUE), req(1));
+        let mut asked = ask(1);
+        asked.push(ARM_LIMIT);
+        assert_eq!(s.handle(DUE), asked);
     }
 
     #[test]
@@ -432,7 +630,7 @@ mod tests {
         run(&mut s, &[BLANK, Event::FadeDone, DUE]);
         assert_eq!(
             s.handle(Event::Resumed),
-            vec![Action::OutputsOn, Action::RemoveOverlay]
+            vec![Action::OutputsOn, Action::RemoveOverlay, ARM_LIMIT]
         );
         assert_eq!(s.phase(), Phase::Awake);
     }
@@ -482,7 +680,7 @@ mod tests {
             s.handle(Event::LockDue {
                 hint: Hint::Unknown
             }),
-            req(1)
+            ask(1)
         );
     }
 
@@ -499,7 +697,7 @@ mod tests {
                 ARM_LOCK
             ]
         );
-        assert_eq!(s.handle(DUE), req(1));
+        assert_eq!(s.handle(DUE), ask(1));
     }
 
     #[test]
@@ -546,185 +744,7 @@ mod tests {
         run(&mut s, &[BLANK, Event::FadeDone]);
         assert_eq!(s.handle(IDLE), vec![Action::Suspend]);
         assert_eq!(s.phase(), Phase::Off);
-        assert_eq!(s.handle(DUE), req(1));
-    }
-
-    const RETRY_ARM: Action = Action::Arm {
-        timer: Timer::LockRetry,
-        after: LOCK_RETRY,
-    };
-    const CANCEL_TIMEOUT: Action = Action::Cancel(Timer::LockTimeout);
-    const RETRY_DUE: Event = Event::LockRetryDue {
-        hint: Hint::Unlocked,
-    };
-
-    #[test]
-    fn a_failed_lock_is_retried_once_after_1_s() {
-        let mut s = Sequence::new();
-        run(&mut s, &[BLANK, Event::FadeDone, DUE]);
-        assert_eq!(s.handle(fail(1)), vec![CANCEL_TIMEOUT, RETRY_ARM]);
-        assert_eq!(s.handle(RETRY_DUE), req(2));
-        assert_eq!(s.handle(done(2)), vec![CANCEL_TIMEOUT]);
-        // Settled: nothing more happens.
-        assert!(s.handle(fail(2)).is_empty());
-    }
-
-    #[test]
-    fn the_retry_is_skipped_for_a_session_that_locked_meanwhile() {
-        let mut s = Sequence::new();
-        run(&mut s, &[BLANK, Event::FadeDone, DUE, fail(1)]);
-        assert!(s
-            .handle(Event::LockRetryDue { hint: Hint::Locked })
-            .is_empty());
-    }
-
-    #[test]
-    fn two_failures_log_and_notify_on_wake() {
-        let mut s = Sequence::new();
-        run(&mut s, &[BLANK, Event::FadeDone, DUE, fail(1), RETRY_DUE]);
-        assert_eq!(
-            s.handle(fail(2)),
-            vec![CANCEL_TIMEOUT, Action::LogLockFailure]
-        );
-        assert_eq!(
-            s.handle(Event::Resumed),
-            vec![
-                Action::OutputsOn,
-                Action::RemoveOverlay,
-                Action::Notify(LOCK_FAILED_NOTICE)
-            ]
-        );
-        assert!(s.handle(Event::Resumed).is_empty());
-    }
-
-    #[test]
-    fn two_failures_after_the_wake_notify_at_once() {
-        let mut s = Sequence::new();
-        run(
-            &mut s,
-            &[
-                BLANK,
-                Event::FadeDone,
-                Event::Resumed,
-                DUE,
-                fail(1),
-                RETRY_DUE,
-            ],
-        );
-        assert_eq!(
-            s.handle(fail(2)),
-            vec![
-                CANCEL_TIMEOUT,
-                Action::LogLockFailure,
-                Action::Notify(LOCK_FAILED_NOTICE)
-            ]
-        );
-    }
-
-    #[test]
-    fn a_timeout_is_a_failure_and_is_retried() {
-        let mut s = Sequence::new();
-        run(&mut s, &[BLANK, Event::FadeDone, DUE]);
-        assert_eq!(s.handle(Event::LockTimeout), vec![RETRY_ARM]);
-        assert_eq!(s.handle(RETRY_DUE), req(2));
-        // The retry times out too: warning, and the notice waits for the wake.
-        assert_eq!(s.handle(Event::LockTimeout), vec![Action::LogLockFailure]);
-        assert_eq!(
-            s.handle(Event::Resumed),
-            vec![
-                Action::OutputsOn,
-                Action::RemoveOverlay,
-                Action::Notify(LOCK_FAILED_NOTICE)
-            ]
-        );
-    }
-
-    #[test]
-    fn a_second_failure_during_a_fade_defers_the_notice_to_the_wake() {
-        let mut s = Sequence::new();
-        run(
-            &mut s,
-            &[
-                BLANK,
-                Event::FadeDone,
-                DUE,
-                Event::Resumed,
-                fail(1),
-                RETRY_DUE,
-            ],
-        );
-        s.handle(BLANK);
-        assert_eq!(s.phase(), Phase::Fading);
-        assert_eq!(
-            s.handle(fail(2)),
-            vec![CANCEL_TIMEOUT, Action::LogLockFailure]
-        );
-        assert_eq!(
-            s.handle(Event::Resumed),
-            vec![
-                Action::Cancel(Timer::Fade),
-                Action::RemoveOverlay,
-                Action::Notify(LOCK_FAILED_NOTICE)
-            ]
-        );
-    }
-
-    #[test]
-    fn a_late_answer_after_the_timeout_is_ignored() {
-        let mut s = Sequence::new();
-        run(&mut s, &[BLANK, Event::FadeDone, DUE, Event::LockTimeout]);
-        // While the retry is armed.
-        assert!(s.handle(done(1)).is_empty());
-        assert!(s.handle(fail(1)).is_empty());
-        // While the retry is in flight: attempt 1 does not answer attempt 2.
-        assert_eq!(s.handle(RETRY_DUE), req(2));
-        assert!(s.handle(done(1)).is_empty());
-        assert!(s.handle(fail(1)).is_empty());
-        assert_eq!(
-            s.handle(fail(2)),
-            vec![CANCEL_TIMEOUT, Action::LogLockFailure]
-        );
-        // After the final failure.
-        assert!(s.handle(done(2)).is_empty());
-    }
-
-    #[test]
-    fn a_new_blank_after_a_timeout_still_locks() {
-        let mut s = Sequence::new();
-        run(
-            &mut s,
-            &[
-                BLANK,
-                Event::FadeDone,
-                DUE,
-                Event::LockTimeout,
-                RETRY_DUE,
-                Event::LockTimeout,
-            ],
-        );
-        s.handle(Event::Resumed);
-        assert_eq!(s.handle(REDUCED).len(), 3);
-        assert_eq!(s.handle(DUE), req(3));
-    }
-
-    #[test]
-    fn the_lock_is_not_settled_before_its_outcome_is_known() {
-        let mut s = Sequence::new();
-        run(&mut s, &[BLANK, Event::FadeDone, DUE]);
-        // A new blank while the request is in flight does not arm a second lock.
-        s.handle(Event::Resumed);
-        assert_eq!(
-            s.handle(REDUCED),
-            vec![
-                Action::ShowOverlay {
-                    fade: Duration::ZERO
-                },
-                Action::OutputsOff
-            ]
-        );
-        s.handle(done(1));
-        s.handle(Event::Resumed);
-        assert_eq!(s.handle(REDUCED).len(), 3);
+        assert_eq!(s.handle(DUE), ask(1));
     }
 
     #[test]
@@ -750,19 +770,17 @@ mod tests {
             }),
             vec![
                 Action::Cancel(Timer::LockDelay),
-                Action::LockSession { attempt: 1 },
-                Action::Arm {
-                    timer: Timer::LockTimeout,
-                    after: LOCK_TIMEOUT
-                },
+                Action::LockSession,
+                arm_check(check_after(1)),
                 Action::OutputsOn,
-                Action::RemoveOverlay
+                Action::RemoveOverlay,
+                ARM_LIMIT
             ]
         );
         assert_eq!(s.phase(), Phase::Awake);
         assert!(s.handle(DUE).is_empty());
-        // The immediate request still has the retry.
-        assert_eq!(s.handle(fail(1)), vec![CANCEL_TIMEOUT, RETRY_ARM]);
+        // The immediate request is checked as any other.
+        assert_eq!(s.handle(NOT_LOCKED), ask(2));
     }
 
     #[test]
@@ -787,7 +805,7 @@ mod tests {
             s.handle(Event::Withdrawn {
                 hint: Hint::Unlocked
             }),
-            vec![Action::OutputsOn, Action::RemoveOverlay]
+            vec![Action::OutputsOn, Action::RemoveOverlay, ARM_LIMIT]
         );
     }
 
@@ -799,5 +817,413 @@ mod tests {
                 hint: Hint::Unlocked
             })
             .is_empty());
+    }
+
+    /// logind's answer to `LockSession` is no event: only the hint closes the order.
+    #[test]
+    fn an_order_is_open_until_the_hint_is_true() {
+        let mut s = off_and_asked();
+        assert!(s.handle(Event::LockSignal).is_empty(), "the echo");
+        assert_eq!(s.handle(NOT_LOCKED), ask(2));
+        assert_eq!(s.handle(Event::LockedHint(true)), CLOSED);
+        assert!(s.handle(NOT_LOCKED).is_empty());
+        // Read true at the check, before its signal: the same.
+        let mut s = off_and_asked();
+        let locked = Event::LockCheckDue { hint: Hint::Locked };
+        assert_eq!(s.handle(locked), CLOSED);
+        assert!(s.handle(NOT_LOCKED).is_empty());
+    }
+
+    #[test]
+    fn an_unconfirmed_order_is_repeated_while_the_outputs_are_off() {
+        let mut s = off_and_asked();
+        let mut waits = Vec::new();
+        for _ in 0..500 {
+            assert!(s.handle(Event::LockLimit).is_empty(), "no end while off");
+            let actions = s.handle(NOT_LOCKED);
+            assert_eq!(asks(&actions), 1);
+            waits.extend(actions.iter().filter_map(|a| match a {
+                Action::Arm {
+                    timer: Timer::LockCheck,
+                    after,
+                } => Some(after.as_secs()),
+                _ => None,
+            }));
+        }
+        assert_eq!(waits[..5], [4, 8, 16, 30, 30]);
+        assert_eq!(waits.len(), 500);
+        assert!(waits[3..].iter().all(|wait| *wait == 30));
+    }
+
+    /// An unreadable hint is a failed check, and a failed call is repeated like any other.
+    #[test]
+    fn an_unreadable_hint_and_a_failed_call_are_repeated() {
+        let mut s = off_and_asked();
+        assert!(s.handle(Event::LockFailed).is_empty());
+        let unknown = Event::LockCheckDue {
+            hint: Hint::Unknown,
+        };
+        assert_eq!(s.handle(unknown), ask(2));
+    }
+
+    /// Covers an unlock the sequence has seen, by the hint or by logind's signal: no order is
+    /// sent after it. An order already on its way to logind when the unlock comes is not
+    /// covered: the sequence cannot call it back.
+    #[test]
+    fn an_unlock_is_never_followed_by_an_order() {
+        for unlock in [
+            &[Event::LockedHint(true), Event::LockedHint(false)][..],
+            &[Event::UnlockSignal],
+        ] {
+            let mut s = Sequence::new();
+            let before = run(
+                &mut s,
+                &[BLANK, Event::FadeDone, DUE, Event::LockSignal, NOT_LOCKED],
+            );
+            assert_eq!(asks(&before), 2, "the lock was asked for before");
+            run(&mut s, unlock);
+            let after = run(
+                &mut s,
+                &[
+                    NOT_LOCKED,
+                    DUE,
+                    Event::Resumed,
+                    NOT_LOCKED,
+                    Event::LockLimit,
+                    Event::Logind {
+                        hint: Hint::Unlocked,
+                    },
+                    NOT_LOCKED,
+                ],
+            );
+            assert_eq!(after, [Action::OutputsOn, Action::RemoveOverlay]);
+        }
+    }
+
+    #[test]
+    fn activity_does_not_stop_the_repeats() {
+        let mut s = off_and_asked();
+        let wake = s.handle(Event::Resumed);
+        assert_eq!(wake.last(), Some(&ARM_LIMIT));
+        assert_eq!(s.handle(NOT_LOCKED), ask(2));
+        assert!(s.handle(Event::Resumed).is_empty());
+        assert_eq!(s.handle(NOT_LOCKED), ask(3));
+    }
+
+    /// The limit counts from the order, and again from a wake.
+    #[test]
+    fn a_wake_gives_an_open_order_two_more_minutes() {
+        let mut s = Sequence::new();
+        let mut order = vec![arm_check(check_after(1)), ARM_LIMIT];
+        assert_eq!(s.handle(Event::LockSignal), order);
+        // Off before the limit passes: it ends nothing, and the wake arms it anew.
+        s.handle(REDUCED);
+        assert!(s.handle(Event::LockLimit).is_empty());
+        assert_eq!(s.handle(NOT_LOCKED), ask(2));
+        assert_eq!(s.handle(Event::Resumed).last(), Some(&ARM_LIMIT));
+        assert_eq!(s.handle(NOT_LOCKED), ask(3));
+        // Passed with the outputs on, it ends the order; the next order starts from the start.
+        assert_eq!(s.handle(Event::LockLimit), CLOSED);
+        assert!(s.handle(NOT_LOCKED).is_empty());
+        assert_eq!(s.handle(Event::LockSignal), order);
+        // An order given again counts from the latest one, and hurries no check.
+        order.remove(0);
+        assert_eq!(s.handle(Event::LockSignal), order);
+    }
+
+    #[test]
+    fn an_order_of_another_program_is_checked() {
+        let mut s = Sequence::new();
+        assert_eq!(
+            s.handle(Event::LockSignal),
+            [arm_check(check_after(1)), ARM_LIMIT]
+        );
+        assert_eq!(s.handle(NOT_LOCKED), ask(2));
+        assert_eq!(s.handle(Event::LockedHint(true)), CLOSED);
+        // The lock listens and is locked: nothing to check.
+        assert!(s.handle(Event::LockSignal).is_empty());
+        // Unlocked, and ordered again.
+        assert!(s.handle(Event::LockedHint(false)).is_empty());
+        assert_eq!(s.handle(Event::LockSignal).len(), 2);
+    }
+
+    /// The order of another program in the half second before the idle order replaces it.
+    #[test]
+    fn an_order_before_the_idle_order_is_the_only_one() {
+        let mut s = Sequence::new();
+        run(&mut s, &[BLANK, Event::FadeDone]);
+        assert_eq!(
+            s.handle(Event::LockSignal),
+            [Action::Cancel(Timer::LockDelay), arm_check(check_after(1))]
+        );
+        assert!(s.handle(DUE).is_empty());
+    }
+
+    const CHECK_NOW: Action = Action::Arm {
+        timer: Timer::LockCheck,
+        after: Duration::ZERO,
+    };
+
+    /// No order was given and `blank-after` plays no part: the sleep itself opens one.
+    #[test]
+    fn a_resume_locks_a_session_the_sleep_left_open() {
+        let mut s = Sequence::new();
+        assert!(s.handle(Event::Sleep(true)).is_empty());
+        assert!(s.handle(Event::LockSignal).is_empty(), "no call in a sleep");
+        assert_eq!(s.handle(Event::Sleep(false)), [CHECK_NOW]);
+        let mut first = ask(1);
+        first.push(ARM_LIMIT);
+        assert_eq!(s.handle(NOT_LOCKED), first);
+        assert_eq!(s.handle(NOT_LOCKED), ask(2));
+    }
+
+    /// The lock locks during the sleep and the owner unlocks at the resume.
+    #[test]
+    fn a_resume_after_an_unlock_locks_nothing() {
+        let mut s = Sequence::new();
+        let sleep = [Event::Sleep(true), Event::LockedHint(true)];
+        assert_eq!(run(&mut s, &sleep), CLOSED);
+        let resume = [
+            Event::LockedHint(false),
+            Event::Sleep(false),
+            NOT_LOCKED,
+            Event::LockedHint(false),
+        ];
+        assert!(run(&mut s, &resume).is_empty());
+    }
+
+    /// Locked before the sleep and unlocked right at the resume, before the sleep's end is told.
+    #[test]
+    fn a_session_locked_before_the_sleep_and_unlocked_at_the_resume_stays_unlocked() {
+        let mut s = Sequence::new();
+        let events = [
+            Event::LockedHint(true),
+            Event::Sleep(true),
+            Event::LockedHint(false),
+            Event::Sleep(false),
+            NOT_LOCKED,
+        ];
+        assert!(run(&mut s, &events).is_empty());
+    }
+
+    /// An order open when the sleep begins is not repeated in it, and is checked at the resume;
+    /// so is an idle order whose half second had not passed.
+    #[test]
+    fn a_sleep_holds_an_open_order_until_the_resume() {
+        let mut s = off_and_asked();
+        assert_eq!(s.handle(Event::Sleep(true)), CLOSED);
+        assert!(s.handle(NOT_LOCKED).is_empty());
+        assert_eq!(s.handle(Event::Sleep(false)), [CHECK_NOW]);
+        assert_eq!(s.handle(NOT_LOCKED), ask(1));
+
+        let mut s = Sequence::new();
+        run(&mut s, &[BLANK, Event::FadeDone]);
+        assert_eq!(
+            s.handle(Event::Sleep(true)),
+            [Action::Cancel(Timer::LockDelay)]
+        );
+        assert!(s.handle(DUE).is_empty());
+        assert_eq!(s.handle(Event::Sleep(false)), [CHECK_NOW]);
+        assert_eq!(s.handle(NOT_LOCKED), ask(1));
+    }
+
+    #[test]
+    fn a_new_logind_is_asked_again_only_for_an_open_order() {
+        let hint = Hint::Unlocked;
+        let mut s = Sequence::new();
+        assert!(s.handle(Event::Logind { hint }).is_empty());
+        s.handle(Event::LockSignal);
+        assert_eq!(s.handle(Event::Logind { hint }), [CHECK_NOW]);
+        assert_eq!(s.handle(NOT_LOCKED), ask(2));
+        // One that left during a sleep never tells its end.
+        s.handle(Event::Sleep(true));
+        assert_eq!(s.handle(Event::Logind { hint }), [CHECK_NOW]);
+        let hint = Hint::Locked;
+        assert_eq!(s.handle(Event::Logind { hint }), CLOSED);
+    }
+
+    /// The third failed check, 2 + 4 + 8 s after the order: one warning and one notice, here
+    /// with the outputs off, so the notice comes at the wake.
+    #[test]
+    fn an_order_not_carried_out_is_told_once_at_the_wake() {
+        assert_eq!(
+            (1..=TOLD_AT).map(check_after).sum::<Duration>().as_secs(),
+            14
+        );
+        let mut s = off_and_asked();
+        assert_eq!(s.handle(NOT_LOCKED), ask(2));
+        assert_eq!(s.handle(NOT_LOCKED), ask(3));
+        let mut told = ask(4);
+        told.push(Action::LogLockFailure);
+        assert_eq!(s.handle(NOT_LOCKED), told);
+        assert_eq!(s.handle(NOT_LOCKED), ask(5));
+        assert_eq!(
+            s.handle(Event::Resumed),
+            [
+                Action::OutputsOn,
+                Action::RemoveOverlay,
+                Action::Notify(Origin::Idle),
+                ARM_LIMIT
+            ]
+        );
+        assert_eq!(s.handle(NOT_LOCKED), ask(6));
+    }
+
+    #[test]
+    fn an_order_not_carried_out_with_the_outputs_on_is_told_at_once() {
+        let person = [Event::LockSignal, NOT_LOCKED, NOT_LOCKED];
+        let sleep = [
+            Event::Sleep(true),
+            Event::Sleep(false),
+            NOT_LOCKED,
+            NOT_LOCKED,
+            NOT_LOCKED,
+        ];
+        let idle = [
+            BLANK,
+            Event::FadeDone,
+            DUE,
+            Event::Resumed,
+            NOT_LOCKED,
+            NOT_LOCKED,
+        ];
+        for (origin, events) in [
+            (Origin::Person, &person[..]),
+            (Origin::Sleep, &sleep),
+            (Origin::Idle, &idle),
+        ] {
+            let mut s = Sequence::new();
+            assert!(!run(&mut s, events).contains(&Action::LogLockFailure));
+            let mut told = ask(4);
+            told.extend([Action::LogLockFailure, Action::Notify(origin)]);
+            assert_eq!(s.handle(NOT_LOCKED), told);
+        }
+    }
+
+    #[test]
+    fn a_notice_due_during_a_fade_waits_for_the_wake() {
+        let mut s = Sequence::new();
+        run(&mut s, &[Event::LockSignal, NOT_LOCKED, NOT_LOCKED, BLANK]);
+        assert_eq!(s.phase(), Phase::Fading);
+        let mut told = ask(4);
+        told.push(Action::LogLockFailure);
+        assert_eq!(s.handle(NOT_LOCKED), told);
+        assert_eq!(
+            s.handle(Event::Resumed),
+            [
+                Action::Cancel(Timer::Fade),
+                Action::RemoveOverlay,
+                Action::Notify(Origin::Person)
+            ]
+        );
+    }
+
+    /// The timers `actions` leave armed, from those armed before.
+    fn armed(mut timers: BTreeSet<Timer>, actions: &[Action]) -> BTreeSet<Timer> {
+        for action in actions {
+            match action {
+                Action::Arm { timer, .. } => {
+                    timers.insert(*timer);
+                }
+                Action::Cancel(timer) => {
+                    timers.remove(timer);
+                }
+                _ => {}
+            }
+        }
+        timers
+    }
+
+    /// Every state reachable in 12 events, with the timers a caller would have armed. An open
+    /// order always has its check armed, or a sleep in progress that ends in one; with the
+    /// outputs on and the lock asked for, its limit too. It ends only by the hint, an `Unlock` or
+    /// the limit, and the lock is asked for only by an open order outside a sleep.
+    #[test]
+    fn every_open_order_has_a_check_armed() {
+        const DEPTH: usize = 12;
+        let hints = [Hint::Locked, Hint::Unlocked];
+        let mut events = vec![
+            BLANK,
+            REDUCED,
+            Event::Resumed,
+            Event::LockFailed,
+            Event::LockSignal,
+            Event::UnlockSignal,
+            Event::LockedHint(true),
+            Event::LockedHint(false),
+            Event::Sleep(true),
+            Event::Sleep(false),
+        ];
+        events.extend(hints.map(|hint| Event::Withdrawn { hint }));
+        events.extend(hints.map(|hint| Event::Logind { hint }));
+        let elapsed = |timer: Timer| match timer {
+            Timer::Fade => vec![Event::FadeDone],
+            Timer::LockDelay => hints.map(|hint| Event::LockDue { hint }).to_vec(),
+            Timer::LockCheck => hints.map(|hint| Event::LockCheckDue { hint }).to_vec(),
+            Timer::LockLimit => vec![Event::LockLimit],
+        };
+        let closes = |event: &Event| {
+            matches!(
+                event,
+                Event::LockedHint(true)
+                    | Event::UnlockSignal
+                    | Event::LockLimit
+                    | Event::Withdrawn { hint: Hint::Locked }
+                    | Event::Logind { hint: Hint::Locked }
+                    | Event::LockCheckDue { hint: Hint::Locked }
+            )
+        };
+
+        let start = (Sequence::new(), BTreeSet::new());
+        let mut seen = HashSet::from([start.clone()]);
+        let mut level = vec![start];
+        let mut origins = HashSet::new();
+        for _ in 0..DEPTH {
+            let mut next = Vec::new();
+            for (before, timers) in &level {
+                let due = timers
+                    .iter()
+                    .flat_map(|timer| elapsed(*timer).into_iter().map(|e| (Some(*timer), e)));
+                for (timer, event) in events.iter().map(|e| (None, *e)).chain(due) {
+                    let mut timers = timers.clone();
+                    timers.retain(|t| Some(*t) != timer);
+                    let mut s = before.clone();
+                    let actions = s.handle(event);
+                    let timers = armed(timers, &actions);
+                    let at = || format!("{before:?} on {event:?}: {s:?}, {actions:?}, {timers:?}");
+
+                    if let Order::Open { origin, asked, .. } = s.order {
+                        origins.insert(origin);
+                        assert!(s.sleeping || timers.contains(&Timer::LockCheck), "{}", at());
+                        assert!(
+                            s.phase == Phase::Off
+                                || asked == 0
+                                || timers.contains(&Timer::LockLimit),
+                            "{}",
+                            at()
+                        );
+                    } else {
+                        assert!(!timers.contains(&Timer::LockCheck), "{}", at());
+                        assert!(
+                            !matches!(before.order, Order::Open { .. }) || closes(&event),
+                            "{}",
+                            at()
+                        );
+                    }
+                    if asks(&actions) > 0 {
+                        assert!(
+                            matches!(s.order, Order::Open { .. }) && !s.sleeping,
+                            "{}",
+                            at()
+                        );
+                    }
+                    if seen.insert((s.clone(), timers.clone())) {
+                        next.push((s, timers));
+                    }
+                }
+            }
+            level = next;
+        }
+        assert_eq!(origins.len(), 3, "idle, person and sleep: {origins:?}");
     }
 }
