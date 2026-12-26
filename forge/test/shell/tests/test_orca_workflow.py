@@ -63,6 +63,22 @@ class DockAndLauncherWalksAlwaysRun(unittest.TestCase):
         self.assertEqual(len(found), 4, found)
 
 
+class TheToolkitIsTested(unittest.TestCase):
+    def test_one_job_always_runs_the_whole_recipe(self):
+        # build-toolkit-bins runs no check, so the jobs that use it lean on this one.
+        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        whole = "bash forge/test/shell/rig.sh build-toolkit"
+        optional = {"if", "continue-on-error"}
+        found = [
+            name
+            for name, job in jobs.items()
+            if job.get("needs") == "lint" and not optional & job.keys()
+            for step in job.get("steps", [])
+            if step.get("run", "").strip() == whole and not optional & step.keys()
+        ]
+        self.assertEqual(found, ["toolkit-clipboard"])
+
+
 # The CI run's trust environment must not reach the scripts under test (#1257).
 import os as _os  # noqa: E402
 from unittest import mock as _mock  # noqa: E402

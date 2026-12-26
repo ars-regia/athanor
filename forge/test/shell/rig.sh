@@ -19,7 +19,7 @@
 #   rig.sh build-shelld     clippy, tests and release build of athanor-shelld into <out>/bin
 #   rig.sh build-compositor clippy, tests and release build of athanor-sulphur into <out>/bin
 #   rig.sh build-frame-tap  clippy and release build of athanor-sulphur with its rig-only feature frame-tap, into <out>/bin as athanor-sulphur-tap, for frames
-#   rig.sh build-toolkit    clippy, tests and release build of athanor-sal's chooser, text field, test input method, layer surfaces, popups, test pointer, picture, solid layer, resident windows and gallery, and Settings' resident probe, into <out>/bin,
+#   rig.sh build-toolkit    clippy, tests and release build of athanor-sal's chooser, text field, test input method, layer surfaces, popups, test pointer, picture, solid layer, resident windows and gallery, and Settings' resident probe, into <out>/bin (build-toolkit-bins: its release builds alone, with no check),
 #                           with and without the gpu feature; the binaries carry it, so ATHANOR_SAL_RENDERER=gpu works
 #   rig.sh compositor-globals   the globals athanor-sulphur offers, read by wayland-info under it, the privileged ones refused (run build-compositor first)
 #   rig.sh compositor-soak  athanor-sulphur headless on Pixman, a GTK4 client and eglgears_wayland on llvmpipe, for RIG_SOAK seconds (600; run build-compositor first)
@@ -1013,7 +1013,15 @@ build-toolkit)
                  && cargo rustdoc --locked -p athanor-sal --all-features -- --document-private-items -D warnings \
                  && cargo test --locked -p athanor-sal \
                  && cargo test --locked -p athanor-sal --features gpu \
-                 && cargo build --release --locked -p athanor-sal --features gpu --example chooser --example field --example input_method --example layer --example lock --example popup --example pointer --example a11y \
+                 && cargo clippy --locked --manifest-path system/athanor-sal/gallery/Cargo.toml --all-targets -- -D warnings'
+    bash "$0" build-toolkit-bins
+    ;;
+build-toolkit-bins)
+    mkdir -p "$out/bin" "$out/target"
+    podman run --rm --memory 6g --security-opt label=disable \
+        -v "$root:/repo:ro" -v "$out:/out" -v athanor-cargo-registry:/root/.cargo/registry "${cargo_cache[@]}" \
+        -e CARGO_TARGET_DIR=/out/target -w /repo "$(build_image)" \
+        bash -c 'cargo build --release --locked -p athanor-sal --features gpu --example chooser --example field --example input_method --example layer --example lock --example popup --example pointer --example a11y \
                  && cargo build --release --locked -p athanor-sal --features gpu --example picture --example resident --example solid --example foreign \
                  && install -m 0755 /out/target/release/examples/chooser /out/bin/athanor-sal-chooser \
                  && install -m 0755 /out/target/release/examples/field /out/bin/athanor-sal-field \
@@ -1029,7 +1037,6 @@ build-toolkit)
                  && install -m 0755 /out/target/release/examples/foreign /out/bin/athanor-sal-foreign \
                  && cargo build --release --locked -p athanor-settings --example resident_probe \
                  && install -m 0755 /out/target/release/examples/resident_probe /out/bin/athanor-settings-resident \
-                 && cargo clippy --locked --manifest-path system/athanor-sal/gallery/Cargo.toml --all-targets -- -D warnings \
                  && cargo build --release --locked --manifest-path system/athanor-sal/gallery/Cargo.toml \
                  && install -m 0755 /out/target/release/athanor-sal-gallery /out/bin/athanor-sal-gallery'
     ;;
