@@ -1191,7 +1191,9 @@ impl Overview {
                     on: surface,
                     window,
                     items: mapped,
-                })
+                });
+                // After the popup took its anchor from the widgets as they were drawn.
+                self.clear_notice(shell, surface);
             }
             Err(error) => {
                 tracing::warn!(%error, "the menu cannot open");
