@@ -9,12 +9,12 @@
 //! and hands its answer to the audio model itself. Each output also gets a surface of its own
 //! for its number (OD19), opened hidden and kept like the overlay's.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use athanor_osd::dialog::{Answer, DialogView};
+use athanor_osd::dialog::{Answer, Ask, DialogView};
 use athanor_osd::headset::{HeadsetDialog, HeadsetView, Reply};
 use athanor_osd::i18n::{self, tr, tr_with};
 use athanor_osd::identify::{Change, Identify, Modes};
@@ -83,6 +83,11 @@ struct Choices {
 
 /// The dialog's buttons.
 struct Buttons {
+    /// The dialog these answer.
+    id: u64,
+    /// What the buttons that act would do: the action, what blocks it, what the confirming
+    /// button says and what the firmware button says.
+    confirms: (Ask, Vec<String>, String, Option<String>),
     cancel: WidgetId,
     confirm: WidgetId,
     firmware: Option<WidgetId>,
@@ -159,7 +164,7 @@ pub struct Osd {
     step: Option<Step>,
     /// The timer that draws the step, while one runs: at most one exists.
     timer: Option<glib::SourceId>,
-    answers: Sender<Answer>,
+    answers: Sender<(u64, Answer)>,
     /// The dialog on screen, on that surface.
     dialog: Option<(SurfaceId, Buttons)>,
     /// The person's answers to the pairing prompt, with its id, back to athanor-sessiond.
@@ -169,6 +174,7 @@ pub struct Osd {
     /// The headset dialog (OD19), its surface and widgets while it is on screen, and the audio
     /// model its answer goes to.
     headset: HeadsetDialog,
+    headset_wake: Wake,
     headset_ui: Option<(SurfaceId, Choices)>,
     audio: UnboundedSender<AudioCommand>,
     /// Monitor identification (OD19), and each output's number surface by output name.
@@ -191,7 +197,7 @@ impl Osd {
         inputs: Rc<RefCell<Vec<Input>>>,
         client: Option<Client>,
         compositor: Sender<Compositor>,
-        answers: Sender<Answer>,
+        answers: Sender<(u64, Answer)>,
         pairing_answers: Sender<(u32, bool)>,
         audio: UnboundedSender<AudioCommand>,
     ) -> Osd {
@@ -258,6 +264,7 @@ impl Osd {
             pairing_answers,
             pairing: None,
             headset: HeadsetDialog::default(),
+            headset_wake: Wake::default(),
             headset_ui: None,
             audio,
             identify: Identify::default(),
@@ -400,33 +407,22 @@ impl Osd {
     /// Opens the dialog on the output of the active workspace, or updates the open one in
     /// place, keeping the button that has the focus.
     fn show_dialog(&mut self, shell: &mut Shell, view: &DialogView, announce: Option<String>) {
-        let (target, focused) = match &self.dialog {
-            Some((surface, open)) => {
-                let focused = shell.ui(*surface).and_then(Ui::focus).map(|focus| {
-                    if Some(focus) == open.firmware {
-                        Answer::Firmware
-                    } else if focus == open.confirm {
-                        Answer::Confirm
-                    } else {
-                        Answer::Cancel
-                    }
-                });
-                (*surface, focused)
-            }
+        let target = match &self.dialog {
+            Some((surface, _)) => *surface,
             None => {
                 let Some(target) = self.target(shell) else {
                     return;
                 };
                 self.hide_now(shell, target);
-                (target, None)
+                target
             }
         };
         let (mut ui, open) = dialog_ui(&self.appearance, view);
-        ui.set_focus(Some(match focused {
-            Some(Answer::Confirm) => open.confirm,
-            Some(Answer::Firmware) => open.firmware.unwrap_or(open.cancel),
-            _ => open.cancel,
-        }));
+        let shown = self
+            .dialog
+            .as_ref()
+            .and_then(|(surface, buttons)| Some((shell.ui(*surface)?, buttons)));
+        carry_dialog(shown, &mut ui, &open);
         if let Some(text) = announce {
             ui.announce(&text, athanor_sal::Priority::Polite);
         }
@@ -454,10 +450,10 @@ impl Osd {
     }
 
     /// Hands the person's answer to the core, which closes the dialog.
-    fn answer(&self, answer: Answer) {
-        match self.answers.try_send(answer) {
+    fn answer(&self, id: u64, answer: Answer) {
+        match self.answers.try_send((id, answer)) {
             Ok(()) => {}
-            Err(TrySendError::Full(answer)) => {
+            Err(TrySendError::Full((_, answer))) => {
                 tracing::warn!(?answer, "the keys' core is behind; the answer is dropped");
             }
             Err(TrySendError::Closed(_)) => {
@@ -508,7 +504,7 @@ impl Osd {
     /// they end.
     fn headset_input(&mut self, now: Instant) {
         self.headset.input(now);
-        glib::timeout_add_local_once(athanor_osd::headset::IDLE, || {});
+        self.headset_wake.set(athanor_osd::headset::IDLE);
     }
 
     /// Closes the headset dialog with `reply`: Apply hands the choice to the audio model.
@@ -519,6 +515,7 @@ impl Osd {
                 tracing::error!("the audio model stopped; the headset choice is lost");
             }
         }
+        self.headset_wake.cancel();
         if let Some((surface, _)) = self.headset_ui.take() {
             self.hide_now(shell, surface);
         }
@@ -908,17 +905,12 @@ impl Osd {
         }
         self.appearance = appearance;
         self.images.clear();
-        // The overlay on screen, if any, is drawn again in the new colours at its next key;
-        // a hidden surface draws nothing.
-        let shown: Vec<SurfaceId> = self
-            .surfaces
-            .iter()
-            .filter(|(_, s)| s.shown.is_some())
-            .map(|(id, _)| *id)
-            .collect();
-        for id in shown {
+        // Every window on screen, dialogs and numbers included, takes the new colours and font
+        // at once; an overlay's icon follows at its next key.
+        let windows = self.surfaces.keys().map(|id| (*id, false));
+        for (id, number) in windows.chain(self.numbers.values().map(|id| (*id, true))) {
             if let Some(ui) = shell.ui_mut(id) {
-                ui.theme = theme(&appearance);
+                restyle(ui, &appearance, number);
             }
         }
     }
@@ -980,7 +972,7 @@ impl Application for Osd {
             } else {
                 Answer::Cancel
             };
-            self.answer(answer);
+            self.answer(open.id, answer);
         }
     }
 
@@ -1017,15 +1009,13 @@ impl Application for Osd {
             self.answer_pairing(prompt.id, false);
             return true;
         }
-        let escape = matches!(pressed, Key::Escape)
-            && self
-                .dialog
-                .as_ref()
-                .is_some_and(|(open, _)| *open == surface);
-        if escape {
-            self.answer(Answer::Cancel);
+        match (pressed, self.dialog.as_ref()) {
+            (Key::Escape, Some((open, buttons))) if *open == surface => {
+                self.answer(buttons.id, Answer::Cancel);
+                true
+            }
+            _ => false,
         }
-        escape
     }
 
     fn turn(&mut self, shell: &mut Shell) {
@@ -1110,10 +1100,9 @@ impl Application for Osd {
             self.numbers.remove(&output);
             self.refused.insert(output);
         }
-        if self.dialog.as_ref().is_some_and(|(open, _)| *open == surface) {
+        if let Some((_, buttons)) = self.dialog.take_if(|(open, _)| *open == surface) {
             // Its output left: the dialog is cancelled, so nothing acts unseen.
-            self.dialog = None;
-            self.answer(Answer::Cancel);
+            self.answer(buttons.id, Answer::Cancel);
         }
         if let Some((_, prompt)) = self.pairing.take_if(|(open, _)| *open == surface) {
             // Its output left: the prompt is answered no, so nothing pairs unseen.
@@ -1268,11 +1257,44 @@ fn dialog_ui(appearance: &Appearance, view: &DialogView) -> (Ui, Buttons) {
     (
         ui,
         Buttons {
+            id: view.id,
+            confirms: (
+                view.ask,
+                view.blockers.clone(),
+                view.confirm.clone(),
+                view.firmware.clone(),
+            ),
             cancel,
             confirm,
             firmware,
         },
     )
+}
+
+/// Focuses `ui`, the dialog drawn anew, on the button that gives the answer the focus of
+/// `shown` gave, or on Cancel, and carries a press or a Space under way to that button.
+fn carry_dialog(shown: Option<(&Ui, &Buttons)>, ui: &mut Ui, new: &Buttons) {
+    let kept = shown.and_then(|(shown, buttons)| {
+        let focus = shown.focus()?;
+        // Another action, another blocker or another label makes another button.
+        let unchanged = buttons.confirms == new.confirms;
+        let same = if Some(focus) == buttons.firmware {
+            new.firmware.filter(|_| unchanged)
+        } else if focus == buttons.confirm {
+            unchanged.then_some(new.confirm)
+        } else {
+            Some(new.cancel)
+        };
+        same.map(|id| (shown, id))
+    });
+    match kept {
+        Some((shown, id)) => {
+            ui.carry_focus(shown, Some(id));
+            ui.carry_press(shown);
+        }
+        // A press on a button that is gone lands nowhere.
+        None => ui.set_focus(Some(new.cancel)),
+    }
 }
 
 /// The headset dialog's widgets (OD19): the question, the two choices of one radio group,
@@ -1326,10 +1348,8 @@ fn number_options(shown: bool) -> LayerOptions {
 /// An output's number (OD19): the numeral in the on-accent colour at the display size with
 /// tabular figures, on an accent square in the panel radius, a status named "Display 2".
 fn number_ui(appearance: &Appearance, number: u32) -> Ui {
-    let palette = sal::palette(appearance);
     let mut theme = theme(appearance);
-    theme.island = Rgba(palette.acc);
-    theme.text = Rgba(palette.acc_ink);
+    number_colours(&mut theme, appearance);
     let mut ui = Ui::new("", theme, i18n::is_rtl());
     ui.root_role = RootRole::Status;
     let numeral = number.to_string();
@@ -1349,6 +1369,46 @@ fn number_ui(appearance: &Appearance, number: u32) -> Ui {
     );
     ui.layout();
     ui
+}
+
+/// Draws an open window again in `appearance`: the measures its builder set stay, and the
+/// colours of an output's `number` stay the accent's.
+fn restyle(ui: &mut Ui, appearance: &Appearance, number: bool) {
+    let mut new = theme(appearance);
+    new.island_padding = ui.theme.island_padding;
+    new.field_width = ui.theme.field_width;
+    if number {
+        number_colours(&mut new, appearance);
+    }
+    ui.theme = new;
+    ui.layout();
+}
+
+fn number_colours(theme: &mut Theme, appearance: &Appearance) {
+    let palette = sal::palette(appearance);
+    theme.island = Rgba(palette.acc);
+    theme.text = Rgba(palette.acc_ink);
+}
+
+/// The pending turn of the loop for the headset dialog's idle time: one at most.
+#[derive(Default)]
+struct Wake(Rc<Cell<Option<glib::SourceId>>>);
+
+impl Wake {
+    fn set(&mut self, after: Duration) {
+        self.cancel();
+        let pending = self.0.clone();
+        self.0
+            .set(Some(glib::timeout_add_local_once(after, move || {
+                pending.set(None)
+            })));
+    }
+
+    fn cancel(&mut self) {
+        if let Some(timer) = self.0.take() {
+            timer.remove();
+        }
+    }
 }
 
 /// A hidden surface's widgets: none, 1×1.
@@ -1405,6 +1465,7 @@ fn theme(appearance: &Appearance) -> Theme {
 mod tests {
     use super::*;
     use athanor_osd::logic::{Topic, AIRPLANE_ICON};
+    use athanor_sal::PointerButton;
 
     fn level(percent: f64, max: f64) -> Level {
         Level {
@@ -1491,6 +1552,7 @@ mod tests {
         assert_eq!(options.anchor, Anchor::empty(), "centred");
         assert_eq!(options.keyboard, KeyboardInteractivity::Exclusive);
         let view = DialogView {
+            id: 0,
             ask: athanor_osd::dialog::Ask::Restart,
             question: "Restart now?".into(),
             confirm: "Restart".into(),
@@ -1505,6 +1567,126 @@ mod tests {
         assert!(open.firmware.is_some());
         assert_ne!(open.cancel, open.confirm);
         assert!(ui.size().0 >= WIDTH);
+    }
+
+    fn power_off(seconds: u64, firmware: bool) -> DialogView {
+        DialogView {
+            id: 0,
+            ask: athanor_osd::dialog::Ask::PowerOff,
+            question: "Shut down now?".into(),
+            confirm: "Shut Down".into(),
+            firmware: firmware.then(|| "Restart to Firmware Setup".into()),
+            cancel: "Cancel".into(),
+            countdown: Some(format!("Shutting down in {seconds} seconds")),
+            blockers: Vec::new(),
+        }
+    }
+
+    fn centre(ui: &Ui, id: WidgetId) -> (f32, f32) {
+        let r = ui.widget(id).rect;
+        (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    }
+
+    /// M25f: the countdown draws the dialog anew each second, under a pointer that may be
+    /// pressed.
+    #[test]
+    fn a_press_across_the_second_clicks_its_button_once_and_no_other() {
+        let appearance = Appearance::default();
+        let (mut shown, open) = dialog_ui(&appearance, &power_off(10, true));
+        let (x, y) = centre(&shown, open.confirm);
+        shown.pointer_press(x, y, PointerButton::Primary);
+        let (mut drawn, buttons) = dialog_ui(&appearance, &power_off(9, true));
+        carry_dialog(Some((&shown, &open)), &mut drawn, &buttons);
+        let (x, y) = centre(&drawn, buttons.confirm);
+        let release = drawn.pointer_release(x, y, PointerButton::Primary);
+        assert_eq!(release, Some(Event::Clicked(buttons.confirm)));
+        assert_eq!(drawn.pointer_release(x, y, PointerButton::Primary), None);
+
+        // The pressed button is gone: the press clicks nothing, Cancel least of all.
+        let (mut shown, open) = dialog_ui(&appearance, &power_off(10, true));
+        let gone = open.firmware.expect("offered");
+        let (x, y) = centre(&shown, gone);
+        shown.pointer_press(x, y, PointerButton::Primary);
+        let (mut drawn, buttons) = dialog_ui(&appearance, &power_off(9, false));
+        carry_dialog(Some((&shown, &open)), &mut drawn, &buttons);
+        let (x, y) = centre(&drawn, buttons.cancel);
+        assert_eq!(drawn.pointer_release(x, y, PointerButton::Primary), None);
+
+        // Another action was asked for meanwhile: the press does not confirm it.
+        let (mut shown, open) = dialog_ui(&appearance, &power_off(10, true));
+        let (x, y) = centre(&shown, open.confirm);
+        shown.pointer_press(x, y, PointerButton::Primary);
+        let restart = DialogView {
+            ask: athanor_osd::dialog::Ask::Restart,
+            ..power_off(60, true)
+        };
+        let (mut drawn, buttons) = dialog_ui(&appearance, &restart);
+        carry_dialog(Some((&shown, &open)), &mut drawn, &buttons);
+        let (x, y) = centre(&drawn, buttons.confirm);
+        assert_eq!(drawn.pointer_release(x, y, PointerButton::Primary), None);
+    }
+
+    /// A blocker listed meanwhile: the confirming button now says something else, and what
+    /// was pressed on it does not confirm that.
+    #[test]
+    fn a_press_does_not_confirm_a_button_that_now_says_something_else() {
+        let appearance = Appearance::default();
+        let anyway = DialogView {
+            confirm: "Shut Down Anyway".into(),
+            countdown: None,
+            blockers: vec!["Editor: unsaved work".into()],
+            ..power_off(10, true)
+        };
+
+        let (mut shown, open) = dialog_ui(&appearance, &power_off(10, true));
+        let (x, y) = centre(&shown, open.confirm);
+        shown.pointer_press(x, y, PointerButton::Primary);
+        let (mut drawn, buttons) = dialog_ui(&appearance, &anyway);
+        carry_dialog(Some((&shown, &open)), &mut drawn, &buttons);
+        let (x, y) = centre(&drawn, buttons.confirm);
+        assert_eq!(drawn.pointer_release(x, y, PointerButton::Primary), None);
+
+        let (mut shown, open) = dialog_ui(&appearance, &power_off(10, true));
+        shown.set_focus(Some(open.confirm));
+        shown.key(Key::Text(" ".into()));
+        let (mut drawn, buttons) = dialog_ui(&appearance, &anyway);
+        carry_dialog(Some((&shown, &open)), &mut drawn, &buttons);
+        assert_eq!(drawn.release_key(Key::Text(" ".into())), None);
+        assert_eq!(drawn.focus(), Some(buttons.cancel));
+
+        // The firmware button the same: a new blocker, or another label, is another button.
+        let blocked = DialogView {
+            blockers: anyway.blockers.clone(),
+            ..power_off(10, true)
+        };
+        let relabelled = DialogView {
+            firmware: Some("Restart to Firmware Setup Anyway".into()),
+            ..power_off(10, true)
+        };
+        for next in [blocked, relabelled] {
+            let (mut shown, open) = dialog_ui(&appearance, &power_off(10, true));
+            let (x, y) = centre(&shown, open.firmware.expect("offered"));
+            shown.pointer_press(x, y, PointerButton::Primary);
+            let (mut drawn, buttons) = dialog_ui(&appearance, &next);
+            carry_dialog(Some((&shown, &open)), &mut drawn, &buttons);
+            let (x, y) = centre(&drawn, buttons.firmware.expect("offered"));
+            assert_eq!(drawn.pointer_release(x, y, PointerButton::Primary), None);
+        }
+    }
+
+    /// M25f: the same for a Space held on the focused button.
+    #[test]
+    fn a_space_held_across_the_second_clicks_its_button() {
+        let appearance = Appearance::default();
+        let (mut shown, open) = dialog_ui(&appearance, &power_off(10, true));
+        shown.set_focus(Some(open.confirm));
+        shown.key(Key::Text(" ".into()));
+        let (mut drawn, buttons) = dialog_ui(&appearance, &power_off(9, true));
+        carry_dialog(Some((&shown, &open)), &mut drawn, &buttons);
+        assert_eq!(
+            drawn.release_key(Key::Text(" ".into())),
+            Some(Event::Clicked(buttons.confirm))
+        );
     }
 
     #[test]
@@ -1582,5 +1764,40 @@ mod tests {
             [*b"tnum"],
             "its digits change in place (VL6)"
         );
+    }
+
+    #[test]
+    fn an_open_window_takes_the_new_appearance_and_keeps_its_measures() {
+        let old = Appearance::default();
+        let new = Appearance {
+            dark: !old.dark,
+            font_size: old.font_size * 2.0,
+            ..old
+        };
+        let (mut open, _) = dialog_ui(&old, &power_off(60, false));
+        restyle(&mut open, &new, false);
+        let (drawn, _) = dialog_ui(&new, &power_off(60, false));
+        assert_eq!(open.theme.text, drawn.theme.text);
+        assert_eq!(open.theme.font_size, drawn.theme.font_size);
+        assert_eq!(open.theme.island_padding, drawn.theme.island_padding);
+
+        let mut open = number_ui(&old, 2);
+        restyle(&mut open, &new, true);
+        let drawn = number_ui(&new, 2);
+        assert_eq!(open.theme.island, drawn.theme.island);
+        assert_eq!(open.theme.text, drawn.theme.text);
+    }
+
+    #[test]
+    fn the_headset_dialog_keeps_one_idle_timer() {
+        let mut wake = Wake::default();
+        wake.set(athanor_osd::headset::IDLE);
+        let first = wake.0.take().unwrap();
+        let source = glib::MainContext::default()
+            .find_source_by_id(&first)
+            .unwrap();
+        wake.0.set(Some(first));
+        wake.set(athanor_osd::headset::IDLE);
+        assert!(source.is_destroyed(), "the earlier turn is cancelled");
     }
 }

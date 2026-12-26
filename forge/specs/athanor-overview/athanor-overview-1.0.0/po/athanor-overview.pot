@@ -17,8 +17,8 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 
 #: ../../../../system/athanor-apps/src/entries.rs:95
-#: ../../../../system/athanor-apps/src/entries.rs:250
-#: ../../../../system/athanor-apps/src/entries.rs:252 src/surface.rs:1546
+#: ../../../../system/athanor-apps/src/entries.rs:267
+#: ../../../../system/athanor-apps/src/entries.rs:269 src/surface.rs:2012
 msgid "Unknown application"
 msgstr ""
 
@@ -33,7 +33,7 @@ msgid "{app} ({count} windows)"
 msgstr ""
 
 #: ../../../../system/athanor-apps/src/entries.rs:127
-#: ../../../../system/athanor-apps/src/entries.rs:308
+#: ../../../../system/athanor-apps/src/entries.rs:325
 msgid "Untitled window"
 msgstr ""
 
@@ -62,21 +62,21 @@ msgstr ""
 msgid "Running"
 msgstr ""
 
-#: ../../../../system/athanor-apps/src/sal.rs:358
+#: ../../../../system/athanor-apps/src/sal.rs:356
 #, rust-format
 msgid "Minimise {title}"
 msgstr ""
 
-#: ../../../../system/athanor-apps/src/sal.rs:369
+#: ../../../../system/athanor-apps/src/sal.rs:367
 #, rust-format
 msgid "Close {title}"
 msgstr ""
 
-#: ../../../../system/athanor-apps/src/sal.rs:386
+#: ../../../../system/athanor-apps/src/sal.rs:384
 msgid "Open"
 msgstr ""
 
-#: ../../../../system/athanor-apps/src/sal.rs:388
+#: ../../../../system/athanor-apps/src/sal.rs:386
 msgid "New Window"
 msgstr ""
 
@@ -119,31 +119,77 @@ msgstr ""
 msgid "{name}, minimised"
 msgstr ""
 
-#: src/surface.rs:668
+#: src/a11y.rs:60
 #, rust-format
-msgid "{title} (Minimised)"
+msgid "Window moved to workspace {n}"
 msgstr ""
 
-#: src/surface.rs:1027
+#: src/a11y.rs:65
+msgid "Window moved to a new workspace"
+msgstr ""
+
+#: src/a11y.rs:70
+#, rust-format
+msgid "Window moved to {display}"
+msgstr ""
+
+#: src/a11y.rs:75
+msgid "Workspace moved"
+msgstr ""
+
+#: src/a11y.rs:80
+msgid "The window could not be activated"
+msgstr ""
+
+#: src/a11y.rs:85
+msgid "The workspace could not be opened"
+msgstr ""
+
+#: src/a11y.rs:90
+msgid "The window could not be moved"
+msgstr ""
+
+#: src/a11y.rs:95
+msgid "The workspaces could not be reordered"
+msgstr ""
+
+#: src/a11y.rs:100
+msgid "The window could not be closed"
+msgstr ""
+
+#: src/a11y.rs:105
+msgid "The workspace could not be changed"
+msgstr ""
+
+#: src/a11y.rs:110
+msgid "The menu could not be opened"
+msgstr ""
+
+#: src/surface.rs:1186
 msgid "Move to workspace"
 msgstr ""
 
-#: src/surface.rs:1029
+#: src/surface.rs:1188
 msgid "Move to display"
 msgstr ""
 
-#: src/surface.rs:1035
+#: src/surface.rs:1194
 msgid "New workspace"
 msgstr ""
 
-#: src/surface.rs:1037
+#: src/surface.rs:1196
 msgid "Close"
 msgstr ""
 
-#: src/surface.rs:1038
+#: src/surface.rs:1197
 msgid "Keep this workspace"
 msgstr ""
 
-#: src/surface.rs:1039
+#: src/surface.rs:1198
 msgid "Don't keep this workspace"
+msgstr ""
+
+#: src/surface.rs:1893
+#, rust-format
+msgid "{title} (Minimised)"
 msgstr ""

@@ -7,6 +7,7 @@ The overview runs as athanor-overview.service from /usr/bin/athanor-overview (in
 compositor grants it its globals by the shipped allow-list line, and is called on the session bus
 with gdbus. Each expectation is printed; the script exits 1 if one fails.
 
+- With enable-animations off before it starts, Hide draws no animation (VL9).
 - It owns os.athanor.Overview1, and its WAYLAND_DEBUG trace binds athanor_workspace_manager_v1
   with no protocol error (OV3, OV32).
 - Before a fake logind owns org.freedesktop.login1 every call is AccessDenied: a failed read of
@@ -156,6 +157,22 @@ def surface_requests(request):
     return len(re.findall(sent, trace))
 
 
+def leaving_commits(before):
+    """How many frames the overview's surface committed from the Hide that follows `before`
+    characters of the trace to its move to the background layer; None until it moved."""
+    trace = text(TRACE)
+    layer = re.search(
+        r'get_layer_surface\((?:new id )?zwlr_layer_surface_v1[@#](\d+), '
+        r'wl_surface[@#](\d+), .*"athanor-overview"\)',
+        trace,
+    )
+    after = trace[before:]
+    hidden = re.search(rf"zwlr_layer_surface_v1[@#]{layer[1]}\.set_layer\(0\)", after)
+    if not hidden:
+        return None
+    return len(re.findall(rf"wl_surface[@#]{layer[2]}\.commit\(", after[: hidden.start()]))
+
+
 def text(path):
     return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
 
@@ -187,6 +204,17 @@ def stop(overview, what):
 
 
 def main():
+    subprocess.run(
+        [
+            "gsettings",
+            "set",
+            "org.gnome.desktop.interface",
+            "enable-animations",
+            "false",
+        ],
+        check=True,
+        timeout=10,
+    )
     overview = start("athanor-overview.service", TRACE)
     expect("the overview owns os.athanor.Overview1", until(owned, 15))
     bound = until(lambda: BIND.search(text(TRACE)), 10)
@@ -221,6 +249,7 @@ def main():
     for (method, *args), shown in zip(CALLS, (True, False, True, False)):
         keyboard = f"set_keyboard_interactivity({1 if shown else 0})"
         before = surface_requests(keyboard)
+        mark = len(text(TRACE))
         code, error = call(method, *args)
         expect(f"unlocked, {method} is answered", code == 0, (code, error))
         expect(
@@ -228,6 +257,15 @@ def main():
             until(lambda: surface_requests(keyboard) > before, 10),
             text(TRACE)[-2000:],
         )
+        if method == "Hide":
+            until(lambda: leaving_commits(mark) is not None, 10)
+            frames = leaving_commits(mark)
+            # One frame takes the keyboard away; an animation draws one per refresh.
+            expect(
+                "with animations off before it started, the overview leaves at once",
+                frames is not None and frames <= 2,
+                f"{frames} frames before the background layer",
+            )
     before = surface_requests("set_keyboard_interactivity(1)")
     code, error = call("Hide")
     expect("Hide while hidden is answered", code == 0, (code, error))
