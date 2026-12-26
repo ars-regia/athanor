@@ -6,7 +6,9 @@
 //! process is non-dumpable by then (D42) and polkit's readiness never waits for NetworkManager.
 //! `follow` serves the agent's object on the connection that registered with polkitd, follows the
 //! owner of `org.freedesktop.NetworkManager` and registers with each new owner, retrying with
-//! back-off. Nothing it meets is fatal: without NetworkManager, polkit is still served.
+//! back-off. What fails on the agent's own side is tried again too, with the same back-off, for as
+//! long as the bus thread runs. Nothing it meets is fatal: without NetworkManager, polkit is still
+//! served.
 //!
 //! **Who may call.** Only the current owner of `org.freedesktop.NetworkManager`; every other
 //! sender, and every call while the name has no owner, is refused with `PermissionDenied` and
@@ -534,48 +536,56 @@ async fn answered(
     }
 }
 
-/// The wait before the next registration after `attempts` unanswered ones.
-fn backoff(attempts: u32) -> Duration {
+/// The wait before the next try after `attempts` that failed.
+pub(crate) fn backoff(attempts: u32) -> Duration {
     REGISTER_RETRY
         .saturating_mul(1 << attempts.min(5))
         .min(REGISTER_RETRY_CAP)
 }
 
 /// Serves the agent on `serve` and registers it with every owner of NetworkManager's name, which
-/// `watch` follows and `query` reads. Runs until the bus thread ends; a failure is logged and
-/// ends only this, never the polkit agent (LP12).
+/// `watch` follows and `query` reads. Runs until the bus thread ends: a failure is logged the first
+/// time and all of it tried again with back-off, and never ends the polkit agent (LP12).
 pub(crate) async fn follow(
     serve: Connection,
     query: Connection,
     watch: Connection,
     outbox: Outbox,
 ) {
-    if let Err(error) = run(&serve, &query, &watch, outbox).await {
-        eprintln!(
-            "<3>athanor-polkit-agent: the NetworkManager secret agent stopped, and Wi-Fi passwords cannot be asked: {error}"
-        );
+    let shared = Arc::new(Shared::default());
+    let mut attempts: u32 = 0;
+    while let Err(error) = run(&serve, &query, &watch, &outbox, &shared).await {
+        if attempts == 0 {
+            eprintln!(
+                "<3>athanor-polkit-agent: the NetworkManager secret agent failed, and Wi-Fi passwords cannot be asked until it starts; trying again: {error}"
+            );
+        }
+        sleep(backoff(attempts)).await;
+        attempts = attempts.saturating_add(1);
     }
 }
 
+/// Returns once the connection `watch` has ended, which ends the bus thread too.
 async fn run(
     serve: &Connection,
     query: &Connection,
     watch: &Connection,
-    outbox: Outbox,
+    outbox: &Outbox,
+    shared: &Arc<Shared>,
 ) -> zbus::Result<()> {
-    let shared = Arc::new(Shared::default());
     // The subscription first, then the read it covers.
     let mut owners = zbus::fdo::DBusProxy::new(watch)
         .await?
         .receive_name_owner_changed_with_args(&[(0, NM)])
         .await?;
+    // Served once: after a failure the object is still there, and `at` leaves it as it is.
     serve
         .object_server()
         .at(
             AGENT_PATH,
             Agent {
-                outbox,
-                shared: Arc::clone(&shared),
+                outbox: outbox.clone(),
+                shared: Arc::clone(shared),
             },
         )
         .await?;
@@ -586,7 +596,6 @@ async fn run(
     loop {
         tokio::select! {
             changed = next(&mut owners) => {
-                // A signal stream ends only with its connection.
                 let Some(changed) = changed else { return Ok(()) };
                 let owner: Option<OwnedUniqueName> =
                     changed.args()?.new_owner().as_ref().map(|name| name.to_owned().into());

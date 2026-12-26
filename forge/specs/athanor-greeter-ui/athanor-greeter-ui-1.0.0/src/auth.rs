@@ -3,9 +3,11 @@ use greetd_ipc::{AuthMessageType, Request, Response};
 use std::io::Read;
 use std::io::Write;
 use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::i18n::{tr, tr_with};
+use crate::model::Stage;
 
 /// The largest greetd reply this greeter will allocate for. A greetd frame is a short
 /// JSON object -- a response type, an auth message, at worst an error description -- so
@@ -116,27 +118,43 @@ fn post_no_answer(stream: &mut UnixStream) -> Result<Response, String> {
     send_request(stream, &Request::PostAuthMessageResponse { response: None })
 }
 
+/// Cancels the session of a sign-in that failed, or that the person left or did not answer. What
+/// greetd says against it goes to the log: nothing more can be done from here.
+fn cancel_session(stream: &mut UnixStream) -> Result<(), String> {
+    match send_request(stream, &Request::CancelSession)? {
+        Response::Success => {}
+        Response::Error { description, .. } => {
+            tracing::warn!(error = %description, "greetd refused to cancel the sign-in's session");
+        }
+        Response::AuthMessage { .. } => {
+            tracing::warn!("greetd answered the cancel of the sign-in's session with a question");
+        }
+    }
+    Ok(())
+}
+
 /// How a sign-in that met no error ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// greetd started the session.
     SignedIn,
-    /// The person left PAM's question unanswered, and the session was cancelled.
+    /// The person left the sign-in, or PAM's question unanswered, and the session was cancelled.
     Cancelled,
 }
 
 /// Puts `prompt` to the person and answers greetd with their reply: greetd's next message,
-/// or None when the person gave no reply. Then the session is cancelled, so that greetd is
-/// never left waiting on this connection.
+/// or None when the person gave no reply or left the sign-in. Then the session is cancelled, so
+/// that greetd is never left waiting on this connection.
 async fn ask_and_answer<C: Conversation>(
     stream: &mut UnixStream,
     person: &C,
+    stage: &Stage,
     prompt: Prompt,
 ) -> Result<Option<Response>, String> {
     match person.ask(prompt).await {
-        Some(reply) => post_answer(stream, &reply).map(Some),
-        None => {
-            send_request(stream, &Request::CancelSession)?;
+        Some(reply) if !stage.left() => post_answer(stream, &reply).map(Some),
+        _ => {
+            cancel_session(stream)?;
             Ok(None)
         }
     }
@@ -151,29 +169,22 @@ async fn ask_and_answer<C: Conversation>(
 /// an error and not when the connection closes cleanly, and refuses every later CreateSession
 /// while one is still under configuration: without the cancel, one wrong password would
 /// leave the greeter unable to sign anyone in until greetd restarts.
+///
+/// No time limit cuts it: greetd serves nobody else while PAM works, so a cut would free nothing.
+/// `stage` says whether the person left the sign-in, read each time greetd answers.
 async fn converse<C: Conversation>(
     stream: &mut UnixStream,
+    stage: &Stage,
     username: &str,
     password: Option<&str>,
     person: &C,
 ) -> Result<Outcome, String> {
-    let outcome = exchange(stream, username, password, person).await;
+    let outcome = exchange(stream, stage, username, password, person).await;
     if outcome.is_err() {
         // greetd answers a cancel with no session under configuration with success, so
         // this is safe whichever step failed.
-        match send_request(stream, &Request::CancelSession) {
-            Ok(Response::Success) => {}
-            Ok(Response::Error { description, .. }) => {
-                tracing::warn!(error = %description, "greetd refused to cancel the failed sign-in's session");
-            }
-            Ok(Response::AuthMessage { .. }) => {
-                tracing::warn!(
-                    "greetd answered the cancel of the failed sign-in's session with a question"
-                );
-            }
-            Err(err) => {
-                tracing::warn!(error = %err, "the failed sign-in's session could not be cancelled");
-            }
+        if let Err(err) = cancel_session(stream) {
+            tracing::warn!(error = %err, "the failed sign-in's session could not be cancelled");
         }
     }
     outcome
@@ -182,6 +193,7 @@ async fn converse<C: Conversation>(
 /// The exchange of `converse`, which cancels the session when this fails.
 async fn exchange<C: Conversation>(
     stream: &mut UnixStream,
+    stage: &Stage,
     username: &str,
     password: Option<&str>,
     person: &C,
@@ -193,11 +205,16 @@ async fn exchange<C: Conversation>(
         },
     )?;
     // The password typed on the card answers PAM's first secret question and no other: a
-    // further one (a new password, its confirmation) is put to the person in PAM's words.
-    let mut password = password;
+    // further one (a new password, its confirmation) is put to the person in PAM's words. An
+    // empty one answers nothing: PAM would count it as a wrong password.
+    let mut password = password.filter(|password| !password.is_empty());
     // PAM's own error lines, which are the reason of a refusal that follows them.
     let mut pam_errors = Vec::new();
     for _ in 0..MAX_AUTH_STEPS {
+        if stage.left() {
+            cancel_session(stream)?;
+            return Ok(Outcome::Cancelled);
+        }
         resp = match resp {
             Response::AuthMessage {
                 auth_message_type,
@@ -215,23 +232,35 @@ async fn exchange<C: Conversation>(
                 AuthMessageType::Secret => match password.take() {
                     Some(password) => {
                         person.progress(&tr("Checking your credentials…"));
+                        // The person may have left since the check above.
+                        if stage.left() {
+                            cancel_session(stream)?;
+                            return Ok(Outcome::Cancelled);
+                        }
                         post_answer(stream, password)?
                     }
                     None => {
-                        match ask_and_answer(stream, person, Prompt::Secret(auth_message)).await? {
+                        let prompt = Prompt::Secret(auth_message);
+                        match ask_and_answer(stream, person, stage, prompt).await? {
                             Some(resp) => resp,
                             None => return Ok(Outcome::Cancelled),
                         }
                     }
                 },
                 AuthMessageType::Visible => {
-                    match ask_and_answer(stream, person, Prompt::Visible(auth_message)).await? {
+                    let prompt = Prompt::Visible(auth_message);
+                    match ask_and_answer(stream, person, stage, prompt).await? {
                         Some(resp) => resp,
                         None => return Ok(Outcome::Cancelled),
                     }
                 }
             },
             Response::Success => {
+                // The person may have left since the check above.
+                if !stage.start() {
+                    cancel_session(stream)?;
+                    return Ok(Outcome::Cancelled);
+                }
                 // The password goes to greetd and nowhere else: PAM, run by greetd for the
                 // session it is about to start, is what unlocks the keyring.
                 let req = Request::StartSession {
@@ -276,21 +305,33 @@ fn refusal(error_type: greetd_ipc::ErrorType, description: &str, pam_errors: &[S
     }
 }
 
-/// Signs `username` in through greetd, with the password typed on the card when there is
-/// one. The name is sent as it is: the greeter looks no account up.
+/// greetd's socket, where greetd names it to its greeter.
+pub fn greetd_socket() -> PathBuf {
+    std::env::var_os("GREETD_SOCK").map_or_else(|| "/run/greetd.sock".into(), PathBuf::from)
+}
+
+/// What the person reads when no conversation with greetd can start.
+pub fn unreachable() -> String {
+    tr("The login service cannot be reached.")
+}
+
+/// Signs `username` in through the greetd at `greetd`, with the password typed on the card when
+/// there is one. The name is sent as it is: the greeter looks no account up. It blocks its
+/// thread for as long as greetd takes, so it needs one of its own ([`crate::bridge::sign_in`]).
 pub async fn authenticate_interactive<C: Conversation>(
+    greetd: &Path,
+    stage: &Stage,
     username: &str,
     password: Option<&str>,
     person: &C,
 ) -> Result<Outcome, String> {
-    let path = std::env::var("GREETD_SOCK").unwrap_or_else(|_| "/run/greetd.sock".to_string());
-    if !std::path::Path::new(&path).exists() {
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        return Err(tr("The login service cannot be reached."));
+    if !greetd.exists() {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        return Err(unreachable());
     }
 
-    let mut stream = UnixStream::connect(path).map_err(|e| e.to_string())?;
-    converse(&mut stream, username, password, person).await
+    let mut stream = UnixStream::connect(greetd).map_err(|e| e.to_string())?;
+    converse(&mut stream, stage, username, password, person).await
 }
 
 #[cfg(test)]
@@ -397,9 +438,18 @@ mod tests {
         progress: std::cell::RefCell<Vec<String>>,
         infos: std::cell::RefCell<Vec<String>>,
         errors: std::cell::RefCell<Vec<String>>,
+        /// The sign-ins', which this person leaves when PAM's text or question is `leaves_at`.
+        stage: Stage,
+        leaves_at: &'static str,
     }
 
     impl Person {
+        fn reads(&self, text: &str) {
+            if text == self.leaves_at {
+                assert!(self.stage.leave(), "no session is starting yet");
+            }
+        }
+
         fn answering(answers: &[&'static str]) -> Self {
             Person {
                 answers: std::cell::RefCell::new(answers.iter().copied().collect()),
@@ -410,9 +460,11 @@ mod tests {
 
     impl Conversation for Person {
         fn progress(&self, text: &str) {
+            self.reads(text);
             self.progress.borrow_mut().push(text.to_string());
         }
         fn info(&self, text: &str) {
+            self.reads(text);
             self.infos.borrow_mut().push(text.to_string());
         }
         fn error(&self, text: &str) {
@@ -422,6 +474,8 @@ mod tests {
             &self,
             prompt: Prompt,
         ) -> impl std::future::Future<Output = Option<Zeroizing<String>>> {
+            let (Prompt::Secret(text) | Prompt::Visible(text)) = &prompt;
+            self.reads(text);
             self.asked.borrow_mut().push(prompt);
             let answer = self.answers.borrow_mut().pop_front();
             std::future::ready(answer.map(|answer| Zeroizing::new(answer.to_string())))
@@ -465,7 +519,9 @@ mod tests {
             .expect("a runtime");
         let mut result = Err("no attempt".to_string());
         for (username, password) in attempts {
-            result = runtime.block_on(converse(&mut greeter, username, *password, person));
+            let stage = person.stage.clone();
+            let login = converse(&mut greeter, &stage, username, *password, person);
+            result = runtime.block_on(login);
         }
         drop(greeter);
         (result, greetd.join().expect("the fake greetd"))
@@ -618,6 +674,74 @@ mod tests {
             "each further question is put in PAM's own words"
         );
         assert_eq!(password_sent(&requests), 1);
+    }
+
+    #[test]
+    fn a_left_sign_in_never_starts_a_session() {
+        // Left while greetd works on a step, or while the person answers: greetd's next answer,
+        // whatever it is, is met with the cancel, and the card's password is posted only before
+        // that. "" is a sign-in nobody leaves.
+        let all = [
+            "create_session",
+            "post_auth_message_response",
+            "post_auth_message_response",
+            "post_auth_message_response",
+            "post_auth_message_response",
+        ];
+        for (leaves_at, sent, passwords, last) in [
+            ("", 5, 1, "start_session"),
+            ("Welcome", 2, 0, "cancel_session"),
+            ("Verification code: ", 2, 0, "cancel_session"),
+            ("Checking your credentials…", 3, 0, "cancel_session"),
+            ("Last login: yesterday", 5, 1, "cancel_session"),
+        ] {
+            let person = Person {
+                leaves_at,
+                ..Person::answering(&["493021"])
+            };
+            let mut script = vec![
+                message(AuthMessageType::Info, "Welcome"),
+                message(AuthMessageType::Visible, "Verification code: "),
+                message(AuthMessageType::Secret, "Password: "),
+                message(AuthMessageType::Info, "Last login: yesterday"),
+                Response::Success,
+                Response::Success,
+            ];
+            // One reply for each request and for the last.
+            script.truncate(sent + 1);
+            let (result, requests) = login(script, &person);
+            let outcome = if leaves_at.is_empty() {
+                Outcome::SignedIn
+            } else {
+                Outcome::Cancelled
+            };
+            assert_eq!(result, Ok(outcome), "left at {leaves_at:?}");
+            let mut expected = all[..sent].to_vec();
+            expected.push(last);
+            assert_eq!(kinds(&requests), expected, "left at {leaves_at:?}");
+            assert_eq!(password_sent(&requests), passwords, "left at {leaves_at:?}");
+        }
+    }
+
+    #[test]
+    fn an_empty_card_password_is_never_an_answer() {
+        let person = Person::answering(&[PASSWORD]);
+        let (result, requests) = logins(
+            vec![
+                message(AuthMessageType::Secret, "Password: "),
+                Response::Success,
+                Response::Success,
+            ],
+            &person,
+            &[("tester", Some(""))],
+        );
+        assert_eq!(result, Ok(Outcome::SignedIn));
+        assert_eq!(answers(&requests), [Some(PASSWORD.to_string())]);
+        assert_eq!(
+            *person.asked.borrow(),
+            [Prompt::Secret("Password: ".to_string())],
+            "the person is asked instead"
+        );
     }
 
     #[test]

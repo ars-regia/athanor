@@ -1,21 +1,25 @@
 //! The greetd conversation's side of the screen (plan of 2026-11-26, section 3.1): the
-//! conversation runs on the greeter's single tokio worker, and Sal's loop on the main thread.
+//! conversation runs on a thread of its own ([`sign_in`]), and Sal's loop on the main thread.
 //! What the conversation says crosses to the loop over a channel, and a calloop ping wakes the
 //! loop to read it, as the lock's logind thread does
 //! (`forge/specs/athanor-lock/athanor-lock-1.0.0/src/main.rs#main`). An answer comes back over a
 //! oneshot as a `Zeroizing<String>`: it is moved, never copied.
 
+use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 
 use athanor_trust_state::{ReadError, State};
 use calloop::ping::Ping;
+use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
-use crate::auth::{Conversation, Outcome, Prompt};
+use crate::auth::{authenticate_interactive, unreachable, Conversation, Outcome, Prompt};
+use crate::model::Stage;
+use crate::power::{Failure, Power};
 
-/// What reaches the screen from the worker. A sign-in's messages carry its number
-/// (`model::Turn`), so that the screen draws only those of the sign-in that owns the card.
+/// What reaches the screen from the conversation and the worker. A sign-in's messages carry its
+/// number (`model::Turn`), so that the screen draws only those of the sign-in that owns the card.
 pub enum ToScreen {
     /// The greeter's own line of progress.
     Progress(u64, String),
@@ -28,6 +32,10 @@ pub enum ToScreen {
     Ask(u64, Prompt, oneshot::Sender<Zeroizing<String>>),
     /// How the sign-in ended.
     Ended(u64, Result<Outcome, String>),
+    /// greetd has had this turn, by its number, for as long as the card stays silent about it.
+    Slow(u64),
+    /// A power request that did not succeed.
+    Power(Power, Failure),
     /// The clock's minute changed.
     Tick,
     /// An answer of the update service about the seal, boxed: it is the largest by far.
@@ -56,7 +64,35 @@ impl Screen {
     }
 }
 
-/// One sign-in's conversation, as the worker plays it for the screen.
+/// Starts sign-in `attempt` of `username` at the greetd on the socket `greetd`; how it ends
+/// reaches `screen` as [`ToScreen::Ended`]. greetd takes as long as PAM does, so it waits on a
+/// thread of its own: `runtime` has one worker, which the clock, the seal and the power buttons
+/// need, and would wait for a blocking task of its own when dropped.
+pub fn sign_in(
+    runtime: &Handle,
+    screen: &Screen,
+    greetd: PathBuf,
+    (attempt, stage): (u64, Stage),
+    username: String,
+    password: Option<Zeroizing<String>>,
+) {
+    let runtime = runtime.clone();
+    let bridge = Bridge::new(attempt, screen.clone());
+    let thread = std::thread::Builder::new().name("greetd".into());
+    let started = thread.spawn(move || {
+        let typed = password.as_ref().map(|password| password.as_str());
+        let login = authenticate_interactive(&greetd, &stage, &username, typed, &bridge);
+        let outcome = runtime.block_on(login);
+        drop(password);
+        bridge.screen.send(ToScreen::Ended(attempt, outcome));
+    });
+    if let Err(error) = started {
+        tracing::error!(%error, "the sign-in's thread cannot start");
+        screen.send(ToScreen::Ended(attempt, Err(unreachable())));
+    }
+}
+
+/// One sign-in's conversation, as its thread plays it for the screen.
 pub struct Bridge {
     attempt: u64,
     screen: Screen,
