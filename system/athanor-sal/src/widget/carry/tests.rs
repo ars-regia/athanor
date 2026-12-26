@@ -196,6 +196,10 @@ fn the_labels_beside_a_control_are_those_of_its_nearest_container() {
         Layer,
         /// Beside it, with a key.
         Keyed,
+        /// Beside it, in a row with a key: an item, whose text may change.
+        Item,
+        /// Beside it, in a row without one, inside a section that has one.
+        Section,
     }
     for (place, stays) in [
         (Text::Beside, false),
@@ -205,6 +209,8 @@ fn the_labels_beside_a_control_are_those_of_its_nearest_container() {
         (Text::Scrolled, true),
         (Text::Layer, true),
         (Text::Keyed, true),
+        (Text::Item, true),
+        (Text::Section, false),
     ] {
         let view = |text: &str| {
             let mut ui = Ui::new("t", Theme::default(), false);
@@ -240,6 +246,15 @@ fn the_labels_beside_a_control_are_those_of_its_nearest_container() {
                     let id = label(&mut ui, on);
                     ui.set_key(id, "time");
                 }
+                Text::Item => {
+                    ui.set_key(on, "item");
+                    label(&mut ui, on);
+                }
+                Text::Section => {
+                    ui.set_key(on, "networks");
+                    on = ui.add(on, Kind::Row);
+                    label(&mut ui, on);
+                }
             }
             let button = ui.add(on, Kind::Button("Forget".into()));
             ui.layout();
@@ -252,6 +267,30 @@ fn the_labels_beside_a_control_are_those_of_its_nearest_container() {
         assert_eq!(new.focus(), stays.then_some(button), "{place:?}");
         let same = node_id(&new, button) == node_id(&old, old.focus().expect("the focus"));
         assert_eq!(same, stays, "{place:?}: the accessible object");
+    }
+}
+
+/// A section's key says nothing of the items in it, which have none: a press on the "Forget" of
+/// one never clicks that of another in its place.
+#[test]
+fn a_press_in_a_section_with_a_key_is_for_the_item_it_was_on() {
+    let section = |item: &str| {
+        let mut ui = page(&[item], Keys::Unset);
+        let list = list_of(&ui);
+        ui.set_key(list, "networks");
+        ui
+    };
+    for (item, clicked) in [("a", true), ("b", false)] {
+        let mut old = section("a");
+        let r = old.widget(button(&old, "a", "Forget")).rect;
+        let (x, y) = (r.center_x(), r.y + r.h / 2.0);
+        old.pointer_press(x, y, PointerButton::Primary);
+        let mut new = section(item);
+        new.carry(&old);
+        new.layout();
+        let event = new.pointer_release(x, y, PointerButton::Primary);
+        let same = Event::Clicked(button(&new, item, "Forget"));
+        assert_eq!(event, clicked.then_some(same), "{item}");
     }
 }
 

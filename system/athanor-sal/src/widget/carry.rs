@@ -110,6 +110,8 @@ struct Item {
     path: Vec<u8>,
     /// Whether the last of them is its own: without it the path is its ancestor's.
     named: bool,
+    /// Whether it has a key of its own.
+    key: bool,
     /// Whether it, or an ancestor, has a key.
     keyed: bool,
     /// Whether it is an item of a collection, a list's or a menu's or one with a key of its own,
@@ -153,8 +155,10 @@ struct Told {
 
 /// Adds to the path of each control known by its name alone the labels beside it, those of the
 /// nearest container around it that has any, up to one with a name: the "Forget" beside "Home" is
-/// not the one that takes its place beside "Office". A label with a key is not told, as one that
-/// counts the minutes. The buttons of a window are the window's, whatever its title.
+/// not the one that takes its place beside "Office". The labels of a widget with a key are not
+/// told, since the key says which item it is, but those of a row inside it are: the key may be a
+/// section's, and the row one of its items. Nor is a label with a key, as one that counts the
+/// minutes. The buttons of a window are the window's, whatever its title.
 fn beside(items: &mut [Item], mut told: Vec<Told>) {
     // Children come after their parents.
     for (at, item) in items.iter().enumerate().rev() {
@@ -176,13 +180,13 @@ fn beside(items: &mut [Item], mut told: Vec<Told>) {
         .iter()
         .map(|item| {
             let alone = matches!(item.kind, "list" | "window button");
-            if !item.acts || !item.named || item.keyed || alone {
+            if !item.acts || !item.named || item.key || alone {
                 return None;
             }
             let mut around = item.parent;
             loop {
                 let (above, own) = around.and_then(|at| Some((items.get(at)?, told.get(at)?)))?;
-                if own.layers {
+                if own.layers || above.key {
                     return None;
                 }
                 if !own.labels.is_empty() {
@@ -233,11 +237,10 @@ impl Map {
                 widget.kind,
                 Kind::ListRow(_) | Kind::MenuItem(_) | Kind::MenuEntry { .. }
             );
-            let keyed = key.is_some() || inside;
             let acts = widget.acts() || matches!(widget.kind, Kind::List { .. });
             let layers = matches!(widget.kind, Kind::Fixed { .. });
             let mut labels = Vec::new();
-            if matches!(widget.kind, Kind::Label(_)) && !keyed && !name.is_empty() {
+            if matches!(widget.kind, Kind::Label(_)) && key.is_none() && !name.is_empty() {
                 step(&mut labels, kind, name.as_bytes());
             }
             told.push(Told {
@@ -251,7 +254,8 @@ impl Map {
                 kind,
                 path,
                 named: own.is_some(),
-                keyed,
+                key: key.is_some(),
+                keyed: key.is_some() || inside,
                 member: widget.acts() && (key.is_some() || row),
                 acts,
                 shape: discriminant(&widget.kind),
@@ -517,8 +521,10 @@ impl Ui {
     /// holds the whole item. Without one a widget is known by its kind and its name, and a control
     /// also by the labels beside it: enough to keep the focus while none of them changes, never a
     /// press or a held Space, which act. So give a key to an item whose text changes, or to the
-    /// one label that does, as the time since it came. Two widgets with the same key under the
-    /// same ancestors count as gone, as two with the same name do.
+    /// one label that does, as the time since it came. A label in a row of its own with a control,
+    /// inside the item, needs that key even when the item has one: the key may be a section's,
+    /// and the row one of its items. Two widgets with the same key under the same ancestors count
+    /// as gone, as two with the same name do.
     ///
     /// The key of [`Ui::ROOT`] says which view this is: a list and the question that takes its
     /// place are two, and nothing passes from one to the other. Does nothing when `id` names no
