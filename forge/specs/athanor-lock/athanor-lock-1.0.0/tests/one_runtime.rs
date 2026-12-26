@@ -29,7 +29,7 @@ fn the_logind_thread_is_the_only_thread_it_adds() {
     let before = threads();
 
     let mut lock = Lock::start(&bus);
-    assert_eq!(lock.next(), Report::Ready { locked_hint: false });
+    assert!(matches!(lock.next(), Report::Ready { .. }));
     fake.emit(Emit::Lock);
     assert_eq!(lock.next(), Report::Event(Event::Lock));
     lock.call(Call::TakeInhibitor);

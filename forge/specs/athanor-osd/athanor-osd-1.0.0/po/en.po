@@ -8,62 +8,62 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: src/dialog.rs:166
+#: src/dialog.rs:183
 msgid "Log Out"
 msgstr "Log Out"
 
-#: src/dialog.rs:166
+#: src/dialog.rs:183
 msgid "Log out now?"
 msgstr "Log out now?"
 
-#: src/dialog.rs:168
+#: src/dialog.rs:185
 msgid "Restart now?"
 msgstr "Restart now?"
 
-#: src/dialog.rs:170
+#: src/dialog.rs:187
 msgid "Restart Anyway"
 msgstr "Restart Anyway"
 
-#: src/dialog.rs:172
+#: src/dialog.rs:189
 msgid "Restart"
 msgstr "Restart"
 
-#: src/dialog.rs:176
+#: src/dialog.rs:193
 msgid "Shut down now?"
 msgstr "Shut down now?"
 
-#: src/dialog.rs:178
+#: src/dialog.rs:195
 msgid "Shut Down Anyway"
 msgstr "Shut Down Anyway"
 
-#: src/dialog.rs:180
+#: src/dialog.rs:197
 msgid "Shut Down"
 msgstr "Shut Down"
 
-#: src/dialog.rs:188
+#: src/dialog.rs:206
 msgid "Restart to Firmware Setup"
 msgstr "Restart to Firmware Setup"
 
-#: src/dialog.rs:189 src/headset.rs:44 src/pairing.rs:59
+#: src/dialog.rs:207 src/headset.rs:44 src/pairing.rs:59
 msgid "Cancel"
 msgstr "Cancel"
 
-#: src/dialog.rs:193
+#: src/dialog.rs:211
 #, rust-format
 msgid "Logging out in {seconds} seconds"
 msgstr "Logging out in {seconds} seconds"
 
-#: src/dialog.rs:194
+#: src/dialog.rs:212
 #, rust-format
 msgid "Restarting in {seconds} seconds"
 msgstr "Restarting in {seconds} seconds"
 
-#: src/dialog.rs:196
+#: src/dialog.rs:214
 #, rust-format
 msgid "Shutting down in {seconds} seconds"
 msgstr "Shutting down in {seconds} seconds"
 
-#: src/dialog.rs:203
+#: src/dialog.rs:223
 #, rust-format
 msgid "{who}: {why}"
 msgstr "{who}: {why}"
@@ -89,92 +89,116 @@ msgstr "Apply"
 msgid "Displays: {list}"
 msgstr "Displays: {list}"
 
-#: src/logic.rs:170
+#: src/logic.rs:175
 msgid "Muted"
 msgstr "Muted"
 
-#: src/logic.rs:171
+#: src/logic.rs:176
 #, rust-format
 msgid "Volume {percent} percent"
 msgstr "Volume {percent} percent"
 
-#: src/logic.rs:172
+#: src/logic.rs:177
 msgid "Microphone muted"
 msgstr "Microphone muted"
 
-#: src/logic.rs:173
+#: src/logic.rs:178
 #, rust-format
 msgid "Microphone {percent} percent"
 msgstr "Microphone {percent} percent"
 
-#: src/logic.rs:174
+#: src/logic.rs:179
 #, rust-format
 msgid "Brightness {percent} percent"
 msgstr "Brightness {percent} percent"
 
-#: src/logic.rs:176
+#: src/logic.rs:181
 #, rust-format
 msgid "Keyboard brightness {percent} percent"
 msgstr "Keyboard brightness {percent} percent"
 
-#: src/logic.rs:569
+#: src/logic.rs:455
+msgid "No microphone"
+msgstr "No microphone"
+
+#: src/logic.rs:456
+msgid "No audio output device"
+msgstr "No audio output device"
+
+#: src/logic.rs:538
+msgid "Airplane mode is not available"
+msgstr "Airplane mode is not available"
+
+#: src/logic.rs:555
+msgid "Media controls are not available"
+msgstr "Media controls are not available"
+
+#: src/logic.rs:567
 #, rust-format
 msgid "Pause {player}"
 msgstr "Pause {player}"
 
-#: src/logic.rs:574
+#: src/logic.rs:572
 #, rust-format
 msgid "Play {player}"
 msgstr "Play {player}"
 
-#: src/logic.rs:579
+#: src/logic.rs:577
 #, rust-format
 msgid "Next track in {player}"
 msgstr "Next track in {player}"
 
-#: src/logic.rs:584
+#: src/logic.rs:582
 #, rust-format
 msgid "Previous track in {player}"
 msgstr "Previous track in {player}"
 
-#: src/logic.rs:657
+#: src/logic.rs:690
 #, rust-format
 msgid "Layout {number}"
 msgstr "Layout {number}"
 
-#: src/logic.rs:674
+#: src/logic.rs:707
 msgid "Touchpad on"
 msgstr "Touchpad on"
 
-#: src/logic.rs:676
+#: src/logic.rs:709
 msgid "Touchpad off"
 msgstr "Touchpad off"
 
-#: src/logic.rs:923
+#: src/logic.rs:725
+msgid "Brightness is not available"
+msgstr "Brightness is not available"
+
+#: src/logic.rs:727
+msgid "Keyboard brightness is not available"
+msgstr "Keyboard brightness is not available"
+
+#: src/logic.rs:958
 msgid "Built-in display only"
 msgstr "Built-in display only"
 
-#: src/logic.rs:924
+#: src/logic.rs:959
 msgid "External display only"
 msgstr "External display only"
 
-#: src/logic.rs:925
+#: src/logic.rs:960
 msgid "Displays mirrored"
 msgstr "Displays mirrored"
 
-#: src/logic.rs:926
+#: src/logic.rs:961
 msgid "Displays extended"
 msgstr "Displays extended"
 
-#: src/logic.rs:941
+#: src/logic.rs:976
 msgid "Airplane mode on, by the hardware switch"
 msgstr "Airplane mode on, by the hardware switch"
 
-#: src/logic.rs:943
+#: src/logic.rs:978
 msgid "Airplane mode on"
 msgstr "Airplane mode on"
 
-#: src/logic.rs:944
+#: src/logic.rs:979
 msgid "Airplane mode off"
 msgstr "Airplane mode off"
 
@@ -202,23 +226,23 @@ msgstr "Type this code on {device}, then press Enter there."
 msgid "Pair"
 msgstr "Pair"
 
-#: src/surface.rs:626
+#: src/surface.rs:617
 msgid "Volume"
 msgstr "Volume"
 
-#: src/surface.rs:627
+#: src/surface.rs:618
 msgid "Microphone"
 msgstr "Microphone"
 
-#: src/surface.rs:628
+#: src/surface.rs:619
 msgid "Brightness"
 msgstr "Brightness"
 
-#: src/surface.rs:629
+#: src/surface.rs:620
 msgid "Keyboard brightness"
 msgstr "Keyboard brightness"
 
-#: src/surface.rs:1342
+#: src/surface.rs:1356
 #, rust-format
 msgid "Display {number}"
 msgstr "Display {number}"

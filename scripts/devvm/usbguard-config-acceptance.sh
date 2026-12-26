@@ -217,7 +217,9 @@ stage_inforce() {
     rules=$(guest_ssh sudo usbguard list-rules | sed 's/^[0-9]*: //')
     [[ $(head -2 <<< "$rules") == "$HUB_RULE"$'\n'"$HUB_RULE" ]] || fail "the first two rules are not the hub rule: $rules"
     # The baseline's rules, in order, after it; the first boot's internal devices may follow.
-    expected=$(grep -vE '^[[:space:]]*(#|$)' "$SOURCES/rules.d/10-athanor-baseline.conf")
+    # list-rules leaves out `equals`, the default operator, and the braces of a single value.
+    expected=$(grep -vE '^[[:space:]]*(#|$)' "$SOURCES/rules.d/10-athanor-baseline.conf" |
+        sed -E 's/ equals \{ ([^ ]+) \}$/ \1/; s/ equals \{/ {/')
     while IFS= read -r line; do
         i=$((i + 1))
         [[ $(sed -n "$((i + 2))p" <<< "$rules") == "$line" ]] || fail "rule $((i + 2)) is not the baseline's '$line': $rules"

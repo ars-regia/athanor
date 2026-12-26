@@ -357,16 +357,26 @@ impl<S: Copy + Eq> Screen<S> {
     /// A report of the logind thread.
     pub fn report<C: Compositor<Surface = S>>(&mut self, shell: &mut C, report: Report) {
         match report {
-            Report::Ready { locked_hint } if self.machine.is_none() => {
+            Report::Ready {
+                locked_hint,
+                preparing_for_sleep,
+            } if self.machine.is_none() => {
                 let (machine, actions) = Machine::start(locked_hint);
                 self.machine = Some(machine);
                 self.apply(shell, actions);
+                if preparing_for_sleep {
+                    self.handle(shell, Event::PrepareForSleep(true));
+                }
                 if let Some(group) = self.group {
                     self.handle(shell, Event::Group(group));
                 }
             }
             Report::Ready { .. } => shell.fail("logind: a second Ready".into()),
             Report::Inhibiting => self.inhibiting(shell),
+            Report::InhibitorRefused => {
+                self.handle(shell, Event::InhibitorRefused);
+                self.inhibiting(shell);
+            }
             Report::Event(event) => self.handle(shell, event),
             Report::PowerRefused(power) => self.show_notice(shell, &card::refused(power)),
             Report::Seal(badge) => {
@@ -387,6 +397,11 @@ impl<S: Copy + Eq> Screen<S> {
                     self.fit(shell, surface);
                 }
             }
+            Report::Probe(number) => {
+                if self.calls.send(Call::Alive(number)).is_err() {
+                    shell.fail("the logind thread has ended".into());
+                }
+            }
         }
     }
 
@@ -395,13 +410,14 @@ impl<S: Copy + Eq> Screen<S> {
         self.readiness
     }
 
-    /// logind gave the sleep inhibitor. At the first, the lock can lock: logind found its
-    /// session (`Report::Ready` came first), it holds the inhibitor, and the compositor offers
-    /// it the session lock, read once, since the compositor announces its globals to a client
-    /// once it admits it. It then tells systemd it is ready, once (doc_session.md, SN4); the
-    /// inhibitor taken again after each sleep sends nothing more. Without the global it never
-    /// gets ready, logs why at err, and runs on: systemd's start timeout ends this start and the
-    /// unit's restart tries again.
+    /// logind gave the sleep inhibitor, or refused it because a sleep is in progress (LP4). At
+    /// the first answer, the lock can lock: logind found its session (`Report::Ready` came
+    /// first) and answered for the inhibitor, and the compositor offers it the session lock,
+    /// read once, since the compositor announces its globals to a client once it admits it. It
+    /// then tells systemd it is ready, once (doc_session.md, SN4); the inhibitor taken again
+    /// after each sleep sends nothing more. Without the global it never gets ready, logs why at
+    /// err, and runs on: systemd's start timeout ends this start and the unit's restart tries
+    /// again.
     fn inhibiting<C: Compositor<Surface = S>>(&mut self, shell: &mut C) {
         if self.readiness.is_some() {
             return;
@@ -723,6 +739,7 @@ impl<S: Copy + Eq> Screen<S> {
     pub fn finished<C: Compositor<Surface = S>>(&mut self, shell: &mut C) {
         self.shown.clear();
         self.under_pointer = None;
+        self.asking = None;
         self.opener = None;
         // The next lock's field takes input only once that lock holds.
         self.sensitive = false;
@@ -746,7 +763,12 @@ impl<S: Copy + Eq> Screen<S> {
         if !self.sensitive || self.held {
             return;
         }
-        if self.field().is_some_and(|field| field == (surface, widget)) {
+        if self.field() != Some((surface, widget)) {
+            return;
+        }
+        // Nor does an empty field: it holds no password to check (LP8).
+        let text = shell.ui(surface).and_then(|ui| ui.password_text(widget));
+        if text.is_some_and(|text| !text.is_empty()) {
             self.handle(shell, Event::Submit);
         }
     }
@@ -953,6 +975,9 @@ impl<S: Copy + Eq> Screen<S> {
                 self.deadline = Some(now.checked_add(ATTEMPT_LIMIT).ok_or(past)?);
                 self.start(shell, attempt);
             }
+            Action::CancelTransaction => {
+                self.drop_attempt();
+            }
             Action::ClearField => {
                 self.clear_field(shell);
                 self.show_notice(shell, "");
@@ -1002,18 +1027,23 @@ impl<S: Copy + Eq> Screen<S> {
         }
     }
 
+    /// Closes the connection of the attempt in flight, if any, and returns its number.
+    fn drop_attempt(&mut self) -> Option<u32> {
+        self.deadline = None;
+        let attempt = self.attempt.take()?.attempt();
+        self.watch.release(attempt);
+        Some(attempt)
+    }
+
     /// Gives up the attempt in flight, which the helper left unanswered past its deadline: the
     /// connection closes, and the attempt ends as an end of stream (LP10).
     fn give_up<C: Compositor<Surface = S>>(&mut self, shell: &mut C) {
-        self.deadline = None;
-        let Some(attempt) = self.attempt.take() else {
+        let Some(attempt) = self.drop_attempt() else {
             return;
         };
-        let attempt = attempt.attempt();
         eprintln!(
             "<4>athanor-lock: athanor-unlockd left attempt {attempt} unanswered; giving it up"
         );
-        self.watch.release(attempt);
         self.handle(
             shell,
             Event::Outcome {
@@ -1171,7 +1201,7 @@ fn set_label<C: Compositor>(shell: &mut C, surface: C::Surface, id: WidgetId, te
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
     use std::os::unix::net::UnixListener;
     use std::path::Path;
     use std::rc::Rc;
@@ -1318,7 +1348,7 @@ mod tests {
         /// `rig`, after its first turn, which binds the keyboard group, locked on two outputs.
         fn locked_with(mut rig: Rig) -> Rig {
             rig.screen.turn(&mut rig.shell, Instant::now());
-            rig.report(Report::Ready { locked_hint: false });
+            rig.report(ready(false));
             rig.report(Report::Event(Event::Lock));
             rig.open(1);
             rig.open(2);
@@ -1393,6 +1423,152 @@ mod tests {
         (path, served)
     }
 
+    /// A helper's socket whose connections the test takes itself.
+    fn listening() -> (PathBuf, UnixListener) {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "athanor-lock-listening-{}-{}",
+            std::process::id(),
+            COUNT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let path = dir.join("unlockd.socket");
+        let listener = UnixListener::bind(&path).expect("bind");
+        listener.set_nonblocking(true).expect("nonblocking");
+        (path, listener)
+    }
+
+    /// The helper asks for the password on the attempt `listener` holds, the screen turns, and
+    /// what the lock wrote on it until it closed it, or for half a second.
+    fn sent_after_the_prompt(rig: &mut Rig, listener: &UnixListener) -> String {
+        let (mut stream, _) = listener.accept().expect("an attempt");
+        stream.set_nonblocking(false).expect("blocking");
+        stream
+            .set_read_timeout(Some(Duration::from_millis(500)))
+            .expect("timeout");
+        // Refused where the lock has already closed its end.
+        stream.write_all(b"PAM_PROMPT_ECHO_OFF Password: \n").ok();
+        rig.screen.turn(&mut rig.shell, Instant::now());
+        let mut sent = Vec::new();
+        // The timeout, where the lock keeps the connection.
+        stream.read_to_end(&mut sent).ok();
+        String::from_utf8(sent).expect("text")
+    }
+
+    #[test]
+    fn enter_on_an_empty_field_starts_no_attempt() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        rig.type_and_submit("");
+        let refused = listener.accept().map(|_| ()).map_err(|error| error.kind());
+        assert_eq!(refused, Err(ErrorKind::WouldBlock), "no connection");
+        let (surface, field) = rig.field();
+        let ui = rig.shell.ui(surface).expect("ui");
+        assert!(ui.is_sensitive(field) && ui.focus() == Some(field), "as it was");
+        // The same Enter with a character in the field.
+        rig.type_and_submit("h");
+        assert_eq!(sent_after_the_prompt(&mut rig, &listener), "athanor-lock\nh\n");
+    }
+
+    #[test]
+    fn a_field_that_leaves_before_the_prompt_sends_nothing() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        rig.type_and_submit("hunter2");
+        rig.shell.uis.retain(|(surface, _)| *surface != 1);
+        rig.screen.closed(&mut rig.shell, 1);
+        assert_eq!(sent_after_the_prompt(&mut rig, &listener), "athanor-lock\n");
+        assert!(rig.screen.attempt.is_none(), "ended");
+        assert_eq!(rig.notice(), TRY_AGAIN);
+    }
+
+    #[test]
+    fn an_attempt_ends_with_its_lock() {
+        for unlocked in [true, false] {
+            let (socket, listener) = listening();
+            let mut rig = Rig::locked(socket);
+            rig.type_and_submit("hunter2");
+            if unlocked {
+                rig.report(Report::Event(Event::Unlock));
+                rig.report(Report::Event(Event::Lock));
+            } else {
+                rig.shell.uis.clear();
+                rig.screen.finished(&mut rig.shell);
+            }
+            rig.open(3);
+            rig.screen.locked(&mut rig.shell);
+            let (surface, field) = rig.field();
+            let ui = rig.shell.ui_mut(surface).expect("ui");
+            ui.set_field_text(field, "the next");
+            assert_eq!(sent_after_the_prompt(&mut rig, &listener), "athanor-lock\n");
+            let ui = rig.shell.ui(surface).expect("ui");
+            assert_eq!(ui.password_text(field), Some("the next"), "left alone");
+        }
+    }
+
+    #[test]
+    fn a_sleep_closes_the_helpers_connection_and_clears_the_field() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        rig.type_and_submit("hunter2");
+        rig.report(Report::Event(Event::PrepareForSleep(true)));
+        assert_eq!(sent_after_the_prompt(&mut rig, &listener), "athanor-lock\n");
+        let (surface, field) = rig.field();
+        let text = |rig: &Rig| {
+            let ui = rig.shell.ui(surface).expect("ui");
+            ui.password_text(field).map(str::to_owned)
+        };
+        assert_eq!(text(&rig).as_deref(), Some(""));
+        // Enter before the sleep ends checks nothing, and what was typed goes with the sleep.
+        rig.after_floor();
+        rig.type_and_submit("h");
+        let refused = listener.accept().map(|_| ()).map_err(|error| error.kind());
+        assert_eq!(refused, Err(ErrorKind::WouldBlock), "no connection");
+        rig.report(Report::Event(Event::PrepareForSleep(false)));
+        assert_eq!(text(&rig).as_deref(), Some(""), "typed during the sleep");
+        rig.type_and_submit("h");
+        assert_eq!(sent_after_the_prompt(&mut rig, &listener), "athanor-lock\nh\n");
+    }
+
+    #[test]
+    fn a_password_typed_and_not_submitted_does_not_outlive_a_sleep() {
+        let mut rig = Rig::locked(unreachable());
+        let (surface, field) = rig.field();
+        let ui = rig.shell.ui_mut(surface).expect("ui");
+        ui.set_field_text(field, "hunter2");
+        rig.report(Report::Event(Event::PrepareForSleep(true)));
+        let ui = rig.shell.ui(surface).expect("ui");
+        assert_eq!(ui.password_text(field), Some(""));
+    }
+
+    #[test]
+    fn a_probe_is_answered_with_its_own_number() {
+        let mut rig = Rig::new("/nonexistent".into());
+        rig.report(Report::Probe(7));
+        assert_eq!(rig.calls(), [Call::Alive(7)]);
+        assert_eq!(rig.shell.failed, None);
+    }
+
+    /// logind's first report, with no sleep in progress.
+    fn ready(locked_hint: bool) -> Report {
+        Report::Ready {
+            locked_hint,
+            preparing_for_sleep: false,
+        }
+    }
+
+    #[test]
+    fn a_start_during_a_sleep_locks_at_once() {
+        for (preparing_for_sleep, locks) in [(true, 1), (false, 0)] {
+            let mut rig = Rig::new(unreachable());
+            rig.report(Report::Ready {
+                locked_hint: false,
+                preparing_for_sleep,
+            });
+            assert_eq!(rig.shell.locks, locks, "preparing: {preparing_for_sleep}");
+        }
+    }
+
     fn unreachable() -> PathBuf {
         Path::new("/nonexistent/athanor-lock/unlockd.socket").to_owned()
     }
@@ -1413,7 +1589,7 @@ mod tests {
     #[test]
     fn the_field_takes_input_once_locked() {
         let mut rig = Rig::new(unreachable());
-        rig.report(Report::Ready { locked_hint: false });
+        rig.report(ready(false));
         rig.report(Report::Event(Event::Lock));
         rig.open(1);
         let (surface, field) = rig.field();
@@ -1428,7 +1604,7 @@ mod tests {
     #[test]
     fn a_start_with_the_hint_set_locks_at_once() {
         let mut rig = Rig::new(unreachable());
-        rig.report(Report::Ready { locked_hint: true });
+        rig.report(ready(true));
         assert_eq!(rig.shell.locks, 1);
         assert_eq!(
             rig.calls(),
@@ -1440,7 +1616,7 @@ mod tests {
     fn a_lock_the_shell_refuses_keeps_the_hint_and_asks_again_after_a_second() {
         let mut rig = Rig::new(unreachable());
         rig.shell.refuse_lock = true;
-        rig.report(Report::Ready { locked_hint: true });
+        rig.report(ready(true));
         assert_eq!(rig.shell.failed, None, "a missing global is no failure");
         assert_eq!(
             rig.calls(),
@@ -1708,7 +1884,7 @@ mod tests {
     #[test]
     fn the_card_is_where_the_pointer_rests_when_the_lock_is_asked_for() {
         let mut rig = Rig::new(unreachable());
-        rig.report(Report::Ready { locked_hint: false });
+        rig.report(ready(false));
         rig.report(Report::Event(Event::Lock));
         rig.open(1);
         rig.open(2);
@@ -1740,16 +1916,20 @@ mod tests {
 
     #[test]
     fn the_card_stays_while_a_password_is_checked_and_shows_the_refusal() {
-        let (socket, served) = helper(b"FAILURE\n");
+        let (socket, listener) = listening();
         let mut rig = Rig::locked(socket);
         rig.type_and_submit("hunter2");
+        let (mut helper, _) = listener.accept().expect("an attempt");
+        helper.write_all(b"PAM_PROMPT_ECHO_OFF Password: \n").expect("prompt");
+        rig.screen.turn(&mut rig.shell, Instant::now());
         assert!(rig.screen.attempt.is_some(), "a check under way");
-        let (_, field) = rig.field();
-        rig.shell.ui_mut(1).expect("ui").set_field_text(field, "");
+        let (surface, field) = rig.field();
+        let text = rig.shell.ui(surface).expect("ui").password_text(field);
+        assert_eq!(text, Some(""), "the answer took the text");
         point(&mut rig, 2);
         assert_eq!(card_on(&rig), 1, "with no text left in the field");
+        helper.write_all(b"FAILURE\n").expect("verdict");
         rig.until_answered();
-        served.join().expect("the helper");
         assert_eq!(card_on(&rig), 1, "the refusal stays in view");
         let refusal = rig.notice();
         assert!(!refusal.is_empty());
@@ -1817,6 +1997,22 @@ mod tests {
     }
 
     #[test]
+    fn a_question_left_open_does_not_hold_the_next_card() {
+        let mut rig = Rig::locked(unreachable());
+        let card = rig.screen.card().expect("a card").1;
+        rig.screen.clicked(&mut rig.shell, 1, card.restart);
+        point(&mut rig, 2);
+        assert_eq!(card_on(&rig), 1, "held by its question");
+        rig.shell.uis.clear();
+        rig.screen.finished(&mut rig.shell);
+        rig.open(3);
+        rig.open(4);
+        rig.screen.locked(&mut rig.shell);
+        point(&mut rig, 4);
+        assert_eq!(card_on(&rig), 4, "the new lock asks nothing");
+    }
+
+    #[test]
     fn the_card_stays_for_a_pointer_on_something_else() {
         let mut rig = Rig::locked(unreachable());
         // A popup of the card, such as its field's menu, is no lock surface.
@@ -1861,7 +2057,7 @@ mod tests {
     #[test]
     fn the_inhibitor_goes_once_every_surface_is_drawn_before_sleep() {
         let mut rig = Rig::new(unreachable());
-        rig.report(Report::Ready { locked_hint: false });
+        rig.report(ready(false));
         rig.report(Report::Event(Event::PrepareForSleep(true)));
         rig.open(1);
         rig.open(2);
@@ -1950,7 +2146,7 @@ mod tests {
     #[test]
     fn the_power_actions_wait_for_the_lock_to_hold() {
         let mut rig = Rig::new(unreachable());
-        rig.report(Report::Ready { locked_hint: false });
+        rig.report(ready(false));
         rig.report(Report::Event(Event::Lock));
         rig.open(1);
         rig.calls();
@@ -1971,7 +2167,7 @@ mod tests {
     #[test]
     fn each_lock_asks_for_the_seal_and_shows_what_it_backs() {
         let mut rig = Rig::new(unreachable());
-        rig.report(Report::Ready { locked_hint: false });
+        rig.report(ready(false));
         rig.report(Report::Event(Event::Lock));
         assert!(rig.calls().contains(&Call::AskSeal));
         rig.open(1);
@@ -2019,7 +2215,7 @@ mod tests {
     #[test]
     fn the_lock_is_announced_once_it_holds() {
         let mut rig = Rig::new(unreachable());
-        rig.report(Report::Ready { locked_hint: false });
+        rig.report(ready(false));
         rig.report(Report::Event(Event::Lock));
         rig.open(1);
         let surface = rig.screen.card().expect("a card").0;
@@ -2909,7 +3105,7 @@ mod tests {
         // Before sleep.
         let keys = Keys::new(Some(Variant::Dark));
         let mut rig = keys.rig();
-        rig.report(Report::Ready { locked_hint: false });
+        rig.report(ready(false));
         assert_eq!(keys.reads.get(), 0, "no read before a lock");
         rig.report(Report::Event(Event::PrepareForSleep(true)));
         assert_eq!((rig.shell.locks, keys.reads.get()), (1, 1), "before sleep");
@@ -2919,14 +3115,14 @@ mod tests {
         // A start with the hint set.
         let keys = Keys::new(Some(Variant::Dark));
         let mut rig = keys.rig();
-        rig.report(Report::Ready { locked_hint: true });
+        rig.report(ready(true));
         assert_eq!((rig.shell.locks, keys.reads.get()), (1, 1), "a start with the hint");
 
         // The retry: the refused request reads nothing, the one that holds reads.
         let keys = Keys::new(Some(Variant::Dark));
         let mut rig = keys.rig();
         rig.shell.refuse_lock = true;
-        rig.report(Report::Ready { locked_hint: true });
+        rig.report(ready(true));
         assert_eq!(keys.reads.get(), 0, "a refused request reads nothing");
         rig.shell.refuse_lock = false;
         rig.screen.turn(&mut rig.shell, Instant::now() + RETRY);
@@ -2945,7 +3141,7 @@ mod tests {
         // A `Lock` that cancels a kept `Unlock`.
         let keys = Keys::new(Some(Variant::Dark));
         let mut rig = keys.rig();
-        rig.report(Report::Ready { locked_hint: false });
+        rig.report(ready(false));
         rig.report(Report::Event(Event::Lock));
         rig.open(1);
         assert_eq!(keys.reads.get(), 1);
@@ -3150,7 +3346,7 @@ mod tests {
                 let reader: ReadVariant = Box::new(move |last| variant_keys.read(last));
                 let mut rig = Rig::reading(unreachable(), Fake::default(), aids, reader);
                 rig.screen.turn(&mut rig.shell, Instant::now());
-                rig.report(Report::Ready { locked_hint: false });
+                rig.report(ready(false));
                 // On, then off, as Settings writes it between locks. The source has no colour
                 // scheme: light, as drawn before.
                 for on in [true, false] {

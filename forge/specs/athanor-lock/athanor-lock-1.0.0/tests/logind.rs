@@ -4,8 +4,8 @@
 mod common;
 
 use athanor_lock::logind::{Call, Report};
-use athanor_lock::state::{Event, Fatal};
-use common::{Bus, Emit, Fake, Lock, Record, Setup};
+use athanor_lock::state::{Event, Fatal, Machine};
+use common::{Bus, Emit, Fake, Lock, Record, Refusal, Setup};
 
 /// A lock whose logind thread found its session and reported it ready.
 fn ready(setup: Setup) -> (Bus, Fake, Lock, Report) {
@@ -30,7 +30,105 @@ fn a_wayland_session_of_this_uid_is_ready_with_its_locked_hint() {
             locked_hint,
             ..Setup::default()
         });
-        assert_eq!(report, Report::Ready { locked_hint });
+        assert_eq!(
+            report,
+            Report::Ready {
+                locked_hint,
+                preparing_for_sleep: false
+            }
+        );
+    }
+}
+
+#[test]
+fn a_start_during_a_sleep_is_reported() {
+    let (_bus, _fake, _lock, report) = ready(Setup {
+        preparing_for_sleep: true,
+        ..Setup::default()
+    });
+    assert_eq!(
+        report,
+        Report::Ready {
+            locked_hint: false,
+            preparing_for_sleep: true
+        }
+    );
+}
+
+#[test]
+fn a_refused_inhibitor_is_not_fatal_during_a_sleep() {
+    let (_bus, fake, mut lock, _) = ready(Setup {
+        preparing_for_sleep: true,
+        refuse_inhibit: Some(Refusal::OperationInProgress("asleep".into())),
+        ..Setup::default()
+    });
+    lock.call(Call::TakeInhibitor);
+    assert!(matches!(fake.record(), Record::Inhibit(_)));
+    assert_eq!(lock.next(), Report::InhibitorRefused);
+    // The thread runs on: the end of the sleep arrives, and the inhibitor is then given.
+    fake.emit(Emit::PrepareForSleep(false));
+    assert_eq!(lock.next(), Report::Event(Event::PrepareForSleep(false)));
+    lock.call(Call::TakeInhibitor);
+    assert!(matches!(fake.record(), Record::Inhibit(_)));
+    assert_eq!(lock.next(), Report::Inhibiting);
+}
+
+#[test]
+fn any_other_refusal_is_fatal() {
+    let (_bus, fake, mut lock, _) = ready(Setup {
+        refuse_inhibit: Some(Refusal::AccessDenied("no".into())),
+        ..Setup::default()
+    });
+    lock.call(Call::TakeInhibitor);
+    assert!(matches!(fake.record(), Record::Inhibit(_)));
+    assert_eq!(lock.next(), Report::Event(Event::Fatal(Fatal::LogindEnded)));
+}
+
+/// The subscriptions follow logind's name to its new owner, and a locked machine sets the hint
+/// that the new logind does not know.
+#[test]
+fn a_restarted_logind_is_told_the_hint_again() {
+    let (_bus, fake, mut lock, _) = ready(Setup {
+        locked_hint: true,
+        ..Setup::default()
+    });
+    let (mut machine, _) = Machine::start(true);
+    fake.emit(Emit::Restart);
+    assert_eq!(lock.next(), Report::Event(Event::LogindRestarted));
+    for action in machine.handle(Event::LogindRestarted) {
+        lock.call(Call::of(action).expect("a call to logind"));
+    }
+    assert_eq!(fake.record(), Record::SetLockedHint(true));
+    for (signal, event) in [
+        (Emit::Lock, Event::Lock),
+        (Emit::PrepareForSleep(true), Event::PrepareForSleep(true)),
+        (Emit::PrepareForSleep(false), Event::PrepareForSleep(false)),
+        (Emit::Unlock, Event::Unlock),
+    ] {
+        fake.emit(signal);
+        assert_eq!(lock.next(), Report::Event(event));
+    }
+}
+
+#[test]
+fn a_hint_logind_refuses_is_asked_three_times() {
+    for (refuse_hints, fatal) in [(2, false), (3, true)] {
+        let (_bus, fake, mut lock, _) = ready(Setup {
+            refuse_hints,
+            ..Setup::default()
+        });
+        lock.call(Call::SetLockedHint(true));
+        for _ in 0..3 {
+            assert_eq!(fake.record(), Record::SetLockedHint(true));
+        }
+        fake.emit(Emit::Lock);
+        let expected = if fatal {
+            Event::Fatal(Fatal::LogindEnded)
+        } else {
+            Event::Lock
+        };
+        assert_eq!(lock.next(), Report::Event(expected));
+        assert!(fake.records.try_recv().is_err(), "a fourth call");
     }
 }
 
@@ -61,7 +159,7 @@ fn a_user_with_no_display_session_is_fatal() {
 #[test]
 fn lock_unlock_and_prepare_for_sleep_reach_the_main_loop() {
     let (_bus, fake, mut lock, report) = ready(Setup::default());
-    assert_eq!(report, Report::Ready { locked_hint: false });
+    assert!(matches!(report, Report::Ready { .. }));
     for (signal, event) in [
         (Emit::Lock, Event::Lock),
         (Emit::Unlock, Event::Unlock),
@@ -107,7 +205,7 @@ fn the_sleep_inhibitor_is_taken_in_delay_mode_and_released_by_closing_it() {
 #[test]
 fn a_lost_bus_is_fatal() {
     let (mut bus, _fake, mut lock, report) = ready(Setup::default());
-    assert_eq!(report, Report::Ready { locked_hint: false });
+    assert!(matches!(report, Report::Ready { .. }));
     bus.kill();
     assert_eq!(lock.next(), Report::Event(Event::Fatal(Fatal::BusLost)));
     assert_eq!(lock.next(), Report::Event(Event::Fatal(Fatal::LogindEnded)));

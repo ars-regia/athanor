@@ -6,8 +6,9 @@
 //! The thread finds the session through `Display` of `/org/freedesktop/login1/user/self` and
 //! checks that its `Type` is `wayland` and its `User` this process's uid (LP2), with
 //! `athanor_unit::logind::our_session`, the lookup the polkit agent shares. It subscribes to
-//! the session's `Lock` and `Unlock` and the Manager's `PrepareForSleep`, then reads the
-//! session's `LockedHint` and reports it as [`Report::Ready`], for `Machine::start`. From then
+//! the session's `Lock` and `Unlock`, the Manager's `PrepareForSleep` and the bus's word of a
+//! new owner of logind's name, then reads the session's `LockedHint` and the Manager's
+//! `PreparingForSleep` and reports them as [`Report::Ready`], for `Machine::start`. From then
 //! on it hands each signal to the main loop as an [`Event`] and serves the main loop's
 //! [`Call`]s: `SetLockedHint`, the `sleep` inhibitor in `delay` mode of LP4, the three power
 //! actions of LP6, and the trust state of LP6's seal.
@@ -18,15 +19,20 @@
 //! cause, so the process exits non-zero and the unit's restart brings the lock back (LP10). A
 //! power action logind refuses and a seal that cannot be read end nothing: they are reported.
 //!
-//! The signals are read on one connection and every call goes on another, which subscribes to
-//! nothing: a reply awaited on a connection whose streams the same task drains can stall behind
-//! them (issue #1035). The trust state is asked on a third, whose answer may take as long as
-//! the update service's start, and is awaited beside the loop's work, never before it.
+//! The signals are read on one connection and every call but the watchdog's goes on another,
+//! which subscribes to nothing: a reply awaited on a connection whose streams the same task
+//! drains can stall behind them (issue #1035). The trust state is asked on a third, whose answer
+//! may take as long as the update service's start, and is awaited beside the loop's work, never
+//! before it.
 //!
 //! The status of LP6, the battery's level and how far the network reaches, is read on a
 //! fourth, through `athanor-services`' read-only watchers, on this thread's runtime: no command
 //! channel exists, and no text but the level and the state reaches the main loop. A watcher ends
 //! only with its connection: the status then stops changing, and ends nothing else.
+//!
+//! The manager's watchdog is pinged from here (doc_session.md, SN6), by `athanor-unit`'s helper:
+//! each `WATCHDOG=1` waits for an answer of the bus on the connection the signals arrive on, and
+//! for a [`Report::Probe`] that this thread's loop sent and the main loop answered.
 
 use std::future::{poll_fn, Future};
 use std::io;
@@ -38,11 +44,12 @@ use athanor_services::{battery, network};
 use athanor_trust_state::{
     state_reply, Badge, STATE_METHOD, UPDATE_INTERFACE, UPDATE_NAME, UPDATE_PATH,
 };
-use athanor_unit::logind::{our_session, session};
+use athanor_unit::logind::{our_session, session, SessionProxy};
+use athanor_unit::watchdog;
 use calloop::ping::Ping;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use zbus::export::futures_core::Stream;
 use zbus::export::ordered_stream::{self, OrderedStreamExt};
 use zbus::proxy::CacheProperties;
@@ -58,6 +65,16 @@ pub const SYSTEM_BUS: &str = "unix:path=/run/dbus/system_bus_socket";
 /// How long a call to logind may take, as `athanor-idle` bounds its own.
 pub const ASK: Duration = Duration::from_secs(2);
 
+/// How often `SetLockedHint` is asked before its refusal is fatal, and the wait in between: a
+/// logind that has just taken its name may answer late (LP4).
+pub const HINT_TRIES: u32 = 3;
+const HINT_PAUSE: Duration = Duration::from_millis(250);
+
+const LOGIND: &str = "org.freedesktop.login1";
+
+/// logind's refusal of a delay inhibitor while a sleep or a shutdown is in progress.
+const IN_PROGRESS: &str = "org.freedesktop.login1.OperationInProgress";
+
 /// The inhibitor of LP4: what, who, why and mode.
 pub const INHIBITOR: [&str; 4] = [
     "sleep",
@@ -72,14 +89,20 @@ pub const ASK_SEAL: Duration = Duration::from_secs(5);
 /// What the logind thread tells the main loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Report {
-    /// The session is ours and the subscriptions hold; its `LockedHint` as read after them.
+    /// The session is ours and the subscriptions hold; what logind says as read after them.
     Ready {
-        /// The session's `LockedHint` as read after the subscriptions.
+        /// The session's `LockedHint`.
         locked_hint: bool,
+        /// The Manager's `PreparingForSleep`: the signal of a sleep in progress may have been
+        /// sent before the subscriptions (LP4).
+        preparing_for_sleep: bool,
     },
     /// logind gave the sleep inhibitor that `Call::TakeInhibitor` asked for: the lock now holds
     /// it (LP4), which its readiness waits for (doc_session.md, SN4).
     Inhibiting,
+    /// logind refused the inhibitor because a sleep is in progress; `PrepareForSleep(false)`
+    /// ends it, and the lock then asks again (LP4).
+    InhibitorRefused,
     /// A signal of logind, or the end of the thread.
     Event(Event),
     /// logind refused the power action, or did not answer it (LP6).
@@ -88,6 +111,9 @@ pub enum Report {
     Seal(Badge),
     /// The battery and the network, at each change (LP6).
     Status(Status),
+    /// Whether the main loop turns: it answers with [`Call::Alive`] of the same number, which
+    /// the next `WATCHDOG=1` waits for (doc_session.md, SN6).
+    Probe(u32),
 }
 
 /// What the lock shows of the battery and the network: the level and how far the network
@@ -126,6 +152,8 @@ pub enum Call {
     Power(Power),
     /// Ask the update service for the trust state.
     AskSeal,
+    /// The answer to [`Report::Probe`] of the same number.
+    Alive(u32),
 }
 
 impl Call {
@@ -151,6 +179,8 @@ trait Manager {
     #[zbus(name = "Reboot")]
     fn restart(&self, interactive: bool) -> zbus::Result<()>;
     fn power_off(&self, interactive: bool) -> zbus::Result<()>;
+    #[zbus(property)]
+    fn preparing_for_sleep(&self) -> zbus::Result<bool>;
 }
 
 /// Starts the logind thread on the bus at `address`, [`SYSTEM_BUS`] outside the tests. Every
@@ -249,14 +279,20 @@ async fn run(
         .build()
         .await?;
     let watched = session(&watch, path.clone()).await?;
+    let bus = zbus::fdo::DBusProxy::new(&watch).await?;
     // One stream in the order logind sent them: the machine's rules depend on it (a `Lock`
-    // after an `Unlock` cancels it), and three streams polled side by side can swap two.
+    // after an `Unlock` cancels it), and streams polled side by side can swap two.
     let mut signals = ordered_stream::join(
         ordered_stream::join(
             watched.inner().receive_signal("Lock").await?,
             watched.inner().receive_signal("Unlock").await?,
         ),
-        manager.inner().receive_signal("PrepareForSleep").await?,
+        ordered_stream::join(
+            manager.inner().receive_signal("PrepareForSleep").await?,
+            bus.inner()
+                .receive_signal_with_args("NameOwnerChanged", &[(0, LOGIND)])
+                .await?,
+        ),
     )
     .into_stream();
 
@@ -267,6 +303,7 @@ async fn run(
         .await?;
     if !main.send(Report::Ready {
         locked_hint: session.locked_hint().await?,
+        preparing_for_sleep: manager.preparing_for_sleep().await?,
     }) {
         return Ok(None);
     }
@@ -275,10 +312,35 @@ async fn run(
     let mut inhibitor: Option<OwnedFd> = None;
     // The trust state asked last, until it answers; a later ask replaces it.
     let mut seal: Option<Pin<Box<dyn Future<Output = Badge> + '_>>> = None;
+    // SN6: the watchdog's task asks this loop, which asks the main loop. Without a watchdog the
+    // helper drops `ask`, and the branch below is off.
+    let (ask, mut asked) = unbounded_channel::<oneshot::Sender<()>>();
+    watchdog::spawn_with(&watch, move || {
+        let (alive, answered) = oneshot::channel();
+        // A loop that has ended drops `alive`, which `answered` reports.
+        drop(ask.send(alive));
+        answered
+    });
+    // The question the main loop has not answered yet, and its number.
+    let mut unanswered: Option<oneshot::Sender<()>> = None;
+    let mut probe = 0u32;
     loop {
         let event = tokio::select! {
+            Some(alive) = asked.recv() => {
+                if unanswered.replace(alive).is_some() {
+                    eprintln!("<4>athanor-lock: the main loop did not answer in time: no WATCHDOG=1");
+                }
+                probe = probe.wrapping_add(1);
+                if !main.send(Report::Probe(probe)) {
+                    return Ok(None);
+                }
+                continue;
+            }
             signal = next(&mut signals) => match signal {
-                Some(message) => Some(event(&message)?),
+                Some(message) => match event(&message)? {
+                    Some(event) => Some(event),
+                    None => continue,
+                },
                 None => None,
             },
             shown = status_changed(&mut status) => {
@@ -296,11 +358,21 @@ async fn run(
             }
             call = called.recv() => {
                 match call {
-                    Some(Call::SetLockedHint(hint)) => session.set_locked_hint(hint).await?,
+                    Some(Call::SetLockedHint(hint)) => set_hint(&session, hint).await?,
                     Some(Call::TakeInhibitor) => {
                         let [what, who, why, mode] = INHIBITOR;
-                        inhibitor.replace(manager.inhibit(what, who, why, mode).await?);
-                        if !main.send(Report::Inhibiting) {
+                        let report = match manager.inhibit(what, who, why, mode).await {
+                            Ok(held) => {
+                                inhibitor.replace(held);
+                                Report::Inhibiting
+                            }
+                            Err(zbus::Error::MethodError(name, ..)) if name.as_str() == IN_PROGRESS => {
+                                eprintln!("<5>athanor-lock: a sleep is in progress: the inhibitor is taken after it");
+                                Report::InhibitorRefused
+                            }
+                            Err(error) => return Err(error),
+                        };
+                        if !main.send(report) {
                             return Ok(None);
                         }
                     }
@@ -314,6 +386,15 @@ async fn run(
                         }
                     }
                     Some(Call::AskSeal) => seal = Some(Box::pin(ask_seal(trust.as_ref()))),
+                    // An answer to an older question proves nothing about now.
+                    Some(Call::Alive(number)) if number == probe => {
+                        if let Some(alive) = unanswered.take() {
+                            if alive.send(()).is_err() {
+                                eprintln!("<4>athanor-lock: the main loop answered late: no WATCHDOG=1");
+                            }
+                        }
+                    }
+                    Some(Call::Alive(_)) => {}
                     None => return Ok(None),
                 }
                 continue;
@@ -370,20 +451,43 @@ async fn connect(builder: zbus::connection::Builder<'static>) -> Option<Connecti
     }
 }
 
-/// The event of one of the three signals `run` subscribes to.
-fn event(message: &Message) -> zbus::Result<Event> {
+/// The event of one of the four signals `run` subscribes to; none for logind's name given up,
+/// which its next owner follows.
+fn event(message: &Message) -> zbus::Result<Option<Event>> {
     let header = message.header();
     match header.member().map(|member| member.as_str()) {
-        Some("Lock") => Ok(Event::Lock),
+        Some("Lock") => Ok(Some(Event::Lock)),
         Some("Unlock") => {
             eprintln!("<5>athanor-lock: logind's Unlock for the session");
-            Ok(Event::Unlock)
+            Ok(Some(Event::Unlock))
         }
-        Some("PrepareForSleep") => Ok(Event::PrepareForSleep(message.body().deserialize()?)),
+        Some("PrepareForSleep") => {
+            Ok(Some(Event::PrepareForSleep(message.body().deserialize()?)))
+        }
+        Some("NameOwnerChanged") => {
+            let (_, _, owner): (String, String, String) = message.body().deserialize()?;
+            Ok((!owner.is_empty()).then(|| {
+                eprintln!("<5>athanor-lock: logind is back on the bus");
+                Event::LogindRestarted
+            }))
+        }
         member => Err(zbus::Error::Failure(format!(
             "a signal not subscribed to: {member:?}"
         ))),
     }
+}
+
+/// Sets the session's `LockedHint`, [`HINT_TRIES`] times before a refusal is fatal: a lock that
+/// ended here would come back without the hint that makes it lock again (LP10).
+async fn set_hint(session: &SessionProxy<'_>, hint: bool) -> zbus::Result<()> {
+    for _ in 1..HINT_TRIES {
+        match session.set_locked_hint(hint).await {
+            Ok(()) => return Ok(()),
+            Err(error) => eprintln!("<4>athanor-lock: logind did not take the hint: {error}"),
+        }
+        tokio::time::sleep(HINT_PAUSE).await;
+    }
+    session.set_locked_hint(hint).await
 }
 
 async fn next<S: Stream + Unpin>(stream: &mut S) -> Option<S::Item> {

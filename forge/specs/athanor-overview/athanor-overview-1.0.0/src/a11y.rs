@@ -55,6 +55,61 @@ pub fn card(title: &str, application: &str, minimised: bool) -> String {
     }
 }
 
+/// Said when a window was moved to the workspace at position `n`, from 1.
+pub fn moved_to_workspace(n: usize) -> String {
+    tr_fill("Window moved to workspace {n}", &[("n", &n.to_string())])
+}
+
+/// Said when a window was moved to a workspace of its own.
+pub fn moved_to_new_workspace() -> String {
+    tr("Window moved to a new workspace")
+}
+
+/// Said when a window was moved to the display `name`.
+pub fn moved_to_display(name: &str) -> String {
+    tr_fill("Window moved to {display}", &[("display", name)])
+}
+
+/// Said when the workspaces were reordered.
+pub fn workspace_moved() -> String {
+    tr("Workspace moved")
+}
+
+/// What is shown and said when a window could not be activated.
+pub fn not_activated() -> String {
+    tr("The window could not be activated")
+}
+
+/// What is shown and said when a workspace could not be opened.
+pub fn not_opened() -> String {
+    tr("The workspace could not be opened")
+}
+
+/// What is shown and said when a window could not be moved.
+pub fn not_moved() -> String {
+    tr("The window could not be moved")
+}
+
+/// What is shown and said when the workspaces could not be reordered.
+pub fn not_reordered() -> String {
+    tr("The workspaces could not be reordered")
+}
+
+/// What is shown and said when a window could not be closed.
+pub fn not_closed() -> String {
+    tr("The window could not be closed")
+}
+
+/// What is shown and said when a workspace could not be kept or let go.
+pub fn not_changed() -> String {
+    tr("The workspace could not be changed")
+}
+
+/// What is shown and said when a menu could not open.
+pub fn no_menu() -> String {
+    tr("The menu could not be opened")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

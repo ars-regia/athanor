@@ -128,6 +128,11 @@ impl Attempt {
                     self.answered = true;
                     let mut reply = Secret::new();
                     answer(&mut reply);
+                    // The field emptied since the submission: no answer, and the helper ends
+                    // with no verdict (LP8).
+                    if reply.is_empty() {
+                        return Some(self.end(Outcome::EndOfStream));
+                    }
                     // A write that would block fails like any other: the socket held nothing
                     // when the helper asked, so it does not happen short of a broken peer.
                     match write_answer(&mut self.stream, &reply) {
@@ -426,6 +431,16 @@ mod tests {
                 info: vec!["Welcome".into()],
             }
         );
+    }
+
+    #[test]
+    fn an_empty_answer_is_never_written() {
+        let (mut attempt, mut helper) = attempt();
+        helper.write_all(PROMPT).expect("prompt");
+        let ended = attempt.step(|_| {});
+        drop(attempt);
+        assert_eq!(read_all(helper), b"athanor-lock\n");
+        assert_eq!(ended.expect("the attempt ended").outcome, Outcome::EndOfStream);
     }
 
     #[test]
