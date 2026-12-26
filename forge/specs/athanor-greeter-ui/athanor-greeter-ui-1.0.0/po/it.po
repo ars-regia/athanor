@@ -13,27 +13,27 @@ msgstr ""
 msgid "The sign-in service sent a reply of {size} bytes, too large to read"
 msgstr "Il servizio di accesso ha inviato una risposta di {size} byte, troppo grande da leggere"
 
-#: src/auth.rs:230
+#: src/auth.rs:234
 msgid "Checking your credentials…"
 msgstr "Verifica delle credenziali…"
 
-#: src/auth.rs:276
+#: src/auth.rs:280
 msgid "The login service gave an unexpected answer."
 msgstr "Il servizio di accesso ha dato una risposta inattesa."
 
-#: src/auth.rs:286
+#: src/auth.rs:290
 msgid "Too many authentication steps."
 msgstr "Troppi passaggi di autenticazione."
 
-#: src/auth.rs:297
+#: src/auth.rs:301
 msgid "Wrong password"
 msgstr "Password errata"
 
-#: src/auth.rs:300
+#: src/auth.rs:304
 msgid "The login service refused the sign-in."
 msgstr "Il servizio di accesso ha rifiutato l'accesso."
 
-#: src/auth.rs:311
+#: src/auth.rs:315
 msgid "The login service cannot be reached."
 msgstr "Il servizio di accesso non è raggiungibile."
 

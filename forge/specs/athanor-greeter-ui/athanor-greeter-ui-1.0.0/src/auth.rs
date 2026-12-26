@@ -118,6 +118,21 @@ fn post_no_answer(stream: &mut UnixStream) -> Result<Response, String> {
     send_request(stream, &Request::PostAuthMessageResponse { response: None })
 }
 
+/// Cancels the session of a sign-in that failed, or that the person left or did not answer. What
+/// greetd says against it goes to the log: nothing more can be done from here.
+fn cancel_session(stream: &mut UnixStream) -> Result<(), String> {
+    match send_request(stream, &Request::CancelSession)? {
+        Response::Success => {}
+        Response::Error { description, .. } => {
+            tracing::warn!(error = %description, "greetd refused to cancel the sign-in's session");
+        }
+        Response::AuthMessage { .. } => {
+            tracing::warn!("greetd answered the cancel of the sign-in's session with a question");
+        }
+    }
+    Ok(())
+}
+
 /// How a sign-in that met no error ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -139,7 +154,7 @@ async fn ask_and_answer<C: Conversation>(
     match person.ask(prompt).await {
         Some(reply) if !stage.left() => post_answer(stream, &reply).map(Some),
         _ => {
-            send_request(stream, &Request::CancelSession)?;
+            cancel_session(stream)?;
             Ok(None)
         }
     }
@@ -168,19 +183,8 @@ async fn converse<C: Conversation>(
     if outcome.is_err() {
         // greetd answers a cancel with no session under configuration with success, so
         // this is safe whichever step failed.
-        match send_request(stream, &Request::CancelSession) {
-            Ok(Response::Success) => {}
-            Ok(Response::Error { description, .. }) => {
-                tracing::warn!(error = %description, "greetd refused to cancel the failed sign-in's session");
-            }
-            Ok(Response::AuthMessage { .. }) => {
-                tracing::warn!(
-                    "greetd answered the cancel of the failed sign-in's session with a question"
-                );
-            }
-            Err(err) => {
-                tracing::warn!(error = %err, "the failed sign-in's session could not be cancelled");
-            }
+        if let Err(err) = cancel_session(stream) {
+            tracing::warn!(error = %err, "the failed sign-in's session could not be cancelled");
         }
     }
     outcome
@@ -208,7 +212,7 @@ async fn exchange<C: Conversation>(
     let mut pam_errors = Vec::new();
     for _ in 0..MAX_AUTH_STEPS {
         if stage.left() {
-            send_request(stream, &Request::CancelSession)?;
+            cancel_session(stream)?;
             return Ok(Outcome::Cancelled);
         }
         resp = match resp {
@@ -230,7 +234,7 @@ async fn exchange<C: Conversation>(
                         person.progress(&tr("Checking your credentials…"));
                         // The person may have left since the check above.
                         if stage.left() {
-                            send_request(stream, &Request::CancelSession)?;
+                            cancel_session(stream)?;
                             return Ok(Outcome::Cancelled);
                         }
                         post_answer(stream, password)?
@@ -254,7 +258,7 @@ async fn exchange<C: Conversation>(
             Response::Success => {
                 // The person may have left since the check above.
                 if !stage.start() {
-                    send_request(stream, &Request::CancelSession)?;
+                    cancel_session(stream)?;
                     return Ok(Outcome::Cancelled);
                 }
                 // The password goes to greetd and nowhere else: PAM, run by greetd for the

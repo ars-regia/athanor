@@ -13,27 +13,27 @@ msgstr ""
 msgid "The sign-in service sent a reply of {size} bytes, too large to read"
 msgstr "The sign-in service sent a reply of {size} bytes, too large to read"
 
-#: src/auth.rs:230
+#: src/auth.rs:234
 msgid "Checking your credentials…"
 msgstr "Checking your credentials…"
 
-#: src/auth.rs:276
+#: src/auth.rs:280
 msgid "The login service gave an unexpected answer."
 msgstr "The login service gave an unexpected answer."
 
-#: src/auth.rs:286
+#: src/auth.rs:290
 msgid "Too many authentication steps."
 msgstr "Too many authentication steps."
 
-#: src/auth.rs:297
+#: src/auth.rs:301
 msgid "Wrong password"
 msgstr "Wrong password"
 
-#: src/auth.rs:300
+#: src/auth.rs:304
 msgid "The login service refused the sign-in."
 msgstr "The login service refused the sign-in."
 
-#: src/auth.rs:311
+#: src/auth.rs:315
 msgid "The login service cannot be reached."
 msgstr "The login service cannot be reached."
 
