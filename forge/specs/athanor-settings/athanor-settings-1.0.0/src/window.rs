@@ -1135,11 +1135,11 @@ mod tests {
         }
         let mut ui = settings.ui.take().expect("not started");
         let (width, _) = ui.layout();
-        // Every page: Region and Date and Time on the fake bus, the others with no service.
+        // The pages drawn with no service, and Region and Date and Time on the fake bus.
+        // Sound is absent without its service.
         for id in [
             "keyboard",
             "mouse",
-            "sound",
             "power",
             "displays",
             "about",
@@ -1151,6 +1151,7 @@ mod tests {
             "datetime",
         ] {
             settings.navigate(&mut ui, Target::Page(id));
+            assert!(settings.on_page(|_, _| {}), "{id} is not drawn");
             assert_eq!(ui.layout().0, width, "{id} changes the window's width");
         }
         settings.navigate(&mut ui, Target::Landing);
