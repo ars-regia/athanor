@@ -19,7 +19,7 @@
 #   rig.sh build-shelld     clippy, tests and release build of athanor-shelld into <out>/bin
 #   rig.sh build-compositor clippy, tests and release build of athanor-sulphur into <out>/bin
 #   rig.sh build-frame-tap  clippy and release build of athanor-sulphur with its rig-only feature frame-tap, into <out>/bin as athanor-sulphur-tap, for frames
-#   rig.sh build-toolkit    clippy, tests and release build of athanor-sal's chooser, text field, test input method, layer surfaces, popups, test pointer, picture, solid layer, resident windows and gallery, and Settings' resident probe, into <out>/bin,
+#   rig.sh build-toolkit    clippy, tests and release build of athanor-sal's chooser, text field, test input method, layer surfaces, popups, test pointer, picture, solid layer, resident windows and gallery, and Settings' resident probe, into <out>/bin (build-toolkit-bins: its release builds alone, with no check),
 #                           with and without the gpu feature; the binaries carry it, so ATHANOR_SAL_RENDERER=gpu works
 #   rig.sh compositor-globals   the globals athanor-sulphur offers, read by wayland-info under it, the privileged ones refused (run build-compositor first)
 #   rig.sh compositor-soak  athanor-sulphur headless on Pixman, a GTK4 client and eglgears_wayland on llvmpipe, for RIG_SOAK seconds (600; run build-compositor first)
@@ -70,6 +70,7 @@
 #   rig.sh toolkit-picture  athanor-sal's picture on a full-size background layer surface under headless sway: the output's size at each mode and scale, on each output (SD6; run build-toolkit first)
 #   rig.sh toolkit-solid    athanor-sal's solid-colour layer surface under athanor-sulphur: one single-pixel buffer per output scaled to the output, the client's peak memory on two 3840x2160 outputs within 8 MiB of one 1280x800 output, and each surface destroyed in order once Shell::close closes it and, under headless sway, once its output is unplugged (toolkit_solid_check.py; run build-compositor and build-toolkit first)
 #   rig.sh toolkit-space    athanor-sal activates at Space's release, once while held, from wtype's keyboard, read on the accessibility bus (#1578; run build-toolkit first)
+#   rig.sh toolkit-refill   athanor-sal keeps the focus and the accessible object of an item while its list is drawn again, and gives neither to another item, read on the accessibility bus (run build-toolkit first)
 #   rig.sh toolkit-foreign  athanor-sal's xdg-foreign under athanor-sulphur: a window's handle exported, a dialog of another client on it takes the keyboard as its child where one on an unknown handle does not, stays open when the parent closes, and a handle of 257 bytes is refused (SL9; run build-compositor and build-toolkit first)
 #   rig.sh toolkit-a11y     athanor-sal's root roles, radios, announcements and a surface out of the AT-SPI tree, read on the accessibility bus (Sal's S2; run build-toolkit first)
 #   rig.sh toolkit-popup    athanor-sal's tooltip and menu popups of a layer surface under headless sway: placement, grab, dismissal, keys and activation; under athanor-sulphur, the grab of a menu whose items change (run build-compositor and build-toolkit first)
@@ -90,7 +91,7 @@
 #   rig.sh build-overview   clippy, tests and release build of athanor-overview into <out>/bin
 #   rig.sh overview-e2e     athanor-overview under athanor-sulphur as its unit, called with gdbus: it owns its name and binds the workspace manager without a protocol error, every call is refused before a fake logind answers and while it reports the session locked, and answered otherwise, opening its layer surfaces and the hot corner; a second instance exits non-zero; as a unit with no line of the allow-list it keeps its name and refuses every call naming the missing globals; no libvulkan is mapped (overview_e2e.py; run build-overview and build-compositor first)
 #   rig.sh build-polkit-agent   clippy, tests and release build of athanor-polkit-agent into <out>/bin
-#   rig.sh polkit-agent-e2e athanor-polkit-agent under athanor-sulphur as its unit, against a fake logind, polkitd and polkit helper at their real paths: READY=1 after polkitd accepts the registration, no same-uid attach, a wrong then a right password typed through wtype, Escape answered Cancelled, and the overlay layer refused to the binary run from another unit (polkit_agent_e2e.py; run build-polkit-agent and build-compositor first)
+#   rig.sh polkit-agent-e2e athanor-polkit-agent under athanor-sulphur as its unit, against a fake logind, polkitd and polkit helper at their real paths: READY=1 after polkitd accepts the registration, no same-uid attach, a wrong then a right password typed through wtype, Escape answered Cancelled, a request open at Super+Escape, polkit's and one for a Wi-Fi password, shown again with its field focused after the lock, and the overlay layer refused to the binary run from another unit (polkit_agent_e2e.py; run build-polkit-agent and build-compositor first)
 #   rig.sh lock-e2e         athanor-lock under athanor-sulphur on two outputs, as its unit, against a fake logind at the real system bus: Lock, a lock surface per output, LockedHint, no same-uid attach to the running lock (#1558), a relock after kill -9, and unlock_and_destroy on logind's Unlock; then nested in sway, whose keys it reads as physical, PAM's text for a wrong password and unlock_and_destroy for the right one, with the status's privacy against NetworkManager and UPower mocks, Super+Alt+A's menu, and the layout switched from the chip and by Super+Space and restored at unlock (lock_e2e.py; run build-lock, build-compositor and build-compositor-client first); `rig.sh lock-timing` runs its headless scene alone for RIG_LOCK_TIMING (20) cycles of Lock and Unlock, each after a write to a key the lock never reads or, with RIG_LOCK_TIMING_CHANGE=1, after a change of the variant, timed from logind's Lock to locked, the 95th percentile in <out>/lock-timing-timing.txt (LP14, amended 2026-12-12); `rig.sh lock-memory` runs it on two 3840x2160 outputs at scale 1.0 and 2.0 for RIG_LOCK_MEMORY (20) cycles in each variant and writes the lock's PSS and its cgroup's memory.current at rest and locked, and the cgroup's memory.peak and memory.stat, to <out>/lock-memory-<scale>-memory.json (spike L5, LP15)
 #                           (run build-greeter, build-layout, build-bar, build-dock, build-launcher, build-shelld and build-compositor first)
 #
@@ -1014,7 +1015,15 @@ build-toolkit)
                  && cargo rustdoc --locked -p athanor-sal --all-features -- --document-private-items -D warnings \
                  && cargo test --locked -p athanor-sal \
                  && cargo test --locked -p athanor-sal --features gpu \
-                 && cargo build --release --locked -p athanor-sal --features gpu --example chooser --example field --example input_method --example layer --example lock --example popup --example pointer --example a11y \
+                 && cargo clippy --locked --manifest-path system/athanor-sal/gallery/Cargo.toml --all-targets -- -D warnings'
+    bash "$0" build-toolkit-bins
+    ;;
+build-toolkit-bins)
+    mkdir -p "$out/bin" "$out/target"
+    podman run --rm --memory 6g --security-opt label=disable \
+        -v "$root:/repo:ro" -v "$out:/out" -v athanor-cargo-registry:/root/.cargo/registry "${cargo_cache[@]}" \
+        -e CARGO_TARGET_DIR=/out/target -w /repo "$(build_image)" \
+        bash -c 'cargo build --release --locked -p athanor-sal --features gpu --example chooser --example field --example input_method --example layer --example lock --example popup --example pointer --example a11y \
                  && cargo build --release --locked -p athanor-sal --features gpu --example picture --example resident --example solid --example foreign \
                  && install -m 0755 /out/target/release/examples/chooser /out/bin/athanor-sal-chooser \
                  && install -m 0755 /out/target/release/examples/field /out/bin/athanor-sal-field \
@@ -1030,7 +1039,6 @@ build-toolkit)
                  && install -m 0755 /out/target/release/examples/foreign /out/bin/athanor-sal-foreign \
                  && cargo build --release --locked -p athanor-settings --example resident_probe \
                  && install -m 0755 /out/target/release/examples/resident_probe /out/bin/athanor-settings-resident \
-                 && cargo clippy --locked --manifest-path system/athanor-sal/gallery/Cargo.toml --all-targets -- -D warnings \
                  && cargo build --release --locked --manifest-path system/athanor-sal/gallery/Cargo.toml \
                  && install -m 0755 /out/target/release/athanor-sal-gallery /out/bin/athanor-sal-gallery'
     ;;
@@ -2165,6 +2173,16 @@ toolkit-space)
         dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 toolkit-space -- \
         bash -c "busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true \
                  && exec /out/bin/athanor-sal-gallery --page choices --lang en"
+    ;;
+toolkit-refill)
+    # The focus stays on its item while the list around it is drawn again, by a new Ui and by
+    # filling it, and never goes to another item (toolkit_refill_check.py).
+    require athanor-sal-gallery build-toolkit
+    in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=4 \
+        RIG_HOLD="python3 /repo/forge/test/shell/toolkit_refill_check.py" \
+        dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 toolkit-refill -- \
+        bash -c "busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true \
+                 && exec /out/bin/athanor-sal-gallery --refill --lang en"
     ;;
 toolkit-layer)
     # The dock plan, task 3: the driver keeps one layer surface per output. sway's headless

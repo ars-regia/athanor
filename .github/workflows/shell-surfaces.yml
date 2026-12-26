@@ -235,8 +235,9 @@ jobs:
         run: bash forge/test/shell/rig.sh build-image
       - name: Build and test athanor-sulphur
         run: bash forge/test/shell/rig.sh build-compositor
-      - name: Build and test the toolkit
-        run: bash forge/test/shell/rig.sh build-toolkit
+      # toolkit-clipboard runs its lints and tests: repeated here, they took this job past its limit.
+      - name: Build the toolkit's programs
+        run: bash forge/test/shell/rig.sh build-toolkit-bins
       - name: Gallery surface cases (24) against the goldens
         run: bash forge/test/shell/rig.sh surface toolkit-gallery
       - name: Chooser surface cases (6) against the goldens
@@ -259,6 +260,8 @@ jobs:
         run: bash forge/test/shell/rig.sh toolkit-motion
       - name: Windows opened and closed at run time, and a run that outlives them
         run: bash forge/test/shell/rig.sh toolkit-window
+      - name: The focus and the accessible object of an item, its list drawn again
+        run: bash forge/test/shell/rig.sh toolkit-refill
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -775,8 +778,8 @@ jobs:
         run: bash forge/test/shell/rig.sh lock-e2e
       - name: Build and test the greeter
         run: bash forge/test/shell/rig.sh build-greeter
-      - name: Build and test the toolkit, whose test pointer moves between the outputs
-        run: bash forge/test/shell/rig.sh build-toolkit
+      - name: Build the toolkit's programs, whose test pointer moves between the outputs
+        run: bash forge/test/shell/rig.sh build-toolkit-bins
       - name: The password card follows the pointer between two outputs, at the greeter and at the lock
         run: bash forge/test/shell/rig.sh card-e2e
       - name: Accessibility tree of the locked screen

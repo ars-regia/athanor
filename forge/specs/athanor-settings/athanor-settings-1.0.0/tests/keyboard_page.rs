@@ -596,7 +596,10 @@ fn a_page_drawn_anew_keeps_the_focus_on_the_control_used() {
     );
 
     page.turn(&window.ctx(), &mut ui);
+    // As the window leaves a page: its column is laid out empty before the next one is drawn.
     page.leave();
+    ui.remove_children(column);
+    ui.layout();
     draw(&mut page, &mut ui);
     assert_eq!(capture(&ui), None, "a page shown again takes no focus");
 }

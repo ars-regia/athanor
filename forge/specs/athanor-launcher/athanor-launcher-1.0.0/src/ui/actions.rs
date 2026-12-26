@@ -17,7 +17,7 @@ use athanor_sulphur_client::{Client, WindowId};
 use gio::glib;
 use gio::prelude::*;
 
-use super::{Change, Launcher, Menu, PREVIEW_DELAY};
+use super::{tab_row, Change, Launcher, Menu, PREVIEW_DELAY};
 use crate::i18n::{tr, tr_with};
 
 impl Launcher {
@@ -65,7 +65,12 @@ impl Launcher {
     /// Tab: the choices of the selected result, in a menu beside its row. Open with asks GIO
     /// for the file's type first, so the menu opens at a later turn.
     pub(super) fn open_menu(&mut self, shell: &Shell) {
-        let (Some(hit), Some(row)) = (self.selected_hit(shell), self.selected_row(shell)) else {
+        let (Some(surface), Some(panel)) = (self.shown, self.panel) else {
+            return;
+        };
+        let Some(ui) = shell.ui(surface) else { return };
+        let Some((row, hit)) = tab_row(ui, panel.list, &self.rows, &self.lines, &mut self.listed)
+        else {
             return;
         };
         let queue = self.queue.clone();

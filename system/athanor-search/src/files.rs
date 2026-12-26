@@ -518,6 +518,60 @@ mod tests {
             .expect("a fresh context is free");
     }
 
+    /// What is typed reaches the store's full-text index too, whose syntax must not turn a
+    /// file name into an error, and a name is found without its accents.
+    #[test]
+    fn a_name_is_found_as_it_is_typed() {
+        let ontology = tracker::functions::sparql_get_ontology_nepomuk().expect("the Nepomuk ontology ships with tinysparql");
+        let connection = tracker::SparqlConnection::new(
+            tracker::SparqlConnectionFlags::NONE,
+            None::<&gio::File>,
+            Some(&ontology),
+            None::<&gio::Cancellable>,
+        )
+        .expect("an in-memory store");
+        let context = gio::glib::MainContext::new();
+        context
+            .with_thread_default(|| {
+                context.block_on(async {
+                    connection.update_future(NAMES).await.expect("fixture");
+                    let mut failed = Vec::new();
+                    for (query, name) in [
+                        ("my-file", "my-file.txt"),
+                        ("report.pdf", "report.pdf"),
+                        ("l'estate", "l'estate.txt"),
+                        ("-draft", "notes-draft.txt"),
+                        (".pdf", "report.pdf"),
+                        ("say \"hi\"", "say \"hi\".txt"),
+                        ("(", "a (1).txt"),
+                        ("citta", "Città.odt"),
+                        ("CITTÀ", "Città.odt"),
+                    ] {
+                        let files = Files::with_connection(connection.clone());
+                        let found = files.search(query, &Usage::default(), 0).await;
+                        let names = found.map(|answer| {
+                            answer.hits.into_iter().map(|hit| hit.title).collect::<Vec<_>>()
+                        });
+                        if !names.as_ref().is_some_and(|names| names.iter().any(|n| n == name)) {
+                            failed.push(format!("{query:?}: {names:?}"));
+                        }
+                    }
+                    assert!(failed.is_empty(), "{failed:#?}");
+                })
+            })
+            .expect("a fresh context is free");
+    }
+
+    const NAMES: &str = r#"INSERT DATA {
+      <file:///f/1> a nfo:FileDataObject ; nie:url "file:///f/1" ; nfo:fileName "my-file.txt" .
+      <file:///f/2> a nfo:FileDataObject ; nie:url "file:///f/2" ; nfo:fileName "report.pdf" .
+      <file:///f/3> a nfo:FileDataObject ; nie:url "file:///f/3" ; nfo:fileName "l'estate.txt" .
+      <file:///f/4> a nfo:FileDataObject ; nie:url "file:///f/4" ; nfo:fileName "notes-draft.txt" .
+      <file:///f/5> a nfo:FileDataObject ; nie:url "file:///f/5" ; nfo:fileName "say \"hi\".txt" .
+      <file:///f/6> a nfo:FileDataObject ; nie:url "file:///f/6" ; nfo:fileName "a (1).txt" .
+      <file:///f/7> a nfo:FileDataObject ; nie:url "file:///f/7" ; nfo:fileName "Città.odt" .
+    }"#;
+
     const FIXTURE: &str = r#"INSERT DATA {
       <file:///f/Relazione_Q3.odt> a nfo:FileDataObject ; nie:url "file:///f/Relazione_Q3.odt" ;
         nfo:fileName "Relazione_Q3.odt" ; nfo:fileLastModified "2026-09-30T18:02:00Z" .

@@ -51,14 +51,16 @@ impl Ui {
     }
 
     /// Removes every child of `parent` and everything under them, as GTK's `remove_all`: to
-    /// fill a list anew, say. The title bar stays. The focus on a removed widget moves as it
-    /// would off a hidden one, and a list loses the selected row removed from it. Every id of a
+    /// fill a list anew, say. The title bar stays. The focus on a removed widget is on nothing
+    /// until the next [`Ui::layout`] gives it to what stands for the same thing among the widgets
+    /// added since, as [`Ui::carry`] does with a press and the scrolls too; an
+    /// [`Ui::set_focus`] in between decides it instead. A list loses the selected row removed
+    /// from it. Every id of a
     /// removed widget is stale from then on ([`WidgetId`]), the driver's and the application's
     /// alike: nothing done with it reaches a widget added later. A removed widget's slot is
     /// filled again by a later [`Ui::add`], under the next generation, so that a list filled
-    /// anew at each key does not grow the tree; a slot removed 65,536 times is retired instead,
-    /// so that no accessibility node cached for one of its widgets names another. Call
-    /// [`Ui::layout`] afterwards.
+    /// anew at each key does not grow the tree; a slot removed 65,536 times is retired instead.
+    /// Call [`Ui::layout`] afterwards.
     ///
     /// # Panics
     ///
@@ -77,11 +79,8 @@ impl Ui {
         }
         gone.sort_unstable();
         let is_gone = |id: WidgetId| gone.binary_search(&id).is_ok();
-        // Hidden while the tree still holds them, so that the focus moves as off a hidden widget.
-        for &id in &gone {
-            self.widgets[id].visible = false;
-        }
-        self.keep_focus();
+        // While the tree still holds them.
+        self.part(is_gone);
         self.widgets[parent].children.retain(|&c| !is_gone(c));
         if let Kind::List { selected, .. } = &mut self.widgets[parent].kind {
             if selected.is_some_and(is_gone) {
@@ -94,9 +93,6 @@ impl Ui {
         }
         if self.hover.is_some_and(is_gone) {
             self.hover = None;
-        }
-        if self.press.is_some_and(|press| is_gone(press.widget)) {
-            self.press = None;
         }
         if self.offered.as_ref().is_some_and(|(id, _)| is_gone(*id)) {
             self.offered = None;
@@ -217,7 +213,7 @@ mod tests {
                 .find(|(n, _)| *n == id)
                 .map(|(_, node)| node)
         };
-        let Some(n) = node(node_id(heading)) else {
+        let Some(n) = node(node_id(&ui, heading)) else {
             panic!("the heading has no node");
         };
         assert_eq!(
@@ -225,8 +221,8 @@ mod tests {
             (Role::Heading, Some("Applications"), None)
         );
         assert!(!n.supports_action(Action::Click) && !n.supports_action(Action::Focus));
-        assert_eq!(n.children(), [row_label_id(heading)]);
-        let label = node(row_label_id(heading)).map(|l| (l.role(), l.value()));
+        assert_eq!(n.children(), [row_label_id(&ui, heading)]);
+        let label = node(row_label_id(&ui, heading)).map(|l| (l.role(), l.value()));
         assert_eq!(label, Some((Role::Label, Some("Applications"))));
     }
 
@@ -277,15 +273,18 @@ mod tests {
 
             // It reads as one option named by its text, its widgets inside it in place of a label.
             let update = tree_update(&ui, 1.0);
-            let Some((_, n)) = update.nodes.iter().find(|(id, _)| *id == node_id(row)) else {
+            let Some((_, n)) = update.nodes.iter().find(|(id, _)| *id == node_id(&ui, row)) else {
                 panic!("the row has no node");
             };
             assert_eq!(
                 (n.role(), n.label()),
                 (Role::ListBoxOption, Some("Files, Application"))
             );
-            assert_eq!(n.children(), [node_id(image), node_id(lines)]);
-            assert!(!update.nodes.iter().any(|(id, _)| *id == row_label_id(row)));
+            assert_eq!(n.children(), [node_id(&ui, image), node_id(&ui, lines)]);
+            assert!(!update
+                .nodes
+                .iter()
+                .any(|(id, _)| *id == row_label_id(&ui, row)));
         }
     }
 
@@ -314,17 +313,27 @@ mod tests {
     fn a_selection_the_application_moves_carries_the_focus_on_the_list() {
         let mut ui = Ui::new("Window switcher", Theme::default(), false);
         let list = ui.list(Ui::ROOT, "Windows");
-        let rows: Vec<WidgetId> = (1..=3).map(|n| ui.list_row(list, &format!("Window {n}"))).collect();
+        let rows: Vec<WidgetId> = (1..=3)
+            .map(|n| ui.list_row(list, &format!("Window {n}")))
+            .collect();
         ui.layout();
         ui.select_row(rows[1]);
         ui.focus_quietly(crate::focus::on_enter(&ui).expect("a stop"));
-        assert_eq!(ui.focus(), Some(rows[1]), "the selected row takes the focus at map");
-        assert_eq!(tree_update(&ui, 1.0).focus, node_id(rows[1]));
+        assert_eq!(
+            ui.focus(),
+            Some(rows[1]),
+            "the selected row takes the focus at map"
+        );
+        assert_eq!(tree_update(&ui, 1.0).focus, node_id(&ui, rows[1]));
         assert_eq!(ui.select_row(rows[2]), Some(Event::Selected(rows[2])));
         assert_eq!((ui.focus(), ui.quiet_focus), (Some(rows[2]), Some(rows[2])));
-        assert_eq!(tree_update(&ui, 1.0).focus, node_id(rows[2]));
+        assert_eq!(tree_update(&ui, 1.0).focus, node_id(&ui, rows[2]));
         ui.select_row(rows[0]);
-        assert_eq!(ui.focus(), Some(rows[0]), "the application wraps it, the focus follows");
+        assert_eq!(
+            ui.focus(),
+            Some(rows[0]),
+            "the application wraps it, the focus follows"
+        );
     }
 
     #[test]
@@ -332,21 +341,27 @@ mod tests {
         let (mut ui, [field, _, list, _], rows) = results(3, false);
         let descendant = |ui: &Ui| {
             let update = tree_update(ui, 1.0);
-            let found = update.nodes.iter().find(|(id, _)| *id == node_id(field));
+            let found = update
+                .nodes
+                .iter()
+                .find(|(id, _)| *id == node_id(ui, field));
             (found.and_then(|(_, n)| n.active_descendant()), update.focus)
         };
         ui.set_active_descendant(field, Some(list));
         assert_eq!(
             descendant(&ui),
-            (None, node_id(field)),
+            (None, node_id(&ui, field)),
             "no row selected yet"
         );
         ui.select_row(rows[1]);
-        assert_eq!(descendant(&ui), (Some(node_id(rows[1])), node_id(field)));
+        assert_eq!(
+            descendant(&ui),
+            (Some(node_id(&ui, rows[1])), node_id(&ui, field))
+        );
         ui.select_row(rows[2]);
         assert_eq!(
             descendant(&ui).0,
-            Some(node_id(rows[2])),
+            Some(node_id(&ui, rows[2])),
             "it follows the selection"
         );
         ui.set_active_descendant(field, None);
@@ -383,14 +398,21 @@ mod tests {
     }
 
     #[test]
-    fn the_focus_on_a_removed_row_moves_as_off_a_hidden_one() {
+    fn the_focus_on_a_removed_row_goes_on_from_its_place_at_the_next_key() {
         let (mut ui, [_, _, list, _], rows) = results(3, false);
         let after = ui.add(Ui::ROOT, Kind::Button("After".into()));
         ui.layout();
         ui.set_focus(Some(rows[1]));
         ui.remove_children(list);
-        assert_eq!(ui.focus(), Some(after), "the next stop after the list");
         assert_eq!(ui.hit(1.0, ui.widget(list).rect.y + 1.0), None);
+        ui.layout();
+        assert_eq!(
+            ui.focus(),
+            None,
+            "Enter acts on no control the user did not choose"
+        );
+        ui.key(Key::Tab);
+        assert_eq!(ui.focus(), Some(after), "the next stop after the list");
     }
 
     #[test]
@@ -409,12 +431,22 @@ mod tests {
         ui.layout();
         assert_eq!(offset(&ui), 0.0, "two rows fit the viewport");
         let (r, view) = (ui.widget(row).rect, ui.widget(scroll).rect);
-        assert!(r.y >= view.y && r.bottom() <= view.bottom(), "the first row shows");
+        assert!(
+            r.y >= view.y && r.bottom() <= view.bottom(),
+            "the first row shows"
+        );
         let update = tree_update(&ui, 1.0);
-        let Some((_, node)) = update.nodes.iter().find(|(n, _)| *n == node_id(scroll)) else {
+        let Some((_, node)) = update
+            .nodes
+            .iter()
+            .find(|(n, _)| *n == node_id(&ui, scroll))
+        else {
             panic!("the scroll has no node");
         };
-        assert_eq!((node.scroll_y(), node.scroll_y_max()), (Some(0.0), Some(0.0)));
+        assert_eq!(
+            (node.scroll_y(), node.scroll_y_max()),
+            (Some(0.0), Some(0.0))
+        );
     }
 
     #[test]
@@ -432,7 +464,10 @@ mod tests {
         let mut tree = vec![Ui::ROOT, field, scroll, list];
         tree.extend(&rows);
         tree.push(after);
-        assert_eq!(order, tree, "the order of the tree, without the freed slots");
+        assert_eq!(
+            order, tree,
+            "the order of the tree, without the freed slots"
+        );
         // The pointer finds the first row and the button below the scroll where they are drawn.
         for widget in [rows[0], after] {
             let r = ui.widget(widget).rect;
@@ -456,13 +491,15 @@ mod tests {
         assert_ne!(next, field, "under another id");
         let clips = ui.take_clips();
         assert!(
-            !clips.iter().any(|c| matches!(
-                c,
-                Clip::Cut(..) | Clip::Paste(_) | Clip::PastePrimary(_)
-            )),
+            !clips
+                .iter()
+                .any(|c| matches!(c, Clip::Cut(..) | Clip::Paste(_) | Clip::PastePrimary(_))),
             "{clips:?}"
         );
-        assert!(clips.iter().any(|c| matches!(c, Clip::Unselect)), "{clips:?}");
+        assert!(
+            clips.iter().any(|c| matches!(c, Clip::Unselect)),
+            "{clips:?}"
+        );
     }
 
     #[test]

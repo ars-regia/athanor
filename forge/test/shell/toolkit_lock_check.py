@@ -5,9 +5,9 @@ prerequisites of step 2) against sway on its headless backend, which adds and re
 Runs inside the rig. Starts sway, then `athanor-sal-lock` with WAYLAND_DEBUG, which asks for the
 lock at once. After each step, the client's own trace must hold exactly one live
 `ext_session_lock_surface_v1` per output sway lists, each first committed after its first
-`ack_configure` with a buffer, at the size the compositor configured; after the scale change, a
-buffer drawn at 1.5 times that size. A second client asking for the lock meanwhile must hear
-`finished`, answer it with `destroy`, close its lock surfaces and stay. Escape, from wtype's
+`ack_configure` with a buffer, at the size the compositor configured, which the widgets of
+examples/lock.rs never fit; after the scale changes, a buffer drawn at 1.5 and one at 4 times that
+size. A second client asking for the lock meanwhile must hear `finished`, answer it with `destroy`, close its lock surfaces and stay. Escape, from wtype's
 keyboard, must then end the first lock with `unlock_and_destroy` before any lock surface is
 destroyed, and leave the client running. Once locked, `Shell::layer_wl_surface` must give out
 none of its lock surfaces.
@@ -228,6 +228,11 @@ def main():
                 "HEADLESS-1 from scale 1 to 1.5",
                 ["output", "HEADLESS-1", "scale", "1.5"],
             ),
+            ("HEADLESS-1 to scale 4", ["output", "HEADLESS-1", "scale", "4"]),
+            (
+                "HEADLESS-1 to another mode",
+                ["output", "HEADLESS-1", "mode", "1920x1080"],
+            ),
         ]
         for step, command in steps:
             if command:
@@ -260,11 +265,12 @@ def main():
             print(
                 f"{step}: outputs {expected}, one lock surface on each, at its configured size"
             )
-        until(
-            "no lock surface drawn at 1.5",
-            lambda: drawn_at(TRACE.read_text().splitlines(), 1.5),
-        )
-        print("a lock surface drawn at 1.5 and mapped by its viewport")
+        for scale in (1.5, 4):
+            until(
+                f"no lock surface drawn at {scale}",
+                lambda scale=scale: drawn_at(TRACE.read_text().splitlines(), scale),
+            )
+            print(f"a lock surface drawn at {scale} and mapped by its viewport")
         with open(REFUSED_TRACE, "w") as trace, open(REFUSED_STDOUT, "w") as stdout:
             refused = subprocess.Popen(
                 [CLIENT],

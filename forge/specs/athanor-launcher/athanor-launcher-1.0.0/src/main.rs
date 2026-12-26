@@ -107,6 +107,9 @@ fn main() -> glib::ExitCode {
         return glib::ExitCode::FAILURE;
     }
     i18n::init();
+    if let Err(err) = athanor_search::collate::use_locale(c"") {
+        tracing::warn!(error = %err, "the launcher orders names without the locale's collation");
+    }
 
     // GLib's main context, which the compositor client, the bus name and GIO's watches run
     // on, turns in the toolkit's loop.

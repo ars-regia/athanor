@@ -35,7 +35,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use athanor_osd::dialog::Answer;
-use athanor_osd::logic::{self, Compositor, Core, Effect, Key};
+use athanor_osd::logic::{self, Compositor, Core, Effect, Key, Part};
 use athanor_osd::pairing;
 use athanor_osd::{bus, confine, i18n, link};
 use athanor_sal::driver;
@@ -108,7 +108,7 @@ fn main() -> ExitCode {
     };
     let (views, mut view_rx) = mpsc::channel::<Input>(VIEWS);
     let (compositor, compositor_rx) = mpsc::channel::<Compositor>(COMPOSITOR);
-    let (answers, answer_rx) = mpsc::channel::<Answer>(ANSWERS);
+    let (answers, answer_rx) = mpsc::channel::<(u64, Answer)>(ANSWERS);
     let (pairing_answers, pairing_answer_rx) = mpsc::channel(PAIRING_ANSWERS);
     let pairing_views = views.clone();
     // Here, so the headset dialog's surface sends its answer to the model itself (OD19).
@@ -312,7 +312,7 @@ fn client(args: impl Iterator<Item = String>) -> ExitCode {
 /// What the surfaces hand the core.
 struct FromSurface {
     compositor: mpsc::Receiver<Compositor>,
-    answers: mpsc::Receiver<Answer>,
+    answers: mpsc::Receiver<(u64, Answer)>,
 }
 
 /// Holds logind's `handle-power-key` inhibitor for the life of the service (M10), so the power
@@ -341,8 +341,8 @@ async fn hold_power_key(buses: Buses) {
 /// The keys' core: each key against the models' states, their changes, the compositor's events,
 /// and the clock of the timeout and the announcement. Ends when the bus, the audio model or the
 /// surfaces do; without the battery model, which ends without the system bus, the brightness
-/// keys show nothing, and so do the airplane key without the network model and the media keys
-/// without the media model.
+/// keys say they are not available, and so do the airplane key without the network model and
+/// the media keys without the media model.
 async fn drive(
     mut core: Core,
     (mut keys, mut asks, mut headsets): (
@@ -447,11 +447,10 @@ async fn drive(
                     core.observe_battery(&lights, &seen, Instant::now())
                 }
                 Err(_) => {
-                    tracing::warn!("the battery model stopped; the brightness keys show nothing");
+                    tracing::warn!("the battery model stopped; the brightness keys are unavailable");
                     lit = false;
-                    // With no backlight left in its state, the core shows nothing for them.
                     let seen = state.borrow().clone();
-                    core.observe_battery(&BatteryState::default(), &seen, Instant::now())
+                    core.lost(Part::Battery, &seen, Instant::now())
                 }
             },
             changed = network.changed(), if radios => match changed {
@@ -460,21 +459,25 @@ async fn drive(
                     core.observe_network(seen.as_ref(), Instant::now())
                 }
                 Err(_) => {
-                    tracing::warn!("the network model stopped; the airplane key shows nothing");
+                    tracing::warn!("the network model stopped; the airplane key is unavailable");
                     radios = false;
-                    core.observe_network(None, Instant::now())
+                    let seen = state.borrow().clone();
+                    core.lost(Part::Network, &seen, Instant::now())
                 }
             },
             changed = media.changed(), if players => {
                 match changed {
-                    Ok(()) => core.observe_media(&media.borrow_and_update()),
+                    Ok(()) => {
+                        core.observe_media(&media.borrow_and_update());
+                        Vec::new()
+                    }
                     Err(_) => {
-                        tracing::warn!("the media model stopped; the media keys show nothing");
+                        tracing::warn!("the media model stopped; the media keys are unavailable");
                         players = false;
-                        core.observe_media(&MediaState::default());
+                        let seen = state.borrow().clone();
+                        core.lost(Part::Media, &seen, Instant::now())
                     }
                 }
-                Vec::new()
             }
             event = compositor.recv(), if client => match event {
                 Some(event) => core.compositor(event, Instant::now()),
@@ -488,7 +491,7 @@ async fn drive(
             },
             answer = answers.recv(), if asking => {
                 match answer {
-                    Some(answer) => to_surfaces = session.answer(answer),
+                    Some((id, answer)) => to_surfaces = session.answer(id, answer),
                     None => {
                         tracing::error!("the surfaces stopped answering; a dialog counts down alone");
                         asking = false;

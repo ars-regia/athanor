@@ -166,7 +166,8 @@ scripts/devvm/reset.sh --upgraded  # or to the saved disk on today's :latest (up
   spike S6) on an image built with `local-image.sh --push-to-vm forge/specs/athanor-system-config`:
   the package, its preset and its hardening drop-in, upstream's polkit defaults, a QEMU
   `usb-storage` stick attached through `monitor.sock` blocked, allowed once and always after
-  the password, blocked while locked, behind a `usb-hub`, the unit's exposure, and after a
+  the password, blocked while locked, a `usb-kbd` and a `usb-hub` allowed when added unlocked
+  and blocked when added while locked, behind a `usb-hub`, the unit's exposure, and after a
   reboot, which ends the session; then, at the greeter, a non-wheel account (`uma`, 1007) is
   signed in and removed again. RECORDED lines are results the criteria keep without gating;
   the exit trap unplugs the sticks and removes their rules and the account.

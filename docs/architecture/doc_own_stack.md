@@ -270,7 +270,14 @@ own compositor, and what stays is the imitation inside a bordered window that de
   OS9 plan, question 3). Until a locker holds it, Super+Escape takes the keyboard back and asks
   logind to lock (C1 results, section 5, item 9). While the session is locked, an input method's
   grab is dropped, a virtual keyboard's keys aimed at the lock surface are dropped (question 12),
-  and no capture is served.
+  and no capture is served. *Amended on 2026-12-25 (proposed, to be approved by the maintainer with
+  the pull request that records it; maintainer decision, 2026-12-25):* taken back, the keyboard
+  goes to no exclusive layer surface of the program that held it, one it opens later included,
+  until a click on one of its layer surfaces that takes the keyboard; its windows are focused as
+  any other program's. The program marked `trusted-prompt` is the exception: only its surfaces open
+  at the press wait for the click, whether or not a lock follows, and a password request it opens
+  later has the keyboard at once
+  (`forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/layer.rs#State::escape_exclusive`).
 - **The keyboard monitor answers Orca** (AX4): it admits only a client whose cgroup is
   `orca.service`'s, at every call; an integrity check, as AX4 says, not a barrier against
   unconfined code. It
@@ -370,7 +377,11 @@ own compositor provides what the shell and the components 1.0 keeps take from co
   carries it yet, so for a real prompt this silence does not hold until one does: cosmic-osd's
   polkit prompt and gcr-prompter's keyring prompt have no mark, and `athanor-polkit-agent`, which
   gets its own with its line, is not built (proposed with revision 3 of `doc_accessibility.md` and
-  approved with it, AX11; amended on 2026-10-30, #865). *Amended on 2026-11-16 by decision 37:*
+  approved with it, AX11; amended on 2026-10-30, #865). *Amended on 2026-12-25 (proposed, to be
+  approved by the maintainer with the pull request that records it; maintainer decision,
+  2026-12-25):* since LP18 step 5 the line of `athanor-polkit-agent` carries the mark, so the
+  silence holds while one of its dialogs has the keyboard; gcr-prompter's keyring prompt has no
+  mark through 1.0 (`doc_lock_and_prompts.md` D15). *Amended on 2026-11-16 by decision 37:*
   version 2 adds the reduced-motion request, and version 3 the night-light temperature, its
   request and its event, granted to the same lines. *Amended on 2026-12-04 by `doc_osd.md` OD17
   step 3, as revision 3 of that document owes it (its section 3) (proposed, to be approved by
@@ -735,6 +746,23 @@ surface anchored on opposite edges that takes the size the compositor configures
 `athanor-wallpaper`'s background layer surface on each output (`doc_session_daemons.md` SD6). The
 wallpaper's picture only decorates, so it carries an empty description for assistive
 technologies.
+*Amended on 2026-12-26 (proposed, to be approved by the maintainer with the pull request that
+records it):* a view that an application draws again through the toolkit, by filling it again or
+with `Shell::replace_ui`, keeps the focus on the same item, known by its key, or without one by its
+name and the labels beside it, and never by its position. An item that cannot be told apart from
+another counts as gone. When the item that had the focus went and it was a row, a menu item or a
+control with a key, the focus passes to its neighbour in the collection; otherwise no control has
+the focus, unless neither the item nor a container around it had a key and the application gave the
+focus to another, and Tab goes on from that place. A focus that the application sets while it fills
+the view again always wins. A keyed item that is still there but cannot be used keeps the place,
+and has the focus again at the next redraw that finds it usable, unless the person moved on. Its
+accessible object follows the same match. A text field moves and deletes by words, goes to its
+ends, and undoes and redoes its edits; a field that holds a secret is one word to those keys and
+keeps no edit to take back. The Ctrl shortcuts work while a layout that types no Latin letters is
+active, when the keymap also holds one that does. A text reads the way of its first letter, but a
+field that holds a secret reads the way of the interface. `Ui::set_control_names` takes the names
+of the title bar's buttons and of the field menu's items in the application's language; until an
+application calls it they stay in English.
 
 **OS8. The accessibility gate.** No surface moves from GTK4 to the toolkit until, for that surface,
 Orca says no less than it says for the GTK version: the AT-SPI scenarios of AX17 pass, and Orca's

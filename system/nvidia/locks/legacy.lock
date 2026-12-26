@@ -4,8 +4,8 @@
 6d217253d08c3b63ae7eb429325fa9687c45897fe8ce8f4d23c19a0357f7d849  https://download1.rpmfusion.org/nonfree/fedora/releases/45/Everything/x86_64/os/Packages/n/nvidia-settings-580xx-580.196.07-1.fc45.x86_64.rpm
 46e6c579226e707f2eaea58d534616fba20478cc4a057263b44c718c6bd51bfd  https://download1.rpmfusion.org/nonfree/fedora/updates/45/x86_64/n/nvidia-modprobe-620.85.02-1.fc45.x86_64.rpm
 366b437a16956a049ec2791aded6632eba593b0736d6a1696fd8a0eb72d1efa0  https://download1.rpmfusion.org/nonfree/fedora/updates/45/x86_64/n/nvidia-persistenced-620.85.02-1.fc45.x86_64.rpm
-4acdf730eec97d72601ee60d471b33e862a80b9a4befec000d7624eb8cfbd080  https://download1.rpmfusion.org/nonfree/fedora/updates/45/x86_64/x/xorg-x11-drv-nvidia-580xx-580.196.07-2.fc45.x86_64.rpm
-dbd2ebaf5b600c7c62b544b4f865d2e311122df2e87c0dabe19ceeea4fdb4a36  https://download1.rpmfusion.org/nonfree/fedora/updates/45/x86_64/x/xorg-x11-drv-nvidia-580xx-cuda-580.196.07-2.fc45.x86_64.rpm
-1c742a034b9e4664074397ad3873f81cdf51589db63f9c48d1a35d73755c5990  https://download1.rpmfusion.org/nonfree/fedora/updates/45/x86_64/x/xorg-x11-drv-nvidia-580xx-cuda-libs-580.196.07-2.fc45.x86_64.rpm
-f60f72ca956eff4f33fb29978711989807f353ee24096736b16a6f67676c8778  https://download1.rpmfusion.org/nonfree/fedora/updates/45/x86_64/x/xorg-x11-drv-nvidia-580xx-libs-580.196.07-2.fc45.x86_64.rpm
-b10ca653a62890f1f6df505ad57c731fa3f7c715fea4ebd147cd525a59091516  https://download1.rpmfusion.org/nonfree/fedora/updates/45/x86_64/x/xorg-x11-drv-nvidia-580xx-power-580.196.07-2.fc45.x86_64.rpm
+f20a073e0695fa0ff9541bbb71b91ab3db4d72573cd4eb608b1c94a7a0112a58  https://download1.rpmfusion.org/nonfree/fedora/updates/45/x86_64/x/xorg-x11-drv-nvidia-580xx-580.196.07-4.fc45.x86_64.rpm
+413ca2f0fd429612d903b5ebd21851914fc2ed9b177bd7c7e9485e61ca798183  https://download1.rpmfusion.org/nonfree/fedora/updates/45/x86_64/x/xorg-x11-drv-nvidia-580xx-cuda-580.196.07-4.fc45.x86_64.rpm
+1636a2339cc1c71c512865aec2581fc9e09db5ef30a1a8f5ed1fb02a9b6848c2  https://download1.rpmfusion.org/nonfree/fedora/updates/45/x86_64/x/xorg-x11-drv-nvidia-580xx-cuda-libs-580.196.07-4.fc45.x86_64.rpm
+13f5829c9c69b23ca3df0b9da173fa94bf11b15fee511dd53c49ac5bd0027399  https://download1.rpmfusion.org/nonfree/fedora/updates/45/x86_64/x/xorg-x11-drv-nvidia-580xx-libs-580.196.07-4.fc45.x86_64.rpm
+e06a8887a340cc9a62e0607c9ba9aeea248c524afcee48dc7974efda6838c175  https://download1.rpmfusion.org/nonfree/fedora/updates/45/x86_64/x/xorg-x11-drv-nvidia-580xx-power-580.196.07-4.fc45.x86_64.rpm

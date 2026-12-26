@@ -83,7 +83,10 @@ impl TimeField {
     fn stepped(&self, by: i32) -> u8 {
         let (min, max) = (i32::from(self.min), i32::from(self.max));
         let span = max.saturating_sub(min).saturating_add(1).max(1);
-        let at = i32::from(self.value).saturating_sub(min).saturating_add(by).rem_euclid(span);
+        let at = i32::from(self.value)
+            .saturating_sub(min)
+            .saturating_add(by)
+            .rem_euclid(span);
         // Within min..=max, which fits a u8.
         u8::try_from(min.saturating_add(at)).unwrap_or(self.min)
     }
@@ -192,7 +195,10 @@ impl Ui {
         }
         .clone();
         let shown = if twelve {
-            time.hour.saturating_add(11).rem_euclid(12).saturating_add(1)
+            time.hour
+                .saturating_add(11)
+                .rem_euclid(12)
+                .saturating_add(1)
         } else {
             time.hour
         };
@@ -225,9 +231,10 @@ impl Ui {
             entry.time.minute = value;
         } else if entry.twelve {
             // 12 is the hour before 1, in the morning as in the afternoon.
-            entry.time.hour = value
-                .rem_euclid(12)
-                .saturating_add(if before.hour >= 12 { 12 } else { 0 });
+            entry.time.hour =
+                value
+                    .rem_euclid(12)
+                    .saturating_add(if before.hour >= 12 { 12 } else { 0 });
         } else {
             entry.time.hour = value;
         }
@@ -310,7 +317,8 @@ impl Ui {
             return matches!(key, Key::Up | Key::Down)
                 .then(|| KeyOutcome::taken(self.switch_meridiem(entry)));
         }
-        let Some(Kind::TimeField(field)) = self.widgets.get_mut(focused).map(|w| &mut w.kind) else {
+        let Some(Kind::TimeField(field)) = self.widgets.get_mut(focused).map(|w| &mut w.kind)
+        else {
             return None;
         };
         let (min, max) = (field.min, field.max);
@@ -646,7 +654,10 @@ mod tests {
         let [_, m, _] = parts(&ui, id);
         let (view, r) = (ui.widget(scroll).rect, ui.widget(m).rect);
         let y = view.bottom() + 1.0;
-        assert!(r.contains(r.x + 2.0, y), "the field runs on under the viewport");
+        assert!(
+            r.contains(r.x + 2.0, y),
+            "the field runs on under the viewport"
+        );
         ui.pointer_wheel(r.x + 2.0, y, 0, -120);
         assert_eq!(ui.time(id), Some(Time { hour: 8, minute: 0 }));
         assert_ne!(ui.focus, Some(m));

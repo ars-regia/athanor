@@ -7,7 +7,7 @@
 //! surface (`escape_exclusive`), and the layers of an output that goes are closed
 //! (`close_layers`).
 
-use crate::identity::Privilege;
+use crate::identity::{Identity, Privilege};
 use crate::state::{granted, identity_of, State};
 use smithay::backend::renderer::utils::with_renderer_surface_state;
 use smithay::desktop::{
@@ -93,6 +93,7 @@ impl WlrLayerShellHandler for State {
                 map.unmap_layer(&layer);
             }
         }
+        self.escaped_prompts.retain(|prompt| prompt != wl_surface);
         self.fit_maximised();
         self.fit_tiles();
         self.refocus(wl_surface);
@@ -201,8 +202,8 @@ impl State {
     }
 
     /// The surface that holds the keyboard exclusively: the top one of the mapped exclusive
-    /// surfaces of the overlay layer, else of the top layer, of a client the escape key has not
-    /// taken the keyboard from.
+    /// surfaces of the overlay layer, else of the top layer, the escape key has not taken the
+    /// keyboard from (`escaped`).
     // ponytail: the outputs in order, not the one the user is on; per output with several.
     pub fn exclusive_layer(&self) -> Option<WlSurface> {
         [Layer::Overlay, Layer::Top].into_iter().find_map(|layer| {
@@ -226,13 +227,29 @@ impl State {
     /// connection or the surface: no exclusive surface of it, on any connection, remapped or
     /// new, takes the keyboard until the user clicks on one of its layer surfaces that takes
     /// the keyboard (`click_focus`). A client that exits and starts again stays escaped.
+    ///
+    /// Of an identity marked `trusted-prompt` only the surfaces open at the press are escaped:
+    /// they take the keyboard again at that click alone, whether or not a lock follows, while a
+    /// password request it opens later, as the one shown again after the unlock (LP11), has the
+    /// keyboard at once.
     pub fn escape_exclusive(&mut self) {
         let Some(surface) = self.exclusive_layer() else {
             return;
         };
         tracing::info!("Super+Escape took the keyboard back from an exclusive surface");
-        if let Some(identity) = surface.client().and_then(|client| identity_of(&client)) {
-            if !self.escaped.contains(&identity) {
+        if let Some(identity) = identity_behind(&surface) {
+            let prompts = surface
+                .client()
+                .is_some_and(|client| granted(&client, Privilege::TrustedPrompt));
+            if prompts {
+                for output in self.space.outputs() {
+                    let map = layer_map_for_output(output);
+                    let surfaces = map.layers().map(|layer| layer.wl_surface().clone());
+                    self.escaped_prompts.extend(
+                        surfaces.filter(|open| identity_behind(open).as_ref() == Some(&identity)),
+                    );
+                }
+            } else if !self.escaped.contains(&identity) {
                 self.escaped.push(identity);
             }
         }
@@ -251,7 +268,7 @@ impl State {
     /// the top come first, then the others, each group in the order its surfaces were created;
     /// after the last it goes back to the window
     /// (`focus_top`). The keyboard is not taken from an exclusive surface (D10), and the
-    /// surfaces of an identity Super+Escape took the keyboard from are skipped. Not while
+    /// surfaces that wait for a click since Super+Escape (`escaped`) are skipped. Not while
     /// locked: `fire` refuses it.
     pub fn focus_cycle(&mut self) {
         let Some(keyboard) = self.seat.get_keyboard() else {
@@ -330,23 +347,22 @@ impl State {
         }
     }
 
-    /// Whether Super+Escape took the keyboard from the client of `surface`.
+    /// Whether Super+Escape took the keyboard from the client of `surface` or, for a client
+    /// marked `trusted-prompt`, from `surface` itself.
     pub fn escaped(&self, surface: &WlSurface) -> bool {
-        surface
-            .client()
-            .and_then(|client| identity_of(&client))
-            .is_some_and(|identity| self.escaped.contains(&identity))
+        self.escaped_prompts.contains(surface)
+            || identity_behind(surface).is_some_and(|identity| self.escaped.contains(&identity))
     }
 
     /// Whether `surface` can hold the keyboard: a window can, and a layer surface unless its
-    /// interactivity is `none`.
+    /// interactivity is `none` or it waits for a click since Super+Escape (`escaped`).
     pub fn takes_keyboard(&self, surface: &WlSurface) -> bool {
         self.space
             .outputs()
             .find_map(|output| {
                 layer_map_for_output(output)
                     .layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)
-                    .map(|layer| layer.can_receive_keyboard_focus())
+                    .map(|layer| layer.can_receive_keyboard_focus() && !self.escaped(surface))
             })
             .unwrap_or(true)
     }
@@ -367,6 +383,11 @@ impl State {
             None => self.set_keyboard_focus(Some(layer.wl_surface().clone())),
         }
     }
+}
+
+/// The identity the client of `surface` connected with, when it could be read.
+pub fn identity_behind(surface: &WlSurface) -> Option<Identity> {
+    surface.client().and_then(|client| identity_of(&client))
 }
 
 /// Whether `layer` holds the keyboard while it is mapped: exclusive interactivity, on the top

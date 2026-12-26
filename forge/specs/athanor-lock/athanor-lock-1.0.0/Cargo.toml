@@ -19,7 +19,7 @@ athanor-services = { path = "../../../../system/athanor-services", default-featu
 athanor-style = { path = "../../../../system/athanor-style", default-features = false, features = ["dconf"] }
 # The seal's badge, decided as the greeter and the bar decide it (LP6, amended 2026-11-28).
 athanor-trust-state = { path = "../../../../system/athanor-trust-state" }
-athanor-unit = { path = "../../../../system/athanor-unit", features = ["logind"] }
+athanor-unit = { path = "../../../../system/athanor-unit", features = ["logind", "watchdog"] }
 calloop = { workspace = true }
 # The keys of AX2 that the accessibility menu reads and writes (LP6, AX13).
 gio = { workspace = true }

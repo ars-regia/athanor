@@ -4,9 +4,10 @@
 //! compositor confirms it, or `finished` when it refuses or ends it. Locked, it prints once how many
 //! of its lock surfaces [`Shell::layer_wl_surface`] gives out, which must be none. Escape on a lock
 //! surface ends the lock and prints `unlocked`; the client then stays, as a lock between locks does.
+//! Its widgets need more than any output of the check: the surface keeps the size configured.
 
 use athanor_sal::driver::{self, Application, OutputInfo, Shell, SurfaceId};
-use athanor_sal::{Event, Kind, Theme, Ui};
+use athanor_sal::{Event, Image, Kind, Theme, Ui};
 use std::process::ExitCode;
 
 #[derive(Default)]
@@ -21,6 +22,9 @@ impl Application for Lock {
         let name = output.name.clone().unwrap_or_else(|| output.id.to_string());
         let mut ui = Ui::new(&name, Theme::default(), false);
         ui.add(Ui::ROOT, Kind::Label(name.clone()));
+        if let Ok(large) = Image::from_rgba8(1, 1, vec![0; 4]) {
+            ui.image(Ui::ROOT, large, 4000.0, "");
+        }
         Some(ui)
     }
 

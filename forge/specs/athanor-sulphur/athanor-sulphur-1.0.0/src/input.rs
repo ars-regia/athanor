@@ -7,7 +7,8 @@
 use crate::bindings;
 use crate::keyboard_group::layout_names;
 use crate::keyboard_monitor::Taken;
-use crate::state::{identity_of, State, Under};
+use crate::layer::identity_behind;
+use crate::state::{State, Under};
 use smithay::backend::input::{
     AbsolutePositionEvent, Axis, AxisRelativeDirection, AxisSource, ButtonState, Device, Event, InputBackend,
     InputEvent, InputTime, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
@@ -44,8 +45,10 @@ impl State {
         let under = self.under(location);
         if let Some((Under::Layer(layer), _)) = &under {
             if layer.can_receive_keyboard_focus() {
-                if let Some(identity) = layer.wl_surface().client().and_then(|c| identity_of(&c)) {
+                if let Some(identity) = identity_behind(layer.wl_surface()) {
                     self.escaped.retain(|escaped| *escaped != identity);
+                    self.escaped_prompts
+                        .retain(|prompt| identity_behind(prompt).as_ref() != Some(&identity));
                 }
             }
         }

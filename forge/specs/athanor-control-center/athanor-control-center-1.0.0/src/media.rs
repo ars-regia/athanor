@@ -69,6 +69,9 @@ impl Media {
         ui.set_text_style(title, style(sal::size::HEADING));
         let artist = ui.add(text, Kind::Label(String::new()));
         ui.set_text_style(artist, style(sal::size::CAPTION));
+        // Their texts change on their own, and the buttons beside them stay the same.
+        ui.set_key(title, "track");
+        ui.set_key(artist, "artist");
         let controls = ui.inline(text, [0.0; 2]);
         let size = Icons::BUTTON;
         let previous = ui.icon_button(

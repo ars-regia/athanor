@@ -1,10 +1,11 @@
-//! The manager's watchdog for a daemon on the session bus (doc_session.md SN6): `WATCHDOG=1`
-//! only after a call the daemon made to the bus on its own connection has been answered through
-//! its own event loop, so that one answer proves that the loop runs and that the connection
-//! serves. A timer alone proves only the first. The answer proves nothing of another thread, so
-//! `athanor-idle` and the portal backend, whose GLib main loop runs on a thread of its own beside
-//! the Tokio thread that serves the bus, pass `spawn_with` a check that only an iteration of the
-//! GLib loop answers: a loop that never started, or that hangs, stops the pings.
+//! The manager's watchdog for a daemon on the session bus, and for `athanor-lock` on the system
+//! bus (doc_session.md SN6): `WATCHDOG=1` only after a call the daemon made to the bus on its own
+//! connection has been answered through its own event loop, so that one answer proves that the
+//! loop runs and that the connection serves. A timer alone proves only the first. The answer
+//! proves nothing of another thread, so `athanor-idle` and the portal backend, whose GLib main
+//! loop runs on a thread of its own beside the Tokio thread that serves the bus, pass
+//! `spawn_with` a check that only an iteration of the GLib loop answers: a loop that never
+//! started, or that hangs, stops the pings.
 
 use std::convert::Infallible;
 use std::env;

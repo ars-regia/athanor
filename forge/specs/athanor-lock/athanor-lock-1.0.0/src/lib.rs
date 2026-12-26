@@ -5,6 +5,7 @@ pub mod account;
 pub mod aids;
 pub mod card;
 pub mod confine;
+pub mod fit;
 pub mod group;
 pub mod i18n;
 pub mod logind;

@@ -203,6 +203,10 @@ pub struct State {
     /// on any connection, hold it again only after a click on one of their surfaces
     /// (`escape_exclusive`).
     pub escaped: Vec<Identity>,
+    /// The layer surfaces open at that press of an identity marked `trusted-prompt`, which is
+    /// not in `escaped`: they alone hold the keyboard again only after a click on one of its
+    /// surfaces, and a surface it opens later is not among them (`escape_exclusive`).
+    pub escaped_prompts: Vec<WlSurface>,
     /// The locks the user asked for with Super+Escape (`request_lock`).
     pub lock_requests: u64,
     /// Why the compositor must end with an error: set by `fail`, read by `main` once the loop
@@ -529,6 +533,7 @@ impl State {
             composing: Default::default(),
             virtual_buttons: HashMap::new(),
             escaped: Vec::new(),
+            escaped_prompts: Vec::new(),
             lock_requests: 0,
             fatal: None,
             cursor_status: (CursorImageStatus::default_named(), None),

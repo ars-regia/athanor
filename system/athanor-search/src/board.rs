@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::collate;
 use crate::command::Refusal;
 use crate::item::{Group, Hit};
 
@@ -85,7 +86,9 @@ impl Board {
             .values()
             .map(|section| {
                 let mut section = section.clone();
-                section.hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.title.cmp(&b.title)));
+                section.hits.sort_by(|a, b| {
+                    b.score.cmp(&a.score).then_with(|| collate::compare(&a.title, &b.title))
+                });
                 section.hits.truncate(match section.group {
                     Group::Providers => Group::PROVIDER_ROWS,
                     _ => Group::ROWS,

@@ -501,6 +501,9 @@ impl MediaIds {
         ui.set_text_style(track, title());
         let artist = ui.add(column, Kind::Label(String::new()));
         look.note(ui, artist);
+        // Their texts change on their own, and the buttons below stay the same.
+        ui.set_key(track, "track");
+        ui.set_key(artist, "artist");
         // The buttons centred under the track, as the GTK box at `halign` Center: the middle of
         // a centre box, whose start is an empty place.
         let centre = ui.add(column, Kind::CenterBox);
@@ -1122,6 +1125,30 @@ mod tests {
         let media = ui.widget(media.column).rect;
         let middle = (first.x + last.x + last.w) / 2.0;
         assert!((middle - (media.x + media.w / 2.0)).abs() < 0.5, "the controls centred");
+    }
+
+    /// The buttons act on the player, whatever it plays.
+    #[test]
+    fn the_next_track_leaves_the_media_buttons_the_same() {
+        crate::sal::keeps_its_controls(|next| {
+            let (mut page, _) = page();
+            let mut ui = Ui::new("Sound", Theme::default(), false);
+            page.build(&mut ui, Ui::ROOT, None, &Look::plain());
+            let media = page.ids.and_then(|ids| ids.media).expect("the media row");
+            let (track, artist) = if next {
+                ("Second song", "Another artist")
+            } else {
+                ("First song", "An artist")
+            };
+            ui.set_text(media.title, track);
+            ui.set_text(media.artist, artist);
+            ui.set_visible(media.column, true);
+            let buttons = vec![media.previous, media.play, media.next];
+            for &button in &buttons {
+                ui.set_sensitive(button, true);
+            }
+            (ui, buttons)
+        });
     }
 
     /// With no application playing, the streams' section is hidden and takes no room: the bar's

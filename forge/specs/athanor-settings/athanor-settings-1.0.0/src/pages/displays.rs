@@ -610,10 +610,14 @@ impl Displays {
             None => output_name(head),
         };
         let group = ui.add(body, Kind::Group(title.clone()));
+        // The title of a display of the same model may pass to it.
+        ui.set_key(group, &head.name);
         row::heading(ui, group, ctx.look, &title);
         if let Some((_, said)) = self.note.as_ref().filter(|(at, _)| *at == head.name) {
             let note = ui.add(group, Kind::Label(said.clone()));
             ctx.look.note(ui, note);
+            // It comes and goes, and the switch beside it stays the same.
+            ui.set_key(note, "said");
         }
         let name = head.name.clone();
         let on = row::switch(
@@ -881,6 +885,8 @@ impl Page for Displays {
             let alert = ui.alert(body, &question);
             row::heading(ui, alert, ctx.look, &question);
             let label = ui.add(alert, Kind::Label(countdown(left)));
+            // Its text changes each second, and the buttons beside it stay the same.
+            ui.set_key(label, "countdown");
             self.countdown = Some(label);
             let buttons = ui.add(alert, Kind::Row);
             let revert = ui.add(buttons, Kind::Button(tr("Revert")));
@@ -1409,6 +1415,72 @@ mod tests {
             assert_eq!(shown, Some(0), "the control shows what holds");
             assert!(!rig.page.keeper.borrow().waiting());
             assert!(!rig.file.exists(), "no revert state left");
+        }
+    }
+
+    /// A drawing gives the focus to Revert, so the first one passes it to a second window, whose
+    /// own is taken away: it passes by the same match as the accessible objects.
+    #[test]
+    fn a_second_less_leaves_revert_and_keep_the_same() {
+        let mut rig = rig("same-buttons", vec![head("eDP-1", 0)], false);
+        rig.harness.choose(&mut rig.page, "Resolution", 1);
+        for label in ["Revert", "Keep"] {
+            let was = rig.harness.labels();
+            let focus = button(&rig.harness.ui, label);
+            rig.harness.ui.set_focus(focus);
+            assert!(focus.is_some() && rig.harness.ui.focus() == focus);
+            rig.clock.set(rig.clock.get() + 1_000);
+            let before = std::mem::replace(&mut rig.harness, Harness::new());
+            rig.harness.draw(&mut rig.page);
+            assert_ne!(rig.harness.labels(), was, "another second");
+            rig.harness.ui.set_focus(None);
+            rig.harness.ui.carry(&before.ui);
+            let now = button(&rig.harness.ui, label);
+            assert_eq!(rig.harness.ui.focus(), now, "{label}");
+        }
+    }
+
+    /// The note about the display leaves the switch that raised it the same.
+    #[test]
+    fn a_note_leaves_the_switch_of_its_display_the_same() {
+        let mut rig = rig("same-switch", vec![head("eDP-1", 0)], false);
+        let focus = Some(rig.harness.switch("Use this display"));
+        rig.harness.ui.set_focus(focus);
+        assert_eq!(rig.harness.ui.focus(), focus);
+        rig.harness.toggle(&mut rig.page, "Use this display", false);
+        let said = "At least one display stays on".to_owned();
+        assert!(rig.harness.labels().contains(&said));
+        let now = rig.harness.switch("Use this display");
+        assert_eq!(rig.harness.ui.focus(), Some(now));
+    }
+
+    /// The numbers follow the connected displays, so the name of the first of two of one model
+    /// passes to the second when the first is unplugged. The focus does not pass with it.
+    #[test]
+    fn the_focus_never_passes_to_another_display_of_the_same_model() {
+        let same = |name: &str, x| Head {
+            model: "U2720Q".into(),
+            ..head(name, x)
+        };
+        let both = vec![same("DP-1", 0), same("DP-2", 1920)];
+        let mut rig = rig("same-model", both, false);
+        let switch = |rig: &Rig, name: &str| {
+            let mut controls = rig.page.controls.iter();
+            let found = controls.find(|(_, control)| *control == Control::Enable(name.into()));
+            found.map(|(id, _)| *id)
+        };
+        for gone in ["DP-1", "DP-2"] {
+            let on = switch(&rig, "DP-1");
+            rig.harness.ui.set_focus(on);
+            assert!(on.is_some() && rig.harness.ui.focus() == on);
+            let heads = rig.fake.borrow().heads.clone();
+            rig.fake.borrow_mut().heads.retain(|head| head.name != gone);
+            let before = std::mem::replace(&mut rig.harness, Harness::new());
+            rig.harness.draw(&mut rig.page);
+            rig.harness.ui.carry(&before.ui);
+            assert_eq!(rig.harness.ui.focus(), switch(&rig, "DP-1"), "{gone} went");
+            rig.fake.borrow_mut().heads = heads;
+            rig.harness.draw(&mut rig.page);
         }
     }
 
