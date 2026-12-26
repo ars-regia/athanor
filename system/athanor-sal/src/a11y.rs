@@ -2628,6 +2628,57 @@ mod tests {
         assert_eq!(heard.announcements, expected);
     }
 
+    /// A refused sign-in, as the greeter draws it: the fields wait insensitive, then they go and
+    /// others come, with the error announced and the focus set in the new field. A screen reader
+    /// hears the error, then the field it is in, empty, though the field has the node of the one
+    /// that went.
+    #[test]
+    fn a_refused_sign_in_is_heard_with_its_empty_field() {
+        let fill = |ui: &mut Ui, row| {
+            let field = ui.trusted_password(row, "Password");
+            ui.add(row, Kind::Button("Sign in".into()));
+            field
+        };
+        let mut ui = Ui::new("Sign in", Theme::default(), false);
+        let row = ui.add(Ui::ROOT, Kind::Row);
+        ui.add(Ui::ROOT, Kind::Button("Restart".into()));
+        let field = fill(&mut ui, row);
+        ui.set_focus(Some(field));
+        ui.commit("hunter2");
+        ui.layout();
+        let (mut adapter, heard) = at_spi_focused(&ui, true);
+        let publish = |ui: &mut Ui, adapter: &mut accesskit_atspi_common::Adapter| {
+            for update in tree_updates(ui, 1.0, true) {
+                adapter.update(update);
+            }
+        };
+        let was = node_id(&ui, field);
+        ui.set_field_text(field, "");
+        for id in ui.widget(row).children.clone() {
+            ui.set_sensitive(id, false);
+        }
+        ui.layout();
+        publish(&mut ui, &mut adapter);
+        heard.lock().expect("not poisoned").activation.clear();
+
+        ui.remove_children(row);
+        let field = fill(&mut ui, row);
+        ui.layout();
+        ui.set_focus(Some(field));
+        ui.layout();
+        ui.announce("Wrong password.", Priority::Assertive);
+        publish(&mut ui, &mut adapter);
+        assert_eq!(node_id(&ui, field), was);
+        let heard = heard.lock().expect("not poisoned");
+        let error = ("Wrong password.".to_owned(), "Assertive".to_owned());
+        assert_eq!(heard.announcements, [error]);
+        assert_eq!(heard.activation, ["focused"]);
+        let update = tree_update(&ui, 1.0);
+        let node = |id| update.nodes.iter().find(|(node, _)| *node == id);
+        let (_, field) = node(update.focus).expect("the focus");
+        assert_eq!(field.value().unwrap_or_default(), "");
+    }
+
     /// An announcement pending when a surface opens is heard once, at the first publication: the
     /// tree the adapter activates with, the driver's first tree of the surface, does not hold
     /// it, since the bridge registers a live region it starts with without speaking it, and

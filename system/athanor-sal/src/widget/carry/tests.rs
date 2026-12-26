@@ -672,8 +672,8 @@ fn a_surface_whose_focus_went_still_takes_its_keys() {
     }
 }
 
-/// As the greeter's `rebuild_fields`: the fields go, others come and the application says which
-/// has the focus, before the layout.
+/// The fields of a sign-in go, others come and the application says which has the focus, before
+/// the layout or, as the greeter's `rebuild_fields`, after it.
 #[test]
 fn a_refill_that_sets_its_own_focus_has_it() {
     let mut ui = Ui::new("Sign in", Theme::default(), false);
@@ -687,6 +687,23 @@ fn a_refill_that_sets_its_own_focus_has_it() {
         ui.remove_children(row);
         let field = ui.trusted_password(row, name);
         ui.set_visible(other, name == "Code");
+        ui.set_focus(Some(field));
+        ui.layout();
+        assert_eq!(ui.focus(), Some(field), "{name}");
+        assert_eq!(ui.password_text(field), Some(""), "{name}");
+        assert!(ui.quiet_focus.is_none() && ui.place.is_none() && ui.left.is_empty());
+        ui.key(Key::Text("x".into()));
+        assert_eq!(ui.password_text(field), Some("x"), "{name}");
+    }
+    // The greeter's own order: the fields wait for the answer, and `show_card` lays the new ones
+    // out before the focus is set.
+    for name in ["User name", "Password", "Password", "Code"] {
+        let field = ui.widget(row).children[0];
+        ui.set_sensitive(field, false);
+        ui.remove_children(row);
+        let field = ui.trusted_password(row, name);
+        ui.set_visible(other, name == "Code");
+        ui.layout();
         ui.set_focus(Some(field));
         ui.layout();
         assert_eq!(ui.focus(), Some(field), "{name}");
