@@ -259,6 +259,8 @@ jobs:
         run: bash forge/test/shell/rig.sh toolkit-motion
       - name: Windows opened and closed at run time, and a run that outlives them
         run: bash forge/test/shell/rig.sh toolkit-window
+      - name: The focus and the accessible object of an item, its list drawn again
+        run: bash forge/test/shell/rig.sh toolkit-refill
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

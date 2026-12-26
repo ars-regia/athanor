@@ -746,6 +746,18 @@ surface anchored on opposite edges that takes the size the compositor configures
 `athanor-wallpaper`'s background layer surface on each output (`doc_session_daemons.md` SD6). The
 wallpaper's picture only decorates, so it carries an empty description for assistive
 technologies.
+*Amended on 2026-12-26 (proposed, to be approved by the maintainer with the pull request that
+records it):* a view drawn again keeps the focus on the same item, known by its key, or without
+one by its name and the labels beside it, and never by its position. When that item went, the
+focus passes to its neighbour in the collection if the item itself had it; otherwise, or when the
+item cannot be told apart, no control has the focus and Tab goes on from its place. An item that
+is still there but cannot be used keeps the place, and has the focus again at the next redraw that
+finds it usable, unless the person moved on. Its accessible object follows the same match. A text
+field moves and deletes by words, goes to its ends, and undoes and redoes its edits; a field that
+holds a secret is one word to those keys and keeps no edit to take back. The Ctrl shortcuts work
+with a layout that types no Latin letters, and a text reads the way of its first letter. An
+application gives the toolkit the names of the title bar's buttons and of the field menu's items
+in its own language, which stay in English until it does.
 
 **OS8. The accessibility gate.** No surface moves from GTK4 to the toolkit until, for that surface,
 Orca says no less than it says for the GTK version: the AT-SPI scenarios of AX17 pass, and Orca's
