@@ -9,8 +9,13 @@ PartOf=graphical-session.target
 StartLimitIntervalSec=0
 
 [Service]
-# Ready only once registered with polkit (doc_session.md, readiness; LP11).
+# Ready only once the compositor has granted the overlay layer and polkit has registered the agent
+# (doc_session.md, readiness; LP11).
 Type=notify
+# LP11: a start that never becomes ready ends well before the 60 s athanor-sulphur.service gives
+# the whole session, so it delays the login and never fails it. The compositor's longest check of
+# a client (10 s, OS4) and the registration (2 s) fit.
+TimeoutStartSec=15s
 ExecStart=/usr/bin/athanor-polkit-agent
 # LP15: the agent draws with vello_cpu only. Sal's renderer switches would make this build, which
 # has no gpu feature, refuse to start, so a value set in the user manager's environment never
