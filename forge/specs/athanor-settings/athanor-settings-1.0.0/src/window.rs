@@ -86,7 +86,7 @@ pub enum First {
 
 /// The window's width: the widest page's, which a window drawn at the size of its widgets would
 /// otherwise take when the page changes (#1930). A page that needs more is a test failure.
-const WIDTH: f32 = 1046.0;
+const WIDTH: f32 = 1040.0;
 
 /// The window's frame: the sidebar, with its search and its list of pages, and the page beside
 /// it, returned as the window, the search, the list and the page.
