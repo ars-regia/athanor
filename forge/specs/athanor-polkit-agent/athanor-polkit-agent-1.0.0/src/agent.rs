@@ -837,13 +837,14 @@ impl Application for Agent {
     }
 
     /// The surface that asks for the overlay layer closed: the compositor does not grant it, as
-    /// Sulphur does not to a client its allow-list does not name, and the run ends before the
-    /// agent registers. The dialog closed later: its output left, since a grant holds for as long
-    /// as the connection, and the request fails, a network one with `NoSecrets`.
+    /// Sulphur does not to a client its allow-list does not name, or its output left before the
+    /// answer. The two look the same here, and either ends the run before the agent registers. The
+    /// dialog closed later: its output left, since a grant holds for as long as the connection, and
+    /// the request fails, a network one with `NoSecrets`.
     fn closed(&mut self, shell: &mut Shell, surface: SurfaceId) {
         if self.grant.refused_by(surface) {
             return shell.fail(
-                "the compositor does not let this process show a password window: exiting (LP11)"
+                "the surface that asks for the overlay layer was closed, refused by the compositor or gone with its output: exiting (LP11)"
                     .into(),
             );
         }
