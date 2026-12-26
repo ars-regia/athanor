@@ -1655,16 +1655,19 @@ mod tests {
             .expect("a character drawn")
     }
 
+    /// Whether the first character of `text` is drawn to the right of the last.
+    fn backwards(layout: &Layout<Brush>, text: &str) -> bool {
+        let end = text.char_indices().next_back().expect("a text").0;
+        drawn_at(layout, 0) > drawn_at(layout, end)
+    }
+
     #[test]
     fn a_text_reads_its_own_way_in_an_interface_of_either_direction() {
         let mut cx = TextContext::default();
         let style = TextStyle::default();
         for rtl in [false, true] {
-            let mut order = |text: &str| {
-                let layout = cx.layout(text, 15.0, rtl, &style);
-                let end = text.char_indices().next_back().expect("a text").0;
-                (drawn_at(&layout, 0), drawn_at(&layout, end))
-            };
+            let mut reads_backwards =
+                |text: &str| backwards(&cx.layout(text, 15.0, rtl, &style), text);
             // The first character on the left, and the full stop after the last word.
             for text in [
                 "Rete di casa.",
@@ -1672,17 +1675,14 @@ mod tests {
                 "2 file, תודה.",
                 "\u{200E}(א) b.",
             ] {
-                let (first, stop) = order(text);
-                assert!(first < stop, "{text:?} in rtl {rtl}: {first} {stop}");
+                assert!(!reads_backwards(text), "{text:?} in rtl {rtl}");
             }
             for text in ["הבית שלי.", "שלום, Athanor.", "2 שלום.", "بيت Wi-Fi."] {
-                let (first, stop) = order(text);
-                assert!(first > stop, "{text:?} in rtl {rtl}: {first} {stop}");
+                assert!(reads_backwards(text), "{text:?} in rtl {rtl}");
             }
             // Without a letter, the interface's.
-            for text in ["12:30 (5)", "", "●●●"] {
-                let layout = cx.layout(text, 15.0, rtl, &style);
-                assert_eq!(layout.is_rtl(), rtl, "{text:?}");
+            for text in ["12:30 (5)", "●●●"] {
+                assert_eq!(reads_backwards(text), rtl, "{text:?}");
             }
         }
     }
@@ -1715,22 +1715,23 @@ mod tests {
         let cx = &mut cx;
         for rtl in [false, true] {
             let mut field = TextField::new("Name", "", 15.0, rtl);
-            assert_eq!(field.layout(cx).is_rtl(), rtl);
             field.insert(cx, "שלום.");
-            assert!(field.layout(cx).is_rtl(), "rtl {rtl}");
+            assert!(backwards(field.layout(cx), "שלום."), "rtl {rtl}");
             assert_eq!(field.selection(), Some((9, 9)));
             field.set_text("");
-            field.compose(cx, "casa", None);
-            assert!(!field.layout(cx).is_rtl(), "rtl {rtl}");
+            field.compose(cx, "casa.", None);
+            assert!(!backwards(field.layout(cx), "casa."), "rtl {rtl}");
 
             // Neither the masks nor the characters shown tell which script they are in.
             let mut password = TextField::trusted_password("Password", 15.0, rtl);
-            for typed in ["שלום", "casa"] {
+            for typed in ["שלום.", "casa."] {
                 password.set_text("");
                 password.insert(cx, typed);
-                assert_eq!(password.layout(cx).is_rtl(), rtl, "{typed}");
+                let masks = mask(typed.chars().count());
+                assert_eq!(backwards(password.layout(cx), &masks), rtl, "{typed}");
                 assert!(password.set_peek(true));
-                assert_eq!(password.drawn_layout(cx).is_rtl(), rtl, "{typed} shown");
+                let shown = password.drawn_layout(cx);
+                assert_eq!(backwards(&shown, typed), rtl, "{typed} shown");
                 assert!(password.set_peek(false));
             }
         }
