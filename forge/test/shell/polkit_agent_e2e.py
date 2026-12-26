@@ -41,15 +41,18 @@ Then, READY=1 only from an agent that can show a prompt:
   it the overlay layer: it ends with an error within the unit's TimeoutStartSec=, never registered
   and never ready; started again with the check answered, it is ready and shows a dialog;
 - killed while the session is locked and started again, it is ready while locked, and a request
-  made then is shown after the unlock;
+  made then is shown after the unlock. The compositor itself is locked, through
+  ext-session-lock-v1, and logind's hint says so too;
 - the same binary from rig-other-polkit-agent.service, a unit no allow-list line names: the
   compositor closes its surface on the overlay layer, and it ends as the first one did.
 """
 
 import os
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -66,6 +69,7 @@ from atspi_check import (
     walk,
 )
 from polkit_agent_session import (
+    IN_UNIT,
     LOCKED,
     LOCKOUT,
     PKEXEC,
@@ -117,6 +121,64 @@ if libc.ptrace(PTRACE_ATTACH, pid, None, None) == 0:
 else:
     attach = errno.errorcode.get(ctypes.get_errno(), "error")
 print(environ, attach)
+"""
+# Locks the compositor's session, and unlocks it at a line on stdin: Wayland's raw wire protocol,
+# as dumpable_client.py, since the rig has no Wayland binding for Python. It shows no surface, so
+# the outputs are blank while it holds the lock.
+LOCKER = r"""
+import os, socket, struct, sys
+
+wire = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+wire.settimeout(20)
+wire.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], os.environ["WAYLAND_DISPLAY"]))
+DISPLAY, REGISTRY, LISTED, MANAGER, LOCK, UNLOCKED = range(1, 7)
+NAME = b"ext_session_lock_manager_v1\0"
+
+def request(obj, opcode, payload=b""):
+    wire.sendall(struct.pack("=II", obj, (8 + len(payload)) << 16 | opcode) + payload)
+
+def read():
+    data = b""
+    while True:
+        while len(data) < 8 or len(data) < struct.unpack_from("=I", data, 4)[0] >> 16:
+            chunk = wire.recv(4096)
+            if not chunk:
+                sys.exit("the compositor closed the connection")
+            data += chunk
+        obj, word = struct.unpack_from("=II", data)
+        opcode, body, data = word & 0xFFFF, data[8 : word >> 16], data[word >> 16 :]
+        if (obj, opcode) == (DISPLAY, 0):
+            sys.exit(f"the compositor sent wl_display.error: {body!r}")
+        if (obj, opcode) == (LOCK, 1):
+            sys.exit("the compositor finished the lock")
+        yield obj, opcode, body
+
+events = read()
+# get_registry, then sync: the globals are listed before it is done.
+request(DISPLAY, 1, struct.pack("=I", REGISTRY))
+request(DISPLAY, 0, struct.pack("=I", LISTED))
+manager = None
+for obj, opcode, body in events:
+    if obj == LISTED:
+        break
+    if (obj, opcode) == (REGISTRY, 0) and body[8 : 8 + len(NAME)] == NAME:
+        manager = body[:4]
+if manager is None:
+    sys.exit("the session lock is not offered")
+padded = NAME.ljust(-(-len(NAME) // 4) * 4, b"\0")
+bound = struct.pack("=I", len(NAME)) + padded + struct.pack("=II", 1, MANAGER)
+request(REGISTRY, 0, manager + bound)
+request(MANAGER, 1, struct.pack("=I", LOCK))
+while next(events)[:2] != (LOCK, 0):
+    pass
+print("locked", flush=True)
+sys.stdin.readline()
+# unlock_and_destroy, then sync: `finished` in the meantime ends the script with an error.
+request(LOCK, 2)
+request(DISPLAY, 0, struct.pack("=I", UNLOCKED))
+while next(events)[0] != UNLOCKED:
+    pass
+print("unlocked", flush=True)
 """
 
 
@@ -489,8 +551,8 @@ def start_ready_agent(unit=UNIT):
 
 def ends_without_ready(system, notifications, unit, why):
     """The agent of `unit`, refused the overlay layer because `why`, ends with an error of its own
-    within the unit's bound, and neither registers with polkitd nor says READY=1."""
-    registrations, ready = len(system.registrations), len(notifications.ready())
+    within the unit's bound, and neither asks polkitd to register it nor says READY=1."""
+    calls, ready = len(system.registration_calls), len(notifications.ready())
     agent = start_ready_agent(unit)
     started = time.monotonic()
     try:
@@ -500,16 +562,19 @@ def ends_without_ready(system, notifications, unit, why):
         agent.terminate()
         agent.wait(TIMEOUT)
     took = time.monotonic() - started
-    registrations = len(system.registrations) - registrations
+    # What the agent sent just before it ended may still be on its way here.
+    time.sleep(1)
+    calls = len(system.registration_calls) - calls
     ready = len(notifications.ready()) - ready
-    if registrations or ready:
+    if calls or ready:
         fail(
-            f"{why}: the agent registered {registrations} times and said READY=1 {ready} times"
+            f"{why}: the agent asked to register {calls} times and said READY=1 {ready} times"
         )
     if status is None or status <= 0:
         fail(f"{why}: the agent did not end with an error in {START} s: {status}")
     note(
-        f"{why}: it ended with {status} after {took:.1f} s, not registered and not ready"
+        f"{why}: it ended with {status} after {took:.1f} s, never asked to register and not"
+        " ready"
     )
 
 
@@ -545,8 +610,37 @@ def an_unanswered_check_is_not_ready(system, notifications, Atspi):
     return agent
 
 
+def lock_compositor():
+    """The compositor's session locked by a client of the allow-list's athanor-lock line, a copy of
+    this interpreter at /usr/bin/athanor-lock as in compositor_e2e.py's dumpable()."""
+    with tempfile.TemporaryDirectory() as directory:
+        interpreter = Path(directory) / "athanor-lock"
+        shutil.copy2(os.path.realpath(sys.executable), interpreter)
+        locker = subprocess.Popen(
+            [IN_UNIT, "athanor-lock.service", str(interpreter), "-I", "-c", LOCKER],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        # The client waits at most 20 s for the compositor, and then ends.
+        if locker.stdout.readline() != "locked\n":
+            locker.kill()
+            fail(f"the compositor did not lock: {locker.wait(TIMEOUT)}")
+    return locker
+
+
+def unlock_compositor(locker):
+    """The lock was held until now: the client ends with an error if the compositor took it."""
+    out, _ = locker.communicate("\n", timeout=TIMEOUT)
+    if locker.returncode != 0 or out != "unlocked\n":
+        fail(f"the lock did not last until the unlock: {locker.returncode}")
+
+
 def ready_while_locked(system, notifications, agent, Atspi):
-    """`agent`, killed while the session is locked, is ready again before the unlock."""
+    """`agent`, killed while the session is locked, is ready again before the unlock. The lock is
+    the compositor's own, so READY=1 proves that the overlay layer is granted under it; logind's
+    hint, which the agent holds its requests on, follows it as athanor-lock sets it."""
+    locker = lock_compositor()
     system.lock(True)
     agent.kill()
     agent.wait(TIMEOUT)
@@ -558,14 +652,17 @@ def ready_while_locked(system, notifications, agent, Atspi):
         time.sleep(1)
         if field(Atspi) is not None:
             fail("a dialog is shown while the session is locked")
+        unlock_compositor(locker)
         system.lock(False)
         cancelled_dialog(system, "rig-cookie-7", Atspi)
     finally:
+        locker.kill()
         system.lock(False)
         agent.terminate()
         agent.wait(TIMEOUT)
     note(
-        "killed while locked: ready again while locked, the request shown after the unlock"
+        "killed while the compositor is locked: ready again under the lock, the request shown"
+        " after the unlock"
     )
 
 

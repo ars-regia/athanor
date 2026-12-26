@@ -102,6 +102,8 @@ class System:
 
     def __init__(self, hold=0):
         self.hold = hold
+        # The sender of each registration, recorded as the call arrives, answered or not.
+        self.registration_calls = []
         # (time of the call, time of the answer, sender, locale, object path)
         self.registrations = []
         self.unregistrations = []
@@ -149,6 +151,7 @@ class System:
                 return
             _subject, locale, path, _options = parameters.unpack()
             called = time.monotonic()
+            self.registration_calls.append(sender)
 
             def answer():
                 self.registrations.append(
