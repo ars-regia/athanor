@@ -8,32 +8,32 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: src/auth.rs:53
+#: src/auth.rs:55
 #, rust-format
 msgid "The sign-in service sent a reply of {size} bytes, too large to read"
 msgstr "The sign-in service sent a reply of {size} bytes, too large to read"
 
-#: src/auth.rs:217
+#: src/auth.rs:234
 msgid "Checking your credentials…"
 msgstr "Checking your credentials…"
 
-#: src/auth.rs:251
+#: src/auth.rs:280
 msgid "The login service gave an unexpected answer."
 msgstr "The login service gave an unexpected answer."
 
-#: src/auth.rs:261
+#: src/auth.rs:290
 msgid "Too many authentication steps."
 msgstr "Too many authentication steps."
 
-#: src/auth.rs:272
+#: src/auth.rs:301
 msgid "Wrong password"
 msgstr "Wrong password"
 
-#: src/auth.rs:275
+#: src/auth.rs:304
 msgid "The login service refused the sign-in."
 msgstr "The login service refused the sign-in."
 
-#: src/auth.rs:289
+#: src/auth.rs:315
 msgid "The login service cannot be reached."
 msgstr "The login service cannot be reached."
 
@@ -121,89 +121,113 @@ msgstr "No check for updates has succeeded for 14 days"
 msgid "Signed with a key of the policy in force"
 msgstr "Signed with a key of the policy in force"
 
-#: src/ui.rs:415 src/ui.rs:578 src/ui.rs:766
+#: src/ui.rs:444 src/ui.rs:640 src/ui.rs:832
 msgid "Other user"
 msgstr "Other user"
 
-#: src/ui.rs:520 src/ui.rs:523
+#: src/ui.rs:585 src/ui.rs:588
 msgid "Show Text"
 msgstr "Show Text"
 
-#: src/ui.rs:521
+#: src/ui.rs:586
 msgid "Hide Text"
 msgstr "Hide Text"
 
-#: src/ui.rs:522
+#: src/ui.rs:587
 msgid "Caps Lock is on"
 msgstr "Caps Lock is on"
 
-#: src/ui.rs:561
+#: src/ui.rs:623
 msgid "Accounts"
 msgstr "Accounts"
 
-#: src/ui.rs:619
+#: src/ui.rs:684
 msgid "High contrast"
 msgstr "High contrast"
 
-#: src/ui.rs:636
+#: src/ui.rs:701
 msgid "Suspend"
 msgstr "Suspend"
 
-#: src/ui.rs:637
+#: src/ui.rs:702
 msgid "Restart"
 msgstr "Restart"
 
-#: src/ui.rs:638
+#: src/ui.rs:703
 msgid "Shut down"
 msgstr "Shut down"
 
-#: src/ui.rs:684
+#: src/ui.rs:751
 msgid "Back to the list"
 msgstr "Back to the list"
 
-#: src/ui.rs:692 src/ui.rs:699
+#: src/ui.rs:759 src/ui.rs:766
 msgid "User name"
 msgstr "User name"
 
-#: src/ui.rs:698
+#: src/ui.rs:765
 msgid "Password"
 msgstr "Password"
 
-#: src/ui.rs:704
+#: src/ui.rs:771
 msgid "Sign in"
 msgstr "Sign in"
 
-#: src/ui.rs:706
+#: src/ui.rs:773
 msgid "Cancel"
 msgstr "Cancel"
 
-#: src/ui.rs:732
-msgid "%A %-d %B"
-msgstr "%A %-d %B"
-
-#: src/ui.rs:831
+#: src/ui.rs:902
 #, rust-format
 msgid "Keyboard layout: {layout}"
 msgstr "Keyboard layout: {layout}"
 
-#: src/ui.rs:941
+#: src/ui.rs:1031
 msgid "Enter a user name of at most 256 bytes, without control characters."
 msgstr "Enter a user name of at most 256 bytes, without control characters."
 
-#: src/ui.rs:958
+#: src/ui.rs:1040
+msgid "The previous sign-in has not ended yet. Wait, or restart the computer."
+msgstr "The previous sign-in has not ended yet. Wait, or restart the computer."
+
+#: src/ui.rs:1052
 msgid "Signing in…"
 msgstr "Signing in…"
 
-#: src/ui.rs:1048
+#: src/ui.rs:1197
 msgid "Sign-in was cancelled."
 msgstr "Sign-in was cancelled."
 
-#: src/ui.rs:1057
+#: src/ui.rs:1205
 #, rust-format
 msgid "Sign-in failed: {reason}"
 msgstr "Sign-in failed: {reason}"
 
-#: src/ui.rs:1414
+#: src/ui.rs:1615
+msgid "%A %-d %B"
+msgstr "%A %-d %B"
+
+#: src/ui.rs:1638
+msgid "This is taking longer than usual. You can wait, or restart the computer."
+msgstr "This is taking longer than usual. You can wait, or restart the computer."
+
+#: src/ui.rs:1644
+msgid "The computer did not answer the request."
+msgstr "The computer did not answer the request."
+
+#: src/ui.rs:1645
+msgid "The computer could not be suspended."
+msgstr "The computer could not be suspended."
+
+#: src/ui.rs:1646
+msgid "The computer could not be restarted."
+msgstr "The computer could not be restarted."
+
+#: src/ui.rs:1647
+msgid "The computer could not be shut down."
+msgstr "The computer could not be shut down."
+
+#: src/ui.rs:1654
 #, rust-format
 msgid "Password for {name}"
 msgstr "Password for {name}"

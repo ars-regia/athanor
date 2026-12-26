@@ -37,5 +37,9 @@ rusqlite = { workspace = true }
 # /etc/athanor/greeter.toml, the switch that hides the account list (LP19, D23).
 toml = { workspace = true }
 
+[dev-dependencies]
+# The tests' logind answers the greeter over a socket, with no bus.
+zbus = { workspace = true, features = ["p2p"] }
+
 [lints]
 workspace = true
