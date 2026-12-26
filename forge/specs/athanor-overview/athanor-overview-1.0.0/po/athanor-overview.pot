@@ -18,7 +18,7 @@ msgstr ""
 
 #: ../../../../system/athanor-apps/src/entries.rs:95
 #: ../../../../system/athanor-apps/src/entries.rs:267
-#: ../../../../system/athanor-apps/src/entries.rs:269 src/surface.rs:1797
+#: ../../../../system/athanor-apps/src/entries.rs:269 src/surface.rs:2012
 msgid "Unknown application"
 msgstr ""
 
@@ -165,31 +165,31 @@ msgstr ""
 msgid "The menu could not be opened"
 msgstr ""
 
-#: src/surface.rs:1010
+#: src/surface.rs:1186
 msgid "Move to workspace"
 msgstr ""
 
-#: src/surface.rs:1012
+#: src/surface.rs:1188
 msgid "Move to display"
 msgstr ""
 
-#: src/surface.rs:1018
+#: src/surface.rs:1194
 msgid "New workspace"
 msgstr ""
 
-#: src/surface.rs:1020
+#: src/surface.rs:1196
 msgid "Close"
 msgstr ""
 
-#: src/surface.rs:1021
+#: src/surface.rs:1197
 msgid "Keep this workspace"
 msgstr ""
 
-#: src/surface.rs:1022
+#: src/surface.rs:1198
 msgid "Don't keep this workspace"
 msgstr ""
 
-#: src/surface.rs:1678
+#: src/surface.rs:1893
 #, rust-format
 msgid "{title} (Minimised)"
 msgstr ""
