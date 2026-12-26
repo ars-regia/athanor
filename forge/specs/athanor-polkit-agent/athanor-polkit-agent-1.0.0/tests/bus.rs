@@ -6,10 +6,12 @@
 //! request answers.
 
 use std::collections::HashMap;
+use std::future::poll_fn;
 use std::io::{self, BufRead, BufReader};
 use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
@@ -27,8 +29,9 @@ use athanor_polkit_agent::network::{
 use tokio::runtime::Runtime;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
+use zbus::export::futures_core::Stream;
 use zbus::message::Header;
-use zbus::{Connection, DBusError, Message, OwnedObjectPath, OwnedVariant, Variant};
+use zbus::{Connection, DBusError, Message, MessageStream, OwnedObjectPath, OwnedVariant, Variant};
 use zeroize::Zeroizing;
 
 const SESSION_PATH: &str = "/org/freedesktop/login1/session/c1";
@@ -456,6 +459,50 @@ impl World {
                 &(),
             ))
             .expect("ReloadConfig");
+    }
+
+    /// Every error the bus itself answers from now on, to any connection.
+    fn bus_errors(&self) -> MessageStream {
+        self.runtime.block_on(async {
+            let monitor = Self::connect(&self.bus).await;
+            let errors = MessageStream::from(&monitor);
+            monitor
+                .call_method(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    Some("org.freedesktop.DBus.Monitoring"),
+                    "BecomeMonitor",
+                    &(vec!["type='error',sender='org.freedesktop.DBus'"], 0u32),
+                )
+                .await
+                .expect("BecomeMonitor");
+            errors
+        })
+    }
+
+    /// Waits until the bus has refused a subscription, a call of `AddMatch`.
+    fn subscription_refused(&self, errors: &mut MessageStream) {
+        let refused = async {
+            loop {
+                let message = poll_fn(|cx| Pin::new(&mut *errors).poll_next(cx))
+                    .await
+                    .expect("the monitor's connection")
+                    .expect("a message");
+                let header = message.header();
+                if header
+                    .error_name()
+                    .is_some_and(|name| *name == ACCESS_DENIED)
+                {
+                    let text: String = message.body().deserialize().expect("the error's text");
+                    if text.contains("member=\"AddMatch\"") {
+                        return;
+                    }
+                }
+            }
+        };
+        self.runtime
+            .block_on(async { tokio::time::timeout(WAIT, refused).await })
+            .expect("no subscription was refused");
     }
 
     fn seen(&self) -> Seen {
@@ -1341,11 +1388,12 @@ fn the_network_agent_registers_again_after_its_task_failed() {
         let world = World::start(Some(false), false, true);
         assert!(matches!(world.next(), Report::Locked(false)));
         let nm = world.networkmanager(0);
+        let mut errors = world.bus_errors();
         world.reconfigure(
             "<deny send_interface=\"org.freedesktop.DBus\" send_member=\"AddMatch\"/>",
         );
         let agent = world.registered();
-        std::thread::sleep(Duration::from_millis(300));
+        world.subscription_refused(&mut errors);
         assert!(nm.registered.try_recv().is_err(), "the task did not fail");
         world.reconfigure("");
         assert_eq!(nm.registration(), (agent.clone(), AGENT_ID.to_owned()));
