@@ -679,8 +679,8 @@ mod tests {
     #[test]
     fn a_left_sign_in_never_starts_a_session() {
         // Left while greetd works on a step, or while the person answers: greetd's next answer,
-        // whatever it is, is met with the cancel, and a password not sent yet stays here. "" is a
-        // sign-in nobody leaves.
+        // whatever it is, is met with the cancel, and the card's password is posted only before
+        // that. "" is a sign-in nobody leaves.
         let all = [
             "create_session",
             "post_auth_message_response",
