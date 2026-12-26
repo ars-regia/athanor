@@ -862,6 +862,39 @@ fn localed_is_called_once_per_click_with_the_layouts_the_page_holds() {
 }
 
 #[test]
+fn a_refusal_for_layouts_no_longer_held_is_never_spoken() {
+    let (_serial, config) = session();
+    let window = Window::new();
+    let layout = |layout: &str| keyboard::Layout {
+        layout: layout.into(),
+        variant: String::new(),
+    };
+    let sent = XkbLayouts {
+        layouts: vec![layout("us"), layout("de")],
+        ..XkbLayouts::default()
+    };
+    keyboard::write(&sent).expect("the record");
+    let fake = fake_localed(&config);
+    fake.deny.set(true);
+    let mut page = Keyboard::new(Some(fake.client.clone()));
+    let mut ui = window.draw(&mut page);
+    let apply = button(&ui, "Apply");
+    page.event(&window.ctx(), &mut ui, &Event::Clicked(apply[0]));
+    window.dirty.take();
+
+    // The layouts change before localed refuses: the row no longer shows that refusal.
+    keyboard::write(&XkbLayouts {
+        layouts: vec![layout("us")],
+        ..sent.clone()
+    })
+    .expect("one layout");
+    pump(|| window.dirty.take());
+    assert_eq!(page.refusal(), None);
+    keyboard::write(&sent).expect("the layouts sent");
+    assert_eq!(page.refusal(), None, "not spoken later either");
+}
+
+#[test]
 fn a_record_that_cannot_be_read_sends_nothing_and_leaves_no_refusal_once_it_can() {
     let (_serial, config) = session();
     let window = Window::new();
