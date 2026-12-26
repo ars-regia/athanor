@@ -108,6 +108,19 @@ pub enum Topic {
     Media,
     /// The display mode the outputs settled into (OD14, F-osd-07).
     Display,
+    /// What a key would act on is not there: no device, or a model that ended.
+    Unavailable,
+}
+
+/// A model beside the audio one, whose end [`Core::lost`] is told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// The battery model: the backlights, the charge and the power source.
+    Battery,
+    /// The connections and airplane mode.
+    Network,
+    /// The players.
+    Media,
 }
 
 /// A state on screen (OD9): an icon and a short label.
@@ -299,6 +312,8 @@ pub struct Core {
     /// The battery model published a state, or the wait for its first ended: the brightness
     /// keys no longer wait.
     battery_known: bool,
+    /// The models that ended ([`Core::lost`]).
+    lost: Vec<Part>,
     /// Brightness keys that came before the battery model's first state, replayed in order
     /// once it comes.
     held_lights: Vec<Key>,
@@ -431,15 +446,19 @@ impl Core {
     }
 
     /// A key against a state: the commands it sends and the overlay it shows. No device to
-    /// act on, as while the sound server is away, does nothing and shows nothing.
+    /// act on, as while the sound server is away, sends nothing and says so.
     fn act(&mut self, key: Key, state: &AudioState, now: Instant) -> Vec<Effect> {
         let source = match key {
             Key::ToggleMicMute => Source::Input,
             _ => Source::Output,
         };
         let Some((device, percent, muted)) = self.seen(source, state, now) else {
-            tracing::info!(?key, "no default device for the key; nothing is done");
-            return Vec::new();
+            tracing::info!(?key, "no default device for the key");
+            let (icon, text) = match source {
+                Source::Input => (audio::input_icon(true), tr("No microphone")),
+                _ => (audio::output_icon(0.0, true), tr("No audio output device")),
+            };
+            return vec![self.unavailable(icon, text, now)];
         };
         let sink = source == Source::Output;
         let (new_percent, new_muted) = match key {
@@ -514,12 +533,13 @@ impl Core {
     }
 
     /// The airplane key: both radios off, or on again, from the state the key sees (OD6). The
-    /// overlay shows the state the model confirms, in place as it changes. Without
-    /// NetworkManager the key does nothing and shows nothing.
+    /// overlay shows the state the model confirms, in place as it changes. With no network
+    /// state, the key says that airplane mode is not available: without NetworkManager, after
+    /// its model ended, and in the moment before the model's first state.
     fn airplane(&mut self, now: Instant) -> Vec<Effect> {
         let Some(network) = &self.network else {
-            tracing::info!("no network state for the airplane key; nothing is done");
-            return Vec::new();
+            let text = tr("Airplane mode is not available");
+            return vec![self.unavailable(AIRPLANE_OFF_ICON, text, now)];
         };
         let seen = match self.airplane {
             Some((target, at)) if now.duration_since(at) < PENDING_FOR => target,
@@ -534,6 +554,10 @@ impl Core {
     /// A media key on the current player, shown with the action and the player's name (OD5).
     /// Without a player nothing is done and nothing shows.
     fn media_key(&mut self, key: Key, now: Instant) -> Vec<Effect> {
+        if self.lost.contains(&Part::Media) {
+            let text = tr("Media controls are not available");
+            return vec![self.unavailable("media-playback-start-symbolic", text, now)];
+        }
         let Some(player) = self.media.current.and_then(|i| self.media.players.get(i)) else {
             tracing::info!(?key, "no media player for the key; nothing is done");
             return Vec::new();
@@ -606,6 +630,45 @@ impl Core {
         }
     }
 
+    /// The model of `part` ended: what it told is forgotten, a level of it leaves, and its
+    /// keys say from now on that it is not available. `audio` is the audio model's state.
+    pub fn lost(&mut self, part: Part, audio: &AudioState, now: Instant) -> Vec<Effect> {
+        self.lost.push(part);
+        match part {
+            Part::Battery => self.observe_battery(&BatteryState::default(), audio, now),
+            Part::Network => self.observe_network(None, now),
+            Part::Media => {
+                self.observe_media(&MediaState::default());
+                Vec::new()
+            }
+        }
+    }
+
+    /// The notice of a key whose device or model is not there.
+    fn unavailable(&mut self, icon: &'static str, text: String, now: Instant) -> Effect {
+        let notice = Notice {
+            topic: Topic::Unavailable,
+            icon,
+            text,
+        };
+        self.notify(notice, now)
+    }
+
+    /// The level on screen again, from the models' states, or its leaving once its device is
+    /// gone. Nothing while no level is shown.
+    fn refresh(&mut self, audio: &AudioState) -> Option<Effect> {
+        if !matches!(self.shown, Some(Showing::Level(_))) {
+            return None;
+        }
+        if let Some(level) = self.level(audio) {
+            return Some(Effect::View(View::Show(level)));
+        }
+        self.shown = None;
+        self.hide_at = None;
+        self.announce_at = None;
+        Some(Effect::View(View::Hide))
+    }
+
     /// A new state of the media model, which the media keys act on.
     pub fn observe_media(&mut self, media: &MediaState) {
         self.media = media.clone();
@@ -660,6 +723,14 @@ impl Core {
     /// the start said it once (doc_osd.md, section 9).
     fn light(&mut self, key: Key, state: &AudioState, now: Instant) -> Vec<Effect> {
         let screen = matches!(key, Key::BrightnessUp | Key::BrightnessDown);
+        if self.lost.contains(&Part::Battery) {
+            let (icon, text) = if screen {
+                (SCREEN_ICON, tr("Brightness is not available"))
+            } else {
+                (KEYBOARD_ICON, tr("Keyboard brightness is not available"))
+            };
+            return vec![self.unavailable(icon, text, now)];
+        }
         let (source, device, pending) = if screen {
             (
                 Source::Screen,
@@ -755,10 +826,7 @@ impl Core {
             self.shown,
             Some(Showing::Level(Source::Screen | Source::Keyboard))
         ) {
-            effects.extend(
-                self.level(audio)
-                    .map(|level| Effect::View(View::Show(level))),
-            );
+            effects.extend(self.refresh(audio));
         }
         effects
     }
@@ -794,10 +862,7 @@ impl Core {
                 }
             }
         }
-        effects.extend(
-            self.level(state)
-                .map(|level| Effect::View(View::Show(level))),
-        );
+        effects.extend(self.refresh(state));
         effects
     }
 
@@ -1178,14 +1243,97 @@ mod tests {
     }
 
     #[test]
-    fn without_a_device_a_key_does_nothing() {
-        let mut core = Core::default();
+    fn a_volume_key_without_a_device_says_so() {
         let empty = AudioState {
             settled: true,
             ..AudioState::default()
         };
-        assert!(core.key(Key::VolumeUp, &empty, Instant::now()).is_empty());
+        for (key, text) in [
+            (Key::VolumeUp, "No audio output device"),
+            (Key::VolumeDown, "No audio output device"),
+            (Key::ToggleMute, "No audio output device"),
+            (Key::ToggleMicMute, "No microphone"),
+        ] {
+            let now = Instant::now();
+            let mut core = Core::default();
+            let effects = core.key(key, &empty, now);
+            assert!(commands(&effects).is_empty());
+            assert_eq!(
+                notice(&effects).map(|n| (n.0, n.2)),
+                Some((Topic::Unavailable, text.to_owned())),
+                "{key:?}"
+            );
+            assert_eq!(core.deadline(), Some(now + ANNOUNCE_AFTER));
+        }
+    }
+
+    #[test]
+    fn a_level_whose_device_left_is_hidden() {
+        let now = Instant::now();
+        let hide = [Effect::View(View::Hide)];
+        let mut core = Core::default();
+        core.key(Key::VolumeUp, &state(30.0, false), now);
+        let unplugged = AudioState {
+            outputs: Vec::new(),
+            default_output: None,
+            ..state(30.0, false)
+        };
+        assert_eq!(core.observe(&unplugged, now), hide);
+        assert_eq!(core.deadline(), None, "nothing left to announce or hide");
+
+        let audio = state(30.0, false);
+        let mut core = Core::default();
+        core.observe_battery(&lights(40, 1), &audio, now);
+        core.key(Key::BrightnessUp, &audio, now);
+        let gone = BatteryState {
+            backlight: None,
+            ..lights(40, 1)
+        };
+        assert_eq!(core.observe_battery(&gone, &audio, now), hide);
         assert_eq!(core.deadline(), None);
+    }
+
+    #[test]
+    fn a_model_that_ended_hides_its_level_and_its_keys_say_so() {
+        let now = Instant::now();
+        let audio = state(40.0, false);
+        let mut core = Core::default();
+        core.observe_battery(&lights(40, 1), &audio, now);
+        core.observe_network(Some(&network(false, false)), now);
+        core.observe_media(&media(true));
+        core.key(Key::BrightnessUp, &audio, now);
+        assert_eq!(
+            core.lost(Part::Battery, &audio, now),
+            [Effect::View(View::Hide)]
+        );
+        assert!(core.lost(Part::Network, &audio, now).is_empty());
+        assert!(core.lost(Part::Media, &audio, now).is_empty());
+        for (key, text) in [
+            (Key::BrightnessUp, "Brightness is not available"),
+            (
+                Key::KeyboardBrightnessUp,
+                "Keyboard brightness is not available",
+            ),
+            (Key::ToggleAirplane, "Airplane mode is not available"),
+            (Key::PlayPause, "Media controls are not available"),
+        ] {
+            let effects = core.key(key, &audio, now);
+            assert_eq!(effects.len(), 1, "{key:?} sends no command");
+            assert_eq!(
+                notice(&effects).map(|n| (n.0, n.2)),
+                Some((Topic::Unavailable, text.to_owned())),
+                "{key:?}"
+            );
+        }
+
+        // A key that waited for the first battery state is answered too.
+        let mut core = Core::default();
+        assert!(core.key(Key::BrightnessDown, &audio, now).is_empty());
+        let effects = core.lost(Part::Battery, &audio, now);
+        assert_eq!(
+            notice(&effects).map(|n| n.2),
+            Some("Brightness is not available".into())
+        );
     }
 
     #[test]
@@ -1310,17 +1458,16 @@ mod tests {
         let unsettled = AudioState::default();
         assert!(core.key(Key::VolumeUp, &unsettled, now).is_empty());
         assert!(core.tick(&unsettled, now).is_empty(), "not yet");
-        assert!(
-            core.tick(&unsettled, now + SETTLE_WAIT).is_empty(),
-            "no device: nothing"
+        assert_eq!(
+            notice(&core.tick(&unsettled, now + SETTLE_WAIT)).map(|n| n.2),
+            Some("No audio output device".into())
         );
         assert!(core.held.is_empty());
         // The wait is over: a key that comes while the state is still unsettled does not
         // start a new one, until the model settles.
         let later = now + SETTLE_WAIT;
-        assert!(core.key(Key::VolumeUp, &unsettled, later).is_empty());
+        assert!(notice(&core.key(Key::VolumeUp, &unsettled, later)).is_some());
         assert!(core.held.is_empty());
-        assert_eq!(core.deadline(), None);
     }
 
     #[test]
@@ -1334,7 +1481,7 @@ mod tests {
         assert_eq!(core.deadline(), Some(now + SETTLE_WAIT));
         // The first key's bound passed: this key acts on the state as it is, and holds none.
         let end = now + SETTLE_WAIT;
-        assert!(core.key(Key::VolumeUp, &unsettled, end).is_empty());
+        assert!(notice(&core.key(Key::VolumeUp, &unsettled, end)).is_some());
         assert!(core.held.is_empty());
         // Once the model settles, a later gap waits again.
         core.observe(&state(40.0, false), end);
@@ -1658,9 +1805,16 @@ mod tests {
         let now = Instant::now();
         let audio = state(40.0, false);
         let mut core = Core::default();
-        assert!(
-            core.key(Key::ToggleAirplane, &audio, now).is_empty(),
-            "without NetworkManager nothing is done"
+        let effects = core.key(Key::ToggleAirplane, &audio, now);
+        assert!(airplanes(&effects).is_empty(), "no radio is switched");
+        assert_eq!(
+            notice(&effects),
+            Some((
+                Topic::Unavailable,
+                AIRPLANE_OFF_ICON,
+                "Airplane mode is not available".into()
+            )),
+            "without NetworkManager the key says so"
         );
         core.observe_network(Some(&network(false, false)), now);
         let effects = core.key(Key::ToggleAirplane, &audio, now);

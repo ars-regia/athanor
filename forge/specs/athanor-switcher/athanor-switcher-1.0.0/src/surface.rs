@@ -141,7 +141,9 @@ impl Switcher {
         let windows = self.client.windows();
         let output = focused_output(&windows, &self.order, shell);
         let height = output_height(shell, output.as_deref());
-        let (ui, rows) = self.build(&card, &windows, height);
+        let outputs = shell.outputs().map(|o| (o.name.as_deref(), o.scale_factor));
+        let scale = icon_scale(outputs, output.as_deref());
+        let (ui, rows) = self.build(&card, &windows, height, scale);
         let surface = match shell.open_layer(ui, options(), output.as_deref()) {
             Ok(surface) => surface,
             Err(error) => {
@@ -171,15 +173,16 @@ impl Switcher {
         card: &Card<WindowId>,
         windows: &[Window],
         height: f32,
+        scale: u16,
     ) -> (Ui, Vec<(WindowId, WidgetId)>) {
         let theme = theme(&self.appearance);
         let most = (height * HEIGHT_SHARE - 2.0 * theme.island_padding).max(0.0);
-        let (mut ui, list, mut rows) = self.widgets(card, windows, theme.clone(), most);
+        let (mut ui, list, mut rows) = self.widgets(card, windows, theme.clone(), most, scale);
         ui.layout();
         // Shorter than the most: built again with the scroll as tall as the rows.
         let content = ui.widget(list).rect.h;
         if content < most {
-            (ui, _, rows) = self.widgets(card, windows, theme, content);
+            (ui, _, rows) = self.widgets(card, windows, theme, content, scale);
             ui.layout();
         }
         let selected = card.selected();
@@ -195,6 +198,7 @@ impl Switcher {
         windows: &[Window],
         theme: Theme,
         scroll: f32,
+        scale: u16,
     ) -> (Ui, WidgetId, Vec<(WindowId, WidgetId)>) {
         let mut ui = Ui::new(&tr("Window switcher"), theme, i18n::is_rtl());
         let island = ui.island(Ui::ROOT, true, [0.0; 4]);
@@ -216,7 +220,7 @@ impl Switcher {
             let title = logic::title(&window.title);
             let minimised = window.state.minimized;
             let row = ui.list_row(list, &logic::row_name(&title, &application, minimised));
-            if let Some(image) = self.icons.image(&entry_icon(info), ENTRY_ICON, 1) {
+            if let Some(image) = self.icons.image(&entry_icon(info), ENTRY_ICON, scale) {
                 ui.image(row, image, f32::from(ENTRY_ICON), "");
             }
             let text = ui.add(row, Kind::Column);
@@ -433,6 +437,22 @@ fn output_height(shell: &Shell, name: Option<&str>) -> f32 {
         .map_or(FALLBACK_HEIGHT, |(_, h)| h as f32)
 }
 
+/// The scale the card's icons are drawn at: that of the output `name` among `outputs`, or
+/// the densest one when the compositor picks the output.
+fn icon_scale<'a>(
+    outputs: impl Iterator<Item = (Option<&'a str>, i32)>,
+    name: Option<&str>,
+) -> u16 {
+    let scale = outputs
+        .filter(|&(output, _)| name.is_none() || output == name)
+        .map(|(_, scale)| scale)
+        .max();
+    scale
+        .and_then(|s| u16::try_from(s).ok())
+        .unwrap_or(1)
+        .max(1)
+}
+
 /// A label that keeps to one line and ends in an ellipsis past [`TITLE_WIDTH`] characters.
 fn label(ui: &mut Ui, parent: WidgetId, text: &str) -> WidgetId {
     let label = ui.add(parent, Kind::Label(text.to_owned()));
@@ -493,6 +513,15 @@ mod tests {
             "centred by the compositor"
         );
         assert_eq!(options.namespace, NAMESPACE);
+    }
+
+    #[test]
+    fn icons_are_drawn_at_the_scale_of_the_cards_output() {
+        let outputs = || [(Some("eDP-1"), 2), (Some("HDMI-A-1"), 1)].into_iter();
+        assert_eq!(icon_scale(outputs(), Some("eDP-1")), 2);
+        assert_eq!(icon_scale(outputs(), Some("HDMI-A-1")), 1);
+        assert_eq!(icon_scale(outputs(), None), 2, "sharp wherever it opens");
+        assert_eq!(icon_scale(std::iter::empty(), None), 1);
     }
 
     #[test]

@@ -72,15 +72,23 @@ impl Session {
         let now = Instant::now();
         let dialog = self.dialog.as_mut()?;
         if dialog.due(now) {
-            return self.answer(Answer::Confirm);
+            let id = dialog.id();
+            return self.answer(id, Answer::Confirm);
         }
         let announce = dialog.announcement(now, false);
         Some(Input::Dialog(Some(dialog.view(now)), announce))
     }
 
-    /// The person's answer: the dialog closes and makes its call, if any.
-    pub fn answer(&mut self, answer: Answer) -> Option<Input> {
-        let dialog = self.dialog.take()?;
+    /// The person's answer to the dialog `id`: it closes and makes its call, if any. A stale
+    /// answer is dropped, and the open dialog stays.
+    pub fn answer(&mut self, id: u64, answer: Answer) -> Option<Input> {
+        let Some(dialog) = Dialog::answered(&mut self.dialog, id) else {
+            tracing::info!(
+                ?answer,
+                "the answer is for a dialog that is gone; it is dropped"
+            );
+            return None;
+        };
         if let Some(end) = dialog.answer(answer) {
             self.end(end);
         }
