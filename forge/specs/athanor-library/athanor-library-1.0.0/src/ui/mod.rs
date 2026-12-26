@@ -305,13 +305,21 @@ fn announce_grid(ui: &mut Ui, tiles: usize, typing: bool) {
 
 /// Says why the groups are missing together with what the grid has queued: `Ui::announce`
 /// holds one text, so both go in one.
-fn announce_unread(ui: &mut Ui, empty: bool) {
-    let note = note_text(None, true, empty);
+fn announce_note(ui: &mut Ui, note: &str) {
+    if note.is_empty() {
+        return;
+    }
     let text = match ui.announcement() {
         Some((grid, _)) if !note.contains(grid) => format!("{note}\n{grid}"),
-        _ => note,
+        _ => note.to_owned(),
     };
     ui.announce(&text, Priority::Assertive);
+}
+
+/// Whether the note `ui` was asked to speak has not been spoken yet: a panel laid out again
+/// in its place owes it.
+fn unheard(ui: &Ui) -> bool {
+    matches!(ui.announcement(), Some((_, Priority::Assertive)))
 }
 
 fn put_note(ui: &mut Ui, note: WidgetId, text: &str) {
@@ -454,7 +462,7 @@ impl Library {
         if self.unread {
             let empty = self.tiles.is_empty();
             if let Some((ui, _)) = self.shown_ui(shell) {
-                announce_unread(ui, empty);
+                announce_note(ui, &note_text(None, true, empty));
             }
         }
         shell.report_next_frame(surface);
@@ -672,11 +680,19 @@ impl Library {
         let Some(current) = shell.ui_mut(surface) else {
             return;
         };
+        let owed = unheard(current);
         let (ui, panel) = laid_again(&self.look, self.rtl, current, old.field);
         *current = ui;
         self.panel = Some(panel);
         self.fill_sidebar(shell);
         self.fill_grid(shell);
+        if owed {
+            let empty = self.tiles.is_empty();
+            let note = note_text(self.failure.as_deref(), self.unread, empty);
+            if let Some((ui, _)) = self.shown_ui(shell) {
+                announce_note(ui, &note);
+            }
+        }
     }
 }
 
@@ -938,14 +954,31 @@ mod tests {
         let look = look::look(&Appearance::default());
         let (mut ui, _) = panel(&look, false, (1280.0, 800.0));
         announce_grid(&mut ui, 3, true);
-        announce_unread(&mut ui, false);
+        announce_note(&mut ui, &note_text(None, true, false));
         let both = "Your groups could not be read; the file is left as it is\nApplications: 3";
         assert_eq!(ui.announcement(), Some((both, Priority::Assertive)));
         announce_grid(&mut ui, 0, true);
-        announce_unread(&mut ui, true);
+        announce_note(&mut ui, &note_text(None, true, true));
         let once =
             "Your groups could not be read; the file is left as it is\nNo applications found";
         assert_eq!(ui.announcement(), Some((once, Priority::Assertive)));
+    }
+
+    #[test]
+    fn a_note_not_yet_spoken_is_said_by_the_panel_laid_out_again() {
+        let look = look::look(&Appearance::default());
+        let (mut old, panel) = panel(&look, false, (1280.0, 800.0));
+        announce_grid(&mut old, 3, true);
+        assert!(!unheard(&old), "a count is said again by the grid itself");
+        let note = note_text(None, true, false);
+        announce_note(&mut old, &note);
+        assert!(unheard(&old));
+        let (mut ui, _) = laid_again(&look, false, &old, panel.field);
+        assert!(!unheard(&ui), "nothing is owed once it was spoken");
+        announce_grid(&mut ui, 3, true);
+        announce_note(&mut ui, &note);
+        let both = "Your groups could not be read; the file is left as it is\nApplications: 3";
+        assert_eq!(ui.announcement(), Some((both, Priority::Assertive)));
     }
 
     #[test]
