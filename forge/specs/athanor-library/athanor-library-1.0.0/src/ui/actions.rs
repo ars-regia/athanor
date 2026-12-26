@@ -233,7 +233,12 @@ impl Library {
                     },
                 })
             }
-            Err(err) => tracing::error!(error = %err, "cannot open the group's menu"),
+            Err(err) => {
+                tracing::error!(error = %err, "cannot open the group's menu");
+                if let Some(said) = said {
+                    self.fail(shell, said.to_owned());
+                }
+            }
         }
     }
 
