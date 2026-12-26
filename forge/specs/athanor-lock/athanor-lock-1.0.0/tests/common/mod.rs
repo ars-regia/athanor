@@ -106,7 +106,8 @@ pub enum Emit {
     Unlock,
     /// `false` also ends a refusal of `Inhibit` and `PreparingForSleep`, as the end of a sleep.
     PrepareForSleep(bool),
-    /// The fake gives its name up and takes it again.
+    /// The fake gives its name up, and a new one takes it on a connection of its own, as a
+    /// restarted logind does: another unique name, no hint and no sleep in progress.
     Restart,
 }
 
@@ -245,6 +246,68 @@ impl Session {
     }
 }
 
+/// A logind that owns its name, on a connection of its own.
+async fn serve(address: &str, setup: Setup, records: Sender<Record>) -> zbus::Connection {
+    let connection = zbus::connection::Builder::address(address)
+        .build()
+        .await
+        .expect("fake logind's connection");
+    let me = connection.unique_name().expect("unique name").clone();
+    let mine = zbus::fdo::DBusProxy::new(&connection)
+        .await
+        .expect("bus proxy")
+        .get_connection_unix_user(me.as_ref().into())
+        .await
+        .expect("own uid");
+    let server = connection.object_server();
+    server
+        .at(
+            "/org/freedesktop/login1",
+            Manager {
+                preparing_for_sleep: setup.preparing_for_sleep,
+                refuse: setup.refuse_inhibit,
+                records: records.clone(),
+            },
+        )
+        .await
+        .expect("manager");
+    server
+        .at(
+            "/org/freedesktop/login1/user/self",
+            User {
+                display: (
+                    setup.id.to_owned(),
+                    OwnedObjectPath::try_from(if setup.id.is_empty() { "/" } else { SESSION })
+                        .expect("path"),
+                ),
+            },
+        )
+        .await
+        .expect("user");
+    server
+        .at(
+            SESSION,
+            Session {
+                kind: setup.kind.to_owned(),
+                uid: if setup.other_uid {
+                    mine.wrapping_add(1)
+                } else {
+                    mine
+                },
+                locked_hint: setup.locked_hint,
+                refuse_hints: setup.refuse_hints,
+                records,
+            },
+        )
+        .await
+        .expect("session");
+    connection
+        .request_name("org.freedesktop.login1")
+        .await
+        .expect("name");
+    connection
+}
+
 /// A fake logind on a thread and a current-thread runtime of its own.
 pub struct Fake {
     pub records: Receiver<Record>,
@@ -264,67 +327,8 @@ impl Fake {
                 .build()
                 .expect("runtime");
             runtime.block_on(async move {
-                let connection = zbus::connection::Builder::address(address.as_str())
-                    .build()
-                    .await
-                    .expect("fake logind's connection");
-                let me = connection.unique_name().expect("unique name").clone();
-                let mine = zbus::fdo::DBusProxy::new(&connection)
-                    .await
-                    .expect("bus proxy")
-                    .get_connection_unix_user(me.as_ref().into())
-                    .await
-                    .expect("own uid");
-                let server = connection.object_server();
-                server
-                    .at(
-                        "/org/freedesktop/login1",
-                        Manager {
-                            preparing_for_sleep: setup.preparing_for_sleep,
-                            refuse: setup.refuse_inhibit,
-                            records: records.clone(),
-                        },
-                    )
-                    .await
-                    .expect("manager");
-                server
-                    .at(
-                        "/org/freedesktop/login1/user/self",
-                        User {
-                            display: (
-                                setup.id.to_owned(),
-                                OwnedObjectPath::try_from(if setup.id.is_empty() {
-                                    "/"
-                                } else {
-                                    SESSION
-                                })
-                                .expect("path"),
-                            ),
-                        },
-                    )
-                    .await
-                    .expect("user");
-                server
-                    .at(
-                        SESSION,
-                        Session {
-                            kind: setup.kind.to_owned(),
-                            uid: if setup.other_uid {
-                                mine.wrapping_add(1)
-                            } else {
-                                mine
-                            },
-                            locked_hint: setup.locked_hint,
-                            refuse_hints: setup.refuse_hints,
-                            records,
-                        },
-                    )
-                    .await
-                    .expect("session");
-                connection
-                    .request_name("org.freedesktop.login1")
-                    .await
-                    .expect("name");
+                let (id, kind, other_uid) = (setup.id, setup.kind, setup.other_uid);
+                let mut connection = serve(&address, setup, records.clone()).await;
                 ready.send(()).expect("ready");
                 while let Some(next) = emitted.recv().await {
                     let sent = match next {
@@ -335,11 +339,20 @@ impl Fake {
                         Emit::Restart => {
                             let name = "org.freedesktop.login1";
                             assert!(connection.release_name(name).await.expect("release"));
-                            connection.request_name(name).await.expect("name again");
+                            let setup = Setup {
+                                id,
+                                kind,
+                                other_uid,
+                                ..Setup::default()
+                            };
+                            let next = serve(&address, setup, records.clone()).await;
+                            assert_ne!(next.unique_name(), connection.unique_name());
+                            connection = next;
                             Ok(())
                         }
                         Emit::PrepareForSleep(start) => {
-                            let manager = server
+                            let manager = connection
+                                .object_server()
                                 .interface::<_, Manager>("/org/freedesktop/login1")
                                 .await
                                 .expect("manager");
