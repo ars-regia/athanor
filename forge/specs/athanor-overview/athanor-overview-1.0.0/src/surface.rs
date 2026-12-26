@@ -175,6 +175,8 @@ struct Output {
     drawn: Drawn,
     /// What the last action could not do, shown until the next one.
     notice: Option<String>,
+    /// The order of that failure among the moves sent.
+    failed_at: u64,
 }
 
 impl Output {
@@ -188,6 +190,7 @@ impl Output {
             focus: Focus::Strip(0),
             drawn: Drawn::default(),
             notice: None,
+            failed_at: 0,
         }
     }
 }
@@ -381,6 +384,7 @@ pub struct Overview {
 
 /// What to say about a move sent to the compositor, once the strips show it or too late.
 struct Moving {
+    serial: u64,
     surface: SurfaceId,
     moved: Moved,
     failed: String,
@@ -908,8 +912,10 @@ impl Overview {
         if !self.shows(surface) {
             return;
         }
+        self.serials = self.serials.wrapping_add(1);
         if let Some(output) = self.outputs.get_mut(&surface) {
             output.notice = Some(message.clone());
+            output.failed_at = self.serials;
         }
         self.rebuild(shell, surface);
         self.speech.say(surface, message, Priority::Assertive);
@@ -1100,6 +1106,7 @@ impl Overview {
         self.serials = self.serials.wrapping_add(1);
         let serial = self.serials;
         let what = Moving {
+            serial,
             surface,
             moved,
             failed,
@@ -1122,7 +1129,16 @@ impl Overview {
                     None => continue,
                 },
             };
-            self.did(shell, m.surface, &text);
+            // A failure of an action begun after this move stays on screen.
+            let newer = self
+                .outputs
+                .get(&m.surface)
+                .is_some_and(|o| o.notice.is_some() && o.failed_at > m.serial);
+            if !newer {
+                self.did(shell, m.surface, &text);
+            } else if self.shows(m.surface) {
+                self.speech.say(m.surface, text, Priority::Polite);
+            }
         }
     }
 
