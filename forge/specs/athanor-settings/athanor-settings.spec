@@ -19,9 +19,11 @@ About, Sound, Power, Displays, and Language and Region; the others come in later
 SE26. The window runs only in its user unit,
 started by the session bus through os.athanor.Settings1.Show; the binary started anywhere
 else forwards its --show=<target> to that name and exits. A crash restarts the unit, which
-reopens the window at the page it showed; a window closed or a unit stopped reopens nothing. Confined with Landlock (no writes outside its
-runtime and cache directories, no TCP). Hidden from the launcher until cosmic-settings
-retires (SE23).
+reopens the window at the page it showed; a window closed or a unit stopped reopens nothing.
+Confined with Landlock: no TCP, and writes only to its runtime and cache directories, dconf's
+runtime directory, the bar's and the preference store's configuration directories, and the
+wallpaper copies in the user's backgrounds directory. Hidden from the launcher until
+cosmic-settings retires (SE23).
 
 %prep
 
