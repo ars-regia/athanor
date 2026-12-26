@@ -541,6 +541,44 @@ fn a_press_and_a_held_space_act_on_their_own_item_or_on_none() {
     }
 }
 
+/// A key says which item it is, not what a click does there: a "Connect" that became a switch is
+/// not turned off by the end of the press that connected.
+#[test]
+fn a_press_and_a_held_space_end_where_another_kind_of_control_took_the_place() {
+    let view = |kind: Kind| {
+        let mut ui = Ui::new("t", Theme::default(), false);
+        let id = ui.add(Ui::ROOT, kind);
+        ui.set_key(id, "home");
+        ui.layout();
+        (ui, id)
+    };
+    let then = |button: bool| match button {
+        true => Kind::Button("Connected".into()),
+        false => Kind::Switch {
+            label: "Connect".into(),
+            active: true,
+        },
+    };
+    for clicked in [true, false] {
+        let (mut old, id) = view(Kind::Button("Connect".into()));
+        old.set_focus(Some(id));
+        old.key(Key::Text(" ".into()));
+        let (mut new, id) = view(then(clicked));
+        new.carry(&old);
+        assert_eq!(new.focus(), Some(id), "the focus is on its item");
+        let event = new.release_key(Key::Text(" ".into()));
+        assert_eq!(event.is_some(), clicked, "Space: {event:?}");
+        let (mut old, id) = view(Kind::Button("Connect".into()));
+        let r = old.widget(id).rect;
+        let (x, y) = (r.x + 4.0, r.y + r.h / 2.0);
+        old.pointer_press(x, y, PointerButton::Primary);
+        let (mut new, _) = view(then(clicked));
+        new.carry(&old);
+        let event = new.pointer_release(x, y, PointerButton::Primary);
+        assert_eq!(event.is_some(), clicked, "a press: {event:?}");
+    }
+}
+
 #[test]
 fn a_drag_goes_on_from_its_item_and_ends_with_it() {
     for (items, goes_on) in [(&["b", "a"][..], true), (&["b"][..], false)] {

@@ -780,7 +780,7 @@ impl Ui {
             };
             let to = self
                 .same(left, at, &now)
-                .filter(|&(id, keyed)| keyed && !types(id));
+                .filter(|&(id, acts)| acts && !types(id));
             self.press = to.map(|(widget, _)| Press { widget, ..press });
         }
         if let Some((gap, keyed)) = left.gap {
@@ -796,10 +796,10 @@ impl Ui {
         let Some(lost) = left.map.items.get(at) else {
             return;
         };
-        if let Some((id, keyed)) = self.same(left, at, now) {
+        if let Some((id, acts)) = self.same(left, at, now) {
             self.move_focus(Some(id));
             self.quiet_focus = left.quiet.then_some(id);
-            self.space_held = (left.space && keyed).then_some(id);
+            self.space_held = (left.space && acts).then_some(id);
             return;
         }
         // Still there, for the person to see, and not to be used for now.
@@ -835,7 +835,9 @@ impl Ui {
         }
     }
 
-    /// The widget that item `at` of `left` is now, if it can be used, and whether a key says so.
+    /// The widget that item `at` of `left` is now, if it can be used, and whether a press or a held
+    /// Space, which act, may pass to it: a key says that it is the item, and it is a control of
+    /// the same kind, so that the release does what the press was for.
     fn same(&self, left: &Left, at: usize, now: &Map) -> Option<(WidgetId, bool)> {
         if let Some(why) = left.map.ambiguous(at, now) {
             AMBIGUOUS.with(|hush| {
@@ -846,7 +848,9 @@ impl Ui {
             });
         }
         let item = left.map.find(at, now)?;
-        self.takes_focus(item.id).then_some((item.id, item.keyed))
+        let kind = left.map.items.get(at).map(|was| was.kind);
+        let acts = item.keyed && kind == Some(item.kind);
+        self.takes_focus(item.id).then_some((item.id, acts))
     }
 
     fn takes_focus(&self, id: WidgetId) -> bool {
