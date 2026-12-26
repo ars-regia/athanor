@@ -598,6 +598,8 @@ impl Displays {
         if let Some((_, said)) = self.note.as_ref().filter(|(at, _)| *at == head.name) {
             let note = ui.add(group, Kind::Label(said.clone()));
             ctx.look.note(ui, note);
+            // It comes and goes, and the switch beside it stays the same.
+            ui.set_key(note, "said");
         }
         let name = head.name.clone();
         let on = row::switch(
@@ -854,6 +856,8 @@ impl Page for Displays {
             let alert = ui.alert(body, &question);
             row::heading(ui, alert, ctx.look, &question);
             let label = ui.add(alert, Kind::Label(countdown(left)));
+            // Its text changes each second, and the buttons beside it stay the same.
+            ui.set_key(label, "countdown");
             self.countdown = Some(label);
             let buttons = ui.add(alert, Kind::Row);
             let revert = ui.add(buttons, Kind::Button(tr("Revert")));
@@ -1362,6 +1366,42 @@ mod tests {
             assert!(!rig.page.keeper.borrow().waiting());
             assert!(!rig.file.exists(), "no revert state left");
         }
+    }
+
+    /// A drawing gives the focus to Revert, so the first one passes it to a second window, whose
+    /// own is taken away: it passes by the same match as the accessible objects.
+    #[test]
+    fn a_second_less_leaves_revert_and_keep_the_same() {
+        let mut rig = rig("same-buttons", vec![head("eDP-1", 0)], false);
+        rig.harness.choose(&mut rig.page, "Resolution", 1);
+        for label in ["Revert", "Keep"] {
+            let was = rig.harness.labels();
+            let focus = button(&rig.harness.ui, label);
+            rig.harness.ui.set_focus(focus);
+            assert!(focus.is_some() && rig.harness.ui.focus() == focus);
+            rig.clock.set(rig.clock.get() + 1_000);
+            let before = std::mem::replace(&mut rig.harness, Harness::new());
+            rig.harness.draw(&mut rig.page);
+            assert_ne!(rig.harness.labels(), was, "another second");
+            rig.harness.ui.set_focus(None);
+            rig.harness.ui.carry(&before.ui);
+            let now = button(&rig.harness.ui, label);
+            assert_eq!(rig.harness.ui.focus(), now, "{label}");
+        }
+    }
+
+    /// The note about the display leaves the switch that raised it the same.
+    #[test]
+    fn a_note_leaves_the_switch_of_its_display_the_same() {
+        let mut rig = rig("same-switch", vec![head("eDP-1", 0)], false);
+        let focus = Some(rig.harness.switch("Use this display"));
+        rig.harness.ui.set_focus(focus);
+        assert_eq!(rig.harness.ui.focus(), focus);
+        rig.harness.toggle(&mut rig.page, "Use this display", false);
+        let said = "At least one display stays on".to_owned();
+        assert!(rig.harness.labels().contains(&said));
+        let now = rig.harness.switch("Use this display");
+        assert_eq!(rig.harness.ui.focus(), Some(now));
     }
 
     #[test]

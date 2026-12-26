@@ -402,6 +402,8 @@ impl Settings {
         if !line.is_empty() {
             let note = ui.add(device, Kind::Label(line.join(" \u{b7} ")));
             self.look.note(ui, note);
+            // The model arrives late, and the button beside it stays the same.
+            ui.set_key(note, "device");
         }
         drop(info);
 
@@ -904,6 +906,26 @@ mod tests {
         assert_eq!(place(&settings, &ui), left, "the same page, drawn anew");
         settings.navigate(&mut ui, Target::Page("mouse"));
         assert_eq!(place(&settings, &ui), (0.0, false), "another page");
+    }
+
+    /// The model comes from a service that answers after the window is drawn.
+    #[test]
+    fn the_model_that_arrives_leaves_the_button_of_the_device_the_same() {
+        let mut settings = settings(Target::Landing);
+        let mut ui = settings.ui.take().expect("not started");
+        let device = |settings: &Settings| {
+            let mut links = settings.page_links.iter();
+            links
+                .find(|(_, to)| *to == Target::Page("about"))
+                .map(|(id, _)| *id)
+        };
+        settings.draw_page(&mut ui);
+        let focus = device(&settings);
+        ui.set_focus(focus);
+        assert!(focus.is_some() && ui.focus() == focus);
+        settings.info.borrow_mut().model = Some("XPS 13".to_owned());
+        settings.draw_page(&mut ui);
+        assert_eq!(ui.focus(), device(&settings));
     }
 
     #[test]
