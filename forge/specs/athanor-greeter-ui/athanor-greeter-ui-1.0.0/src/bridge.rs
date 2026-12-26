@@ -16,6 +16,7 @@ use zeroize::Zeroizing;
 
 use crate::auth::{authenticate_interactive, unreachable, Conversation, Outcome, Prompt};
 use crate::model::Stage;
+use crate::power::{Failure, Power};
 
 /// What reaches the screen from the conversation and the worker. A sign-in's messages carry its
 /// number (`model::Turn`), so that the screen draws only those of the sign-in that owns the card.
@@ -33,6 +34,8 @@ pub enum ToScreen {
     Ended(u64, Result<Outcome, String>),
     /// greetd has had this turn, by its number, for as long as the card stays silent about it.
     Slow(u64),
+    /// A power request that did not succeed.
+    Power(Power, Failure),
     /// The clock's minute changed.
     Tick,
     /// An answer of the update service about the seal, boxed: it is the largest by far.

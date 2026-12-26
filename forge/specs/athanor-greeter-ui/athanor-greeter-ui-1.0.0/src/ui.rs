@@ -14,6 +14,7 @@
 //! [`crate::bridge`]. The password is typed into Sal's trusted field, lent once into a
 //! `Zeroizing<String>` when it is sent, and the field cleared ([`take_password`]).
 
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -39,6 +40,7 @@ use crate::model::{
     next_match, now_text, seal_retry, until_next_minute, Notices, Turn, CLOCK_FORMAT,
     SEAL_AGAIN_SECS,
 };
+use crate::power::{self, Failure, Power};
 
 /// The icon theme the image ships for release 1.0 (doc_software.md; the plan of 2026-11-26,
 /// section 1, item 6); the seal is ours, installed into hicolor, which every theme inherits.
@@ -220,13 +222,6 @@ pub fn take_password(ui: &mut Ui, field: WidgetId) -> Zeroizing<String> {
     secret
 }
 
-#[derive(Clone, Copy)]
-enum Power {
-    Suspend,
-    Restart,
-    ShutDown,
-}
-
 /// What the card's field asks for.
 #[derive(Clone, PartialEq)]
 enum Ask {
@@ -258,6 +253,9 @@ struct Widgets {
     list_page: WidgetId,
     list: Option<WidgetId>,
     rows: Vec<WidgetId>,
+    /// The failure on the list's page, where a power request can fail too.
+    list_error: WidgetId,
+    list_error_text: WidgetId,
     card_page: WidgetId,
     initial: WidgetId,
     name: WidgetId,
@@ -639,6 +637,9 @@ impl Greeter {
             rows.push(ui.list_row(list, &tr("Other user")));
             (Some(list), rows)
         };
+        let list_error = ui.alert(list_page, "");
+        let list_error_text = small(&mut ui, list_error, 600);
+        bad.push(list_error_text);
 
         // The card of the entry selected: its initial, its name, PAM's lines and the field.
         // No picture: the greeter decodes no image an account supplied and reads no file under
@@ -710,6 +711,8 @@ impl Greeter {
             list_page,
             list,
             rows,
+            list_error,
+            list_error_text,
             card_page,
             initial,
             name,
@@ -864,7 +867,7 @@ impl Greeter {
     }
 
     /// The greeter's own lines: its progress, or that greetd is slow, and the failure of a
-    /// sign-in.
+    /// sign-in or of a power request, on the page that shows.
     fn show_lines(&self, ui: &mut Ui) {
         let Some(w) = &self.widgets else {
             return;
@@ -874,9 +877,11 @@ impl Greeter {
         ui.set_text(w.status, status.map(String::as_str).unwrap_or_default());
         ui.set_visible(w.status, status.is_some());
         let error = self.error.as_deref().unwrap_or_default();
-        ui.set_text(w.error, error);
-        ui.set_text(w.error_text, error);
-        ui.set_visible(w.error, self.error.is_some());
+        for (alert, text) in [(w.error, w.error_text), (w.list_error, w.list_error_text)] {
+            ui.set_text(alert, error);
+            ui.set_text(text, error);
+            ui.set_visible(alert, self.error.is_some());
+        }
         ui.layout();
     }
 
@@ -1204,6 +1209,11 @@ impl Greeter {
                     ui.announce(&slow_text(), Priority::Polite);
                 }
             }
+            ToScreen::Power(which, failure) => {
+                self.error = Some(power_text(which, failure));
+                self.show_lines(ui);
+                self.announce_error(ui);
+            }
             ToScreen::Tick => self.show_clock(ui),
             ToScreen::Seal(read) => {
                 self.seal = *read;
@@ -1311,20 +1321,17 @@ impl Greeter {
         }
     }
 
-    fn power(&self, which: Power) {
+    /// Asks logind for `which` over the bus that `connect` reaches; a failure comes back to the
+    /// screen.
+    fn power(
+        &self,
+        which: Power,
+        connect: impl Future<Output = zbus::Result<zbus::Connection>> + Send + 'static,
+    ) {
+        let screen = self.screen.clone();
         self.runtime.spawn(async move {
-            let result = async {
-                let connection = zbus::Connection::system().await?;
-                let proxy = crate::power::LogindProxy::new(&connection).await?;
-                match which {
-                    Power::Suspend => proxy.suspend(true).await,
-                    Power::Restart => proxy.reboot(true).await,
-                    Power::ShutDown => proxy.power_off(true).await,
-                }
-            }
-            .await;
-            if let Err(err) = result {
-                tracing::error!(error = %err, "logind refused the power request");
+            if let Err(failure) = power::request(which, connect).await {
+                screen.send(ToScreen::Power(which, failure));
             }
         });
     }
@@ -1498,9 +1505,15 @@ impl Application for Greeter {
             _ => None,
         };
         match event {
-            Event::Clicked(id) if id == suspend => return self.power(Power::Suspend),
-            Event::Clicked(id) if id == restart => return self.power(Power::Restart),
-            Event::Clicked(id) if id == shutdown => return self.power(Power::ShutDown),
+            Event::Clicked(id) if id == suspend => {
+                return self.power(Power::Suspend, zbus::Connection::system());
+            }
+            Event::Clicked(id) if id == restart => {
+                return self.power(Power::Restart, zbus::Connection::system());
+            }
+            Event::Clicked(id) if id == shutdown => {
+                return self.power(Power::ShutDown, zbus::Connection::system());
+            }
             Event::Toggled(id) if id == contrast => {
                 let on = shell.ui(surface).is_some_and(|ui| ui.is_active(contrast));
                 return self.contrast(shell, on);
@@ -1621,6 +1634,16 @@ fn small(ui: &mut Ui, parent: WidgetId, weight: u16) -> WidgetId {
 /// What the card says while greetd keeps the turn.
 fn slow_text() -> String {
     tr("This is taking longer than usual. You can wait, or restart the computer.")
+}
+
+/// What the person reads of a power request that did not succeed.
+fn power_text(which: Power, failure: Failure) -> String {
+    match (failure, which) {
+        (Failure::NoAnswer, _) => tr("The computer did not answer the request."),
+        (Failure::Refused, Power::Suspend) => tr("The computer could not be suspended."),
+        (Failure::Refused, Power::Restart) => tr("The computer could not be restarted."),
+        (Failure::Refused, Power::ShutDown) => tr("The computer could not be shut down."),
+    }
 }
 
 /// The password field's accessible name on `account`'s card.
@@ -1992,6 +2015,69 @@ mod tests {
         typed(&greeter, &mut ui, "hunter2");
         greeter.sign_in(&mut ui);
         assert_eq!(request(&greetd).1["type"], "create_session");
+    }
+
+    /// A logind that suspends, refuses to shut down and never answers a restart.
+    struct FakeLogind;
+
+    #[zbus::interface(name = "org.freedesktop.login1.Manager")]
+    impl FakeLogind {
+        fn suspend(&self, _interactive: bool) {}
+        fn power_off(&self, _interactive: bool) -> zbus::fdo::Result<()> {
+            Err(zbus::fdo::Error::AccessDenied("no".into()))
+        }
+        async fn reboot(&self, _interactive: bool) {
+            std::future::pending::<()>().await;
+        }
+    }
+
+    #[test]
+    fn a_power_request_without_an_answer_ends_and_is_told() {
+        let (mut greeter, runtime, _ping) = greeter_that_runs();
+        let mut ui = greeter.build().expect("the card");
+        let (ours, theirs) = UnixStream::pair().expect("a socket pair");
+        let (bus, _logind) = runtime.block_on(async {
+            let logind = zbus::connection::Builder::unix_stream(theirs)
+                .server(zbus::Guid::generate())
+                .p2p()
+                .serve_at("/org/freedesktop/login1", FakeLogind)
+                .build();
+            let greeter = zbus::connection::Builder::unix_stream(ours).p2p().build();
+            let (greeter, logind) = tokio::join!(greeter, logind);
+            (greeter.expect("the greeter's end"), logind.expect("logind"))
+        });
+        let connect = || std::future::ready(Ok(bus.clone()));
+        let w = greeter.widgets.as_ref().expect("the widgets");
+        let (error, list_error) = (w.error_text, w.list_error_text);
+
+        let asked = std::time::Instant::now();
+        greeter.power(Power::Restart, connect());
+        assert!(!draw(&mut greeter, &mut ui));
+        assert!(asked.elapsed() >= Duration::from_secs(5), "it had its time");
+        let silent = "The computer did not answer the request.";
+        assert_eq!(shown(&ui, error), Some(silent));
+        assert_eq!(ui.announcement(), Some((silent, Priority::Assertive)));
+
+        // Refused, on the list, which has a line of its own for it.
+        greeter.go_back(&mut ui);
+        assert_eq!(shown(&ui, list_error), None);
+        greeter.power(Power::ShutDown, connect());
+        assert!(!draw(&mut greeter, &mut ui));
+        let refused = "The computer could not be shut down.";
+        assert_eq!(shown(&ui, list_error), Some(refused));
+        assert_eq!(ui.announcement(), Some((refused, Priority::Assertive)));
+        assert_eq!(
+            power_text(Power::Restart, Failure::Refused),
+            "The computer could not be restarted."
+        );
+        assert_eq!(
+            power_text(Power::Suspend, Failure::Refused),
+            "The computer could not be suspended."
+        );
+
+        // A request that succeeds says nothing.
+        let suspended = power::request(Power::Suspend, connect());
+        assert_eq!(runtime.block_on(suspended), Ok(()));
     }
 
     #[test]
