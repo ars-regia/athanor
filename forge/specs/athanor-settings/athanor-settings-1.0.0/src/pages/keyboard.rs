@@ -669,21 +669,19 @@ fn answered(
 
 impl Page for Keyboard {
     fn refusal(&mut self) -> Option<String> {
-        self.bound
-            .refusal()
-            .or_else(|| {
-                let mut sent = self.sent.borrow_mut();
-                let Sent::Refused(keymap, error, said @ false) = &mut *sent else {
-                    return None;
-                };
-                if keyboard::read().is_ok_and(|xkb| keymap_of(&xkb) == *keymap) {
-                    *said = true;
-                    return Some(not_saved(error));
-                }
-                // The row no longer shows it, so it is never spoken.
-                *sent = Sent::Idle;
-                None
-            })
+        self.bound.refusal().or_else(|| {
+            let mut sent = self.sent.borrow_mut();
+            let Sent::Refused(keymap, error, said @ false) = &mut *sent else {
+                return None;
+            };
+            if keyboard::read().is_ok_and(|xkb| keymap_of(&xkb) == *keymap) {
+                *said = true;
+                return Some(not_saved(error));
+            }
+            // The row no longer shows it, so it is never spoken.
+            *sent = Sent::Idle;
+            None
+        })
     }
 
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
