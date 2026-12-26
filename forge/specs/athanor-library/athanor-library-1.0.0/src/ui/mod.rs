@@ -327,6 +327,17 @@ fn put_note(ui: &mut Ui, note: WidgetId, text: &str) {
     ui.set_visible(note, !text.is_empty());
 }
 
+/// Shows the note as it is now in `at`, and speaks it when it says a failure: after a change
+/// that landed, what is left of it was said before.
+fn show_note(ui: &mut Ui, at: WidgetId, failure: Option<&str>, unread: bool, empty: bool) {
+    let note = note_text(failure, unread, empty);
+    put_note(ui, at, &note);
+    ui.layout();
+    if failure.is_some() {
+        ui.announce(&note, Priority::Assertive);
+    }
+}
+
 /// Whether `key` moves the grid's selection, from a tile or, for `on_tile` false, from the
 /// search field, whose caret keeps Left, Right, Home and End (LA7, amended on 2026-12-04).
 fn moves_grid(key: &Key, on_tile: bool) -> bool {
@@ -585,15 +596,12 @@ impl Library {
         announce_grid(ui, self.tiles.len(), typing);
     }
 
-    /// Shows the note as it is now, and speaks it.
+    /// Shows the note as it is now, and speaks a failure.
     fn say(&mut self, shell: &mut Shell) {
-        let note = note_text(self.failure.as_deref(), self.unread, self.tiles.is_empty());
+        let empty = self.tiles.is_empty();
+        let (failure, unread) = (self.failure.clone(), self.unread);
         if let Some((ui, panel)) = self.shown_ui(shell) {
-            put_note(ui, panel.note, &note);
-            ui.layout();
-            if !note.is_empty() {
-                ui.announce(&note, Priority::Assertive);
-            }
+            show_note(ui, panel.note, failure.as_deref(), unread, empty);
         }
     }
 

@@ -486,6 +486,30 @@ mod tests {
     }
 
     #[test]
+    fn a_pin_speaks_its_failure_and_not_the_notes_already_on_screen() {
+        let file = std::env::temp_dir().join(format!("library-spoken-{}", std::process::id()));
+        let look = super::super::look::look(&athanor_style::appearance::Appearance::default());
+        let (mut ui, panel) = super::super::panel(&look, false, (1280.0, 800.0));
+        let mut failure = None;
+        pin_into(&mut failure, &file, "org.example.App.desktop");
+        // Unreadable groups and an empty grid stay written under the field.
+        super::super::show_note(&mut ui, panel.note, failure.as_deref(), true, true);
+        assert!(ui.is_visible(panel.note));
+        assert_eq!(ui.announcement(), None);
+
+        std::fs::write(&file, "not a favourites file").expect("a scratch file");
+        pin_into(&mut failure, &file, "org.example.App.desktop");
+        std::fs::remove_file(&file).expect("removed");
+        super::super::show_note(&mut ui, panel.note, failure.as_deref(), true, true);
+        let (said, priority) = ui.announcement().expect("a failure is spoken");
+        assert!(
+            said.contains(failure.as_deref().expect("it failed")),
+            "{said}"
+        );
+        assert_eq!(priority, Priority::Assertive);
+    }
+
+    #[test]
     fn a_rename_that_lands_clears_the_earlier_failure() {
         let file = std::env::temp_dir().join(format!("library-renamed-{}", std::process::id()));
         groups::add_in(&file, "Work", "org.example.App.desktop").expect("a group");
