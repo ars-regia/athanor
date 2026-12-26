@@ -21,9 +21,10 @@ use gio::prelude::*;
 
 use super::{Change, Library, Look, Menu, Open};
 
+use crate::i18n::{tr, tr_with};
+
 /// The most characters a popup's message asks room for before it wraps.
 const SAID_CHARS: u32 = 30;
-use crate::i18n::{tr, tr_with};
 
 impl Library {
     /// Starts application `app`, records it in the launcher's usage (LA3) with the query that
