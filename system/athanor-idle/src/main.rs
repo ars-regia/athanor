@@ -13,11 +13,14 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use athanor_idle::battery::Battery;
+use athanor_idle::bus::LOCK_TIMEOUT;
 use athanor_idle::confine;
+use athanor_idle::i18n::{self, tr};
+use athanor_idle::orders::{Heard, Orders};
 use athanor_idle::wayland::{Display, Notice, Which};
 use athanor_idle::{
-    bus, choose, follow, screensaver, Action, Config, Event, Hold, Sequence, Timeouts, Timer,
-    LOCK_TIMEOUT,
+    bus, choose, follow, screensaver, Action, Config, Event, Hold, Origin, Sequence, Timeouts,
+    Timer,
 };
 use athanor_sulphur_client::idle as power_page;
 use athanor_unit::{journal, notify, sandbox};
@@ -66,6 +69,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    i18n::init();
     let Some((_watched, received)) = watch_settings() else {
         return ExitCode::FAILURE;
     };
@@ -228,16 +232,16 @@ fn slot(timer: Timer) -> usize {
     match timer {
         Timer::Fade => 0,
         Timer::LockDelay => 1,
-        Timer::LockRetry => 2,
-        Timer::LockTimeout => 3,
+        Timer::LockCheck => 2,
+        Timer::LockLimit => 3,
     }
 }
 
 const TIMERS: [Timer; 4] = [
     Timer::Fade,
     Timer::LockDelay,
-    Timer::LockRetry,
-    Timer::LockTimeout,
+    Timer::LockCheck,
+    Timer::LockLimit,
 ];
 
 /// The sequence and what it acts on.
@@ -272,17 +276,14 @@ impl Driver {
                 self.deadlines[slot(timer)] = Some(Instant::now() + after);
             }
             Action::Cancel(timer) => self.deadlines[slot(timer)] = None,
-            Action::LockSession { attempt } => {
+            Action::LockSession => {
                 let (system, answers) = (self.system.clone(), self.answers.clone());
                 tokio::spawn(async move {
-                    let answer = match system.lock(LOCK_TIMEOUT).await {
-                        Ok(()) => Event::LockDone { attempt },
-                        Err(error) => {
-                            tracing::warn!(%error, attempt, "LockSession failed");
-                            Event::LockFailed { attempt }
-                        }
+                    let Err(error) = system.lock().await else {
+                        return;
                     };
-                    if answers.send(answer).is_err() {
+                    tracing::warn!(%error, "LockSession failed");
+                    if answers.send(Event::LockFailed).is_err() {
                         tracing::debug!("the daemon loop has stopped; the answer is dropped");
                     }
                 });
@@ -297,17 +298,29 @@ impl Driver {
                 });
             }
             Action::LogLockFailure => {
-                tracing::warn!("the automatic lock failed twice; the session is not locked");
+                tracing::warn!(
+                    "the session is not locked about 14 s after the order; it is ordered again"
+                );
             }
-            Action::Notify(summary) => {
+            Action::Notify(origin) => {
                 let notices = self.notices.clone();
+                let summary = match origin {
+                    Origin::Idle => tr("Automatic lock failed"),
+                    Origin::Person | Origin::Sleep => tr("The screen did not lock"),
+                };
                 tokio::spawn(async move {
-                    if let Err(error) = bus::notify(&notices, summary).await {
+                    if let Err(error) = bus::notify(&notices, &summary).await {
                         tracing::warn!(%error, "cannot show the notice {summary:?}");
                     }
                 });
             }
         }
+    }
+
+    /// logind is on the bus, at the start or again: the hint is read now.
+    async fn logind(&mut self) {
+        let hint = self.system.hint().await;
+        self.handle(Event::Logind { hint });
     }
 
     /// The timeouts in force; a changed blank timeout that had idled is withdrawn first.
@@ -357,10 +370,10 @@ impl Driver {
                 Timer::LockDelay => Event::LockDue {
                     hint: self.system.hint().await,
                 },
-                Timer::LockRetry => Event::LockRetryDue {
+                Timer::LockCheck => Event::LockCheckDue {
                     hint: self.system.hint().await,
                 },
-                Timer::LockTimeout => Event::LockTimeout,
+                Timer::LockLimit => Event::LockLimit,
             };
             self.handle(event);
         }
@@ -392,6 +405,7 @@ async fn daemon(
 
     let mut changes = bus::upower_changes(&system_watch).await?;
     let mut owners = bus::upower_owners(&system_watch).await?;
+    let mut orders = Orders::follow(&system_watch, &system).await?;
     let mut battery = Battery::new();
     let mut retry = read_battery(&system, &mut battery).await;
 
@@ -413,6 +427,7 @@ async fn daemon(
         notices: session_query,
         answers,
     };
+    driver.logind().await;
     // Every read of `hold` is copied out before an await: a `watch::Ref` kept across one holds
     // the channel's read lock, and the drain's `send_replace` on this one thread then blocks it
     // for good (#2038; `await-holding-invalid-types` in clippy.toml).
@@ -456,6 +471,10 @@ async fn daemon(
                     driver.notice(notice, held).await;
                 }
             }
+            heard = orders.next() => match heard? {
+                Heard::Said(event) => driver.handle(event),
+                Heard::NewLogind => driver.logind().await,
+            },
             () = sleep_until(deadline), if deadline.is_some() => driver.expire().await,
             Some(answer) = answered.recv() => driver.handle(answer),
             _ = &mut ended => return Err("the bus is no longer followed".into()),

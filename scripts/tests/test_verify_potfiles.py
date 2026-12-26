@@ -139,6 +139,44 @@ class PotfilesProblemsTest(unittest.TestCase):
         self.assertIn("system/shared/src/entries.rs", found[0])
 
 
+class SystemProgramTest(unittest.TestCase):
+    """A program whose crate is in system/ and whose po/ is in its package, as athanor-idle."""
+
+    IDLE = {
+        "forge/specs/idle/idle-1.0.0/po/POTFILES.in": (
+            "../../../../system/idle/src/notice.rs\n"
+        ),
+        "system/idle/Cargo.toml": '[package]\nname = "idle"\n',
+        "system/idle/src/main.rs": "mod notice;\nmod other;\n",
+        "system/idle/src/notice.rs": TRANSLATED,
+        "system/idle/src/other.rs": "pub fn none() {}\n",
+    }
+
+    def test_a_program_in_system_with_the_right_list_passes(self):
+        self.assertEqual(problems(LISTED, with_files(self.IDLE)), [])
+
+    def test_a_forgotten_source_of_a_program_in_system_is_named(self):
+        tree = with_files({**self.IDLE, "system/idle/src/other.rs": TRANSLATED})
+        found = problems(LISTED, tree)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("system/idle/src/other.rs calls tr", found[0])
+
+    def test_a_program_in_neither_place_names_both(self):
+        tree = with_files(self.IDLE)
+        del tree["system/idle/Cargo.toml"]
+        found = problems(LISTED, tree)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("forge/specs/idle/idle-1.0.0/Cargo.toml", found[0])
+        self.assertIn("system/idle/Cargo.toml", found[0])
+
+    def test_a_manifest_beside_po_wins_over_system(self):
+        tree = with_files({f"system/prog/{k}": v for k, v in {
+            "Cargo.toml": '[package]\nname = "prog"\n',
+            "src/main.rs": TRANSLATED,
+        }.items()})
+        self.assertEqual(problems(LISTED, tree), [])
+
+
 class ModuleTreeTest(unittest.TestCase):
     """How a module declaration reaches a file, in the shared crate's lib.rs."""
 

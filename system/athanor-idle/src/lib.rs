@@ -6,7 +6,9 @@ pub mod battery;
 pub mod bus;
 pub mod confine;
 pub mod follow;
+pub mod i18n;
 pub mod inhibitors;
+pub mod orders;
 pub mod screensaver;
 pub mod sequence;
 pub mod store;
@@ -15,7 +17,6 @@ pub mod wayland;
 
 pub use inhibitors::{Inhibitor, Inhibitors, Kind, RemoveError};
 pub use sequence::{
-    Action, Event, Hint, Phase, Sequence, Timer, FADE, LOCK_DELAY, LOCK_FAILED_NOTICE, LOCK_RETRY,
-    LOCK_TIMEOUT,
+    Action, Event, Hint, Origin, Phase, Sequence, Timer, FADE, LOCK_DELAY, LOCK_LIMIT,
 };
 pub use timers::{choose, Config, Hold, Timeouts};

@@ -13,7 +13,7 @@ athanor-edid 0
 athanor-fuzz-entries 1
 athanor-greeter-ui 16
 athanor-i18n 3
-athanor-idle 65
+athanor-idle 60
 athanor-launcher 32
 athanor-layout 107
 athanor-library 19

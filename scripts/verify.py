@@ -1959,7 +1959,8 @@ def potfiles_problems(root):
     update.sh hands to xgettext: a file left out never reaches the catalog. A dependency counts
     with the features the program turns on in it, as the gtk and sal pages of a shared crate
     belong to different programs; the program itself counts with every feature, as each builds
-    one of its binaries."""
+    one of its binaries. The program is the crate beside po/, or, when there is no Cargo.toml
+    there, system/<package>; the lines of POTFILES.in start from po/'s parent in both cases."""
     root = Path(root).resolve()
     problems = []
     for potfiles in sorted(walk(root / "forge/specs", "POTFILES.in")):
@@ -1969,6 +1970,18 @@ def potfiles_problems(root):
             for line in read(potfiles).splitlines()
             if line.strip() and not line.startswith("#")
         }
+        if not (package / "Cargo.toml").exists():
+            # The crate is in system/, and its package holds only po/ and the packaging files.
+            name = package.relative_to(root / "forge/specs").parts[0]
+            in_system = root / "system" / name
+            if not (in_system / "Cargo.toml").exists():
+                problems.append(
+                    f"{potfiles.relative_to(root)}: no program: neither "
+                    f"{(package / 'Cargo.toml').relative_to(root)} nor "
+                    f"{(in_system / 'Cargo.toml').relative_to(root)} exists"
+                )
+                continue
+            package = in_system
         manifests, state, todo = {}, {}, [package]
 
         def load(crate):
