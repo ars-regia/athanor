@@ -46,6 +46,13 @@ fn an_application_is_found_by_its_generic_name_and_keywords() {
 }
 
 #[test]
+fn an_application_is_found_by_the_name_its_entry_does_not_show() {
+    // As a translated name hides the original one: the shown name is not `Name`.
+    let found = apps::search(&catalog().apps, Group::Apps, "files", &mut Ranker::new("files"), &Usage::default(), 0);
+    assert_eq!(titles(&found), ["Archivio"]);
+}
+
+#[test]
 fn a_settings_page_is_found_by_a_keyword() {
     let catalog = catalog();
     let hits = apps::search(&catalog.settings, Group::Settings, "network", &mut Ranker::new("network"), &Usage::default(), 0);
