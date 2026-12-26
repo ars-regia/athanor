@@ -8,8 +8,9 @@
 //! position: the row under the focus may be another network by then, and Enter would act on it.
 //!
 //! A widget stands for its key ([`Ui::set_key`]), or else for its kind and name, inside the keys
-//! and names of its ancestors; a container without either does not count. Two widgets that stand
-//! for the same thing, in the old tree or in the new, stand for nothing.
+//! and names of its ancestors; a container without either does not count. A control known by its
+//! name alone also stands for the labels beside it, which say whose it is ([`beside`]). Two
+//! widgets that stand for the same thing, in the old tree or in the new, stand for nothing.
 //!
 //! The accessibility nodes go on the same way, and also when the application puts a new `Ui` in
 //! place itself, through [`crate::Shell::ui_mut`], which carries nothing else ([`Ui::follow`]).
@@ -129,10 +130,79 @@ struct Map {
     once: HashMap<Vec<u8>, Option<usize>>,
 }
 
+/// Adds a step to a path, each part with its length first, so that two paths are equal only step
+/// by step.
+fn step(path: &mut Vec<u8>, what: &str, value: &[u8]) {
+    for part in [what.as_bytes(), value] {
+        path.extend_from_slice(&part.len().to_ne_bytes());
+        path.extend_from_slice(part);
+    }
+}
+
+/// What the labels say of the controls beside them, for one widget: see [`beside`].
+struct Told {
+    /// Its text, when it is a label; else the texts of the labels in it, with those of its
+    /// containers that are not `apart`.
+    labels: Vec<u8>,
+    /// Whether its labels say nothing of what is outside it: it is or holds a control, or
+    /// scrolls or layers what it holds.
+    apart: bool,
+    /// Whether it is a [`Kind::Fixed`], where any label may be anything's.
+    layers: bool,
+}
+
+/// Adds to the path of each control known by its name alone the labels beside it, those of the
+/// nearest container around it that has any, up to one with a name: the "Forget" beside "Home" is
+/// not the one that takes its place beside "Office". A label with a key is not told, as one that
+/// counts the minutes. The buttons of a window are the window's, whatever its title.
+fn beside(items: &mut [Item], mut told: Vec<Told>) {
+    // Children come after their parents.
+    for (at, item) in items.iter().enumerate().rev() {
+        let Some(own) = told.get_mut(at) else {
+            continue;
+        };
+        let apart = own.apart;
+        let labels = if apart || (item.named && item.kind != "label") {
+            Vec::new()
+        } else {
+            std::mem::take(&mut own.labels)
+        };
+        if let Some(parent) = item.parent.and_then(|parent| told.get_mut(parent)) {
+            parent.apart |= apart;
+            parent.labels.extend(labels);
+        }
+    }
+    let labels: Vec<Option<&[u8]>> = items
+        .iter()
+        .map(|item| {
+            let alone = matches!(item.kind, "list" | "window button");
+            if !item.acts || !item.named || item.keyed || alone {
+                return None;
+            }
+            let mut around = item.parent;
+            loop {
+                let (above, own) = around.and_then(|at| Some((items.get(at)?, told.get(at)?)))?;
+                if own.layers {
+                    return None;
+                }
+                if !own.labels.is_empty() {
+                    return Some(own.labels.as_slice());
+                }
+                around = above.parent.filter(|_| !above.named);
+            }
+        })
+        .collect();
+    for (item, labels) in items.iter_mut().zip(labels) {
+        if let Some(labels) = labels {
+            step(&mut item.path, "beside", labels);
+        }
+    }
+}
+
 impl Map {
     fn of(ui: &Ui) -> Self {
         let mut items: Vec<Item> = Vec::with_capacity(ui.widgets.len());
-        let mut once = HashMap::new();
+        let mut told: Vec<Told> = Vec::with_capacity(ui.widgets.len());
         let mut stack = vec![(Ui::ROOT, None::<usize>)];
         while let Some((id, parent)) = stack.pop() {
             let Some(widget) = ui.widgets.get(id) else {
@@ -151,36 +221,48 @@ impl Map {
             });
             // The root's key names the view: see `Ui::carry`.
             let key = widget.key.as_deref().filter(|_| id != Ui::ROOT);
-            let step = match key {
+            let own = match key {
                 Some(key) => Some(("key", key)),
                 None if opener.is_some() => Some(("page", [].as_slice())),
                 None => (!name.is_empty()).then_some((kind, name.as_bytes())),
             };
-            if let Some((what, value)) = step {
-                for part in [what.as_bytes(), value] {
-                    // Its length first, so that two paths are equal only step by step.
-                    path.extend_from_slice(&part.len().to_ne_bytes());
-                    path.extend_from_slice(part);
-                }
-                let entry = once.entry(path.clone());
-                entry.and_modify(|one| *one = None).or_insert(Some(at));
+            if let Some((what, value)) = own {
+                step(&mut path, what, value);
             }
             let row = matches!(
                 widget.kind,
                 Kind::ListRow(_) | Kind::MenuItem(_) | Kind::MenuEntry { .. }
             );
+            let keyed = key.is_some() || inside;
+            let acts = widget.acts() || matches!(widget.kind, Kind::List { .. });
+            let layers = matches!(widget.kind, Kind::Fixed { .. });
+            let mut labels = Vec::new();
+            if matches!(widget.kind, Kind::Label(_)) && !keyed && !name.is_empty() {
+                step(&mut labels, kind, name.as_bytes());
+            }
+            told.push(Told {
+                labels,
+                apart: acts || layers || matches!(widget.kind, Kind::Scroll { .. }),
+                layers,
+            });
             items.push(Item {
                 id,
                 parent,
                 kind,
                 path,
-                named: step.is_some(),
-                keyed: key.is_some() || inside,
+                named: own.is_some(),
+                keyed,
                 member: widget.is_focusable() && (key.is_some() || row),
-                acts: widget.acts() || matches!(widget.kind, Kind::List { .. }),
+                acts,
                 shape: discriminant(&widget.kind),
                 node: widget.node,
             });
+        }
+        beside(&mut items, told);
+        let mut once = HashMap::new();
+        for (at, item) in items.iter().enumerate().filter(|(_, item)| item.named) {
+            let entry = once.entry(item.path.clone());
+            entry.and_modify(|one| *one = None).or_insert(Some(at));
         }
         Self { items, once }
     }
@@ -427,10 +509,11 @@ impl Ui {
     /// widget with the same key, wherever it moved, and on the controls inside it.
     ///
     /// Set it on each item of a collection that changes while it is shown, on the widget that
-    /// holds the whole item. Without one a widget is known by its kind and its name: enough to
-    /// keep the focus on a control whose name is its own and stays, never a press or a held
-    /// Space, which act. Two widgets with the same key under the same ancestors count as gone, as
-    /// two with the same name do.
+    /// holds the whole item. Without one a widget is known by its kind and its name, and a control
+    /// also by the labels beside it: enough to keep the focus while none of them changes, never a
+    /// press or a held Space, which act. So give a key to an item whose text changes, or to the
+    /// one label that does, as the time since it came. Two widgets with the same key under the
+    /// same ancestors count as gone, as two with the same name do.
     ///
     /// The key of [`Ui::ROOT`] says which view this is: a list and the question that takes its
     /// place are two, and nothing passes from one to the other. Does nothing when `id` names no

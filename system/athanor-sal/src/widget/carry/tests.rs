@@ -143,14 +143,31 @@ fn the_place_outlives_the_next_rebuilds() {
     }
 }
 
-/// Same names, same count, swapped: matching in order would move the focus to the other item.
+/// Without a key the labels beside a control tell its item: Enter on the "Forget" of a network
+/// must not forget another one that took its row.
 #[test]
-fn unkeyed_twins_that_swap_leave_the_focus_on_neither() {
+fn an_unkeyed_control_keeps_the_focus_only_beside_the_same_labels() {
     for way in WAYS {
-        let old = focused(&["a", "b"], Keys::Unset, "a", "Connect");
-        let mut new = again(way, old, &["b", "a"], Keys::Unset);
+        for (items, stays) in [
+            (&["b"][..], false),
+            (&["a"][..], true),
+            (&["b", "a"][..], true),
+            (&["b", "c"][..], false),
+            (&[][..], false),
+        ] {
+            let old = focused(&["a"], Keys::Unset, "a", "Forget");
+            let mut new = again(way, old, items, Keys::Unset);
+            assert_eq!(
+                on(&new).as_deref(),
+                stays.then_some("a/Forget"),
+                "{way} {items:?}"
+            );
+            assert_eq!(new.key(Key::Enter).is_some(), stays, "{way} {items:?}");
+        }
+        // Nothing tells which of two equal ones it was.
+        let old = focused(&["a", "a"], Keys::Unset, "a", "Connect");
+        let new = again(way, old, &["a", "a"], Keys::Unset);
         assert_eq!(on(&new), None, "{way}");
-        assert_eq!(new.key(Key::Enter), None, "{way}");
     }
     // Nor do two items with one key.
     let old = focused(&["a", "a"], Keys::Set, "a", "Connect");
@@ -158,10 +175,90 @@ fn unkeyed_twins_that_swap_leave_the_focus_on_neither() {
     assert_eq!(on(&new), None);
 }
 
+/// Which labels are beside a control: those of the nearest container that has any, down to the
+/// columns of text in it, up to one that has a name. What a label far from it says, or one over
+/// it in a layer of its own, is about something else; a label with a key of its own may change.
+#[test]
+fn the_labels_beside_a_control_are_those_of_its_nearest_container() {
+    #[derive(Clone, Copy, Debug)]
+    enum Text {
+        /// In a column of the control's row.
+        Beside,
+        /// Above the control's group, which has no label.
+        Above,
+        /// The same, for a group with a name.
+        AboveNamed,
+        /// The row's, when the column in the row that holds the control has a label too.
+        Farther,
+        /// In a scroll beside the control.
+        Scrolled,
+        /// In the layer the control is in.
+        Layer,
+        /// Beside it, with a key.
+        Keyed,
+    }
+    for (place, stays) in [
+        (Text::Beside, false),
+        (Text::Above, false),
+        (Text::AboveNamed, true),
+        (Text::Farther, true),
+        (Text::Scrolled, true),
+        (Text::Layer, true),
+        (Text::Keyed, true),
+    ] {
+        let view = |text: &str| {
+            let mut ui = Ui::new("t", Theme::default(), false);
+            let label = |ui: &mut Ui, on| ui.add(on, Kind::Label(text.into()));
+            let mut on = ui.add(Ui::ROOT, Kind::Row);
+            match place {
+                Text::Beside => {
+                    let column = ui.add(on, Kind::Column);
+                    label(&mut ui, column);
+                }
+                Text::Above => {
+                    label(&mut ui, on);
+                    on = ui.add(on, Kind::Column);
+                }
+                Text::AboveNamed => {
+                    label(&mut ui, on);
+                    on = ui.add(on, Kind::Group("Wi-Fi".into()));
+                }
+                Text::Farther => {
+                    label(&mut ui, on);
+                    on = ui.add(on, Kind::Column);
+                    ui.add(on, Kind::Label("Near".into()));
+                }
+                Text::Scrolled => {
+                    let scroll = ui.scroll(on, 80.0);
+                    label(&mut ui, scroll);
+                }
+                Text::Layer => {
+                    on = ui.fixed(on);
+                    label(&mut ui, on);
+                }
+                Text::Keyed => {
+                    let id = label(&mut ui, on);
+                    ui.set_key(id, "time");
+                }
+            }
+            let button = ui.add(on, Kind::Button("Forget".into()));
+            ui.layout();
+            (ui, button)
+        };
+        let (mut old, button) = view("a");
+        old.set_focus(Some(button));
+        let (mut new, button) = view("b");
+        new.carry(&old);
+        assert_eq!(new.focus(), stays.then_some(button), "{place:?}");
+        let same = node_id(&new, button) == node_id(&old, old.focus().expect("the focus"));
+        assert_eq!(same, stays, "{place:?}: the accessible object");
+    }
+}
+
 #[test]
 fn the_message_on_a_missing_key_says_the_kind_and_never_the_name() {
-    let old = focused(&["Private network", "b"], Keys::Unset, "b", "Connect");
-    let new = page(&["b", "Private network"], Keys::Unset);
+    let old = focused(&["Private network", "b", "b"], Keys::Unset, "b", "Connect");
+    let new = page(&["b", "b", "Private network"], Keys::Unset);
     let (was, now) = (Map::of(&old), Map::of(&new));
     let at = was.at(old.focus().expect("the focus")).expect("its item");
     let why = was.ambiguous(at, &now).expect("a message");
@@ -661,7 +758,7 @@ fn an_item_keeps_its_node_and_none_takes_anothers() {
 #[test]
 fn twins_never_have_each_others_nodes() {
     for way in WAYS {
-        for (items, keys) in [(["a", "b"], Keys::Unset), (["a", "a"], Keys::Set)] {
+        for (items, keys) in [(["a", "a"], Keys::Unset), (["a", "a"], Keys::Set)] {
             let old = page(&items, keys);
             let rows = old.widget(list_of(&old)).children.clone();
             let was: Vec<NodeId> = rows
