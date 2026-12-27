@@ -1498,9 +1498,9 @@ Group(\"Hardware\") 400@1.000
         assert!(children_labels(ui, settings.page).contains(&name));
     }
 
-    /// M20f: a target that names a section focuses its first control.
-    #[test]
-    fn a_section_target_focuses_the_sections_first_control() {
+    /// A window on the Power section `idle` of a page whose second button it is, and that button
+    /// as last drawn.
+    fn on_a_section() -> (Settings, Ui, Rc<Cell<Option<WidgetId>>>) {
         struct Fake(Rc<Cell<Option<WidgetId>>>);
         impl pages::Page for Fake {
             fn draw(&mut self, _: &Ctx, ui: &mut Ui, column: WidgetId) {
@@ -1523,8 +1523,48 @@ Group(\"Hardware\") 400@1.000
         }
         let mut ui = settings.ui.take().expect("the window's widgets");
         settings.navigate(&mut ui, Target::Section("power", "idle"));
+        (settings, ui, button)
+    }
+
+    /// M20f: a target that names a section focuses its first control.
+    #[test]
+    fn a_section_target_focuses_the_sections_first_control() {
+        let (_, ui, button) = on_a_section();
         assert!(button.get().is_some());
         assert_eq!(ui.focus(), button.get());
+    }
+
+    /// A9f: a page drawn again keeps the focus, whatever draws it again.
+    fn keeps_the_focus(redraw: impl FnOnce(&mut Settings, &mut Ui)) {
+        let (mut settings, mut ui, button) = on_a_section();
+        let before = button.get();
+        redraw(&mut settings, &mut ui);
+        assert_ne!(button.get(), before, "the page is not drawn again");
+        assert_eq!(ui.focus(), button.get(), "the focus is lost");
+    }
+
+    #[test]
+    fn a_section_keeps_its_focus_when_the_identity_is_read() {
+        keeps_the_focus(|settings, ui| {
+            settings.info.borrow_mut().changed = true;
+            settings.update(ui, true);
+        });
+    }
+
+    #[test]
+    fn a_page_keeps_its_focus_on_an_appearance_change() {
+        keeps_the_focus(|settings, ui| {
+            settings.appearance.set(Some(Appearance::default()));
+            settings.follow_appearance(ui);
+        });
+    }
+
+    #[test]
+    fn a_page_keeps_its_focus_on_a_change_made_elsewhere() {
+        keeps_the_focus(|settings, ui| {
+            settings.stale.borrow_mut().insert("power");
+            settings.update(ui, true);
+        });
     }
 
     /// M18f: the sidebar keeps a width of its own, narrower than the page.
