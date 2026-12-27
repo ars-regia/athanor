@@ -992,3 +992,44 @@ fn a_record_that_cannot_be_read_sends_nothing_and_leaves_no_refusal_once_it_can(
     while glib::MainContext::default().iteration(false) {}
     assert!(fake.calls.borrow().is_empty(), "localed is not called");
 }
+
+/// Two shortcuts may have one title: the focus on a Remove stays with its own binding.
+#[test]
+fn the_focus_on_remove_stays_on_the_second_of_two_rows_with_one_title() {
+    let (_serial, config) = session();
+    let window = Window::new();
+    seed_bindings(
+        &config,
+        &std::fs::read_to_string(FIXTURE).expect("the fixture"),
+    );
+    let mut page = Keyboard::new(None);
+    let mut ui = Ui::new("Settings", window.look.theme.clone(), false);
+    let column = ui.add(Ui::ROOT, Kind::Column);
+    let draw = |page: &mut Keyboard, ui: &mut Ui| {
+        ui.remove_children(column);
+        page.draw(&window.ctx(), ui, column);
+        ui.layout();
+    };
+    // The Removes of the first title that two of them share.
+    let twins = |ui: &Ui| {
+        let removes = button(ui, "Remove");
+        removes
+            .iter()
+            .map(|&id| {
+                removes
+                    .iter()
+                    .copied()
+                    .filter(|&other| ui.description(other) == ui.description(id))
+                    .collect::<Vec<_>>()
+            })
+            .find(|same| same.len() > 1)
+            .expect("two rows with one title")
+    };
+    draw(&mut page, &mut ui);
+    let second = twins(&ui)[1];
+    ui.set_focus(Some(second));
+    assert_eq!(ui.focus(), Some(second));
+
+    draw(&mut page, &mut ui);
+    assert_eq!(ui.focus(), Some(twins(&ui)[1]));
+}

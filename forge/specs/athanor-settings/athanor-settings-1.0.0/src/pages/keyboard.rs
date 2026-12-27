@@ -438,6 +438,8 @@ impl Keyboard {
                 let remove = ui.add(controls, Kind::Button(tr("Remove")));
                 ui.set_fill(remove, true);
                 ui.set_description(remove, Some(&title));
+                // Two bindings may have one title: the focus stays with this one.
+                ui.set_key(remove, ("remove shortcut", identity(listed), listed.keys()));
                 self.bound.push(remove, Control::RemoveShortcut(at));
             }
         }
