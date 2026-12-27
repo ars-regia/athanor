@@ -3197,6 +3197,43 @@ mod tests {
         assert_eq!(rig.notice(), TRY_AGAIN);
     }
 
+    /// The key pressed in the field for real, and its event as the program hands it over.
+    fn key_in_field(rig: &mut Rig, key: Key) {
+        let (surface, _) = rig.field();
+        let ui = rig.shell.ui_mut(surface).expect("ui");
+        if let Some(athanor_sal::Event::Edited(field)) = ui.key(key) {
+            rig.screen.edited(&mut rig.shell, surface, field);
+        }
+    }
+
+    #[test]
+    fn a_key_that_deletes_nothing_gives_the_text_no_time() {
+        for refused in [false, true] {
+            let mut rig = Rig::locked(unreachable());
+            rig.report(lost());
+            key_in_field(&mut rig, Key::Text("hunter2".into()));
+            if refused {
+                enter(&mut rig);
+            }
+            pass(&mut rig, Duration::from_secs(20));
+            let end = rig.screen.kept.expect("an end");
+            for _ in 0..3 {
+                key_in_field(&mut rig, Key::Delete);
+                key_in_field(&mut rig, Key::ControlDelete);
+            }
+            key_in_field(&mut rig, Key::Home);
+            for _ in 0..3 {
+                key_in_field(&mut rig, Key::Backspace);
+                key_in_field(&mut rig, Key::ControlBackspace);
+            }
+            assert_eq!(typed(&rig), "hunter2");
+            assert_eq!(rig.screen.kept, Some(end), "refused {refused}");
+            key_in_field(&mut rig, Key::Delete);
+            assert_eq!(typed(&rig), "unter2");
+            assert!(rig.screen.kept > Some(end), "refused {refused}");
+        }
+    }
+
     /// The 30 s of LP10 replace the two minutes for a text that Enter could not submit.
     #[test]
     fn a_typed_text_enter_could_not_submit_has_thirty_seconds() {
