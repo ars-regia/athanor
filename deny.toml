@@ -19,6 +19,9 @@ no-default-features = false
 # No blanket ignores. Every ignore added here needs a reason and a review date:
 #   { id = "RUSTSEC-YYYY-NNNN", reason = "why it cannot be fixed now" }  # review: YYYY-MM-DD
 ignore = [
+  # zbus 5 has no fixed release, and the newest accesskit_unix, atspi and glycin crates still need it.
+  # Of our crates only athanor-layout-chooser asks for zbus 5. Remove this once no lockfile has it.
+  { id = "RUSTSEC-2026-0724", reason = "zbus 5.19.0 through accesskit_unix, atspi, glycin and athanor-layout-chooser, with no fixed 5.x to move to" }, # review: 2027-01-10
 ]
 unmaintained = "workspace"
 yanked = "deny"
