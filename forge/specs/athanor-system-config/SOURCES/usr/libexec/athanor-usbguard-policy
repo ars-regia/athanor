@@ -94,9 +94,10 @@ def keyboards():
 
 
 def allow_again(kept, settled):
-    """Allow the connections that came back. A number in `settled` was connected at the lock or
-    has been allowed since: if it is blocked, a person blocked it. A number joins it only once it
-    is listed allowed, since usbguard lists a device before it blocks it, and would undo ours."""
+    """Allow the connections that came back. A number in `settled` was connected at the lock, has
+    been allowed since or could not be: if it is blocked, it stays so. An allowance that succeeds
+    does not add it, only a list that shows it allowed: usbguard lists a device before it blocks
+    it, and would undo ours."""
     for number, target, rule in devices():
         if target == "allow":
             settled.add(number)
@@ -104,7 +105,8 @@ def allow_again(kept, settled):
             try:
                 usbguard("allow-device", number)
             except subprocess.SubprocessError as error:
-                # It has left again, or does not answer: it is read again when it comes back.
+                # It has left again, or does not answer: only its next connection is tried.
+                settled.add(number)
                 print(f"<4>{error!r}", file=sys.stderr, flush=True)
 
 

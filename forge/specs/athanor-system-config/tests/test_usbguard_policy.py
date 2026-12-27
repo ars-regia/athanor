@@ -502,6 +502,23 @@ class Policy(unittest.TestCase):
         )
         self.assertEqual(allowed, [])
 
+    def test_a_connection_whose_allowance_failed_is_not_tried_again(self):
+        refuse = self.work / "refuse-allow"
+        steps = iter((refuse.touch, lambda: None, refuse.unlink, lambda: None))
+        plugged = iter((7, 9, 9, 11))
+
+        def then():
+            next(steps)()
+            number = next(plugged)
+            self.plug((number, "allow" if number == 7 else "block", KEYBOARD))
+
+        self.plug((7, "allow", KEYBOARD))
+        states = (UNLOCKED, LOCKED, LOCKED, LOCKED, LOCKED)
+        _, seen, stderr = self.run_main(*states, then=then)
+        self.assertEqual(len(seen), 5, stderr)
+        allowed = [line for line in self.log() if "allow-device" in line]
+        self.assertEqual(allowed, ["allow-device 9", "allow-device 11"])
+
     def test_a_block_that_comes_after_the_allowance_does_not_last(self):
         # usbguard lists a device before it decides on it: its block can undo ours.
         allowed = self.replug(
