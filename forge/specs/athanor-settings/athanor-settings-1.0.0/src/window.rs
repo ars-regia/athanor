@@ -1015,6 +1015,10 @@ mod tests {
                 ui.add(view, Kind::Button(format!("Button {n}")));
             }
         }
+        fn refusal(&mut self) -> Option<String> {
+            None
+        }
+        fn leave(&mut self) {}
     }
 
     #[test]
