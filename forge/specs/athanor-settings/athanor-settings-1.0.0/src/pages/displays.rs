@@ -270,6 +270,8 @@ pub struct Keeper {
     file: Option<PathBuf>,
     clock: Rc<dyn Fn() -> u64>,
     pending: Option<Pending>,
+    /// How many trials began: the page focuses Revert once for each.
+    trials: u64,
     /// What the page says of the last revert, if it did not go as asked.
     said: Option<String>,
     /// `said` until it is spoken.
@@ -295,6 +297,7 @@ impl Keeper {
             file,
             clock,
             pending,
+            trials: 0,
             said: None,
             unsaid: None,
         }
@@ -329,6 +332,7 @@ impl Keeper {
         let outcome = self.model.apply(next);
         if outcome == Ok(Outcome::Applied) {
             self.pending = Some(pending);
+            self.trials = self.trials.wrapping_add(1);
         } else {
             self.keep_file();
         }
@@ -510,6 +514,8 @@ pub struct Displays {
     seen: u64,
     /// The countdown's label, updated each second without a rebuild.
     countdown: Option<WidgetId>,
+    /// The trial whose question took the focus, while the page is shown.
+    asked: Option<u64>,
     /// The numbers are shown.
     identifying: bool,
     /// What the last change came to, on the row of its output.
@@ -533,6 +539,7 @@ impl Displays {
             arranged: Vec::new(),
             seen: 0,
             countdown: None,
+            asked: None,
             identifying: false,
             note: None,
             unsaid: None,
@@ -867,8 +874,7 @@ impl Page for Displays {
 
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
         self.controls.clear();
-        // Whether the question to keep the settings was on the page as drawn last.
-        let asked = self.countdown.take().is_some();
+        self.countdown = None;
         self.drawn = self.model.heads();
         self.seen = self.model.generation();
         let title = ctx
@@ -894,8 +900,9 @@ impl Page for Displays {
             let keep = ui.add(buttons, Kind::Button(tr("Keep")));
             self.push(revert, Control::Revert);
             self.push(keep, Control::Keep);
-            // Only a question that appears takes the focus: drawn again, it stays where it is.
-            if !asked {
+            // Only a new trial takes the focus: drawn again, it stays where the person put it.
+            let trial = self.keeper.borrow().trials;
+            if self.asked.replace(trial) != Some(trial) {
                 ui.layout();
                 ui.set_focus(Some(revert));
             }
@@ -1107,8 +1114,9 @@ impl Page for Displays {
             keeper.said = None;
         }
         drop(keeper);
-        // A question the page comes back to appears again.
+        // A question the page comes back to appears again, and takes the focus.
         self.countdown = None;
+        self.asked = None;
         if self.identifying {
             self.identifying = false;
             self.osd.identify(false);
@@ -1671,6 +1679,48 @@ mod tests {
         rig.click("Revert");
         assert_eq!(rig.last_sent(), before, "back to before the first trial");
         assert!(!rig.file.exists());
+    }
+
+    /// The focus goes to Revert once for each trial (SE12): a second one takes it again from
+    /// the menu that began it, and a redraw of the same trial leaves it where the person put it.
+    #[test]
+    fn each_trial_focuses_revert_once() {
+        let mut rig = rig("trial-focus", vec![head("eDP-1", 0)], false);
+        rig.harness.choose(&mut rig.page, "Resolution", 1);
+        rig.redraw();
+        let revert = |rig: &Rig| button(&rig.harness.ui, "Revert");
+        assert_eq!(rig.harness.ui.focus(), revert(&rig), "the first trial");
+
+        let keep = button(&rig.harness.ui, "Keep");
+        rig.harness.ui.set_focus(keep);
+        rig.harness.draw(&mut rig.page);
+        let keep = button(&rig.harness.ui, "Keep");
+        assert_eq!(rig.harness.ui.focus(), keep, "the same trial drawn again");
+
+        let scale = rig
+            .page
+            .controls
+            .iter()
+            .find(|(_, control)| matches!(control, Control::Scale(_)))
+            .map(|(id, _)| *id);
+        rig.harness.ui.set_focus(scale);
+        assert_eq!(rig.harness.ui.focus(), scale);
+        rig.harness.choose(&mut rig.page, "Scale", 2);
+        rig.redraw();
+        assert_eq!(rig.harness.ui.focus(), revert(&rig), "a second trial");
+    }
+
+    #[test]
+    fn the_page_come_back_to_while_a_trial_waits_focuses_revert() {
+        let mut rig = rig("trial-return", vec![head("eDP-1", 0)], false);
+        rig.harness.choose(&mut rig.page, "Resolution", 1);
+        rig.redraw();
+        let keep = button(&rig.harness.ui, "Keep");
+        rig.harness.ui.set_focus(keep);
+        rig.page.leave();
+        rig.harness.draw(&mut rig.page);
+        let revert = button(&rig.harness.ui, "Revert");
+        assert!(revert.is_some() && rig.harness.ui.focus() == revert);
     }
 
     /// A stale serial is tried once more; an apply refused before anything is sent changes
