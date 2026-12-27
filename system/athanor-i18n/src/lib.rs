@@ -581,8 +581,21 @@ pub fn use_time_locale() -> std::io::Result<()> {
     use_time_locale_of(c"")
 }
 
+/// [`use_time_locale`] with text also collated as the locale `name` has it, `""` for the one the
+/// environment names: GLib's collation keys follow the thread's locale, so that an accented
+/// letter sorts beside its plain one, not after Z.
+pub fn use_time_and_collation_locale(name: &CStr) -> std::io::Result<()> {
+    let categories = libc::LC_TIME_MASK | libc::LC_COLLATE_MASK | libc::LC_CTYPE_MASK;
+    use_locale_of(categories, name)
+}
+
 /// [`use_time_locale`] with the time locale `name`, `""` for the one the environment names.
 fn use_time_locale_of(name: &CStr) -> std::io::Result<()> {
+    use_locale_of(libc::LC_TIME_MASK, name)
+}
+
+/// The calling thread's locale has `categories` from the locale `name`, the others "C".
+fn use_locale_of(categories: libc::c_int, name: &CStr) -> std::io::Result<()> {
     // SAFETY: `name` is a NUL-terminated string that outlives the call, and a null base asks
     // newlocale for a new object whose other categories are "C", so no other object is changed.
     // A null result returns before any other call, with errno still newlocale's. uselocale
@@ -593,7 +606,7 @@ fn use_time_locale_of(name: &CStr) -> std::io::Result<()> {
     // `first_weekday_of`.
     #[allow(unsafe_code, clippy::multiple_unsafe_ops_per_block)]
     let used = unsafe {
-        let locale = libc::newlocale(libc::LC_TIME_MASK, name.as_ptr(), std::ptr::null_mut());
+        let locale = libc::newlocale(categories, name.as_ptr(), std::ptr::null_mut());
         if locale.is_null() {
             return Err(std::io::Error::last_os_error());
         }

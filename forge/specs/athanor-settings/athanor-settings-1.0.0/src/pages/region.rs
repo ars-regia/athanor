@@ -560,11 +560,9 @@ fn sorted<'a>(
     names: &HashMap<String, String>,
 ) -> impl Iterator<Item = &'a Offered> {
     let mut sorted: Vec<&Offered> = offered.iter().collect();
-    sorted.sort_by_key(|each| {
-        (
-            !each.complete,
-            names.get(&normalised(&each.locale)).cloned(),
-        )
+    sorted.sort_by_cached_key(|each| {
+        let name = names.get(&normalised(&each.locale));
+        (!each.complete, name.map(glib::CollationKey::from))
     });
     sorted.into_iter()
 }
@@ -1206,5 +1204,21 @@ territory | Uzbekistan
         page.namer = || Ok([("x".to_owned(), "X".to_owned())].into());
         harness.draw(&mut page);
         pump(|| !state.borrow().names.is_empty());
+    }
+
+    #[test]
+    fn names_are_ordered_as_the_language_collates_them() {
+        athanor_i18n::use_time_and_collation_locale(c"it_IT.UTF-8").expect("the rig has it_IT");
+        let offered = ["zu_ZA.utf8", "ee_GH.utf8"].map(|locale| Offered {
+            locale: locale.to_owned(),
+            complete: true,
+        });
+        let names = [("zu_ZA.utf8", "Zulu"), ("ee_GH.utf8", "Éwé")]
+            .map(|(locale, name)| (normalised(locale), name.to_owned()))
+            .into();
+        let order: Vec<&str> = sorted(&offered, &names)
+            .map(|each| each.locale.as_str())
+            .collect();
+        assert_eq!(order, ["ee_GH.utf8", "zu_ZA.utf8"]);
     }
 }
