@@ -19,9 +19,9 @@
 //! of stream (LP10).
 //!
 //! While the system bus is away, Enter starts no attempt: the card says so and the text stays,
-//! 30 s from that Enter or from a later key that changed it. The clocks then stand in for logind's word of a
-//! sleep, read before each key, report and answer of the helper and once a second. At the
-//! return the session is locked, whatever happened meanwhile (LP10).
+//! 30 s from that Enter or from a later key that changed it. The clocks then stand in for
+//! logind's word of a sleep, read before each key, report and answer of the helper and once a
+//! second. At the return the session is locked, whatever happened meanwhile (LP10).
 //!
 //! The chip switches to the seat's next layout group, and a layout the compositor names anew is
 //! announced politely; the lock restores at unlock the group active at the lock's request

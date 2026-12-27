@@ -1,6 +1,6 @@
 //! The manager's watchdog (doc_session.md, SN6): `WATCHDOG=1` reaches `$NOTIFY_SOCKET` only
-//! while the main loop answers the logind thread's probes, with the bus or without it. The real logind thread runs against
-//! a fake logind on a private `dbus-daemon`; the test is the main loop.
+//! while the main loop answers the logind thread's probes, with the bus or without it. The real
+//! logind thread runs against a fake logind on a private `dbus-daemon`; the test is the main loop.
 //!
 //! `NOTIFY_SOCKET` and `WATCHDOG_USEC` are the process's: this binary has one test, which sets
 //! them before any thread starts.
