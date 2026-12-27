@@ -1,6 +1,6 @@
 # Read by shfmt when it is run without style flags, as editors and format hooks do.
 # Only shell scripts are configured here; other languages keep their own formatter
-# settings (rustfmt.toml, ruff, taplo).
+# settings (ruff, taplo). Rust takes rustfmt's defaults, held by `just check-rust-format`.
 root = true
 
 [*.{sh,bash}]

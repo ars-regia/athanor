@@ -197,6 +197,18 @@ check-unit shard:
         python3 -B -m unittest discover -s "$dir"
     done
 
+# The layout of every Rust file of ours, with rustfmt's defaults (#2056). The three manifests are
+# workspaces of their own; the crates carried with a patch are no member of any and stay as
+# published.
+[group('QA & Security')]
+check-rust-format:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo fmt --all --check
+    for manifest in fuzz/Cargo.toml system/athanor-sal/gallery/Cargo.toml forge/tools/calmo-cosmic-theme/Cargo.toml; do
+        cargo fmt --check --manifest-path "$manifest"
+    done
+
 # The Rust half of the gate: the tests of every crate of the root workspace, in the build stage
 # of the shell rig (forge/test/shell/Containerfile), which carries the GTK, glycin, PAM, TPM and
 # D-Bus headers the workspace links, and the tests of the toolkit's gallery, a workspace of its
@@ -208,6 +220,7 @@ check-unit shard:
 check-rust:
     #!/usr/bin/env bash
     set -euo pipefail
+    just check-rust-format
     # fuzz/ is outside the workspace and no other job reads its lockfile: scripts/ci/fuzz-container.sh
     # runs this same command, so a drifted fuzz/Cargo.lock stops the weekly fuzz job unless it fails here,
     # first, before the rig build.
@@ -251,9 +264,13 @@ check-deny:
         cargo deny --locked --manifest-path "$manifest" --config deny.toml check licenses bans sources
     done
 
-# Formats all shell scripts and Justfiles across workspace
+# Formats all Rust, shell scripts and Justfiles across workspace
 [group('QA & Security')]
 format:
+    cargo fmt --all
+    cargo fmt --manifest-path fuzz/Cargo.toml
+    cargo fmt --manifest-path system/athanor-sal/gallery/Cargo.toml
+    cargo fmt --manifest-path forge/tools/calmo-cosmic-theme/Cargo.toml
     just forge/format
     just system/fix
     just --unstable --fmt -f Justfile
