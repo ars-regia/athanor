@@ -532,6 +532,7 @@ class Policy(unittest.TestCase):
 
     def test_the_keyboards_are_forgotten_when_the_lock_is_no_longer_the_same(self):
         other = {**LOCKED, "Id": "5", "TimestampMonotonic": 2500}
+        unknown = {name: LOCKED[name] for name in LOCKED if name != "LockedHint"}
         for what, between in (
             ("unlock", UNLOCKED),
             ("greeter", GREETER),
@@ -539,13 +540,16 @@ class Policy(unittest.TestCase):
             ("seat switch", {**LOCKED, "Active": False, "State": "online"}),
             ("another session", other),
             ("logind restarted", (LOCKED, 1500)),
+            ("no LockedHint", unknown),
         ):
+            # A keyboard connected at a lock that follows an unlock would be listed again.
+            again = [] if between is UNLOCKED else [(7, "allow", KEYBOARD)]
             with self.subTest(what):
                 allowed = self.replug(
                     (UNLOCKED, [(7, "allow", KEYBOARD)]),
                     (LOCKED, [(7, "allow", KEYBOARD)]),
-                    (between, []),
-                    (LOCKED, []),
+                    (between, again),
+                    (LOCKED, again),
                     (LOCKED, [(9, "block", KEYBOARD)]),
                 )
                 self.assertEqual(allowed, [])
