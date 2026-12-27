@@ -9,6 +9,7 @@
 use std::os::fd::OwnedFd;
 use std::time::{Duration, Instant};
 
+use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
 use wayland_client::backend::WaylandError;
 use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_output, wl_region, wl_registry, wl_seat, wl_surface,
@@ -347,11 +348,20 @@ impl Display {
             other => std::io::Error::other(other.to_string()),
         })?;
         match self.queue.prepare_read() {
-            Some(guard) => match guard.read() {
-                Ok(_) => Ok(()),
-                Err(WaylandError::Io(e)) => Err(e),
-                Err(other) => Err(std::io::Error::other(other)),
-            },
+            Some(guard) => {
+                // libwayland answers a read of an empty socket with success, and the caller's
+                // loop would then never sleep. Which backend runs is not this crate's to choose:
+                // Cargo unifies wayland-backend's `client_system` across a build.
+                let mut fds = [PollFd::new(guard.connection_fd(), PollFlags::POLLIN)];
+                if poll(&mut fds, PollTimeout::ZERO) == Ok(0) {
+                    return Err(std::io::ErrorKind::WouldBlock.into());
+                }
+                match guard.read() {
+                    Ok(_) => Ok(()),
+                    Err(WaylandError::Io(e)) => Err(e),
+                    Err(other) => Err(std::io::Error::other(other)),
+                }
+            }
             // Events are queued already: dispatching them comes first.
             None => Ok(()),
         }
@@ -638,5 +648,26 @@ mod tests {
             fade: Duration::ZERO,
         };
         assert_eq!(opaque.alpha(start), 1.0);
+    }
+
+    /// The daemon's loop sleeps only after a `WouldBlock`. Run alone the crate has wayland-rs's
+    /// own backend, and in a `--workspace` build libwayland's: both have to answer it.
+    #[test]
+    fn a_read_of_an_empty_socket_would_block() {
+        use std::io::{ErrorKind, Write};
+
+        let (client, mut server) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+        let mut display = Display::new(Connection::from_socket(client).expect("connection"));
+        let read = |display: &mut Display| display.read().map_err(|error| error.kind());
+        assert_eq!(read(&mut display), Err(ErrorKind::WouldBlock));
+
+        // wl_registry#2.global(7, "x", 1)
+        let name = u32::from_ne_bytes(*b"x\0\0\0");
+        for word in [2, 24 << 16, 7, 2, name, 1] {
+            server.write_all(&u32::to_ne_bytes(word)).expect("an event");
+        }
+        assert_eq!(read(&mut display), Ok(()));
+        display.dispatch().expect("dispatch");
+        assert_eq!(read(&mut display), Err(ErrorKind::WouldBlock));
     }
 }
