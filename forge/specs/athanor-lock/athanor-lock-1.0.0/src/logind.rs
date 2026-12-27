@@ -76,8 +76,8 @@ pub const SYSTEM_BUS: &str = "unix:path=/run/dbus/system_bus_socket";
 /// How long a call to logind may take, as `athanor-idle` bounds its own.
 pub const ASK: Duration = Duration::from_secs(2);
 
-/// How often `SetLockedHint` is asked before its refusal is fatal, and the wait in between: a
-/// logind that has just taken its name may answer late (LP4).
+/// How often `SetLockedHint` and `Inhibit` are asked before a refusal is fatal, and the wait in
+/// between: a logind that has just taken its name may answer late (LP4).
 pub const HINT_TRIES: u32 = 3;
 const HINT_PAUSE: Duration = Duration::from_millis(250);
 
@@ -497,13 +497,12 @@ async fn serve(
                     }
                 }
                 Some(Call::TakeInhibitor) => {
-                    let [what, who, why, mode] = INHIBITOR;
-                    match link.manager.inhibit(what, who, why, mode).await {
+                    match inhibit(&link.query, &link.manager).await {
                         Ok(held) => {
                             inhibitor.replace(held);
                             Report::Inhibiting
                         }
-                        Err(zbus::Error::MethodError(name, ..)) if name.as_str() == IN_PROGRESS => {
+                        Err(error) if in_progress(&error) => {
                             eprintln!("<5>athanor-lock: a sleep is in progress: the inhibitor is taken after it");
                             Report::InhibitorRefused
                         }
@@ -826,6 +825,25 @@ async fn set_hint(query: &Connection, session: &SessionProxy<'_>, hint: bool) ->
         tokio::time::sleep(HINT_PAUSE).await;
     }
     session.set_locked_hint(hint).await
+}
+
+/// Takes the inhibitor, asked as often as the hint. A sleep in progress is an answer, not asked
+/// again. zbus drops an answer that comes too late, which closes the inhibitor it brings.
+async fn inhibit(query: &Connection, manager: &ManagerProxy<'_>) -> zbus::Result<OwnedFd> {
+    let [what, who, why, mode] = INHIBITOR;
+    for _ in 1..HINT_TRIES {
+        match manager.inhibit(what, who, why, mode).await {
+            Ok(held) => return Ok(held),
+            Err(error) if in_progress(&error) || lost(query, &error).await => return Err(error),
+            Err(error) => eprintln!("<4>athanor-lock: logind gave no inhibitor: {error}"),
+        }
+        tokio::time::sleep(HINT_PAUSE).await;
+    }
+    manager.inhibit(what, who, why, mode).await
+}
+
+fn in_progress(error: &zbus::Error) -> bool {
+    matches!(error, zbus::Error::MethodError(name, ..) if name.as_str() == IN_PROGRESS)
 }
 
 async fn next<S: Stream + Unpin>(stream: &mut S) -> Option<S::Item> {

@@ -82,6 +82,7 @@ fn a_refused_inhibitor_is_not_fatal_during_a_sleep() {
     lock.call(Call::TakeInhibitor);
     assert!(matches!(fake.record(), Record::Inhibit(_)));
     assert_eq!(lock.next(), Report::InhibitorRefused);
+    assert!(fake.records.try_recv().is_err(), "asked again in the sleep");
     // The thread runs on: the end of the sleep arrives, and the inhibitor is then given.
     fake.emit(Emit::PrepareForSleep(false));
     assert_eq!(lock.next(), Report::Event(Event::PrepareForSleep(false)));
@@ -91,14 +92,45 @@ fn a_refused_inhibitor_is_not_fatal_during_a_sleep() {
 }
 
 #[test]
-fn any_other_refusal_is_fatal() {
+fn an_inhibitor_logind_refuses_is_asked_three_times() {
+    for (refuse_inhibits, expected) in [
+        (2, Report::Inhibiting),
+        (3, Report::Event(Event::Fatal(Fatal::LogindEnded))),
+    ] {
+        let (_bus, fake, mut lock, _) = ready(Setup {
+            refuse_inhibits,
+            ..Setup::default()
+        });
+        lock.call(Call::TakeInhibitor);
+        assert_eq!(lock.next(), expected);
+        for _ in 0..3 {
+            assert!(matches!(fake.record(), Record::Inhibit(_)));
+        }
+        assert!(fake.records.try_recv().is_err(), "a fourth call");
+    }
+}
+
+/// The inhibitor of an answer that comes after its call was given up is closed, and the signals
+/// sent during the calls come after them, in their order.
+#[test]
+fn an_inhibitor_that_comes_too_late_is_closed_and_asked_again() {
     let (_bus, fake, mut lock, _) = ready(Setup {
-        refuse_inhibit: Some(Refusal::AccessDenied("no".into())),
+        late_inhibits: 2,
         ..Setup::default()
     });
     lock.call(Call::TakeInhibitor);
     assert!(matches!(fake.record(), Record::Inhibit(_)));
-    assert_eq!(lock.next(), Report::Event(Event::Fatal(Fatal::LogindEnded)));
+    fake.emit(Emit::Lock);
+    fake.emit(Emit::PrepareForSleep(true));
+    assert_eq!(lock.next(), Report::Inhibiting);
+    assert_eq!(lock.next(), Report::Event(Event::Lock));
+    assert_eq!(lock.next(), Report::Event(Event::PrepareForSleep(true)));
+    let records: Vec<_> = (0..4).map(|_| fake.record()).collect();
+    let closed = records.iter().filter(|&record| *record == Record::Released);
+    assert_eq!(closed.count(), 2, "{records:?}");
+    assert!(fake.records.try_recv().is_err(), "the third is held");
+    lock.call(Call::ReleaseInhibitor);
+    assert_eq!(fake.record(), Record::Released);
 }
 
 /// The subscriptions follow logind's name to its new owner, and a locked machine sets the hint

@@ -295,6 +295,10 @@ pub struct Setup {
     pub preparing_for_sleep: bool,
     /// `Inhibit` answers with this error.
     pub refuse_inhibit: Option<Refusal>,
+    /// How many calls of `Inhibit` are refused before one is accepted.
+    pub refuse_inhibits: u32,
+    /// How many calls of `Inhibit` are given an inhibitor only after the lock's `ASK` is over.
+    pub late_inhibits: u32,
     /// How many calls of `SetLockedHint` are refused before one is accepted.
     pub refuse_hints: u32,
     /// `SetLockedHint` is recorded and answered once this is notified.
@@ -310,15 +314,27 @@ impl Default for Setup {
             locked_hint: false,
             preparing_for_sleep: false,
             refuse_inhibit: None,
+            refuse_inhibits: 0,
+            late_inhibits: 0,
             refuse_hints: 0,
             hold_hints: None,
         }
     }
 }
 
+/// Takes one from `count`; false once it is zero.
+fn one_less(count: &AtomicU32) -> bool {
+    let less = |count: u32| count.checked_sub(1);
+    count
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, less)
+        .is_ok()
+}
+
 struct Manager {
     preparing_for_sleep: bool,
     refuse: Option<Refusal>,
+    refusals: AtomicU32,
+    late: AtomicU32,
     records: Sender<Record>,
 }
 
@@ -336,6 +352,12 @@ impl Manager {
             .expect("record");
         if let Some(refusal) = &self.refuse {
             return Err(refusal.clone());
+        }
+        if one_less(&self.refusals) {
+            return Err(Refusal::AccessDenied("refused by the test".into()));
+        }
+        if one_less(&self.late) {
+            tokio::time::sleep(logind::ASK + Duration::from_millis(300)).await;
         }
         let (mine, theirs) = std::os::unix::net::UnixStream::pair().expect("socket pair");
         mine.set_nonblocking(true).expect("nonblocking");
@@ -433,6 +455,8 @@ async fn serve(address: &str, setup: Setup, records: Sender<Record>) -> zbus::Co
             Manager {
                 preparing_for_sleep: setup.preparing_for_sleep,
                 refuse: setup.refuse_inhibit,
+                refusals: setup.refuse_inhibits.into(),
+                late: setup.late_inhibits.into(),
                 records: records.clone(),
             },
         )
