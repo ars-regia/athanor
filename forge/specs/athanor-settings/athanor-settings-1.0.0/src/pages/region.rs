@@ -59,6 +59,8 @@ struct State {
     offered: Option<Result<Vec<Offered>, String>>,
     /// What people call each locale, by its [`normalised`] name.
     names: HashMap<String, String>,
+    /// The names could not be read: the next visit of the page tries again.
+    unnamed: bool,
     /// Why a read failed.
     unread: Option<String>,
     /// A language or a format changed: it applies at the next login.
@@ -74,6 +76,8 @@ pub struct Region {
     system_bus: Option<gio::DBusConnection>,
     session_bus: Option<gio::DBusConnection>,
     store: Store,
+    /// [`read_language_names`]; a test lends another.
+    namer: fn() -> Result<HashMap<String, String>, String>,
     /// `locale -a` was started: the image's locales do not change while Settings runs.
     listing: bool,
     state: Rc<RefCell<State>>,
@@ -242,6 +246,7 @@ impl Region {
             system_bus,
             session_bus,
             store,
+            namer: read_language_names,
             listing: false,
             state: Rc::new(RefCell::new(state)),
             started: false,
@@ -482,15 +487,19 @@ impl Region {
     /// Lists the locales on a worker thread, and draws the page again with the answer: `locale
     /// -a` is a process, and the main loop is Sal's.
     fn list_languages(&self, dirty: &Notifier) {
-        let (state, notify) = (self.state.clone(), dirty.clone());
+        let (state, notify, namer) = (self.state.clone(), dirty.clone(), self.namer);
         glib::spawn_future_local(async move {
-            let names = gio::spawn_blocking(read_language_names)
+            let names = gio::spawn_blocking(namer)
                 .await
                 .map_err(|_| "the listing stopped".to_owned())
                 .and_then(|names| names);
-            match names {
-                Ok(names) => state.borrow_mut().names = names,
-                Err(error) => tracing::error!(%error, "languages are shown by their codes"),
+            {
+                let mut state = state.borrow_mut();
+                state.unnamed = names.is_err();
+                match names {
+                    Ok(names) => state.names = names,
+                    Err(error) => tracing::error!(%error, "languages are shown by their codes"),
+                }
             }
             let listed = gio::spawn_blocking(offered_languages)
                 .await
@@ -601,7 +610,9 @@ impl Page for Region {
         self.failed = [None, None];
         let mut state = self.state.borrow_mut();
         (state.unread, state.refused, state.saved) = (None, None, None);
-        if matches!(state.offered, Some(Err(_))) {
+        let again = state.unnamed || matches!(state.offered, Some(Err(_)));
+        // One still in flight is left to answer.
+        if again && state.offered.is_some() {
             state.offered = None;
             self.listing = false;
         }
@@ -1168,5 +1179,32 @@ territory | Uzbekistan
             assert_eq!(spoken(&mut harness, &mut page), "-", "not at every redraw");
             page.leave();
         }
+    }
+
+    #[test]
+    fn names_that_could_not_be_read_are_read_again_at_the_next_visit() {
+        let private = testing::private(
+            "region-names",
+            &[("org.gnome.system.locale.gschema.xml", SCHEMA)],
+            "/",
+        );
+        let fake = start("region-names");
+        let mut page = Region::new(
+            Some(fake.client.clone()),
+            Some(fake.client.clone()),
+            private.store(),
+            None,
+        );
+        page.namer = || Err("no names".to_owned());
+        let mut harness = Harness::new();
+        harness.draw(&mut page);
+        let state = page.state.clone();
+        pump(|| state.borrow().offered.is_some());
+        assert!(matches!(state.borrow().offered, Some(Ok(_))), "the languages are listed");
+
+        page.leave();
+        page.namer = || Ok([("x".to_owned(), "X".to_owned())].into());
+        harness.draw(&mut page);
+        pump(|| !state.borrow().names.is_empty());
     }
 }
