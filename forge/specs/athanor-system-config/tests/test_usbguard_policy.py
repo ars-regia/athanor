@@ -395,6 +395,25 @@ class Policy(unittest.TestCase):
         )
         self.assertEqual(allowed, [])
 
+    def test_a_keyboard_allowed_after_the_lock_began_stays_blocked(self):
+        allowed = self.replug(
+            (UNLOCKED, []),
+            (LOCKED, []),
+            (LOCKED, [(7, "allow", KEYBOARD)]),
+            (LOCKED, [(9, "block", KEYBOARD)]),
+        )
+        self.assertEqual(allowed, [])
+
+    def test_a_keyboard_that_comes_back_rejected_or_without_a_port_stays_out(self):
+        nowhere = KEYBOARD.replace('via-port "1-2" ', "")
+        for target, rule in (("reject", KEYBOARD), ("block", nowhere)):
+            with self.subTest(target):
+                held = [(7, "allow", rule)]
+                allowed = self.replug(
+                    (UNLOCKED, held), (LOCKED, held), (LOCKED, [(9, target, rule)])
+                )
+                self.assertEqual(allowed, [])
+
     def test_a_device_that_is_no_keyboard_stays_blocked(self):
         # The last one writes a keyboard's interface, and a port, in its name.
         forged = device(
@@ -437,6 +456,15 @@ class Policy(unittest.TestCase):
             (LOCKED, [(12, "allow", INNER), (13, "block", BEHIND)]),
         )
         self.assertEqual(allowed, [11, 12, 13])
+
+    def test_the_hubs_of_a_blocked_keyboard_stay_blocked(self):
+        held = [(1, "allow", OUTER), (2, "allow", INNER), (3, "block", BEHIND)]
+        allowed = self.replug(
+            (UNLOCKED, held),
+            (LOCKED, held),
+            (LOCKED, [(11, "block", OUTER), (12, "block", INNER)]),
+        )
+        self.assertEqual(allowed, [])
 
     def test_a_keyboard_that_keeps_coming_back_is_allowed_each_time(self):
         for rules in ([KEYBOARD], [OUTER, INNER, BEHIND]):
@@ -516,6 +544,7 @@ class Policy(unittest.TestCase):
         states = (UNLOCKED, LOCKED, LOCKED, LOCKED, LOCKED)
         _, seen, stderr = self.run_main(*states, then=then)
         self.assertEqual(len(seen), 5, stderr)
+        self.assertIn("allow-device", stderr)
         allowed = [line for line in self.log() if "allow-device" in line]
         self.assertEqual(allowed, ["allow-device 9", "allow-device 11"])
 
@@ -531,14 +560,14 @@ class Policy(unittest.TestCase):
         self.assertEqual(allowed, [9, 9])
 
     def test_the_keyboards_are_forgotten_when_the_lock_is_no_longer_the_same(self):
-        other = {**LOCKED, "Id": "5", "TimestampMonotonic": 2500}
         unknown = {name: LOCKED[name] for name in LOCKED if name != "LockedHint"}
         for what, between in (
             ("unlock", UNLOCKED),
             ("greeter", GREETER),
             ("no session", None),
             ("seat switch", {**LOCKED, "Active": False, "State": "online"}),
-            ("another session", other),
+            ("another session", {**LOCKED, "Id": "5"}),
+            ("a later session", {**LOCKED, "TimestampMonotonic": 2500}),
             ("logind restarted", (LOCKED, 1500)),
             ("no LockedHint", unknown),
         ):
@@ -588,9 +617,10 @@ class Policy(unittest.TestCase):
         self.plug((7, "allow", KEYBOARD))
 
         def then():
-            # A name with a line break: the second line would pass for the keyboard.
+            # A name with line breaks: the second line would pass for the keyboard, and the
+            # others begin like a device.
             path = self.work / "devices"
-            path.write_text(f'8: block id 1:2 name "x\n9: block {KEYBOARD}\n"\n')
+            path.write_text(f'8: block id 1:2 name "x\n9: block {KEYBOARD}\n3: block "\n')
 
         states = [UNLOCKED, LOCKED, LOCKED]
         changes = iter((lambda: None, then))
