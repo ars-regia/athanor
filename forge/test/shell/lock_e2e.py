@@ -25,8 +25,10 @@ must show, in order:
   still running;
 - started while logind prepares a sleep, LockedHint false and the inhibitor refused: it locks
   every output at once and runs on, and takes the inhibitor when the sleep is over (LP4);
-- the system bus ended and started again: an unlocked lock runs on and locks every output at the
-  return; a held one keeps its lock surfaces throughout (LP10).
+- the system bus ended and started again, at once and after 3 s: an unlocked lock runs on and
+  locks every output at the return; a held one keeps its lock surfaces throughout (LP10);
+- a compositor of its own killed while the bus is away: the held lock ends with a failure and
+  unlocks nothing (LP10).
 
 Sulphur delivers no virtual or injected key while the session is locked (athanor-sulphur's
 lock.rs, `drops_key`), and the headless backend has no physical keyboard. So the password steps
@@ -63,9 +65,11 @@ name, an access point's address and a time to empty. Once locked:
   nothing, and after the sleep the password typed again unlocks (LP4);
 - the mocks' logs hold no call that would change NetworkManager or UPower;
 - locked, with the system bus away for longer than WatchdogSec: the right password and Enter reach
-  no helper, the text leaves the field before it is typed again 44 s later, the same lock surface
-  stays and WATCHDOG=1 keeps coming; at the return LockedHint is set, an inhibitor is taken, and
-  one Enter unlocks with the text typed last (LP10).
+  no helper, a notice shows under the field, the text leaves the field before it is typed again
+  44 s later, the same lock surface stays and WATCHDOG=1 keeps coming; at the return the notice is
+  gone, LockedHint is set, an inhibitor is taken, and one Enter unlocks with the text typed last
+  (LP10). The accessibility bus ends with the system bus, so the notice is compared in sway's
+  pictures; its words are the lock's own tests'.
 
 With RIG_LOCK_TIMING=<n> (`rig.sh lock-timing`) the headless scene runs only n cycles of logind's
 Lock and Unlock and times each from the fake logind's Lock to the compositor's `locked`, on the
@@ -119,6 +123,8 @@ REFUSAL = "The account is locked due to 5 failed logins. (10 minutes left to unl
 # How long the scene keeps the bus away, in seconds: longer than the unit's WatchdogSec, and
 # less than 30 s after the second Enter of locked_without_the_bus.
 AWAY = 65
+# Where the nested scene, 1280 by 800, shows the card's notice: under the field.
+NOTICE = "320x130+480+490"
 MANAGER = "zwp_virtual_keyboard_manager_v1"
 # Evdev codes of the us layout, which Sulphur's default keymap reads.
 CODES = {
@@ -1196,6 +1202,19 @@ def start_during_a_sleep(logind, trace):
         lock.wait(TIMEOUT)
 
 
+def under_the_field(name):
+    """What sway shows where the card has its notice, as pixels; the picture stays in /out."""
+    png = f"/out/{os.environ['RIG_TAG']}-{name}.png"
+    env = dict(os.environ, WAYLAND_DISPLAY=os.environ["RIG_PARENT_DISPLAY"])
+    subprocess.run(["grim", png], env=env, check=True, timeout=TIMEOUT)
+    return subprocess.run(
+        ["magick", png, "-crop", NOTICE, "-depth", "8", "rgb:-"],
+        capture_output=True,
+        check=True,
+        timeout=TIMEOUT,
+    ).stdout
+
+
 def locked_without_the_bus(logind, lock, trace, helper, watchdog):
     """LP10: a locked session, and the system bus away for longer than WatchdogSec."""
     held = locks(trace) + 1
@@ -1203,6 +1222,7 @@ def locked_without_the_bus(logind, lock, trace, helper, watchdog):
     until("the Lock before the loss did not lock", lambda: locks(trace) == held)
     surfaces_on_every_output(lock, trace, "the Lock before the loss")
     surfaces, opened, asked = live(trace), unlocks(trace), helper.connections
+    bare = under_the_field("before-the-loss")
     bus = SystemBus()
     closed = time.monotonic()
     bus.close()
@@ -1211,7 +1231,10 @@ def locked_without_the_bus(logind, lock, trace, helper, watchdog):
     for at in (1, 45):
         time.sleep(max(0, closed + at - time.monotonic()))
         type_keys(PASSWORD)
-    time.sleep(closed + AWAY - time.monotonic())
+        time.sleep(1)
+        if under_the_field(f"without-the-bus-{at}") == bare:
+            fail(f"an Enter {at} s after the loss shows no notice")
+    time.sleep(max(0, closed + AWAY - time.monotonic()))
     if (
         lock.poll() is not None
         or live(trace) != surfaces
@@ -1240,6 +1263,10 @@ def locked_without_the_bus(logind, lock, trace, helper, watchdog):
         or helper.connections != asked
     ):
         fail("the return of the bus unlocked, or submitted by itself")
+    until(
+        "the notice stays after the return",
+        lambda: under_the_field("after-the-return") == bare,
+    )
     type_keys("")
     until(
         "one Enter after the return did not unlock",
@@ -1249,43 +1276,104 @@ def locked_without_the_bus(logind, lock, trace, helper, watchdog):
         fail("the helper did not read the password of the second Enter alone")
     note(
         f"{AWAY} s without the bus: locked throughout, the right password refused without the "
-        f"helper, WATCHDOG=1 at most {gap:.0f} s apart; at the return one Enter unlocked"
+        f"helper and with a notice that goes at the return, WATCHDOG=1 at most {gap:.0f} s apart; "
+        "at the return one Enter unlocked"
     )
 
 
 def outputs_without_the_bus(trace):
-    """LP10 on every output: the bus lost unlocked, whose return locks, then lost locked."""
+    """LP10 on every output, for an instant and for 3 s: the bus lost unlocked, whose return
+    locks, then lost locked."""
     bus = SystemBus()
     logind = Logind()
     lock = start_lock(trace)
     try:
         until("the lock did not start", lambda: logind.inhibitors)
-        bus.close()
-        time.sleep(3)
-        if lock.poll() is not None or locks(trace):
-            fail("the loss of the bus ended an unlocked lock, or locked")
-        logind = bus.open(False)
-        until("the return of the bus did not lock", lambda: locks(trace) == 1)
-        surfaces_on_every_output(lock, trace, "the return of the bus")
-        until("the return of the bus did not set LockedHint", lambda: logind.hint)
-        note(f"the bus lost while unlocked: its return locked {OUTPUTS} outputs")
+        for turn, away in enumerate((0, 3), 1):
+            bus.close()
+            time.sleep(away)
+            if lock.poll() is not None or locks(trace) != turn - 1:
+                fail("the loss of the bus ended an unlocked lock, or locked")
+            logind = bus.open(False)
+            until("the return of the bus did not lock", lambda: locks(trace) == turn)
+            surfaces_on_every_output(lock, trace, "the return of the bus")
+            until("the return of the bus did not set LockedHint", lambda: logind.hint)
+            note(
+                f"the bus lost while unlocked, back after {away} s: its return locked "
+                f"{OUTPUTS} outputs"
+            )
 
-        surfaces = live(trace)
-        bus.close()
-        time.sleep(3)
-        logind = bus.open(True)
-        until("no inhibitor at the second return", lambda: logind.inhibitors)
-        if lock.poll() is not None or live(trace) != surfaces or unlocks(trace):
-            fail("the loss of the bus ended a held lock, or changed its surfaces")
-        logind.unlock()
-        until(
-            "logind's Unlock after the return did not unlock",
-            lambda: unlocks(trace) == 1 and not live(trace) and not logind.hint,
-        )
-        note(f"the bus lost while locked: {OUTPUTS} outputs covered throughout")
+            surfaces = live(trace)
+            bus.close()
+            time.sleep(away)
+            logind = bus.open(True)
+            until("no inhibitor at the second return", lambda: logind.inhibitors)
+            if (
+                lock.poll() is not None
+                or live(trace) != surfaces
+                or unlocks(trace) != turn - 1
+            ):
+                fail("the loss of the bus ended a held lock, or changed its surfaces")
+            logind.unlock()
+            until(
+                "logind's Unlock after the return did not unlock",
+                lambda: unlocks(trace) == turn and not live(trace) and not logind.hint,
+            )
+            note(
+                f"the bus lost while locked, back after {away} s: {OUTPUTS} outputs covered "
+                "throughout"
+            )
     finally:
         lock.terminate()
         lock.wait(TIMEOUT)
+
+
+def compositor_closed_without_the_bus(trace):
+    """LP10: a compositor of the scene's own ends while the lock it holds waits for the bus."""
+
+    def displays():
+        return set(Path(os.environ["XDG_RUNTIME_DIR"]).glob("wayland-[0-9]"))
+
+    bus = SystemBus()
+    bus.close()
+    logind = bus.open(False)
+    others = displays()
+    with open(f"/out/{os.environ['RIG_TAG']}-own-compositor.log", "w") as log:
+        compositor = subprocess.Popen(
+            ["/out/bin/athanor-sulphur", "--headless", "--output", "1280x800@1.0"],
+            stdout=log,
+            stderr=log,
+        )
+    lock = None
+    try:
+        until("the scene's own compositor did not start", lambda: displays() - others)
+        (display,) = displays() - others
+        lock = start_lock(trace, WAYLAND_DISPLAY=display.name)
+        until("the lock did not start", lambda: logind.inhibitors)
+        logind.lock()
+        until("the Lock did not lock", lambda: locks(trace) == 1 and live(trace))
+        bus.close()
+        time.sleep(1)
+        compositor.kill()
+        ended = time.monotonic()
+        # Sal's SESSION_STOP_GRACE is 30 s.
+        until("the lock outlived its compositor", lambda: lock.poll() is not None, AWAY)
+        after = time.monotonic() - ended
+        if lock.returncode <= 0 or unlocks(trace):
+            fail(
+                f"without its compositor the lock exited {lock.returncode}, or unlocked"
+            )
+        note(
+            f"the compositor killed without the bus: the lock failed {after:.0f} s later, "
+            "and unlocked nothing"
+        )
+        bus.open(False)
+    finally:
+        compositor.kill()
+        compositor.wait(TIMEOUT)
+        if lock is not None and lock.poll() is None:
+            lock.kill()
+            lock.wait(TIMEOUT)
 
 
 # Run as a separate process, a sibling of the lock rather than its ancestor, as an unconfined
@@ -1518,6 +1606,7 @@ def main():
         # Two fake loginds cannot share the bus.
         logind.bus.close_sync(None)
         outputs_without_the_bus(f"/out/{tag}-fourth.trace")
+        compositor_closed_without_the_bus(f"/out/{tag}-fifth.trace")
     finally:
         lock.terminate()
         lock.wait(TIMEOUT)
