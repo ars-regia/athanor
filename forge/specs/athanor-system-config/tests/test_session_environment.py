@@ -210,10 +210,12 @@ class SessionEnvironment(unittest.TestCase):
             {"org.gnome.system.locale region": "'de_DE.UTF-8'"},
             lang="C.UTF-8",
         )
-        # The same stand-in started straight from the login's environment.
+        # The same stand-in started straight from the login's environment. With a socket as its
+        # input, `bash -c` reads ~/.bashrc, whose PATH can put the real systemd-cat first.
         subprocess.run(
             ["/usr/bin/bash", "-c", "exec systemd-cat -t athanor-sulphur-session true"],
             env=self.run_env,
+            stdin=subprocess.DEVNULL,
             check=True,
         )
         baseline = self.recorded_environment()
