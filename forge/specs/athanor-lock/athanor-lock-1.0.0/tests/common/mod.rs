@@ -326,7 +326,7 @@ impl Default for Setup {
 fn one_less(count: &AtomicU32) -> bool {
     let less = |count: u32| count.checked_sub(1);
     count
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, less)
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, less)
         .is_ok()
 }
 
