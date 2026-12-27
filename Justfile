@@ -197,9 +197,10 @@ check-unit shard:
         python3 -B -m unittest discover -s "$dir"
     done
 
-# The layout of every Rust file of ours, with rustfmt's defaults (#2056). The three manifests are
+# The layout of the Rust crates of ours, with rustfmt's defaults (#2056). The three manifests are
 # workspaces of their own; the crates carried with a patch are no member of any and stay as
-# published.
+# published. Files no crate declares as a module are not read: the generated palettes of
+# system/athanor-style/calmo/generated and the fixtures of .semgrep/rules.
 [group('QA & Security')]
 check-rust-format:
     #!/usr/bin/env bash

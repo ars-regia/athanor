@@ -26,7 +26,6 @@ mod foreign;
 // The protocol fuzz target's entry (issue #1172), for athanor-fuzz-entries.
 #[cfg(feature = "fuzz")]
 pub mod fuzz;
-// The readers of the files Settings writes (issue #2070), for athanor-fuzz-entries.
 mod gestures;
 mod grabs;
 mod greeter_mode;
@@ -50,6 +49,7 @@ mod output_management;
 mod output_power;
 mod output_state;
 mod pacing;
+// The readers of the files Settings writes (issue #2070), for athanor-fuzz-entries.
 #[cfg(feature = "fuzz")]
 pub mod readers;
 mod ready;
