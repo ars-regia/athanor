@@ -66,7 +66,7 @@ name, an access point's address and a time to empty. Once locked:
 - the mocks' logs hold no call that would change NetworkManager or UPower;
 - locked, with the system bus away for longer than WatchdogSec: the right password and Enter reach
   no helper, a notice shows under the field, the text leaves the field before it is typed again
-  49 s later, the same lock surface stays and WATCHDOG=1 keeps coming; at the return the notice is
+  59 s later, the same lock surface stays and WATCHDOG=1 keeps coming; at the return the notice is
   gone, LockedHint is set, an inhibitor is taken, and one Enter unlocks with the text typed last
   (LP10). The accessibility bus ends with the system bus, so the notice is compared in sway's
   pictures; its words are the lock's own tests'.
@@ -1102,7 +1102,10 @@ def passwords(logind, lock, trace, helper):
 
     type_keys("leftalone", end="")
     until("the field did not take the text to leave in it", lambda: length() == 9)
-    time.sleep(TYPED + 5)
+    time.sleep(TYPED - 20)
+    if length() != 9:
+        fail(f"a text left in the field was gone, or cut, before {TYPED} s")
+    time.sleep(25)
     if length() != 0:
         fail(f"a text left {TYPED} s in the field: it holds {length()} characters")
     type_keys("")
