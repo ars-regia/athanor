@@ -18,12 +18,21 @@ pub struct WindowEntry {
     pub icon: Option<gio::Icon>,
 }
 
-pub fn search(windows: &[WindowEntry], query: &str, ranker: &mut Ranker, usage: &Usage, now: u64) -> Vec<Hit> {
+pub fn search(
+    windows: &[WindowEntry],
+    query: &str,
+    ranker: &mut Ranker,
+    usage: &Usage,
+    now: u64,
+) -> Vec<Hit> {
     windows
         .iter()
         .filter_map(|window| {
             let title = text::line(&window.title, text::TITLE_CHARS);
-            let app = text::line(window.app_name.as_deref().unwrap_or(&window.app_id), text::NAME_CHARS);
+            let app = text::line(
+                window.app_name.as_deref().unwrap_or(&window.app_id),
+                text::NAME_CHARS,
+            );
             let app_id = text::line(&window.app_id, text::NAME_CHARS);
             let (tier, score) = ranker.score(&title, &[&app, &app_id])?;
             let key = format!("window:{app_id}");
@@ -36,7 +45,9 @@ pub fn search(windows: &[WindowEntry], query: &str, ranker: &mut Ranker, usage: 
                 tier,
                 score: score.saturating_add(bonus),
                 learned,
-                action: Action::Window { index: window.index },
+                action: Action::Window {
+                    index: window.index,
+                },
                 key,
             })
         })

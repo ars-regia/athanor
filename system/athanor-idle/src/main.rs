@@ -206,9 +206,7 @@ fn watch_settings() -> Option<(Watched, watch::Receiver<Prefs>)> {
 
 /// The channel from the GLib thread to the daemon, and the call that publishes `read()`'s value
 /// on it. It holds the latest value only; see `watch_settings`.
-fn prefs_channel(
-    read: impl Fn() -> Prefs + Clone,
-) -> (impl Fn() + Clone, watch::Receiver<Prefs>) {
+fn prefs_channel(read: impl Fn() -> Prefs + Clone) -> (impl Fn() + Clone, watch::Receiver<Prefs>) {
     let (changes, received) = watch::channel(read());
     // `send_replace` stores the value even when the daemon thread has stopped; the process is
     // then exiting.
@@ -558,9 +556,7 @@ mod tests {
         let counter = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
         let (send, mut received) = {
             let counter = counter.clone();
-            prefs_channel(move || {
-                prefs(counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
-            })
+            prefs_channel(move || prefs(counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst)))
         };
         assert_eq!(*received.borrow_and_update(), prefs(0));
         for _ in 0..100_000 {

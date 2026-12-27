@@ -312,7 +312,11 @@ pub(crate) mod tests {
                 connect_to_version(offered, version, Client::connect_wayland);
             assert!(!client.observes_fullscreen(), "not watched yet");
             client.watch_windows().expect("watch the windows");
-            assert_eq!(client.observes_fullscreen(), observed, "{offered:?} {version}");
+            assert_eq!(
+                client.observes_fullscreen(),
+                observed,
+                "{offered:?} {version}"
+            );
         }
     }
 

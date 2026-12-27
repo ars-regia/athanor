@@ -23,6 +23,12 @@ pub(crate) struct About {
 }
 
 impl Page for About {
+    fn leave(&mut self) {}
+
+    fn refusal(&mut self) -> Option<String> {
+        None
+    }
+
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
         let hardware = self.hardware.get_or_insert_with(info::hardware);
         let info = ctx.info.borrow();
@@ -43,7 +49,10 @@ impl Page for About {
                 tr("System"),
                 vec![
                     (tr("System"), ctx.system.map(str::to_owned)),
-                    (tr("System integrity"), Some(trust_text(info.trust.as_ref(), now()))),
+                    (
+                        tr("System integrity"),
+                        Some(trust_text(info.trust.as_ref(), now())),
+                    ),
                 ],
             ),
         ];
@@ -86,7 +95,11 @@ impl Page for About {
 /// system as verified. A refused update is the shield's to say, not About's, so that badge
 /// reads plain "Not verified", as every state that was not read or not trusted does.
 fn trust_text(read: Option<&Result<State, ReadError>>, now: i64) -> String {
-    let Some(Ok(state)) = read else {
+    let Some(read) = read else {
+        // The answer is pending: no verdict yet.
+        return tr("Checking\u{2026}");
+    };
+    let Ok(state) = read else {
         return tr("Not verified");
     };
     match athanor_trust_state::badge(state, now) {
@@ -118,7 +131,9 @@ fn trust_text(read: Option<&Result<State, ReadError>>, now: i64) -> String {
 fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX))
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
+        })
 }
 
 #[cfg(test)]
@@ -182,7 +197,11 @@ mod tests {
         ] {
             assert_eq!(trust_text(Some(&read), NOW), not_verified, "{read:?}");
         }
-        assert_eq!(trust_text(None, NOW), not_verified, "not yet read");
+        assert_eq!(
+            trust_text(None, NOW),
+            tr("Checking\u{2026}"),
+            "not yet read"
+        );
     }
 
     #[test]
@@ -209,6 +228,9 @@ mod tests {
     #[test]
     fn a_state_that_is_not_verified_gives_its_reason() {
         let read = Ok(state(Reason::Media.into()));
-        assert_eq!(trust_text(Some(&read), NOW), tr("Not verified: installed from media"));
+        assert_eq!(
+            trust_text(Some(&read), NOW),
+            tr("Not verified: installed from media")
+        );
     }
 }

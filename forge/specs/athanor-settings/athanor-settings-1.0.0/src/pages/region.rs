@@ -9,10 +9,11 @@
 //! of its own to end the session.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use athanor_bus_api::osd1;
-use athanor_i18n::{offered_languages, Offered};
+use athanor_i18n::{offered_languages, Catalog, Offered};
 use athanor_sal::{Event, Kind, Ui, WidgetId};
 use athanor_settings_core::writes::handle;
 use glib::variant::ToVariant;
@@ -56,6 +57,10 @@ struct State {
     system: Option<String>,
     /// The languages `locale -a` lists, read off the main loop once.
     offered: Option<Result<Vec<Offered>, String>>,
+    /// What people call each locale, by its [`normalised`] name.
+    names: HashMap<String, String>,
+    /// The names could not be read: the next visit of the page tries again.
+    unnamed: bool,
     /// Why a read failed.
     unread: Option<String>,
     /// A language or a format changed: it applies at the next login.
@@ -71,6 +76,8 @@ pub struct Region {
     system_bus: Option<gio::DBusConnection>,
     session_bus: Option<gio::DBusConnection>,
     store: Store,
+    /// [`read_language_names`]; a test lends another.
+    namer: fn() -> Result<HashMap<String, String>, String>,
     /// `locale -a` was started: the image's locales do not change while Settings runs.
     listing: bool,
     state: Rc<RefCell<State>>,
@@ -78,6 +85,108 @@ pub struct Region {
     bound: Bound<Control>,
     /// The locales each drop-down was drawn with, in order.
     choices: Vec<(Control, Vec<String>)>,
+    /// The failures, of the listing and of the reads, as drawn last: a new one is spoken.
+    failed: [Option<String>; 2],
+    /// Those to speak.
+    unsaid: Vec<String>,
+}
+
+/// The language and country of each locale as people call them, keyed by [`normalised`] name,
+/// from `listing`, what `locale -av` prints, and `all`, what `locale -a` prints, each word as
+/// `translate` gives it from an iso-codes catalog.
+fn language_names(
+    listing: &str,
+    all: &str,
+    translate: impl Fn(&str, &str) -> String,
+) -> HashMap<String, String> {
+    let mut entries: Vec<(&str, &str, &str)> = Vec::new();
+    for line in listing.lines() {
+        if let Some(rest) = line.strip_prefix("locale: ") {
+            entries.push((rest.split_whitespace().next().unwrap_or_default(), "", ""));
+        } else if let (Some((key, value)), Some(entry)) = (line.split_once('|'), entries.last_mut())
+        {
+            match key.trim() {
+                "language" => entry.1 = value.trim(),
+                "territory" => entry.2 = value.trim(),
+                _ => {}
+            }
+        }
+    }
+    entries
+        .into_iter()
+        .filter(|(_, language, _)| !language.is_empty())
+        .filter_map(|(printed, language, territory)| {
+            // `locale -av` cuts a name at 15 characters: the whole one is the only name that
+            // starts so, and with two of them the entry names neither.
+            let locale = if printed.len() < 15 {
+                printed
+            } else {
+                let mut whole = all.lines().filter(|name| name.starts_with(printed));
+                match (whole.next(), whole.next()) {
+                    (Some(name), None) => name,
+                    _ => return None,
+                }
+            };
+            let mut name = translate("iso_639-3", language);
+            // glibc says "Swiss High German" or "British English"; iso-codes knows the last word.
+            if name == language {
+                if let Some(last) = language.rsplit(' ').next() {
+                    let word = translate("iso_639-3", last);
+                    if word != last {
+                        name = word;
+                    }
+                }
+            }
+            let first = name.split(';').next().unwrap_or_default();
+            let mut chars = first.chars();
+            let mut name: String = chars
+                .next()
+                .into_iter()
+                .flat_map(char::to_uppercase)
+                .chain(chars)
+                .collect();
+            let mut inside = Vec::new();
+            if !territory.is_empty() {
+                inside.push(translate("iso_3166-1", territory));
+            }
+            if let Some((_, modifier)) = locale.split_once('@') {
+                inside.push(modifier.to_owned());
+            }
+            if !inside.is_empty() {
+                name = format!("{name} ({})", inside.join(", "));
+            }
+            Some((normalised(locale), name))
+        })
+        .collect()
+}
+
+/// [`language_names`] of the image's locales, in the interface's language.
+fn read_language_names() -> Result<HashMap<String, String>, String> {
+    let locale = |argument: &str| {
+        let listed = std::process::Command::new("/usr/bin/locale")
+            .arg(argument)
+            .output()
+            .map_err(|error| error.to_string())?;
+        if !listed.status.success() {
+            return Err(format!("locale {argument}: {}", listed.status));
+        }
+        Ok(String::from_utf8_lossy(&listed.stdout).into_owned())
+    };
+    let (listing, all) = (locale("-av")?, locale("-a")?);
+    let catalogs = ["iso_639-3", "iso_3166-1"].map(|domain| {
+        let catalog = Catalog::load(domain).unwrap_or_else(|(path, error)| {
+            tracing::warn!(%error, path = %path.display(), "names stay in English");
+            Catalog::empty()
+        });
+        (domain, catalog)
+    });
+    Ok(language_names(&listing, &all, |domain, word| {
+        catalogs
+            .iter()
+            .find(|(each, _)| *each == domain)
+            .map_or(word, |(_, catalog)| catalog.tr(word))
+            .to_owned()
+    }))
 }
 
 /// The page, on the system and session buses and the default GSettings.
@@ -137,11 +246,14 @@ impl Region {
             system_bus,
             session_bus,
             store,
+            namer: read_language_names,
             listing: false,
             state: Rc::new(RefCell::new(state)),
             started: false,
             bound: Bound::default(),
             choices: Vec::new(),
+            failed: [None, None],
+            unsaid: Vec::new(),
         }
     }
 
@@ -176,23 +288,30 @@ impl Region {
         });
         let (state, notify) = (self.state.clone(), dirty.clone());
         sysbus::system(&self.system_bus, move |bus| match bus {
-            Ok(bus) => sysbus::property(&bus, LOCALED, LOCALED_PATH, LOCALED, "Locale", move |locale| {
-                let mut state = state.borrow_mut();
-                match locale {
-                    Ok(list) => {
-                        state.system = strings(&list, "Locale")
-                            .unwrap_or_else(|error| {
-                                tracing::error!(%error, "localed's locale is not readable");
-                                Vec::new()
-                            })
-                            .iter()
-                            .find_map(|entry| entry.strip_prefix("LANG=").map(str::to_owned))
-                            .or_else(|| Some(String::new()));
+            Ok(bus) => sysbus::property(
+                &bus,
+                LOCALED,
+                LOCALED_PATH,
+                LOCALED,
+                "Locale",
+                move |locale| {
+                    let mut state = state.borrow_mut();
+                    match locale {
+                        Ok(list) => {
+                            state.system = strings(&list, "Locale")
+                                .unwrap_or_else(|error| {
+                                    tracing::error!(%error, "localed's locale is not readable");
+                                    Vec::new()
+                                })
+                                .iter()
+                                .find_map(|entry| entry.strip_prefix("LANG=").map(str::to_owned))
+                                .or_else(|| Some(String::new()));
+                        }
+                        Err(error) => state.unread = Some(error),
                     }
-                    Err(error) => state.unread = Some(error),
-                }
-                notify.notify();
-            }),
+                    notify.notify();
+                },
+            ),
             Err(error) => {
                 state.borrow_mut().unread = Some(error);
                 notify.notify();
@@ -213,20 +332,25 @@ impl Region {
         note: String,
         current: &str,
     ) {
-        let mut locales: Vec<(String, String)> = match &self.state.borrow().offered {
-            Some(Ok(offered)) => offered
-                .iter()
+        let state = self.state.borrow();
+        let mut locales: Vec<(String, String)> = match &state.offered {
+            Some(Ok(offered)) => sorted(offered, &state.names)
                 .map(|each| (each.locale.clone(), mark(each.complete)))
                 .collect(),
             _ => Vec::new(),
         };
-        if !current.is_empty() && !locales.iter().any(|(locale, _)| same_locale(locale, current)) {
+        if !current.is_empty()
+            && !locales
+                .iter()
+                .any(|(locale, _)| same_locale(locale, current))
+        {
             locales.insert(0, (current.to_owned(), mark(false)));
         }
         let labels: Vec<String> = locales
             .iter()
-            .map(|(locale, mark)| format!("{locale} ({mark})"))
+            .map(|(locale, mark)| format!("{} — {mark}", called(&state.names, locale)))
             .collect();
+        drop(state);
         let items: Vec<&str> = labels.iter().map(String::as_str).collect();
         let selected = locales
             .iter()
@@ -239,8 +363,10 @@ impl Region {
         };
         self.bound
             .drop_down(ui, parent, ctx.look, spec, &items, selected);
-        self.choices
-            .push((control, locales.into_iter().map(|(locale, _)| locale).collect()));
+        self.choices.push((
+            control,
+            locales.into_iter().map(|(locale, _)| locale).collect(),
+        ));
     }
 
     fn group(ctx: &Ctx, ui: &mut Ui, parent: WidgetId, name: &str) -> WidgetId {
@@ -320,42 +446,57 @@ impl Region {
         sysbus::system(&self.system_bus, move |bus| match bus {
             Ok(bus) => {
                 let sender = bus.clone();
-                sysbus::property(&bus, LOCALED, LOCALED_PATH, LOCALED, "Locale", move |held| {
-                    // A value that does not decode is no empty set: SetLocale would wipe it.
-                    let held = match held.and_then(|held| strings(&held, "Locale")) {
-                        Ok(held) => held,
-                        Err(error) => {
-                            Self::answered(&state, &dirty, Control::SystemLanguage, Err(error), |_| {});
-                            return;
-                        }
-                    };
-                    let mut entries: Vec<String> = held
-                        .into_iter()
-                        .filter(|entry| !entry.starts_with("LANG="))
-                        .collect();
-                    entries.insert(0, format!("LANG={choice}"));
-                    let language = choice.clone();
-                    sysbus::call(
-                        &sender,
-                        LOCALED,
-                        LOCALED_PATH,
-                        LOCALED,
-                        "SetLocale",
-                        Some((entries, true).to_variant()),
-                        true,
-                        move |reply| {
-                            Self::answered(
-                                &state,
-                                &dirty,
-                                Control::SystemLanguage,
-                                reply.map(|_| ()),
-                                |state| state.system = Some(language),
-                            );
-                        },
-                    );
-                });
+                sysbus::property(
+                    &bus,
+                    LOCALED,
+                    LOCALED_PATH,
+                    LOCALED,
+                    "Locale",
+                    move |held| {
+                        // A value that does not decode is no empty set: SetLocale would wipe it.
+                        let held = match held.and_then(|held| strings(&held, "Locale")) {
+                            Ok(held) => held,
+                            Err(error) => {
+                                Self::answered(
+                                    &state,
+                                    &dirty,
+                                    Control::SystemLanguage,
+                                    Err(error),
+                                    |_| {},
+                                );
+                                return;
+                            }
+                        };
+                        let mut entries: Vec<String> = held
+                            .into_iter()
+                            .filter(|entry| !entry.starts_with("LANG="))
+                            .collect();
+                        entries.insert(0, format!("LANG={choice}"));
+                        let language = choice.clone();
+                        sysbus::call(
+                            &sender,
+                            LOCALED,
+                            LOCALED_PATH,
+                            LOCALED,
+                            "SetLocale",
+                            Some((entries, true).to_variant()),
+                            true,
+                            move |reply| {
+                                Self::answered(
+                                    &state,
+                                    &dirty,
+                                    Control::SystemLanguage,
+                                    reply.map(|_| ()),
+                                    |state| state.system = Some(language),
+                                );
+                            },
+                        );
+                    },
+                );
             }
-            Err(error) => Self::answered(&state, &dirty, Control::SystemLanguage, Err(error), |_| {}),
+            Err(error) => {
+                Self::answered(&state, &dirty, Control::SystemLanguage, Err(error), |_| {})
+            }
         });
     }
 
@@ -374,8 +515,20 @@ impl Region {
     /// Lists the locales on a worker thread, and draws the page again with the answer: `locale
     /// -a` is a process, and the main loop is Sal's.
     fn list_languages(&self, dirty: &Notifier) {
-        let (state, notify) = (self.state.clone(), dirty.clone());
+        let (state, notify, namer) = (self.state.clone(), dirty.clone(), self.namer);
         glib::spawn_future_local(async move {
+            let names = gio::spawn_blocking(namer)
+                .await
+                .map_err(|_| "the listing stopped".to_owned())
+                .and_then(|names| names);
+            {
+                let mut state = state.borrow_mut();
+                state.unnamed = names.is_err();
+                match names {
+                    Ok(names) => state.names = names,
+                    Err(error) => tracing::error!(%error, "languages are shown by their codes"),
+                }
+            }
             let listed = gio::spawn_blocking(offered_languages)
                 .await
                 .map_err(|_| "the listing stopped".to_owned())
@@ -422,6 +575,26 @@ impl Region {
     }
 }
 
+/// What `locale` is called, or its own name when the image does not list it.
+fn called(names: &HashMap<String, String>, locale: &str) -> String {
+    names
+        .get(&normalised(locale))
+        .map_or_else(|| locale.to_owned(), Clone::clone)
+}
+
+/// `offered`, the complete languages first (LN4), then by name.
+fn sorted<'a>(
+    offered: &'a [Offered],
+    names: &HashMap<String, String>,
+) -> impl Iterator<Item = &'a Offered> {
+    let mut sorted: Vec<&Offered> = offered.iter().collect();
+    sorted.sort_by_cached_key(|each| {
+        let name = names.get(&normalised(&each.locale));
+        (!each.complete, name.map(glib::CollationKey::from))
+    });
+    sorted.into_iter()
+}
+
 /// A property's list of strings, or why it is not one.
 fn strings(value: &glib::Variant, name: &str) -> Result<Vec<String>, String> {
     value
@@ -435,8 +608,16 @@ fn normalised(locale: &str) -> String {
     match locale.split_once('.') {
         Some((name, codeset)) => {
             let (codeset, modifier) = codeset.split_once('@').unwrap_or((codeset, ""));
-            let at = if modifier.is_empty() { String::new() } else { format!("@{modifier}") };
-            format!("{}.{}{at}", name.to_lowercase(), codeset.replace('-', "").to_lowercase())
+            let at = if modifier.is_empty() {
+                String::new()
+            } else {
+                format!("@{modifier}")
+            };
+            format!(
+                "{}.{}{at}",
+                name.to_lowercase(),
+                codeset.replace('-', "").to_lowercase()
+            )
         }
         None => locale.to_lowercase(),
     }
@@ -457,6 +638,31 @@ fn mark(complete: bool) -> String {
 }
 
 impl Page for Region {
+    fn leave(&mut self) {
+        self.bound.saved();
+        self.started = false;
+        self.failed = [None, None];
+        let mut state = self.state.borrow_mut();
+        (state.unread, state.refused, state.saved) = (None, None, None);
+        let again = state.unnamed || matches!(state.offered, Some(Err(_)));
+        // One still in flight is left to answer.
+        if again && state.offered.is_some() {
+            state.offered = None;
+            self.listing = false;
+        }
+    }
+
+    fn refusal(&mut self) -> Option<String> {
+        if !self.unsaid.is_empty() {
+            return Some(std::mem::take(&mut self.unsaid).join(" "));
+        }
+        let text = self.bound.refusal()?;
+        Some(match self.bound.error(Control::LogOut) {
+            Some(error) => tr("Cannot log out: {}").replacen("{}", error, 1),
+            None => text,
+        })
+    }
+
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
         self.bound.clear_controls();
         self.choices.clear();
@@ -493,17 +699,27 @@ impl Page for Region {
         let view = ui.scroll(column, VIEW_HEIGHT);
         let body = row::column(ui, view);
 
-        if let Some(Err(error)) = &offered {
-            tracing::error!(%error, "the languages are not listed");
-            let text = tr("The languages cannot be listed: {}").replacen("{}", error, 1);
-            let label = ui.add(body, Kind::Label(text));
+        let failed = [
+            offered
+                .as_ref()
+                .and_then(|listed| listed.as_ref().err())
+                .map(|error| {
+                    tracing::error!(%error, "the languages are not listed");
+                    tr("The languages cannot be listed: {}").replacen("{}", error, 1)
+                }),
+            unread.map(|error| {
+                tr("The language settings cannot be read: {}").replacen("{}", &error, 1)
+            }),
+        ];
+        for (text, last) in failed.iter().zip(&self.failed) {
+            let Some(text) = text else { continue };
+            if last.as_ref() != Some(text) {
+                self.unsaid.push(text.clone());
+            }
+            let label = ui.add(body, Kind::Label(text.clone()));
             ctx.look.note(ui, label);
         }
-        if let Some(error) = unread {
-            let text = tr("The language settings cannot be read: {}").replacen("{}", &error, 1);
-            let label = ui.add(body, Kind::Label(text));
-            ctx.look.note(ui, label);
-        }
+        self.failed = failed;
 
         if let Some(languages) = &languages {
             let group = Self::group(ctx, ui, body, &tr("Language"));
@@ -543,8 +759,9 @@ impl Page for Region {
         if let Some(region) = region {
             let group = Self::group(ctx, ui, body, &tr("Formats"));
             let mut locales = vec![String::new()];
+            let names = self.state.borrow().names.clone();
             if let Some(Ok(offered)) = &offered {
-                locales.extend(offered.iter().map(|each| each.locale.clone()));
+                locales.extend(sorted(offered, &names).map(|each| each.locale.clone()));
             }
             if !locales.iter().any(|each| same_locale(each, &region)) {
                 locales.push(region.clone());
@@ -555,7 +772,7 @@ impl Page for Region {
                     if locale.is_empty() {
                         tr("Same as the language")
                     } else {
-                        locale.clone()
+                        called(&names, locale)
                     }
                 })
                 .collect();
@@ -636,18 +853,26 @@ mod tests {
 </schema></schemalist>"#;
 
     fn offered() -> Vec<Offered> {
-        [("en_US.utf8", true), ("it_IT.utf8", true), ("de_DE.utf8", false)]
-            .into_iter()
-            .map(|(locale, complete)| Offered {
-                locale: locale.to_owned(),
-                complete,
-            })
-            .collect()
+        [
+            ("en_US.utf8", true),
+            ("it_IT.utf8", true),
+            ("de_DE.utf8", false),
+        ]
+        .into_iter()
+        .map(|(locale, complete)| Offered {
+            locale: locale.to_owned(),
+            complete,
+        })
+        .collect()
     }
 
     /// A page on the fake services and a private keyfile, drawn once the services answered.
     fn ready(name: &str) -> (Region, Fake, Harness, testing::Private) {
-        let private = testing::private(name, &[("org.gnome.system.locale.gschema.xml", SCHEMA)], "/");
+        let private = testing::private(
+            name,
+            &[("org.gnome.system.locale.gschema.xml", SCHEMA)],
+            "/",
+        );
         let fake = start(name);
         let mut page = Region::new(
             Some(fake.client.clone()),
@@ -686,7 +911,10 @@ mod tests {
         let state = page.state.clone();
         pump(|| state.borrow().changed);
         harness.draw(&mut page);
-        assert!(page.bound.widget(Control::LogOut).is_some(), "Log Out is offered");
+        assert!(
+            page.bound.widget(Control::LogOut).is_some(),
+            "Log Out is offered"
+        );
     }
 
     #[test]
@@ -774,7 +1002,10 @@ mod tests {
             .find(|(control, _)| *control == Control::UserLanguage)
             .expect("the language row");
         assert_eq!(
-            locales.iter().filter(|each| same_locale(each, "en_US.utf8")).count(),
+            locales
+                .iter()
+                .filter(|each| same_locale(each, "en_US.utf8"))
+                .count(),
             1,
             "no duplicate entry for the stored spelling"
         );
@@ -802,7 +1033,10 @@ mod tests {
         harness.draw(&mut page);
         assert!(page.bound.error(Control::LogOut).is_some());
         assert!(
-            harness.labels().iter().any(|label| label.starts_with("Cannot log out: ")),
+            harness
+                .labels()
+                .iter()
+                .any(|label| label.starts_with("Cannot log out: ")),
             "the row says it is the log-out that failed"
         );
     }
@@ -826,7 +1060,9 @@ mod tests {
     fn a_region_in_another_spelling_is_not_listed_twice() {
         let (mut page, _fake, mut harness, private) = ready("region-formats");
         let key = handle::<String>(PAGE, LOCALE_SCHEMA, "region").expect("the key");
-        page.store.write(&key, "it_IT.UTF-8".to_owned()).expect("written");
+        page.store
+            .write(&key, "it_IT.UTF-8".to_owned())
+            .expect("written");
         harness.draw(&mut page);
         let (_, locales) = page
             .choices
@@ -834,7 +1070,10 @@ mod tests {
             .find(|(control, _)| *control == Control::Format)
             .expect("the formats row");
         assert_eq!(
-            locales.iter().filter(|each| same_locale(each, "it_IT.utf8")).count(),
+            locales
+                .iter()
+                .filter(|each| same_locale(each, "it_IT.utf8"))
+                .count(),
             1
         );
         drop(private);
@@ -848,11 +1087,212 @@ mod tests {
         let state = page.state.clone();
         pump(|| state.borrow().refused.is_some());
         harness.draw(&mut page);
-        assert!(calls(&fake, "SetLocale").is_empty(), "no SetLocale with an empty set");
+        assert!(
+            calls(&fake, "SetLocale").is_empty(),
+            "no SetLocale with an empty set"
+        );
         assert!(page.bound.error(Control::SystemLanguage).is_some());
         assert!(harness
             .labels()
             .iter()
             .any(|label| label.contains("not a list of strings")));
+    }
+
+    /// M16f: an error read once goes when the page is left.
+    #[test]
+    fn leaving_the_page_forgets_its_errors() {
+        let (mut page, fake, mut harness, _private) = ready("region-leave");
+        fake.deny.set(true);
+        harness.choose(&mut page, "Language", 1);
+        let state = page.state.clone();
+        pump(|| state.borrow().refused.is_some());
+        harness.draw(&mut page);
+        state.borrow_mut().unread = Some("a failure".to_owned());
+        page.leave();
+        fake.deny.set(false);
+        harness.draw(&mut page);
+        assert!(page.bound.error(Control::UserLanguage).is_none());
+        assert!(!harness
+            .labels()
+            .iter()
+            .any(|label| label.contains("cannot be read")));
+    }
+
+    /// M17f: a locale is called by its language and country, in the interface's language.
+    #[test]
+    fn a_language_is_named_as_people_know_it() {
+        let entry = |locale: &str, language: &str, territory: &str| {
+            format!("locale: {locale}      archive: /usr/lib/locale/locale-archive\n-----\n    title | x\n language | {language}\nterritory | {territory}\n")
+        };
+        let listing = [
+            entry("it_IT.utf8", "Italian", "Italy"),
+            entry("de_CH.utf8", "Swiss High German", "Switzerland"),
+            entry("ca_ES.utf8", "Catalan", "Spain"),
+            entry("ca_ES.utf8@vale", "Catalan", "Spain"),
+        ]
+        .join("\n");
+        let all = "ca_ES.utf8\nca_ES.utf8@valencia\n";
+        let names = language_names(&listing, all, |domain, word| {
+            match (domain, word) {
+                ("iso_639-3", "Italian") => "italiano",
+                ("iso_639-3", "German") => "tedesco",
+                ("iso_639-3", "Catalan") => "catalano",
+                ("iso_3166-1", "Italy") => "Italia",
+                ("iso_3166-1", "Switzerland") => "Svizzera",
+                ("iso_3166-1", "Spain") => "Spagna",
+                _ => word,
+            }
+            .to_owned()
+        });
+        let name = |locale: &str| names.get(&normalised(locale)).map(String::as_str);
+        assert_eq!(name("it_IT.utf8"), Some("Italiano (Italia)"));
+        assert_eq!(name("de_CH.utf8"), Some("Tedesco (Svizzera)"));
+        assert_eq!(name("ca_ES.utf8"), Some("Catalano (Spagna)"));
+        assert_eq!(
+            name("ca_ES.utf8@valencia"),
+            Some("Catalano (Spagna, valencia)")
+        );
+    }
+
+    /// `locale -av` cuts a name at 15 characters; `locale -a` has it whole. The entries are as
+    /// glibc 2.44 prints them.
+    #[test]
+    fn a_name_the_listing_cuts_is_found_by_the_whole_names() {
+        let listing = "\
+locale: be_BY.utf8@lati archive: /usr/lib/locale/locale-archive
+-------------------------------------------------------------------------------
+ language | Belarusian
+territory | Belarus
+
+locale: ca_ES.utf8@vale archive: /usr/lib/locale/locale-archive
+-------------------------------------------------------------------------------
+ language | Catalan
+territory | Spain
+
+locale: de_DE.iso885915 archive: /usr/lib/locale/locale-archive
+-------------------------------------------------------------------------------
+ language | German
+territory | Germany
+
+locale: uz_UZ.utf8@cyri archive: /usr/lib/locale/locale-archive
+-------------------------------------------------------------------------------
+ language | Uzbek
+territory | Uzbekistan
+";
+        let all = "be_BY.utf8\nbe_BY.utf8@latin\nca_ES.utf8\nca_ES.utf8@valencia\n\
+                   de_DE.iso885915@euro\nuz_UZ.utf8\nuz_UZ.utf8@cyrillic\n";
+        let names = language_names(listing, all, |_, word| word.to_owned());
+        let name = |locale: &str| names.get(&normalised(locale)).map(String::as_str);
+        assert_eq!(
+            name("be_BY.utf8@latin"),
+            Some("Belarusian (Belarus, latin)")
+        );
+        assert_eq!(
+            name("ca_ES.utf8@valencia"),
+            Some("Catalan (Spain, valencia)")
+        );
+        assert_eq!(name("de_DE.iso885915@euro"), Some("German (Germany, euro)"));
+        assert_eq!(
+            name("uz_UZ.utf8@cyrillic"),
+            Some("Uzbek (Uzbekistan, cyrillic)")
+        );
+
+        // Two locales that share the 15 characters: neither takes a name that may be the
+        // other's.
+        let all = "ca_ES.utf8@valencia\nca_ES.utf8@valenciano\n";
+        let names = language_names(listing, all, |_, word| word.to_owned());
+        assert!(!names.contains_key(&normalised("ca_ES.utf8@valencia")));
+        assert!(!names.contains_key(&normalised("ca_ES.utf8@valenciano")));
+        assert!(!names.contains_key(&normalised("ca_ES.utf8@vale")));
+    }
+
+    #[test]
+    fn a_failed_read_or_listing_is_spoken_once_and_again_when_it_fails_again() {
+        let private = testing::private(
+            "region-spoken",
+            &[("org.gnome.system.locale.gschema.xml", SCHEMA)],
+            "/",
+        );
+        let fake = start("region-spoken");
+        fake.deny.set(true);
+        let mut page = Region::new(
+            Some(fake.client.clone()),
+            Some(fake.client.clone()),
+            private.store(),
+            Some(offered()),
+        );
+        let failed = || Some(Err("no locale".to_owned()));
+        page.state.borrow_mut().offered = failed();
+        let mut harness = Harness::new();
+        // What a draw speaks, "-" for nothing.
+        let spoken = |harness: &mut Harness, page: &mut Region| {
+            harness.ui.announce("-", athanor_sal::Priority::Polite);
+            harness.draw(page);
+            harness
+                .ui
+                .announcement()
+                .map(|(text, _)| text.to_owned())
+                .unwrap_or_default()
+        };
+        let state = page.state.clone();
+        for visit in ["first", "second"] {
+            state.borrow_mut().offered = failed();
+            let said = spoken(&mut harness, &mut page);
+            assert_eq!(said, "The languages cannot be listed: no locale", "{visit}");
+            pump(|| state.borrow().unread.is_some());
+            let said = spoken(&mut harness, &mut page);
+            assert!(
+                said.starts_with("The language settings cannot be read: "),
+                "{visit}: {said}"
+            );
+            assert_eq!(spoken(&mut harness, &mut page), "-", "not at every redraw");
+            page.leave();
+        }
+    }
+
+    #[test]
+    fn names_that_could_not_be_read_are_read_again_at_the_next_visit() {
+        let private = testing::private(
+            "region-names",
+            &[("org.gnome.system.locale.gschema.xml", SCHEMA)],
+            "/",
+        );
+        let fake = start("region-names");
+        let mut page = Region::new(
+            Some(fake.client.clone()),
+            Some(fake.client.clone()),
+            private.store(),
+            None,
+        );
+        page.namer = || Err("no names".to_owned());
+        let mut harness = Harness::new();
+        harness.draw(&mut page);
+        let state = page.state.clone();
+        pump(|| state.borrow().offered.is_some());
+        assert!(
+            matches!(state.borrow().offered, Some(Ok(_))),
+            "the languages are listed"
+        );
+
+        page.leave();
+        page.namer = || Ok([("x".to_owned(), "X".to_owned())].into());
+        harness.draw(&mut page);
+        pump(|| !state.borrow().names.is_empty());
+    }
+
+    #[test]
+    fn names_are_ordered_as_the_language_collates_them() {
+        athanor_i18n::use_time_and_collation_locale(c"it_IT.UTF-8").expect("the rig has it_IT");
+        let offered = ["zu_ZA.utf8", "ee_GH.utf8"].map(|locale| Offered {
+            locale: locale.to_owned(),
+            complete: true,
+        });
+        let names = [("zu_ZA.utf8", "Zulu"), ("ee_GH.utf8", "Éwé")]
+            .map(|(locale, name)| (normalised(locale), name.to_owned()))
+            .into();
+        let order: Vec<&str> = sorted(&offered, &names)
+            .map(|each| each.locale.as_str())
+            .collect();
+        assert_eq!(order, ["ee_GH.utf8", "zu_ZA.utf8"]);
     }
 }

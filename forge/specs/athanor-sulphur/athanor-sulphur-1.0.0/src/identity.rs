@@ -105,10 +105,7 @@ impl Privilege {
         (Self::A11y, "athanor_a11y_manager_v1"),
         (Self::ExtDataControl, "ext_data_control_manager_v1"),
         (Self::WlrDataControl, "zwlr_data_control_manager_v1"),
-        (
-            Self::WorkspaceTiling,
-            "athanor_workspace_tiling_manager_v1",
-        ),
+        (Self::WorkspaceTiling, "athanor_workspace_tiling_manager_v1"),
         (Self::WorkspaceControls, "athanor_workspace_manager_v1"),
         (Self::DockOverlap, "athanor_dock_overlap_manager_v1"),
         (Self::Material, "athanor_material_manager_v1"),
@@ -344,14 +341,12 @@ fn names_unit(grant: &str, unit: &str) -> bool {
 /// admits the process as the main process of its unit, defined beneath `/usr/lib/systemd/user`
 /// (doc_own_stack.md OS4). Each entry is the executable and the unit of its line, then why that
 /// unit is transient; a new transient line that is not listed here is refused.
-pub(crate) const TRANSIENT: [(&str, &str, &str); 1] = [
-    (
-        "/usr/bin/cosmic-randr",
-        "app-athanor-com.system76.CosmicSettings*@.service",
-        "the launcher starts Settings and each of its pages in a transient unit of its own, in \
+pub(crate) const TRANSIENT: [(&str, &str, &str); 1] = [(
+    "/usr/bin/cosmic-randr",
+    "app-athanor-com.system76.CosmicSettings*@.service",
+    "the launcher starts Settings and each of its pages in a transient unit of its own, in \
          which Settings runs cosmic-randr (privileged-clients, cosmic-randr's line; #880)",
-    ),
-];
+)];
 
 /// Whether the allow-list's line of `executable` and `unit` is one of [`TRANSIENT`].
 fn transient(executable: &Path, unit: &str) -> bool {
@@ -594,7 +589,10 @@ mod tests {
             executable: "/usr/bin/sh".into(),
             ..bar()
         };
-        assert!(list.grants(&other_executable, BAR_PID, &Files).all().is_empty());
+        assert!(list
+            .grants(&other_executable, BAR_PID, &Files)
+            .all()
+            .is_empty());
         let other_unit = Identity {
             unit: Some("app-sh.scope".into()),
             ..bar()
@@ -618,7 +616,8 @@ mod tests {
         );
         let other = AllowList::parse(BAR).expect("allow-list");
         assert!(!other
-            .grants(&bar(), BAR_PID, &Files).all()
+            .grants(&bar(), BAR_PID, &Files)
+            .all()
             .contains(&Privilege::TrustedPrompt));
     }
 
@@ -634,11 +633,13 @@ mod tests {
     fn a_missing_or_unreadable_allow_list_grants_nothing() {
         let missing = Path::new("/nonexistent/athanor/privileged-clients");
         assert!(AllowList::load(missing)
-            .grants(&bar(), BAR_PID, &Files).all()
+            .grants(&bar(), BAR_PID, &Files)
+            .all()
             .is_empty());
         // A directory cannot be read as a file.
         assert!(AllowList::load(Path::new("/"))
-            .grants(&bar(), BAR_PID, &Files).all()
+            .grants(&bar(), BAR_PID, &Files)
+            .all()
             .is_empty());
     }
 
@@ -660,7 +661,10 @@ mod tests {
             std::fs::write(&path, format!("{BAR}{bad}")).expect("write");
             let loaded = AllowList::load(&path);
             std::fs::remove_file(&path).expect("remove");
-            assert!(loaded.grants(&bar(), BAR_PID, &Files).all().is_empty(), "{bad}");
+            assert!(
+                loaded.grants(&bar(), BAR_PID, &Files).all().is_empty(),
+                "{bad}"
+            );
         }
     }
 
@@ -1133,7 +1137,10 @@ mod tests {
         LIBEXEC_CLIENTS
             .iter()
             .find(|(client, _, _)| *client == name)
-            .map_or_else(|| PathBuf::from(format!("/usr/bin/{name}")), |(_, path, _)| PathBuf::from(path))
+            .map_or_else(
+                || PathBuf::from(format!("/usr/bin/{name}")),
+                |(_, path, _)| PathBuf::from(path),
+            )
     }
 
     #[test]
@@ -1145,7 +1152,10 @@ mod tests {
                 unit.lines().any(|line| line == format!("ExecStart={path}")),
                 "{client}: its unit does not start {path}"
             );
-            assert!(SHELL_CLIENTS.iter().any(|(name, _, _)| *name == client), "{client}");
+            assert!(
+                SHELL_CLIENTS.iter().any(|(name, _, _)| *name == client),
+                "{client}"
+            );
         }
     }
 
@@ -1275,7 +1285,10 @@ mod tests {
             executable: "/usr/bin/cosmic-greeter".into(),
             unit: Some("cosmic-greeter-locker.scope".into()),
         };
-        assert!(!transient(&locker.executable, "cosmic-greeter-locker.scope"));
+        assert!(!transient(
+            &locker.executable,
+            "cosmic-greeter-locker.scope"
+        ));
         assert_eq!(shipped.grants(&locker, BAR_PID, &Any), Grants::default());
         let randr = Identity {
             executable: "/usr/bin/cosmic-randr".into(),
@@ -1317,10 +1330,17 @@ mod tests {
     fn unit_files(dir: &Path, found: &mut Vec<(String, Vec<String>)>) {
         for entry in std::fs::read_dir(dir).expect("read_dir") {
             let path = entry.expect("entry").path();
-            let name = path.file_name().expect("name").to_string_lossy().into_owned();
+            let name = path
+                .file_name()
+                .expect("name")
+                .to_string_lossy()
+                .into_owned();
             if path.is_dir() {
                 // Build output and scratch: no file of the image is there.
-                if !matches!(name.as_str(), "target" | ".git" | ".scratch" | "node_modules") {
+                if !matches!(
+                    name.as_str(),
+                    "target" | ".git" | ".scratch" | "node_modules"
+                ) {
                     unit_files(&path, found);
                 }
             } else if name.ends_with(".service") {

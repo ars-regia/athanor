@@ -17,7 +17,15 @@ pub fn hints(data: &[u8]) -> Setup {
     };
     let [app, icon, summary, body, action_text] = crate::fields::<5>(data);
     let actions: Vec<&str> = action_text.split('\n').collect();
-    let _ = notifications::content(&app, &icon, &summary, &body, &actions, hints, i32::try_from(data.len()).unwrap_or(-1));
+    let _ = notifications::content(
+        &app,
+        &icon,
+        &summary,
+        &body,
+        &actions,
+        hints,
+        i32::try_from(data.len()).unwrap_or(-1),
+    );
     Ok(())
 }
 
@@ -28,7 +36,8 @@ pub fn image(data: &[u8]) -> Setup {
     let Some((head, tail)) = data.split_at_checked(21) else {
         return Ok(());
     };
-    let field = |at: usize| i32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
+    let field =
+        |at: usize| i32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
     let raw = Raw {
         width: field(0),
         height: field(4),
@@ -40,7 +49,11 @@ pub fn image(data: &[u8]) -> Setup {
     };
     if let Some(accepted) = image::accept(&raw) {
         let (width, height) = (accepted.width as usize, accepted.height as usize);
-        assert_eq!(accepted.rgba.len(), width * height * 4, "an accepted image is width * height RGBA");
+        assert_eq!(
+            accepted.rgba.len(),
+            width * height * 4,
+            "an accepted image is width * height RGBA"
+        );
         assert!(width <= 1024 && height <= 1024);
     }
     Ok(())

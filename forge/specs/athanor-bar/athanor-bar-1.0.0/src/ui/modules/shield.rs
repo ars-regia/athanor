@@ -540,7 +540,7 @@ fn question(request: Request) -> Option<(String, String)> {
 }
 
 /// What the sheet shows: a change of the state draws it again only when this changes, since a
-/// new drawing moves the focus and announces the refusal again.
+/// new drawing announces the refusal again.
 #[derive(Clone, Debug, PartialEq)]
 struct Shown {
     badge: Badge,
@@ -660,7 +660,9 @@ fn build(
     let mut acts = Vec::new();
     let mut switch = None;
     match page.confirm() {
+        // The roots' keys tell the sheet from the question: no focus or press passes between them.
         None => {
+            ui.set_key(Ui::ROOT, "sheet");
             let heading = ui.inline(frame, [0.0, 0.0]);
             ui.set_spacing(heading, Some(HEADING_SPACING));
             // The seal is decoration: the title says it.
@@ -669,15 +671,15 @@ fn build(
             }
             let title = ui.add(heading, Kind::Label(header(shown.badge)));
             ui.set_text_style(title, style.title.clone());
-            match &shown.sheet {
-                Sheet::Unreadable(why) => {
-                    note(&mut ui, frame, &unreadable_words(*why), style);
-                }
-                Sheet::Read(rows) => {
-                    for line in lines(rows) {
-                        note(&mut ui, frame, &line, style);
-                    }
-                }
+            // The title and the lines change on their own, and the actions below stay the same.
+            ui.set_key(title, "title");
+            let lines = match &shown.sheet {
+                Sheet::Unreadable(why) => vec![unreadable_words(*why)],
+                Sheet::Read(rows) => lines(rows),
+            };
+            for (at, line) in lines.iter().enumerate() {
+                let line = note(&mut ui, frame, line, style);
+                ui.set_key(line, format!("line {at}"));
             }
             if let Some(refusal) = shown.refusal {
                 let words = refusal_words(refusal);
@@ -708,6 +710,7 @@ fn build(
             focus_back(&mut ui, switch, &acts, back_to);
         }
         Some((request, (asked, label))) => {
+            ui.set_key(Ui::ROOT, "question");
             let text = ui.add(frame, Kind::Label(asked));
             wrap(&mut ui, text);
             ui.set_text_style(text, style.title.clone());
@@ -947,6 +950,83 @@ mod tests {
 
     fn acts(widgets: &Widgets) -> Vec<Act> {
         widgets.acts.iter().map(|(_, act)| *act).collect()
+    }
+
+    /// A check that ends changes the title and the lines, over the switch and the actions that
+    /// stay. `Ui::carry` passes the focus by the same match as the accessible objects.
+    #[test]
+    fn the_end_of_a_check_leaves_the_actions_of_the_sheet_the_same() {
+        let sheet = |checked: bool| {
+            let rows = Rows {
+                version: "1.0".into(),
+                build_time: 1_700_000_000,
+                reason: Reason::Signature,
+                last_check: checked.then_some(1_700_100_000),
+                update: UpdateState::Available,
+                error: None,
+                policy_in_force: true,
+                policy_shipped: true,
+                secure_boot_on: true,
+                restart_to_update: true,
+                go_back: true,
+                automatic_security_updates: true,
+                postponed_until: None,
+                postpone_offered: true,
+            };
+            let badge = if checked {
+                Badge::Check
+            } else {
+                Badge::Attention
+            };
+            let sheet = Sheet::Read(rows);
+            let shown = Shown {
+                badge,
+                sheet,
+                ..shown([true; 3])
+            };
+            let (ui, widgets) = built(&shown, Page::Sheet, None);
+            let acts = widgets.acts.iter().map(|(id, _)| *id);
+            let controls: Vec<WidgetId> = widgets.switch.into_iter().chain(acts).collect();
+            (ui, controls)
+        };
+        for at in 0..4 {
+            let (mut before, was) = sheet(false);
+            before.set_focus(Some(was[at]));
+            assert_eq!(before.focus(), Some(was[at]));
+            let (mut after, now) = sheet(true);
+            after.set_focus(None);
+            after.carry(&before);
+            assert_eq!(after.focus(), Some(now[at]), "control {at}");
+        }
+    }
+
+    /// The sheet and the question that takes its place are two views, by their roots' keys: the
+    /// focus on "Restart to update", which both have, never passes from one to the other.
+    #[test]
+    fn the_sheet_and_its_question_are_two_views() {
+        let pages = [
+            (Page::Sheet, "sheet"),
+            (Page::Confirm(Request::Apply), "question"),
+        ];
+        let restart = |widgets: &Widgets| {
+            let mut acts = widgets.acts.iter();
+            let found = acts.find(|(_, act)| {
+                matches!(act, Act::Ask(Request::Apply) | Act::Send(Request::Apply))
+            });
+            found.map(|(button, _)| *button)
+        };
+        for (from, key) in pages {
+            for (to, _) in pages {
+                let (mut before, was) = built(&shown([true; 3]), from, None);
+                before.set_key(Ui::ROOT, key);
+                before.set_focus(restart(&was));
+                assert!(before.focus().is_some());
+                let (mut after, now) = built(&shown([true; 3]), to, None);
+                after.carry(&before);
+                let kept = restart(&now).filter(|_| from == to);
+                assert_eq!(after.focus(), kept, "{from:?} to {to:?}");
+            }
+        }
     }
 
     #[test]

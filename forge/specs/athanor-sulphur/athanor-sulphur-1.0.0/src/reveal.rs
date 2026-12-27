@@ -41,7 +41,11 @@ pub fn bounded(name: &str) -> Option<String> {
     let long = name.chars().nth(NAME_CHARS).is_some();
     let kept: String = name
         .chars()
-        .take(if long { NAME_CHARS.saturating_sub(1) } else { NAME_CHARS })
+        .take(if long {
+            NAME_CHARS.saturating_sub(1)
+        } else {
+            NAME_CHARS
+        })
         .chain(long.then_some(char::REPLACEMENT_CHARACTER))
         .map(|c| {
             if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
@@ -64,9 +68,17 @@ pub fn log_changed(app_id: &str, shown: Option<&str>) {
         .lock()
         .is_ok_and(|mut seen| newly_seen(&mut seen, app_id));
     if first {
-        tracing::info!(?app_id, ?shown, "a security context's app id is shown changed on its plate");
+        tracing::info!(
+            ?app_id,
+            ?shown,
+            "a security context's app id is shown changed on its plate"
+        );
     } else {
-        tracing::debug!(?app_id, ?shown, "a security context's app id is shown changed on its plate");
+        tracing::debug!(
+            ?app_id,
+            ?shown,
+            "a security context's app id is shown changed on its plate"
+        );
     }
 }
 

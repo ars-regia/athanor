@@ -2,7 +2,9 @@
 //! 30; `clipboard.rs`). A child of `fixture`, which owns the compositor and the client they run
 //! against; the selection protocols' client side is here, as user data on each object.
 
-use super::{focused_window, focused_window_in, sandbox, Client, Fake, Local, Running, FIXTURE_ALLOW_LIST};
+use super::{
+    focused_window, focused_window_in, sandbox, Client, Fake, Local, Running, FIXTURE_ALLOW_LIST,
+};
 use crate::identity::{AllowList, FileId, Process};
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, BorrowedFd};
@@ -522,8 +524,8 @@ fn a_primary_selection_reaches_the_client_that_gets_the_focus() {
 /// while locked, and the offer comes when the unlock gives the window the focus back.
 #[test]
 fn a_locked_session_offers_the_primary_selection_to_no_window() {
-    use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_manager_v1;
     use wayland_client::protocol::{wl_compositor, wl_output, wl_shm};
+    use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_manager_v1;
     let mut run = Running::start(None);
     let (mut copier, copier_window) = focused_window(&mut run);
     let (mut pasting, pasting_window) = focused_window(&mut run);
@@ -613,7 +615,13 @@ fn the_next_focus_is_offered_the_primary_selection_when_the_holder_disconnects()
     run.state.focus(&next_window);
     let offer_next = next_devices.offered(&mut next, &mut run, Which::Primary);
     assert_eq!(
-        read(&mut run, &mut next, &offer_next, &mut copier, &copier_devices),
+        read(
+            &mut run,
+            &mut next,
+            &offer_next,
+            &mut copier,
+            &copier_devices
+        ),
         "kept text"
     );
     run.stop();

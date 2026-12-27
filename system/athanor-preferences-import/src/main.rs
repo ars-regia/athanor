@@ -77,7 +77,8 @@ mod tests {
     /// A thread of its own, since Landlock stays.
     #[test]
     fn a_linked_appearance_directory_is_granted_where_it_leads() {
-        let root = std::env::temp_dir().join(format!("athanor-import-grants-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("athanor-import-grants-{}", std::process::id()));
         let (store, dotfiles, beside) = (
             root.join("sulphur"),
             root.join("dotfiles/appearance"),

@@ -63,11 +63,18 @@ struct Floating(Cell<Option<Rectangle<i32, Logical>>>);
 struct Floated(Cell<bool>);
 
 fn floated(window: &Window) -> bool {
-    window.user_data().get::<Floated>().is_some_and(|kept| kept.0.get())
+    window
+        .user_data()
+        .get::<Floated>()
+        .is_some_and(|kept| kept.0.get())
 }
 
 fn set_floated(window: &Window, floats: bool) {
-    window.user_data().get_or_insert(Floated::default).0.set(floats);
+    window
+        .user_data()
+        .get_or_insert(Floated::default)
+        .0
+        .set(floats);
 }
 
 /// D8 in `window`'s pending state, out of its tree: no tiled states, and the size it had
@@ -652,7 +659,10 @@ impl State {
     /// window on top (`refocus`, `focus_top`): handing it back to `window`, as Smithay's own end
     /// of a popup grab does, would send an enter to a window about to be hidden.
     pub(crate) fn dismiss_popups(&mut self, window: &Window) {
-        if let Some(root) = window.toplevel().map(|toplevel| toplevel.wl_surface().clone()) {
+        if let Some(root) = window
+            .toplevel()
+            .map(|toplevel| toplevel.wl_surface().clone())
+        {
             self.dismiss_popups_of(&root);
         }
     }
@@ -666,7 +676,8 @@ impl State {
             }
         }
         if let Some(keyboard) = self.seat.get_keyboard() {
-            let rooted = keyboard.with_grab(|_, grab| grab.start_data().focus.as_ref() == Some(&root));
+            let rooted =
+                keyboard.with_grab(|_, grab| grab.start_data().focus.as_ref() == Some(&root));
             if rooted == Some(true) {
                 keyboard.unset_grab(self);
                 self.set_keyboard_focus(None);
@@ -809,7 +820,12 @@ impl State {
     /// workspaces; the active workspace stays active. False, changing nothing, when `other` is
     /// another output's, when `id` is the workspace kept last, and for a move after it
     /// (decision 32).
-    pub(crate) fn move_workspace(&mut self, id: WorkspaceId, other: WorkspaceId, after: bool) -> bool {
+    pub(crate) fn move_workspace(
+        &mut self,
+        id: WorkspaceId,
+        other: WorkspaceId,
+        after: bool,
+    ) -> bool {
         let Some(strip) = self
             .workspaces
             .iter_mut()
@@ -829,7 +845,9 @@ impl State {
         let Some(at) = strip.list.iter().position(|kept| *kept == other) else {
             return false;
         };
-        strip.list.insert(if after { at.saturating_add(1) } else { at }, id);
+        strip
+            .list
+            .insert(if after { at.saturating_add(1) } else { at }, id);
         strip.active = strip
             .list
             .iter()
@@ -858,7 +876,12 @@ impl State {
     ) -> Option<ExtWorkspaceHandleV1> {
         self.workspace_clients
             .iter()
-            .filter(|bound| bound.manager.client().is_some_and(|own| own.id() == *client))
+            .filter(|bound| {
+                bound
+                    .manager
+                    .client()
+                    .is_some_and(|own| own.id() == *client)
+            })
             .flat_map(|bound| bound.sent.iter())
             .find(|sent| sent.id == id)
             .map(|sent| sent.handle.clone())
@@ -1087,7 +1110,11 @@ impl State {
     /// Every workspace an output shows laid out again, after the outputs or the layer surfaces'
     /// zones changed the area.
     pub(crate) fn fit_tiles(&mut self) {
-        let shown: Vec<WorkspaceId> = self.workspaces.iter().filter_map(Strip::active_id).collect();
+        let shown: Vec<WorkspaceId> = self
+            .workspaces
+            .iter()
+            .filter_map(Strip::active_id)
+            .collect();
         for id in shown {
             self.tile_layout(id);
         }
@@ -1155,7 +1182,9 @@ impl State {
 
     /// The focused window when it holds a tile, its workspace and that workspace's area.
     fn focused_tile(&self) -> Option<(Window, WorkspaceId, Rectangle<i32, Logical>)> {
-        let window = self.focused_window().filter(|window| self.is_tile(window))?;
+        let window = self
+            .focused_window()
+            .filter(|window| self.is_tile(window))?;
         let id = on(&window)?;
         let area = self
             .output_of_workspace(id)

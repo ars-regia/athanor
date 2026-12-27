@@ -10,8 +10,8 @@ use wayland_client::globals::GlobalList;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 
 use crate::connection::{bind, Client, Error, State};
-use crate::night_light;
 use crate::model::{Event as ClientEvent, KeyboardAid, KeyboardAids, ScreenFilter, MAX_AID_DELAY};
+use crate::night_light;
 use crate::protocols::a11y::client::cosmic_a11y_manager_v1::{
     self, CosmicA11yManagerV1, Filter as CosmicFilter,
 };

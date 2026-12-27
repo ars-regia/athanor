@@ -55,11 +55,13 @@ impl Icons {
         let rtl = self.rtl;
         self.images
             .entry((name, size))
-            .or_insert_with(|| match theme.image(&reading(theme, name, size, scale, rtl), size, scale) {
-                Ok(image) => Some(image.tinted(tint)),
-                Err(error) => {
-                    tracing::warn!(icon = name, %error, "the panel's icon is unavailable");
-                    None
+            .or_insert_with(|| {
+                match theme.image(&reading(theme, name, size, scale, rtl), size, scale) {
+                    Ok(image) => Some(image.tinted(tint)),
+                    Err(error) => {
+                        tracing::warn!(icon = name, %error, "the panel's icon is unavailable");
+                        None
+                    }
                 }
             })
             .clone()

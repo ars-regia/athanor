@@ -26,7 +26,9 @@ fn keys() -> &'static [VerifyingKey] {
 /// signature and payload checks instead of stopping at the digest.
 pub fn claims(data: &[u8]) -> Setup {
     if keys().len() != 2 {
-        return Err(std::io::Error::other("the P-256 keys of the test vectors do not load"));
+        return Err(std::io::Error::other(
+            "the P-256 keys of the test vectors do not load",
+        ));
     }
     let Some((&shape, rest)) = data.split_first() else {
         return Ok(());

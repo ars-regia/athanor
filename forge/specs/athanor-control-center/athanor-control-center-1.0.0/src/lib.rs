@@ -18,12 +18,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 4] = [
-        Page::Network,
-        Page::Bluetooth,
-        Page::Audio,
-        Page::Battery,
-    ];
+    pub const ALL: [Page; 4] = [Page::Network, Page::Bluetooth, Page::Audio, Page::Battery];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -273,9 +268,17 @@ mod tests {
         .map(String::from)
         .to_vec();
         expected.extend(paths(&theme));
-        assert_eq!(theme.len(), 3, "the theme's mode and its two built variants");
+        assert_eq!(
+            theme.len(),
+            3,
+            "the theme's mode and its two built variants"
+        );
         assert_eq!(paths(&grants.write), expected);
-        assert_eq!(paths(&grants.devices), ["/dev/rfkill"], "no DRM node: Sal draws on the CPU");
+        assert_eq!(
+            paths(&grants.devices),
+            ["/dev/rfkill"],
+            "no DRM node: Sal draws on the CPU"
+        );
         assert!(
             !grants
                 .write
@@ -362,7 +365,10 @@ mod tests {
         // What main.rs grants is that same directory and no other of the store.
         std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
         let appearance = athanor_sulphur_client::theme::confinement_dir().expect("the grant");
-        let store_dir = Store::from_env().expect("env").dir_for_confinement().expect("store");
+        let store_dir = Store::from_env()
+            .expect("env")
+            .dir_for_confinement()
+            .expect("store");
         let grants = theme_grants();
         assert!(grants.contains(&appearance), "{grants:?}");
         assert!(!grants.contains(&store_dir), "{grants:?}");

@@ -161,7 +161,9 @@ fn confined(state_home: &Path, config_home: &Path) -> Result<MigrationOutcome, B
             // A link that leads nowhere canonicalises to an error: the configuration was removed,
             // and the unit that makes it again leaves a link this program moves at the next login.
             match (fs::canonicalize(&link), fs::canonicalize(&config)) {
-                (Ok(leads_to), Ok(configuration)) if leads_to == configuration => StatePlan::Migrate,
+                (Ok(leads_to), Ok(configuration)) if leads_to == configuration => {
+                    StatePlan::Migrate
+                }
                 _ => StatePlan::Elsewhere,
             }
         }
@@ -193,10 +195,7 @@ fn confined(state_home: &Path, config_home: &Path) -> Result<MigrationOutcome, B
     Ok(MigrationOutcome { state, bar })
 }
 
-fn migrate_bar_config(
-    config: &Path,
-    candidates: &[String],
-) -> Result<BarOutcome, Box<dyn Error>> {
+fn migrate_bar_config(config: &Path, candidates: &[String]) -> Result<BarOutcome, Box<dyn Error>> {
     let bar_dir = config.join(BAR_DIR);
     let mut moved: usize = 0;
     let mut kept_existing: usize = 0;

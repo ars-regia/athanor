@@ -161,7 +161,10 @@ pub(crate) const DEFAULTS: &[(Trigger, Action)] = &[
     (on(SUPER, Keysym::space), Action::NextGroup),
     (on(CTRL | ALT, Keysym::Tab), Action::FocusCycle),
     (on(ALT, Keysym::Tab), Action::Call(&SWITCHER_NEXT)),
-    (on(ALT | SHIFT, Keysym::Tab), Action::Call(&SWITCHER_PREVIOUS)),
+    (
+        on(ALT | SHIFT, Keysym::Tab),
+        Action::Call(&SWITCHER_PREVIOUS),
+    ),
     (on(SUPER, Keysym::c), Action::Call(&CONTROL_CENTER)),
     (on(SUPER, Keysym::a), Action::Call(&LIBRARY)),
     (on(SUPER, Keysym::w), Action::Call(&OVERVIEW)),
@@ -178,14 +181,35 @@ pub(crate) const DEFAULTS: &[(Trigger, Action)] = &[
         on(SUPER | CTRL, Keysym::XF86_TouchpadToggle),
         Action::TouchpadToggle,
     ),
-    (on(0, Keysym::XF86_AudioRaiseVolume), Action::Call(&VOLUME_UP)),
-    (on(0, Keysym::XF86_AudioLowerVolume), Action::Call(&VOLUME_DOWN)),
-    (on(0, Keysym::XF86_MonBrightnessUp), Action::Call(&BRIGHTNESS_UP)),
-    (on(0, Keysym::XF86_MonBrightnessDown), Action::Call(&BRIGHTNESS_DOWN)),
+    (
+        on(0, Keysym::XF86_AudioRaiseVolume),
+        Action::Call(&VOLUME_UP),
+    ),
+    (
+        on(0, Keysym::XF86_AudioLowerVolume),
+        Action::Call(&VOLUME_DOWN),
+    ),
+    (
+        on(0, Keysym::XF86_MonBrightnessUp),
+        Action::Call(&BRIGHTNESS_UP),
+    ),
+    (
+        on(0, Keysym::XF86_MonBrightnessDown),
+        Action::Call(&BRIGHTNESS_DOWN),
+    ),
     // The new rows of doc_osd.md OD3: none acts while locked.
-    (on(0, Keysym::XF86_KbdBrightnessUp), Action::Call(&KEYBOARD_BRIGHTNESS_UP)),
-    (on(0, Keysym::XF86_KbdBrightnessDown), Action::Call(&KEYBOARD_BRIGHTNESS_DOWN)),
-    (on(0, Keysym::XF86_KbdLightOnOff), Action::Call(&CYCLE_KEYBOARD_BRIGHTNESS)),
+    (
+        on(0, Keysym::XF86_KbdBrightnessUp),
+        Action::Call(&KEYBOARD_BRIGHTNESS_UP),
+    ),
+    (
+        on(0, Keysym::XF86_KbdBrightnessDown),
+        Action::Call(&KEYBOARD_BRIGHTNESS_DOWN),
+    ),
+    (
+        on(0, Keysym::XF86_KbdLightOnOff),
+        Action::Call(&CYCLE_KEYBOARD_BRIGHTNESS),
+    ),
     (on(0, Keysym::XF86_WLAN), Action::Call(&AIRPLANE)),
     (on(0, Keysym::XF86_RFKill), Action::Call(&AIRPLANE)),
     (on(SUPER | ALT, Keysym::s), Action::Run(&SCREEN_READER)),
@@ -217,30 +241,87 @@ pub(crate) const DEFAULTS: &[(Trigger, Action)] = &[
     (on(SUPER | CTRL, Keysym::Down), Action::Step(Step::Next)),
     (on(SUPER | CTRL, Keysym::j), Action::Step(Step::Next)),
     (on(SUPER | CTRL, Keysym::l), Action::Step(Step::Next)),
-    (on(SUPER | SHIFT | CTRL, Keysym::Left), Action::Carry(Step::Previous)),
-    (on(SUPER | SHIFT | CTRL, Keysym::Up), Action::Carry(Step::Previous)),
-    (on(SUPER | SHIFT | CTRL, Keysym::h), Action::Carry(Step::Previous)),
-    (on(SUPER | SHIFT | CTRL, Keysym::k), Action::Carry(Step::Previous)),
-    (on(SUPER | SHIFT | CTRL, Keysym::Right), Action::Carry(Step::Next)),
-    (on(SUPER | SHIFT | CTRL, Keysym::Down), Action::Carry(Step::Next)),
-    (on(SUPER | SHIFT | CTRL, Keysym::j), Action::Carry(Step::Next)),
-    (on(SUPER | SHIFT | CTRL, Keysym::l), Action::Carry(Step::Next)),
-    (on(SUPER, Keysym::Left), Action::FocusToward(Direction::Left)),
+    (
+        on(SUPER | SHIFT | CTRL, Keysym::Left),
+        Action::Carry(Step::Previous),
+    ),
+    (
+        on(SUPER | SHIFT | CTRL, Keysym::Up),
+        Action::Carry(Step::Previous),
+    ),
+    (
+        on(SUPER | SHIFT | CTRL, Keysym::h),
+        Action::Carry(Step::Previous),
+    ),
+    (
+        on(SUPER | SHIFT | CTRL, Keysym::k),
+        Action::Carry(Step::Previous),
+    ),
+    (
+        on(SUPER | SHIFT | CTRL, Keysym::Right),
+        Action::Carry(Step::Next),
+    ),
+    (
+        on(SUPER | SHIFT | CTRL, Keysym::Down),
+        Action::Carry(Step::Next),
+    ),
+    (
+        on(SUPER | SHIFT | CTRL, Keysym::j),
+        Action::Carry(Step::Next),
+    ),
+    (
+        on(SUPER | SHIFT | CTRL, Keysym::l),
+        Action::Carry(Step::Next),
+    ),
+    (
+        on(SUPER, Keysym::Left),
+        Action::FocusToward(Direction::Left),
+    ),
     (on(SUPER, Keysym::h), Action::FocusToward(Direction::Left)),
-    (on(SUPER, Keysym::Right), Action::FocusToward(Direction::Right)),
+    (
+        on(SUPER, Keysym::Right),
+        Action::FocusToward(Direction::Right),
+    ),
     (on(SUPER, Keysym::l), Action::FocusToward(Direction::Right)),
     (on(SUPER, Keysym::Up), Action::FocusToward(Direction::Up)),
     (on(SUPER, Keysym::k), Action::FocusToward(Direction::Up)),
-    (on(SUPER, Keysym::Down), Action::FocusToward(Direction::Down)),
+    (
+        on(SUPER, Keysym::Down),
+        Action::FocusToward(Direction::Down),
+    ),
     (on(SUPER, Keysym::j), Action::FocusToward(Direction::Down)),
-    (on(SUPER | SHIFT, Keysym::Left), Action::SwapToward(Direction::Left)),
-    (on(SUPER | SHIFT, Keysym::h), Action::SwapToward(Direction::Left)),
-    (on(SUPER | SHIFT, Keysym::Right), Action::SwapToward(Direction::Right)),
-    (on(SUPER | SHIFT, Keysym::l), Action::SwapToward(Direction::Right)),
-    (on(SUPER | SHIFT, Keysym::Up), Action::SwapToward(Direction::Up)),
-    (on(SUPER | SHIFT, Keysym::k), Action::SwapToward(Direction::Up)),
-    (on(SUPER | SHIFT, Keysym::Down), Action::SwapToward(Direction::Down)),
-    (on(SUPER | SHIFT, Keysym::j), Action::SwapToward(Direction::Down)),
+    (
+        on(SUPER | SHIFT, Keysym::Left),
+        Action::SwapToward(Direction::Left),
+    ),
+    (
+        on(SUPER | SHIFT, Keysym::h),
+        Action::SwapToward(Direction::Left),
+    ),
+    (
+        on(SUPER | SHIFT, Keysym::Right),
+        Action::SwapToward(Direction::Right),
+    ),
+    (
+        on(SUPER | SHIFT, Keysym::l),
+        Action::SwapToward(Direction::Right),
+    ),
+    (
+        on(SUPER | SHIFT, Keysym::Up),
+        Action::SwapToward(Direction::Up),
+    ),
+    (
+        on(SUPER | SHIFT, Keysym::k),
+        Action::SwapToward(Direction::Up),
+    ),
+    (
+        on(SUPER | SHIFT, Keysym::Down),
+        Action::SwapToward(Direction::Down),
+    ),
+    (
+        on(SUPER | SHIFT, Keysym::j),
+        Action::SwapToward(Direction::Down),
+    ),
     (on(SUPER, Keysym::o), Action::TurnSplit),
     (on(SUPER, Keysym::r), Action::GrowTile),
     (on(SUPER | SHIFT, Keysym::r), Action::ShrinkTile),
@@ -362,7 +443,10 @@ pub(crate) fn protected(mods: u8, syms: &[Keysym]) -> bool {
 /// The action of the key `handle` pressed with `modifiers` in the greeter's mode, which binds
 /// only the switches to a text console (doc_own_stack.md OS21): every other key, Super and
 /// the session's keys included, reaches the greeter.
-pub(crate) fn find_in_greeter(modifiers: &ModifiersState, handle: &KeysymHandle<'_>) -> Option<Action> {
+pub(crate) fn find_in_greeter(
+    modifiers: &ModifiersState,
+    handle: &KeysymHandle<'_>,
+) -> Option<Action> {
     terminal_switch(mask(modifiers), handle.modified_sym())
 }
 
@@ -570,7 +654,10 @@ mod tests {
             Action::ShrinkTile,
             Action::ToggleFloating,
         ] {
-            assert!(!action.never_inhibited(), "{action:?}: rebindable, not decision 30's");
+            assert!(
+                !action.never_inhibited(),
+                "{action:?}: rebindable, not decision 30's"
+            );
         }
     }
 
@@ -579,8 +666,16 @@ mod tests {
     #[test]
     fn super_w_and_launch_a_toggle_the_overview() {
         for (mods, sym) in [(SUPER, Keysym::w), (0, Keysym::XF86_LaunchA)] {
-            assert_eq!(plain(mods, sym, false), Some(Action::Call(&OVERVIEW)), "{sym:?}");
-            assert_eq!(plain(mods, sym, true), None, "{sym:?}: locked, the lock surface's");
+            assert_eq!(
+                plain(mods, sym, false),
+                Some(Action::Call(&OVERVIEW)),
+                "{sym:?}"
+            );
+            assert_eq!(
+                plain(mods, sym, true),
+                None,
+                "{sym:?}: locked, the lock surface's"
+            );
             assert!(!protected(mods, &[sym]), "{sym:?}: a user may rebind it");
         }
         assert_eq!(OVERVIEW.method, "Toggle");
@@ -600,7 +695,10 @@ mod tests {
         assert_eq!(at(300.0, -200.0), None, "mostly sideways");
         assert_eq!(at(-200.0, 200.0), None, "as much sideways as down");
         assert_eq!(at(0.0, 0.0), None);
-        assert_eq!((OVERVIEW_SHOW.method, OVERVIEW_HIDE.method), ("Show", "Hide"));
+        assert_eq!(
+            (OVERVIEW_SHOW.method, OVERVIEW_HIDE.method),
+            ("Show", "Hide")
+        );
     }
 
     /// Super+Alt+S runs a command and stays protected (decision 30): no inhibitor, Orca grab or
@@ -612,7 +710,11 @@ mod tests {
             plain(SUPER | ALT, Keysym::s, false),
             Some(Action::Run(&SCREEN_READER))
         );
-        assert_eq!(plain(SUPER | ALT, Keysym::s, true), None, "locked, the lock surface's");
+        assert_eq!(
+            plain(SUPER | ALT, Keysym::s, true),
+            None,
+            "locked, the lock surface's"
+        );
     }
 
     #[test]
@@ -705,7 +807,14 @@ mod tests {
         };
         assert_eq!(mask(&caps), SUPER | ALT);
         assert_eq!(
-            matching(SUPER | ALT, Keysym::T, &[Keysym::t], Some(Keysym::t), false, DEFAULTS),
+            matching(
+                SUPER | ALT,
+                Keysym::T,
+                &[Keysym::t],
+                Some(Keysym::t),
+                false,
+                DEFAULTS
+            ),
             Some(Action::Reveal)
         );
         // Under a Russian layout the key of T is Cyrillic_ie; its Latin sym is t.
@@ -748,15 +857,29 @@ mod tests {
             ),
             Some(Action::Call(&SWITCHER_PREVIOUS))
         );
-        assert_eq!(plain(CTRL | ALT, Keysym::Tab, false), Some(Action::FocusCycle));
-        assert_eq!(plain(SUPER, Keysym::Tab, false), None, "Super+Tab is not bound");
+        assert_eq!(
+            plain(CTRL | ALT, Keysym::Tab, false),
+            Some(Action::FocusCycle)
+        );
+        assert_eq!(
+            plain(SUPER, Keysym::Tab, false),
+            None,
+            "Super+Tab is not bound"
+        );
         for call in [&SWITCHER_NEXT, &SWITCHER_PREVIOUS] {
             assert!(!call.coalesce, "every press arrives");
             assert!(!Action::Call(call).while_locked());
             assert!(!Action::Call(call).never_inhibited());
         }
-        assert_eq!(plain(ALT, Keysym::Tab, true), None, "locked, the lock surface's");
-        assert!(!protected(ALT, &[Keysym::Tab]), "a user's binding may take it");
+        assert_eq!(
+            plain(ALT, Keysym::Tab, true),
+            None,
+            "locked, the lock surface's"
+        );
+        assert!(
+            !protected(ALT, &[Keysym::Tab]),
+            "a user's binding may take it"
+        );
     }
 
     /// A user's binding on the sym a Russian layout gives a protected key does not take it:

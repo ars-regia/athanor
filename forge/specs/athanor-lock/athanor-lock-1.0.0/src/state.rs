@@ -830,7 +830,10 @@ mod tests {
                         );
                     }
                     // The end of a sleep leaves the inhibitor held or asked for (LP4).
-                    if matches!(event, Event::PrepareForSleep(false) | Event::LogindRestarted) {
+                    if matches!(
+                        event,
+                        Event::PrepareForSleep(false) | Event::LogindRestarted
+                    ) {
                         assert!(!after.sleeping, "{m:?} on {event:?}");
                         assert!(after.inhibitor, "{m:?} on {event:?}");
                         assert_eq!(

@@ -421,7 +421,11 @@ mod tests {
         // A new window before them moves both entries.
         let after = entries(
             &[],
-            &[titled(3, "c", "new"), titled(1, "a", "two"), titled(2, "b", "one")],
+            &[
+                titled(3, "c", "new"),
+                titled(1, "a", "two"),
+                titled(2, "b", "one"),
+            ],
             &apps,
         );
         assert_eq!(same_entry(&before[0], after.iter()), Some(1));

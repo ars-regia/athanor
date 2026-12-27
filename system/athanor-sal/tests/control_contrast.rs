@@ -179,7 +179,10 @@ fn every_state_of_a_check_box_holds_three_to_one_on_every_ground() {
         let state = |active, hovered| themes.iter().map(move |t| t.check_colours(active, hovered));
         let outline = |active| least(state(active, false).map(|c| on_ground(c.outline)));
         let cells = [
-            ("tick on box on", least(state(true, false).map(|c| ratio(c.tick.0, c.fill.0)))),
+            (
+                "tick on box on",
+                least(state(true, false).map(|c| ratio(c.tick.0, c.fill.0))),
+            ),
             (
                 "tick on box on hovered",
                 least(state(true, true).map(|c| ratio(c.tick.0, c.fill.0))),
@@ -210,7 +213,11 @@ fn every_state_of_a_radio_holds_three_to_one_on_every_ground() {
         let p = sal::palette(&appearance);
         let mut grounds = grounds(&p, appearance.high_contrast);
         grounds.push(p.chip);
-        let floor = if appearance.high_contrast { TEXT } else { LEAST };
+        let floor = if appearance.high_contrast {
+            TEXT
+        } else {
+            LEAST
+        };
         cases.push((name, themes(&p), grounds, floor));
     }
     let t = Theme::default();
@@ -222,8 +229,14 @@ fn every_state_of_a_radio_holds_three_to_one_on_every_ground() {
         let on_ground = |c: Rgba| least(grounds.iter().map(|&g| ratio(c.0, g)));
         let state = |active, hovered| themes.iter().map(move |t| t.radio_colours(active, hovered));
         let cells = [
-            ("ring off on the ground", least(state(false, false).map(|c| on_ground(c.outline)))),
-            ("ring on on the ground", least(state(true, false).map(|c| on_ground(c.outline)))),
+            (
+                "ring off on the ground",
+                least(state(false, false).map(|c| on_ground(c.outline))),
+            ),
+            (
+                "ring on on the ground",
+                least(state(true, false).map(|c| on_ground(c.outline))),
+            ),
             (
                 "ring off on the disc",
                 least(state(false, false).map(|c| ratio(c.outline.0, c.fill.0))),
@@ -232,7 +245,10 @@ fn every_state_of_a_radio_holds_three_to_one_on_every_ground() {
                 "ring off on the disc hovered",
                 least(state(false, true).map(|c| ratio(c.outline.0, c.fill.0))),
             ),
-            ("dot on the disc", least(state(true, false).map(|c| ratio(c.tick.0, c.fill.0)))),
+            (
+                "dot on the disc",
+                least(state(true, false).map(|c| ratio(c.tick.0, c.fill.0))),
+            ),
             (
                 "dot on the disc hovered",
                 least(state(true, true).map(|c| ratio(c.tick.0, c.fill.0))),
@@ -275,19 +291,31 @@ fn every_output_of_an_arrangement_and_its_ring_hold_three_to_one_on_every_ground
         let on_ground = |c: Rgba| least(grounds.iter().map(|&g| ratio(c.0, g)));
         let state = |selected| themes.iter().map(move |t| t.output_colours(selected));
         let cells = [
-            ("outline on the ground", LEAST, least(state(false).map(|c| on_ground(c.outline)))),
+            (
+                "outline on the ground",
+                LEAST,
+                least(state(false).map(|c| on_ground(c.outline))),
+            ),
             (
                 "outline selected on the ground",
                 LEAST,
                 least(state(true).map(|c| on_ground(c.outline))),
             ),
-            ("label on the fill", TEXT, least(state(false).map(|c| ratio(c.label.0, c.fill.0)))),
+            (
+                "label on the fill",
+                TEXT,
+                least(state(false).map(|c| ratio(c.label.0, c.fill.0))),
+            ),
             (
                 "label selected on the fill",
                 TEXT,
                 least(state(true).map(|c| ratio(c.label.0, c.fill.0))),
             ),
-            ("focus ring on the ground", LEAST, least(themes.iter().map(|t| on_ground(t.focus)))),
+            (
+                "focus ring on the ground",
+                LEAST,
+                least(themes.iter().map(|t| on_ground(t.focus))),
+            ),
         ];
         for (cell, floor, measured) in cells {
             table.push_str(&format!("{name}\t{cell}\t{measured:.2}\n"));
@@ -343,7 +371,11 @@ fn every_selection_mark_of_a_grid_holds_three_to_one_on_every_ground() {
             let hovered = tinted(Rgba(selected), t.text, 0.05);
             [t.view.0, selected, hovered]
         };
-        let measured = least(themes.iter().flat_map(|t| grounds(t).map(|g| ratio(t.text.0, g))));
+        let measured = least(
+            themes
+                .iter()
+                .flat_map(|t| grounds(t).map(|g| ratio(t.text.0, g))),
+        );
         table.push_str(&format!("{name}\tring on the tile\t{measured:.2}\n"));
         if measured < LEAST {
             wrong.push(format!("{name}: {measured:.2} under {LEAST}"));

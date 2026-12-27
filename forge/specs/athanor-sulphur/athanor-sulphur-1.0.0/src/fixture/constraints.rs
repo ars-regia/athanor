@@ -9,12 +9,12 @@ use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::{
     zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1,
     zwp_keyboard_shortcuts_inhibitor_v1::{self, ZwpKeyboardShortcutsInhibitorV1},
 };
-use wayland_protocols::wp::pointer_warp::v1::client::wp_pointer_warp_v1::WpPointerWarpV1;
 use wayland_protocols::wp::pointer_constraints::zv1::client::{
     zwp_confined_pointer_v1::{self, ZwpConfinedPointerV1},
     zwp_locked_pointer_v1::{self, ZwpLockedPointerV1},
     zwp_pointer_constraints_v1::{Lifetime, ZwpPointerConstraintsV1},
 };
+use wayland_protocols::wp::pointer_warp::v1::client::wp_pointer_warp_v1::WpPointerWarpV1;
 use wayland_protocols::wp::relative_pointer::zv1::client::{
     zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
     zwp_relative_pointer_v1::{self, ZwpRelativePointerV1},
@@ -724,7 +724,11 @@ fn a_confined_pointer_stays_in_its_region() {
     assert_eq!(Game::location(&run), inside, "it moves inside the region");
     Game::nudge(&mut run, (20.0, 0.0));
     let right = Point::from((game.at.x + 9.0, inside.y));
-    assert_eq!(Game::location(&run), right, "and to its edge, not out of it");
+    assert_eq!(
+        Game::location(&run),
+        right,
+        "and to its edge, not out of it"
+    );
     Game::nudge(&mut run, (0.0, -40.0));
     let corner = Point::from((right.x, game.at.y - 10.0));
     assert_eq!(Game::location(&run), corner, "on any side");
@@ -807,7 +811,11 @@ fn a_move_onto_a_subsurface_keeps_a_confinement() {
         game.wait(&mut run, &log, &["confined"], "confined");
         let delta = middle - game.at;
         Game::nudge(&mut run, (delta.x, delta.y));
-        assert_eq!(Game::location(&run), middle, "{lifetime:?}: onto the subsurface");
+        assert_eq!(
+            Game::location(&run),
+            middle,
+            "{lifetime:?}: onto the subsurface"
+        );
         game.settle(&mut run);
         assert_eq!(events(&log), ["confined"], "{lifetime:?}: still confined");
         let active = with_pointer_constraint(&game.server, &pointer, |constraint| {
@@ -875,7 +883,11 @@ fn a_confined_pointer_stops_at_its_input_region_edge() {
     game.wait(&mut run, &log, &["confined"], "confined");
     Game::nudge(&mut run, (150.0, 3.0));
     let edge = Point::from((origin.x + f64::from(WIDTH - 11), game.at.y + 3.0));
-    assert_eq!(Game::location(&run), edge, "it stops at the input region's edge");
+    assert_eq!(
+        Game::location(&run),
+        edge,
+        "it stops at the input region's edge"
+    );
     assert_eq!(events(&log), ["confined"], "still confined");
     run.stop();
 }
@@ -915,7 +927,12 @@ fn a_confinement_over_a_subsurface_takes_the_focus() {
         "the pointer is on the subsurface"
     );
     let (_confined, log) = game.confine(None, Lifetime::Persistent);
-    game.wait(&mut run, &log, &["confined"], "confined over the subsurface");
+    game.wait(
+        &mut run,
+        &log,
+        &["confined"],
+        "confined over the subsurface",
+    );
     assert_eq!(
         pointer.current_focus(),
         Some(game.server.clone()),
@@ -1219,7 +1236,10 @@ fn a_pen_landing_under_a_lock_sends_no_jump() {
     let (tablet, tool, at) = super::devices::pen_at(&mut run, &mut game.local, game.at);
     let before = Game::location(&run);
     let far = at + Point::from((100.0, 0.0));
-    for (to, proximity) in [(at, smithay::backend::input::ProximityState::Out), (far, smithay::backend::input::ProximityState::In)] {
+    for (to, proximity) in [
+        (at, smithay::backend::input::ProximityState::Out),
+        (far, smithay::backend::input::ProximityState::In),
+    ] {
         run.state.tool_proximity(
             "pen".into(),
             &tablet,
@@ -1252,7 +1272,13 @@ impl Game {
     fn warp(&mut self, run: &mut Running, to: (f64, f64), stale: u32) {
         let warps: WpPointerWarpV1 = self.local.bind(1);
         let serial = self.local.client.pointer_enter.expect("an enter");
-        warps.warp_pointer(&self.surface, &self.pointer, to.0, to.1, serial.wrapping_sub(stale));
+        warps.warp_pointer(
+            &self.surface,
+            &self.pointer,
+            to.0,
+            to.1,
+            serial.wrapping_sub(stale),
+        );
         self.settle(run);
     }
 }
@@ -1264,7 +1290,11 @@ fn a_warp_moves_the_pointer_within_the_focused_surface() {
     let mut game = Game::start(&mut run);
     game.warp(&mut run, (10.0, 20.0), 0);
     let to = game.origin(&run) + Point::from((10.0, 20.0));
-    assert_eq!(Game::location(&run), to, "the pointer is where the client asked");
+    assert_eq!(
+        Game::location(&run),
+        to,
+        "the pointer is where the client asked"
+    );
     run.stop();
 }
 
@@ -1294,7 +1324,11 @@ fn a_warp_without_the_pointer_is_refused() {
     );
     game.warp(&mut run, (10.0, 20.0), 0);
     assert_eq!(Game::location(&run), away, "the pointer stays");
-    assert_eq!(keyboard_focus(&run), Some(game.server.clone()), "with the keyboard on it");
+    assert_eq!(
+        keyboard_focus(&run),
+        Some(game.server.clone()),
+        "with the keyboard on it"
+    );
     run.stop();
 }
 
@@ -1358,7 +1392,11 @@ fn ctrl_alt_tab_suspends_a_warp_until_a_click() {
     let mut run = Running::start(None);
     let mut game = Game::start(&mut run);
     chord(&mut run.state, &CYCLE);
-    assert_eq!(keyboard_focus(&run), Some(game.server.clone()), "the window keeps the keyboard");
+    assert_eq!(
+        keyboard_focus(&run),
+        Some(game.server.clone()),
+        "the window keeps the keyboard"
+    );
     game.warp(&mut run, (10.0, 20.0), 0);
     assert_eq!(Game::location(&run), game.at, "the pointer stays");
     game.click(&mut run);

@@ -118,7 +118,10 @@ impl Failure {
             return false;
         }
         ui.set_visible(self.note, true);
-        ui.announce(&tr("The action did not complete."), athanor_sal::Priority::Polite);
+        ui.announce(
+            &tr("The action did not complete."),
+            athanor_sal::Priority::Polite,
+        );
         true
     }
 

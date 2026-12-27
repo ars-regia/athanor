@@ -47,8 +47,15 @@ fn offences(text: &str) -> Vec<String> {
         !before.is_some_and(|c| c.is_alphanumeric() || c == '_')
     });
     for (at, _) in uses {
-        let statement = text.get(at..).and_then(|t| t.split(';').next()).unwrap_or_default();
-        let renamed = statement.split_whitespace().collect::<Vec<_>>().join(" ").contains("self as");
+        let statement = text
+            .get(at..)
+            .and_then(|t| t.split(';').next())
+            .unwrap_or_default();
+        let renamed = statement
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains("self as");
         if has_token(statement, "gio")
             && (has_token(statement, "Settings") || statement.contains("gio::*") || renamed)
         {
@@ -128,5 +135,8 @@ fn no_source_but_the_gsettings_module_writes_a_key() {
             offenders.push(format!("{}: {offence}", file.display()));
         }
     }
-    assert!(offenders.is_empty(), "GSettings written outside src/gsettings.rs: {offenders:?}");
+    assert!(
+        offenders.is_empty(),
+        "GSettings written outside src/gsettings.rs: {offenders:?}"
+    );
 }

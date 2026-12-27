@@ -11,10 +11,10 @@ pub(crate) mod a11y;
 mod accelerator;
 mod align;
 pub mod driver;
+mod drop_down;
 pub(crate) mod focus;
 #[cfg(feature = "gpu")]
 pub(crate) mod gpu;
-mod drop_down;
 mod icon;
 mod icon_toggle;
 mod motion;
@@ -32,7 +32,8 @@ mod wrap;
 pub use accelerator::{Accelerator, AcceleratorId, AcceleratorKey, AcceleratorScope};
 pub use align::Align;
 pub use driver::{
-    run_with, run_with_both, Application, KeyModifiers, LayerOptions, ModifierState, Shell, Side, SurfaceId,
+    run_with, run_with_both, Application, KeyModifiers, LayerOptions, ModifierState, Shell, Side,
+    SurfaceId,
 };
 pub use drop_down::DropDown;
 pub use icon::{IconTheme, Image, Symbolic, FALLBACK_ICON, MAX_IMAGE_SIDE};
@@ -44,17 +45,17 @@ pub use render::Error;
 #[doc(hidden)]
 pub use render::{render, render_configured};
 pub use shortcut::{Shortcut, ShortcutCapture};
-pub use text::TextStyle;
 #[doc(hidden)]
 pub use text::glyph_runs;
+pub use text::TextStyle;
 pub use theme::{Backdrop, CheckColours, OutputColours, Rgba, SwitchColours, Theme, TitleBarStyle};
 pub use tile::Tile;
-pub use wrap::Wrap;
 pub use widget::{
-    Arrangement, ArrangementText, Calendar, CalendarText, Cell, Date, Event, FieldAidNames, Key, Kind, Level, Mark, OutputRect, PointerButton, Priority,
-    is_invisible_format, Rect, RootRole, Slider, Time, TimeEntry, TimeField, TimeText, Ui, Widget,
-    WidgetId, WindowButton,
+    is_invisible_format, Arrangement, ArrangementText, Calendar, CalendarText, Cell, ControlNames,
+    Date, Event, FieldAidNames, Key, Kind, Level, Mark, OutputRect, PointerButton, Priority, Rect,
+    RootRole, Slider, Time, TimeEntry, TimeField, TimeText, Ui, Widget, WidgetId, WindowButton,
 };
+pub use wrap::Wrap;
 
 #[cfg(test)]
 #[path = "../examples/chooser/tree.rs"]

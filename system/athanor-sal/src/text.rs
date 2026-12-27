@@ -8,6 +8,7 @@ use parley::{
     Alignment, AlignmentOptions, BaseDirection, FontContext, FontFeatures, FontWeight,
     GenericFamily, Layout, LayoutContext, PlainEditor, StyleProperty,
 };
+use std::collections::VecDeque;
 
 mod fontconfig;
 
@@ -122,7 +123,9 @@ impl TextContext {
         let first = family.and_then(|name| {
             let id = collection.family_id(name);
             if id.is_none() {
-                eprintln!("athanor-sal: no font family {name:?}; text keeps the system's sans-serif");
+                eprintln!(
+                    "athanor-sal: no font family {name:?}; text keeps the system's sans-serif"
+                );
             }
             id
         });
@@ -130,8 +133,9 @@ impl TextContext {
         collection.set_generic_families(GenericFamily::SansSerif, families.into_iter());
     }
 
-    /// Shapes one paragraph of `text` in the system's sans-serif font, aligned to its start, at
-    /// `size` times the style's scale.
+    /// Shapes one paragraph of `text` in the system's sans-serif font, at `size` times the
+    /// style's scale. It reads the way its first letter does; `rtl` is the interface's direction,
+    /// for a text without letters and for the edge it is aligned to.
     pub fn layout(&mut self, text: &str, size: f32, rtl: bool, style: &TextStyle) -> Layout<Brush> {
         self.layout_at(text, size, rtl, style, None)
     }
@@ -146,7 +150,15 @@ impl TextContext {
         style: &TextStyle,
         width: Option<f32>,
     ) -> Layout<Brush> {
-        shape(&mut self.layouts, &mut self.fonts, text, size, rtl, style, width)
+        shape(
+            &mut self.layouts,
+            &mut self.fonts,
+            text,
+            size,
+            rtl,
+            style,
+            width,
+        )
     }
 
     /// Shapes the characters a trusted password field shows, at `size`, into their one layout,
@@ -161,8 +173,16 @@ impl TextContext {
         self.shown_at = Some((size, rtl));
         let style = TextStyle::default();
         let layout = &mut *self.shown_layout;
-        shape_into(&mut self.shown, &mut self.fonts, layout, text, size, rtl, &style);
-        finish(layout, None);
+        shape_into(
+            &mut self.shown,
+            &mut self.fonts,
+            layout,
+            text,
+            size,
+            direction(rtl),
+            &style,
+        );
+        finish(layout, rtl, None);
         layout
     }
 
@@ -186,11 +206,21 @@ impl TextContext {
     /// by one. Masks alone leave its record of brackets as it was.
     fn fill_shown(&mut self, size: f32, rtl: bool) {
         let pairs = crate::Ui::FIELD_MAX_CHARS / 2;
-        let fill: String = std::iter::once('\u{5D0}').chain("()".chars().cycle().take(pairs * 2)).collect();
+        let fill: String = std::iter::once('\u{5D0}')
+            .chain("()".chars().cycle().take(pairs * 2))
+            .collect();
         let style = TextStyle::default();
         let layout = &mut *self.shown_layout;
-        shape_into(&mut self.shown, &mut self.fonts, layout, &fill, size, rtl, &style);
-        finish(layout, None);
+        shape_into(
+            &mut self.shown,
+            &mut self.fonts,
+            layout,
+            &fill,
+            size,
+            direction(rtl),
+            &style,
+        );
+        finish(layout, rtl, None);
     }
 }
 
@@ -212,14 +242,16 @@ fn shape(
     width: Option<f32>,
 ) -> Layout<Brush> {
     let mut layout = Layout::default();
-    shape_into(layouts, fonts, &mut layout, text, size, rtl, style);
-    finish(&mut layout, width);
+    let direction = base_direction(text, rtl);
+    shape_into(layouts, fonts, &mut layout, text, size, direction, style);
+    finish(&mut layout, rtl, width);
     layout
 }
 
-/// Aligns `layout` to its start edge and breaks its lines at `width`, as [`shape`] leaves it.
-fn finish(layout: &mut Layout<Brush>, width: Option<f32>) {
-    layout.set_alignment(Alignment::Start, AlignmentOptions::default());
+/// Aligns `layout` to the interface's start edge, the right one with `rtl`, whatever way its text
+/// reads, and breaks its lines at `width`, as [`shape`] leaves it.
+fn finish(layout: &mut Layout<Brush>, rtl: bool, width: Option<f32>) {
+    layout.set_alignment(start_edge(rtl), AlignmentOptions::default());
     layout.break_all_lines(width);
 }
 
@@ -231,7 +263,7 @@ fn shape_into(
     layout: &mut Layout<Brush>,
     text: &str,
     size: f32,
-    rtl: bool,
+    direction: BaseDirection,
     style: &TextStyle,
 ) {
     let features: Vec<FontFeature> = style
@@ -248,7 +280,7 @@ fn shape_into(
     builder.push_default(StyleProperty::FontFeatures(FontFeatures::from(
         &features[..],
     )));
-    builder.set_base_direction(base_direction(rtl));
+    builder.set_base_direction(direction);
     builder.build_into(layout, text);
 }
 
@@ -270,11 +302,36 @@ pub fn glyph_runs(text: &str) -> Vec<Vec<u32>> {
     runs
 }
 
-fn base_direction(rtl: bool) -> BaseDirection {
+/// The direction `text` reads in, that of its first strong character, as Pango takes it: a letter,
+/// or a mark that stands for one; without any, as a number or a password field's masks, the
+/// interface's, right to left with `rtl`.
+fn base_direction(text: &str, rtl: bool) -> BaseDirection {
+    const LEFT_TO_RIGHT_MARK: char = '\u{200E}';
+    const RIGHT_TO_LEFT_MARK: char = '\u{200F}';
+    let strong =
+        |c: &char| c.is_alphabetic() || matches!(*c, LEFT_TO_RIGHT_MARK | RIGHT_TO_LEFT_MARK);
+    // The blocks of the right-to-left scripts.
+    let right_to_left = |c: char| {
+        matches!(c, RIGHT_TO_LEFT_MARK | '\u{590}'..='\u{8FF}' | '\u{FB1D}'..='\u{FDFF}'
+            | '\u{FE70}'..='\u{FEFF}' | '\u{10800}'..='\u{10FFF}' | '\u{1E800}'..='\u{1EFFF}')
+    };
+    direction(text.chars().find(strong).map_or(rtl, right_to_left))
+}
+
+fn direction(rtl: bool) -> BaseDirection {
     if rtl {
         BaseDirection::Rtl
     } else {
         BaseDirection::Ltr
+    }
+}
+
+/// The edge the interface's lines start from.
+fn start_edge(rtl: bool) -> Alignment {
+    if rtl {
+        Alignment::Right
+    } else {
+        Alignment::Left
     }
 }
 
@@ -291,6 +348,51 @@ pub(crate) fn printable(text: &str, multiline: bool) -> zeroize::Zeroizing<Strin
     crate::password::kept(text, usize::MAX, |c| keeps(c, multiline))
 }
 
+/// Where a key takes a field's caret, or with Shift the end of its selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    /// A word to the left on screen.
+    WordLeft,
+    /// A word to the right on screen.
+    WordRight,
+    /// The start of the line as it is seen.
+    LineStart,
+    /// The end of the line as it is seen.
+    LineEnd,
+    /// The start of the whole text.
+    TextStart,
+    /// The end of the whole text.
+    TextEnd,
+}
+
+/// What a field held at one moment: its text, and its selection's anchor and focus.
+struct Past {
+    text: String,
+    selection: (usize, usize),
+}
+
+/// The edits a field can take back and do again, oldest first.
+#[derive(Default)]
+struct History {
+    undo: VecDeque<Past>,
+    redo: Vec<Past>,
+    /// Where the last characters typed end: the ones typed there next are taken back with them.
+    typing: Option<usize>,
+    /// The field as it was when the input method began to compose.
+    composed: Option<Past>,
+}
+
+/// Whether `text` is one character, as one typed is.
+fn one_char(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars.next().is_some() && chars.next().is_none()
+}
+
+impl History {
+    /// The most edits a field takes back.
+    const MOST: usize = 200;
+}
+
 /// A text field: Parley's editor, with the input method's preedit kept apart from the committed
 /// text until the input method commits it. A single-line field shows one line; a text area
 /// wraps its lines at its width and shows a number of them, scrolled to keep the caret in view.
@@ -301,7 +403,8 @@ pub struct TextField {
     size: f32,
     /// The lines a text area shows; 1 for a single-line field.
     lines: usize,
-    /// How far a text area is scrolled, in logical pixels from the top of its text.
+    /// How far the text is scrolled, in logical pixels: a text area's from its top, a single
+    /// line's from its start edge.
     pub(crate) offset: f32,
     /// The horizontal position moves up and down keep, from the first of them to the next other
     /// change of the caret or the text.
@@ -320,7 +423,10 @@ pub struct TextField {
     /// Whether a trusted password field shows its characters in place of its masks
     /// ([`TextField::set_peek`]).
     peek: bool,
-    /// Whether the base reading direction is right to left.
+    /// What undo and redo go back to; always empty where [`TextField::past`] gives none.
+    history: History,
+    /// Whether the interface reads right to left: the text starts from its start edge, and reads
+    /// its own way ([`base_direction`]).
     rtl: bool,
     /// The text shown, dimmed, while the field is empty: see [`crate::Ui::set_placeholder`].
     pub(crate) placeholder: String,
@@ -328,11 +434,12 @@ pub struct TextField {
 
 impl TextField {
     /// A field named `name` for assistive technologies, holding the characters of `text` a field
-    /// keeps at `size` logical pixels; `rtl` sets the base reading direction.
+    /// keeps at `size` logical pixels, in an interface that reads right to left with `rtl`.
     pub fn new(name: &str, text: &str, size: f32, rtl: bool) -> Self {
         let mut editor = PlainEditor::new(size);
         editor.edit_styles().insert(GenericFamily::SansSerif.into());
-        editor.set_base_direction(base_direction(rtl));
+        editor.set_base_direction(direction(rtl));
+        editor.set_alignment(start_edge(rtl));
         editor.set_text(&printable(text, false));
         Self {
             name: name.to_owned(),
@@ -346,6 +453,7 @@ impl TextField {
             trusted: false,
             typed_only: false,
             peek: false,
+            history: History::default(),
             rtl,
             placeholder: String::new(),
         }
@@ -436,7 +544,10 @@ impl TextField {
     /// overwritten as they hide ([`TextContext::forget_shown`]); none while it shows its masks,
     /// or holds nothing.
     fn peek_layout<'a>(&self, cx: &'a mut TextContext) -> Option<&'a Layout<Brush>> {
-        let shown = self.hidden.as_ref().filter(|s| self.peek && !s.as_str().is_empty())?;
+        let shown = self
+            .hidden
+            .as_ref()
+            .filter(|s| self.peek && !s.as_str().is_empty())?;
         let size = self.size;
         Some(cx.layout_shown(shown.as_str(), size, self.rtl))
     }
@@ -445,8 +556,15 @@ impl TextField {
     fn peek_caret_byte(&self) -> usize {
         let shown = self.password_text().unwrap_or_default();
         let caret = self.editor.raw_selection().focus().index();
-        let chars = self.editor.raw_text().get(..caret).map_or(0, |masks| masks.chars().count());
-        shown.char_indices().nth(chars).map_or(shown.len(), |(byte, _)| byte)
+        let chars = self
+            .editor
+            .raw_text()
+            .get(..caret)
+            .map_or(0, |masks| masks.chars().count());
+        shown
+            .char_indices()
+            .nth(chars)
+            .map_or(shown.len(), |(byte, _)| byte)
     }
 
     /// The layout drawn in the field: the characters while a trusted field shows them
@@ -532,6 +650,10 @@ impl TextField {
     /// Scrolls by `dy` logical pixels, down when positive, within the text; returns whether
     /// the text moved.
     pub(crate) fn scroll_by(&mut self, cx: &mut TextContext, dy: f32) -> bool {
+        // A single line follows its caret across instead: see `origin`.
+        if !self.multiline {
+            return false;
+        }
         let most = (self.layout(cx).height() - self.view_height(cx)).max(0.0);
         let to = (self.offset + dy).min(most).max(0.0);
         let moved = to != self.offset;
@@ -539,23 +661,26 @@ impl TextField {
         moved
     }
 
-    /// Scrolls the least that brings the caret's line into view, and no further than the text;
-    /// while the input method hides the caret, the line of its preedit's end.
+    /// The caret's rectangle in the field's layout, or, while the input method hides the caret,
+    /// one at its preedit's end.
+    pub(crate) fn caret_or_preedit(&mut self, cx: &mut TextContext) -> Option<parley::BoundingBox> {
+        if let Some(caret) = self.caret(cx, 1.5) {
+            return Some(caret);
+        }
+        let end = self.editor.raw_compose().as_ref()?.end;
+        let layout = self.layout(cx);
+        let end = parley::Cursor::from_byte_index(layout, end, parley::Affinity::Upstream);
+        Some(end.geometry(layout, 1.5))
+    }
+
+    /// Scrolls a text area the least that brings the caret's line into view, and no further
+    /// than the text; while the input method hides the caret, the line of its preedit's end.
     pub(crate) fn scroll_to_caret(&mut self, cx: &mut TextContext) {
+        if !self.multiline {
+            return;
+        }
         let view = self.view_height(cx);
-        let caret = match self.caret(cx, 1.5) {
-            Some(c) => Some(c),
-            None => self.editor.raw_compose().clone().map(|preedit| {
-                let layout = self.layout(cx);
-                let end = parley::Cursor::from_byte_index(
-                    layout,
-                    preedit.end,
-                    parley::Affinity::Upstream,
-                );
-                end.geometry(layout, 1.5)
-            }),
-        };
-        if let Some(c) = caret {
+        if let Some(c) = self.caret_or_preedit(cx) {
             let (top, bottom) = (c.y0 as f32, c.y1 as f32);
             if top < self.offset {
                 self.offset = top;
@@ -604,7 +729,8 @@ impl TextField {
 
     /// Whether the selection is more than the caret; never while the input method composes.
     pub(crate) fn has_selection(&self) -> bool {
-        self.selection().is_some_and(|(anchor, focus)| anchor != focus)
+        self.selection()
+            .is_some_and(|(anchor, focus)| anchor != focus)
     }
 
     /// Whether an input method's composition is in progress.
@@ -614,8 +740,13 @@ impl TextField {
 
     /// Replaces the whole text, as an assistive technology's SetValue does, with the characters
     /// of `text` the field keeps: a `\r` of a `\r\n` goes, so the text's only newline is `\n`.
+    /// No undo goes back past it.
     pub fn set_text(&mut self, text: &str) {
         self.column = None;
+        self.history = History::default();
+        if !self.multiline {
+            self.offset = 0.0;
+        }
         if let Some(hidden) = self.hidden.as_mut() {
             let kept = printable(text, false);
             self.editor.set_text(&mask(kept.chars().count()));
@@ -639,7 +770,199 @@ impl TextField {
             });
             return;
         }
-        self.driver(cx).insert_or_replace_selection(text);
+        self.change(cx, one_char(text), |driver| {
+            driver.insert_or_replace_selection(text)
+        });
+    }
+
+    /// The field as it is, for undo to come back to; none while the input method composes, and
+    /// never of a password field, whose text would outlive its deletion, or of a field that
+    /// takes what is typed only, an answer to a question that may be as private.
+    fn past(&self) -> Option<Past> {
+        if self.is_password() || self.typed_only {
+            return None;
+        }
+        let selection = self.selection()?;
+        let text = self.text();
+        Some(Past { text, selection })
+    }
+
+    /// Does `edit`, which undo takes back: with the characters typed just before it if it is
+    /// `typed` right after them, within a word.
+    fn change(
+        &mut self,
+        cx: &mut TextContext,
+        typed: bool,
+        edit: impl FnOnce(&mut parley::PlainEditorDriver<'_, Brush>),
+    ) {
+        let before = self.past();
+        edit(&mut self.driver(cx));
+        self.remember(before, typed);
+    }
+
+    /// Keeps `before`, the field as it was before an edit that has been done, for undo; nothing
+    /// if the text is the same.
+    fn remember(&mut self, before: Option<Past>, typed: bool) {
+        let Some(before) = before else {
+            return;
+        };
+        let text = self.text();
+        if before.text == text {
+            return;
+        }
+        let (anchor, at) = before.selection;
+        let ends_word = |end: usize| {
+            let last = |t: Option<&str>| t.and_then(|t| t.chars().next_back());
+            let next = text.get(end..).and_then(|t| t.chars().next());
+            last(text.get(..end)).is_some_and(char::is_whitespace)
+                && !next.is_some_and(char::is_whitespace)
+        };
+        let goes_on = typed && anchor == at && self.history.typing == Some(at) && !ends_word(at);
+        if !goes_on {
+            self.history.undo.push_back(before);
+            if self.history.undo.len() > History::MOST {
+                self.history.undo.pop_front();
+            }
+        }
+        self.history.redo.clear();
+        self.history.typing = self.selection().map(|(_, at)| at).filter(|_| typed);
+    }
+
+    /// Takes the last edit back; whether there was one.
+    pub(crate) fn undo(&mut self, cx: &mut TextContext) -> bool {
+        self.travel(cx, |history, now| {
+            let past = history.undo.pop_back()?;
+            history.redo.push(now);
+            Some(past)
+        })
+    }
+
+    /// Does again the last edit undo took back; whether there was one.
+    pub(crate) fn redo(&mut self, cx: &mut TextContext) -> bool {
+        self.travel(cx, |history, now| {
+            let past = history.redo.pop()?;
+            history.undo.push_back(now);
+            Some(past)
+        })
+    }
+
+    /// Puts the field back as `take` finds it in the history, given the field as it is.
+    fn travel(
+        &mut self,
+        cx: &mut TextContext,
+        take: impl FnOnce(&mut History, Past) -> Option<Past>,
+    ) -> bool {
+        let Some(now) = self.past() else {
+            return false;
+        };
+        let Some(past) = take(&mut self.history, now) else {
+            return false;
+        };
+        self.history.typing = None;
+        self.editor.set_text(&past.text);
+        let (anchor, focus) = past.selection;
+        self.select_bytes(cx, anchor, focus);
+        true
+    }
+
+    /// Deletes the selection, or the word before the caret (`back`) or after it. A password
+    /// field's whole text is one word, as in GTK: where a deletion stopped would tell where its
+    /// words are.
+    pub(crate) fn delete_word(&mut self, cx: &mut TextContext, back: bool) {
+        if self.is_password() {
+            let len = self.editor.raw_text().len();
+            let at = self.editor.raw_selection().focus().index();
+            let (start, end) = if back { (0, at) } else { (at, len) };
+            let selected = self.has_selection();
+            self.edit_password(cx, "", |driver, _| {
+                if !selected {
+                    driver.select_byte_range(start, end);
+                }
+                driver.delete_selection();
+            });
+            return;
+        }
+        self.change(cx, false, |driver| {
+            if !back {
+                return driver.delete_word();
+            }
+            driver.refresh_layout();
+            // At the end of the text Parley 0.14 starts from the character before the caret, and
+            // takes the word before with a last word of one character.
+            let selection = driver.editor.raw_selection();
+            let layout = driver.editor.try_layout();
+            let short = layout
+                .filter(|_| selection.is_collapsed())
+                .and_then(|layout| match selection.focus().logical_clusters(layout) {
+                    [Some(last), None] if last.is_word_boundary() && !last.is_space_or_nbsp() => {
+                        Some(last.text_range())
+                    }
+                    _ => None,
+                });
+            if let Some(word) = short {
+                driver.select_byte_range(word.start, word.end);
+            }
+            // The selection, when there is one.
+            driver.backdelete_word();
+        });
+    }
+
+    /// Moves the caret by `step`; with `select`, the selection's end instead, but in a trusted
+    /// field, which keeps none. A password field's whole text is one word, as in GTK: where the
+    /// caret stopped would tell where its words are.
+    pub(crate) fn step(&mut self, cx: &mut TextContext, step: Step, select: bool) {
+        let select = select && !self.trusted;
+        let step = match step {
+            Step::WordLeft | Step::WordRight if self.is_password() => {
+                if (step == Step::WordLeft) == self.rtl {
+                    Step::TextEnd
+                } else {
+                    Step::TextStart
+                }
+            }
+            step => step,
+        };
+        if matches!(step, Step::LineStart | Step::LineEnd) {
+            return self.step_in_line(cx, step == Step::LineEnd, select);
+        }
+        let mut driver = self.driver(cx);
+        match (step, select) {
+            (Step::WordLeft, false) => driver.move_word_left(),
+            (Step::WordLeft, true) => driver.select_word_left(),
+            (Step::WordRight, false) => driver.move_word_right(),
+            (Step::WordRight, true) => driver.select_word_right(),
+            (Step::TextStart, false) => driver.move_to_text_start(),
+            (Step::TextStart, true) => driver.select_to_text_start(),
+            (Step::TextEnd, false) => driver.move_to_text_end(),
+            (Step::TextEnd, true) => driver.select_to_text_end(),
+            (Step::LineStart | Step::LineEnd, _) => {}
+        }
+    }
+
+    /// Moves the caret to the start or the end of its line, before the newline; with `select`,
+    /// the selection's end. The line is the caret's by its byte offset: Parley 0.14 finds it by
+    /// where the caret is drawn, which at the start of a right-to-left line is the line below.
+    fn step_in_line(&mut self, cx: &mut TextContext, end: bool, select: bool) {
+        let (line, ranges) = self.caret_line(cx);
+        let Some(range) = ranges.get(line) else {
+            return;
+        };
+        let text = self.editor.raw_text().get(range.clone());
+        let newline = text.is_some_and(|t| t.ends_with('\n'));
+        let (at, affinity) = match (end, newline) {
+            (false, _) => (range.start, parley::Affinity::Downstream),
+            (true, true) => (range.end - 1, parley::Affinity::Downstream),
+            // Upstream: the end of a wrapped line, not the start of the next.
+            (true, false) => (range.end, parley::Affinity::Upstream),
+        };
+        let mut driver = self.driver(cx);
+        let caret = parley::Cursor::from_byte_index(driver.layout(), at, affinity);
+        let selection = if select {
+            driver.editor.raw_selection().extend(caret)
+        } else {
+            caret.into()
+        };
+        driver.set_selection(selection);
     }
 
     /// Deletes the selection, or the cluster before the caret.
@@ -648,7 +971,7 @@ impl TextField {
             self.edit_password(cx, "", |driver, _| driver.backdelete());
             return;
         }
-        self.driver(cx).backdelete();
+        self.change(cx, false, |driver| driver.backdelete());
     }
 
     /// Deletes the selection, or the cluster after the caret.
@@ -657,7 +980,7 @@ impl TextField {
             self.edit_password(cx, "", |driver, _| driver.delete());
             return;
         }
-        self.driver(cx).delete();
+        self.change(cx, false, |driver| driver.delete());
     }
 
     /// Moves the caret one cluster to the left on screen, which is backwards in left-to-right
@@ -763,12 +1086,20 @@ impl TextField {
             start <= end && preedit.is_char_boundary(start) && preedit.is_char_boundary(end)
         });
         let password = self.is_password();
+        // A composition that starts deletes the selection.
+        if !self.is_composing() {
+            self.history.composed = self.past();
+        }
         let mut driver = self.driver(cx);
         // A password field shows no preedit: it would draw the characters it hides.
         if preedit.is_empty() || password {
             driver.clear_compose();
         } else {
             driver.set_compose(preedit, cursor);
+        }
+        if !self.is_composing() {
+            let before = self.history.composed.take();
+            self.remember(before, false);
         }
     }
 
@@ -778,9 +1109,13 @@ impl TextField {
             self.insert(cx, text);
             return;
         }
+        let composed = self.history.composed.take();
+        let typed = composed.is_none() && one_char(text);
+        let before = composed.or_else(|| self.past());
         let mut driver = self.driver(cx);
         driver.clear_compose();
         driver.insert_or_replace_selection(text);
+        self.remember(before, typed);
     }
 
     /// The selected text, if the selection is not the caret; none while the input method
@@ -841,7 +1176,9 @@ impl TextField {
             let byte = parley::Cursor::from_point(layout, x, y).index();
             let shown = self.password_text().unwrap_or_default();
             let chars = shown.get(..byte).map_or(0, |s| s.chars().count());
-            return self.driver(cx).move_to_byte(chars.saturating_mul(MASK.len_utf8()));
+            return self
+                .driver(cx)
+                .move_to_byte(chars.saturating_mul(MASK.len_utf8()));
         }
         self.driver(cx).move_to_point(x, y);
     }
@@ -861,17 +1198,21 @@ impl TextField {
         boxes.into_iter().map(|(b, _)| b).collect()
     }
 
-    /// Where the layout's origin is in `r`, the field's rectangle, with `padding` inside its
-    /// edges: a text area's lines from its scroll offset down, a single line centred and at the
-    /// end edge in right-to-left text.
+    /// Where the layout's origin is in `r`, the rectangle the field has for its text
+    /// (`Ui::field_text_rect`), with `padding` inside its edges: a text area's lines from its
+    /// scroll offset down, a single line centred and from the start edge. A line longer than the
+    /// field scrolls by the least that brings its caret into view with `follow`, as the focused
+    /// field is drawn; without, it stays as it was drawn last.
     pub(crate) fn origin(
         &mut self,
         cx: &mut TextContext,
         r: Rect,
-        padding: f32,
-        rtl: bool,
+        (padding, rtl): (f32, bool),
+        follow: bool,
     ) -> (f32, f32) {
-        let (offset, multiline) = (self.offset, self.multiline);
+        if self.multiline {
+            return (r.x + padding, r.y + padding / 2.0 - self.offset);
+        }
         let (width, height) = match self.peek_layout(cx) {
             Some(layout) => (layout.width(), layout.height()),
             None => {
@@ -879,28 +1220,43 @@ impl TextField {
                 (layout.width(), layout.height())
             }
         };
-        let x = if rtl && !multiline {
-            r.x + r.w - padding - width
+        // How far the caret is from the start edge of the text; past its end after a space.
+        let caret = self.caret_or_preedit(cx).map_or(0.0, |c| c.x0 as f32);
+        let caret = if rtl { width - caret } else { caret };
+        let view = (r.w - 2.0 * padding).max(0.0);
+        let most = (width.max(caret) - view).max(0.0);
+        if follow {
+            self.offset = self.offset.max(caret - view).min(caret);
+        }
+        self.offset = self.offset.clamp(0.0, most);
+        let x = if rtl {
+            r.x + r.w - padding - width + self.offset
         } else {
-            r.x + padding
+            r.x + padding - self.offset
         };
-        let y = if multiline {
-            r.y + padding / 2.0 - offset
-        } else {
-            r.y + (r.h - height) / 2.0
-        };
-        (x, y)
+        (x, r.y + (r.h - height) / 2.0)
     }
 
     /// Parley's editing driver, for a change of the caret or the text; one but a move up or down
     /// forgets the column those keep.
     fn driver<'a>(&'a mut self, cx: &'a mut TextContext) -> parley::PlainEditorDriver<'a, Brush> {
         self.column = None;
+        self.settle_direction();
         self.editor.driver(&mut cx.fonts, &mut cx.layouts)
     }
 
     pub(crate) fn layout(&mut self, cx: &mut TextContext) -> &Layout<Brush> {
+        self.settle_direction();
         self.editor.layout(&mut cx.fonts, &mut cx.layouts)
+    }
+
+    /// Gives the editor the direction its text reads in now, the input method's preedit
+    /// included.
+    fn settle_direction(&mut self) {
+        let direction = base_direction(self.editor.raw_text(), self.rtl);
+        if self.editor.base_direction() != direction {
+            self.editor.set_base_direction(direction);
+        }
     }
 
     /// The caret's rectangle in the field's layout, `width` wide.
@@ -924,15 +1280,25 @@ impl TextField {
         let empty = collapsed && self.empty_line(ranges.get(line));
         let layout = self.editor.layout(&mut cx.fonts, &mut cx.layouts);
         let metrics = layout.get(line).map(|l| *l.metrics());
-        match metrics.filter(|_| empty) {
-            Some(m) => Some(parley::BoundingBox::new(
-                f64::from(m.offset),
+        let drawn = self.editor.cursor_geometry(width);
+        // At the right end of a line above another, as the start of a right-to-left one is,
+        // Parley 0.14 draws it on the line below too.
+        let below = |m: &parley::LineMetrics| {
+            drawn.is_some_and(|c| (c.y0 + c.y1) / 2.0 > f64::from(m.block_max_coord))
+        };
+        let x = match metrics {
+            Some(m) if empty => m.offset,
+            Some(m) if below(&m) => m.offset + m.advance,
+            _ => return drawn,
+        };
+        metrics.map(|m| {
+            parley::BoundingBox::new(
+                f64::from(x),
                 f64::from(m.block_min_coord),
-                f64::from(m.offset + width),
+                f64::from(x + width),
                 f64::from(m.block_max_coord),
-            )),
-            None => self.editor.cursor_geometry(width),
-        }
+            )
+        })
     }
 }
 
@@ -972,7 +1338,10 @@ mod tests {
         field.insert(&mut cx, "abc");
         assert!(!field.set_peek(true));
         assert!(!field.is_peeking());
-        assert_eq!(field.drawn_layout(&mut cx).width(), field.layout(&mut cx).width());
+        assert_eq!(
+            field.drawn_layout(&mut cx).width(),
+            field.layout(&mut cx).width()
+        );
     }
 
     /// An edit the masks and the hidden text cannot agree on, here one that leaves the caret
@@ -1241,11 +1610,383 @@ mod tests {
         assert_eq!(field.text(), "שלום");
     }
 
+    /// A field holding `text` with the caret at `at`.
+    fn field_at(cx: &mut TextContext, text: &str, rtl: bool, at: usize) -> TextField {
+        let mut field = TextField::new("Name", text, 15.0, rtl);
+        field.select_bytes(cx, at, at);
+        field
+    }
+
+    #[test]
+    fn the_caret_steps_over_words_lines_and_the_whole_text() {
+        let mut cx = TextContext::default();
+        let cx = &mut cx;
+        let steps = [
+            (Step::WordLeft, 6),
+            (Step::WordRight, 11),
+            (Step::LineStart, 0),
+            (Step::LineEnd, 15),
+            (Step::TextStart, 0),
+            (Step::TextEnd, 15),
+        ];
+        for (step, to) in steps {
+            let mut field = field_at(cx, "hello brave you", false, 8);
+            field.step(cx, step, false);
+            assert_eq!(field.selection(), Some((to, to)), "{step:?}");
+            let mut field = field_at(cx, "hello brave you", false, 8);
+            field.step(cx, step, true);
+            assert_eq!(field.selection(), Some((8, to)), "{step:?} with Shift");
+        }
+
+        // On screen a word to the left is forwards in right-to-left text.
+        let words = "שלום עולם";
+        let mut field = field_at(cx, words, true, 0);
+        field.step(cx, Step::WordLeft, false);
+        let (_, at) = field.selection().expect("a caret");
+        assert!(at > 0 && at < words.len(), "{at}");
+        field.step(cx, Step::WordRight, false);
+        assert_eq!(field.selection(), Some((0, 0)));
+    }
+
+    /// Where the character at byte `at` is drawn across `layout`.
+    fn drawn_at(layout: &Layout<Brush>, at: usize) -> f32 {
+        parley::Cluster::from_byte_index(layout, at)
+            .and_then(|c| c.visual_offset())
+            .expect("a character drawn")
+    }
+
+    /// Whether the first character of `text` is drawn to the right of the last.
+    fn backwards(layout: &Layout<Brush>, text: &str) -> bool {
+        let end = text.char_indices().next_back().expect("a text").0;
+        drawn_at(layout, 0) > drawn_at(layout, end)
+    }
+
+    #[test]
+    fn a_text_reads_its_own_way_in_an_interface_of_either_direction() {
+        let mut cx = TextContext::default();
+        let style = TextStyle::default();
+        for rtl in [false, true] {
+            let mut reads_backwards =
+                |text: &str| backwards(&cx.layout(text, 15.0, rtl, &style), text);
+            // The first character on the left, and the full stop after the last word.
+            for text in [
+                "Rete di casa.",
+                "Casa, שלום.",
+                "2 file, תודה.",
+                "\u{200E}(א) b.",
+            ] {
+                assert!(!reads_backwards(text), "{text:?} in rtl {rtl}");
+            }
+            for text in ["הבית שלי.", "שלום, Athanor.", "2 שלום.", "بيت Wi-Fi."] {
+                assert!(reads_backwards(text), "{text:?} in rtl {rtl}");
+            }
+            // Without a letter, the interface's.
+            for text in ["12:30 (5)", "●●●"] {
+                assert_eq!(reads_backwards(text), rtl, "{text:?}");
+            }
+            assert_eq!(base_direction("", rtl), direction(rtl));
+        }
+    }
+
+    #[test]
+    fn a_text_of_either_direction_starts_from_the_edge_of_the_interface() {
+        let mut cx = TextContext::default();
+        let style = TextStyle::default();
+        for text in ["Rete di casa", "הבית שלי"] {
+            let inked = |layout: &Layout<Brush>| {
+                let line = layout.lines().next().expect("a line");
+                let m = *line.metrics();
+                (m.offset, m.offset + m.advance)
+            };
+            let ltr = cx.layout_at(text, 15.0, false, &style, Some(300.0));
+            assert_eq!(inked(&ltr).0, 0.0, "{text:?}");
+            let rtl = cx.layout_at(text, 15.0, true, &style, Some(300.0));
+            assert!((inked(&rtl).1 - 300.0).abs() < 0.5, "{text:?}");
+            let mut area = TextField::area("Notes", text, (15.0, false), 300.0, 2);
+            assert_eq!(inked(area.layout(&mut cx)).0, 0.0, "{text:?} in an area");
+            let mut area = TextField::area("Notes", text, (15.0, true), 300.0, 2);
+            let end = inked(area.layout(&mut cx)).1;
+            assert!((end - 300.0).abs() < 0.5, "{text:?} in an area: {end}");
+        }
+    }
+
+    #[test]
+    fn a_field_reads_the_way_of_what_is_typed_and_a_password_the_way_of_the_interface() {
+        let mut cx = TextContext::default();
+        let cx = &mut cx;
+        for rtl in [false, true] {
+            let mut field = TextField::new("Name", "", 15.0, rtl);
+            field.insert(cx, "שלום.");
+            assert!(backwards(field.layout(cx), "שלום."), "rtl {rtl}");
+            assert_eq!(field.selection(), Some((9, 9)));
+            field.set_text("");
+            field.compose(cx, "casa.", None);
+            assert!(!backwards(field.layout(cx), "casa."), "rtl {rtl}");
+
+            // Neither the masks nor the characters shown tell which script they are in.
+            let mut password = TextField::trusted_password("Password", 15.0, rtl);
+            for typed in ["שלום.", "casa."] {
+                password.set_text("");
+                password.insert(cx, typed);
+                let masks = mask(typed.chars().count());
+                assert_eq!(backwards(password.layout(cx), &masks), rtl, "{typed}");
+                assert!(password.set_peek(true));
+                let shown = password.drawn_layout(cx);
+                assert_eq!(backwards(&shown, typed), rtl, "{typed} shown");
+                assert!(password.set_peek(false));
+            }
+        }
+    }
+
+    #[test]
+    fn home_and_end_stay_on_the_line_of_a_text_area() {
+        let mut cx = TextContext::default();
+        let cx = &mut cx;
+        for rtl in [false, true] {
+            let (first, last) = if rtl { ("אב", "גד") } else { ("ab", "cd") };
+            let text = format!("{first}\n\n{last}");
+            let mut area = TextField::area("Notes", &text, (15.0, rtl), 300.0, 4);
+            let (empty, third) = (first.len() + 1, first.len() + 2);
+            let mut ends = |at: usize| {
+                area.select_bytes(cx, at, at);
+                area.step(cx, Step::LineEnd, false);
+                let end = area.selection().map(|(_, at)| at);
+                area.step(cx, Step::LineStart, false);
+                // Drawn on the line it is on.
+                let (line, _) = area.caret_line(cx);
+                let m = area.layout(cx).get(line).map(|l| *l.metrics());
+                let (m, drawn) = (m.expect("a line"), area.caret(cx, 1.0).expect("a caret"));
+                let middle = (drawn.y0 + drawn.y1) / 2.0;
+                let lines = f64::from(m.block_min_coord)..f64::from(m.block_max_coord);
+                assert!(lines.contains(&middle), "rtl {rtl}: {at} at {middle}");
+                (area.selection().map(|(_, at)| at), end)
+            };
+            assert_eq!(ends(0), (Some(0), Some(first.len())), "before the newline");
+            assert_eq!(ends(empty), (Some(empty), Some(empty)), "an empty line");
+            assert_eq!(ends(third), (Some(third), Some(text.len())));
+        }
+    }
+
+    #[test]
+    fn a_word_is_deleted_before_and_after_the_caret() {
+        let mut cx = TextContext::default();
+        let cx = &mut cx;
+        let mut after = |text: &str, at: usize, back: bool| {
+            let mut field = field_at(cx, text, false, at);
+            field.delete_word(cx, back);
+            (field.text(), field.selection().map(|(_, at)| at))
+        };
+        assert_eq!(
+            after("hello brave you", 11, true),
+            ("hello  you".into(), Some(6))
+        );
+        assert_eq!(
+            after("hello brave you", 8, true),
+            ("hello ave you".into(), Some(6))
+        );
+        assert_eq!(
+            after("hello brave you", 6, false),
+            ("hello you".into(), Some(6))
+        );
+        assert_eq!(after("hello", 0, true), ("hello".into(), Some(0)));
+        assert_eq!(after("hello", 5, false), ("hello".into(), Some(5)));
+        assert_eq!(after("", 0, true), (String::new(), Some(0)));
+        // A last word of one character goes alone.
+        assert_eq!(after("a b", 3, true), ("a ".into(), Some(2)));
+        assert_eq!(after("a", 1, true), (String::new(), Some(0)));
+
+        let mut field = field_at(cx, "hello brave you", false, 0);
+        field.select_bytes(cx, 3, 15);
+        field.delete_word(cx, true);
+        assert_eq!(field.text(), "hel", "a selection is deleted, and no more");
+    }
+
+    #[test]
+    fn undo_takes_back_an_edit_at_a_time_and_redo_does_it_again() {
+        let mut cx = TextContext::default();
+        let cx = &mut cx;
+        let mut field = TextField::new("Name", "ab", 15.0, false);
+        assert!(!field.undo(cx), "nothing to take back");
+        field.move_to_end(cx);
+        for c in [" ", "c", "d", " ", "e", "f"] {
+            field.insert(cx, c);
+        }
+        assert_eq!(field.text(), "ab cd ef");
+        // Typed in one go, a word goes with the spaces after it.
+        assert!(field.undo(cx));
+        assert_eq!(field.text(), "ab cd ");
+        assert!(field.undo(cx));
+        assert_eq!(field.text(), "ab ");
+        assert!(field.undo(cx));
+        assert_eq!(
+            (field.text().as_str(), field.selection()),
+            ("ab", Some((2, 2)))
+        );
+        assert!(!field.undo(cx));
+        for text in ["ab ", "ab cd ", "ab cd ef"] {
+            assert!(field.redo(cx));
+            assert_eq!(field.text(), text);
+        }
+        assert!(!field.redo(cx));
+
+        // A replaced selection comes back selected, and a new edit leaves nothing to do again.
+        field.select_bytes(cx, 0, 5);
+        field.insert(cx, "x");
+        assert_eq!(field.text(), "x ef");
+        assert!(field.undo(cx));
+        assert_eq!(field.selection(), Some((0, 5)));
+        field.backspace(cx);
+        assert_eq!(field.text(), " ef");
+        assert!(!field.redo(cx));
+        assert!(field.undo(cx));
+        assert_eq!(field.text(), "ab cd ef");
+
+        // A key that deletes nothing is no edit.
+        field.select_bytes(cx, 0, 0);
+        field.backspace(cx);
+        field.delete_word(cx, true);
+        assert!(field.redo(cx), "what was taken back is still there to do");
+        assert_eq!(field.text(), " ef");
+
+        // A text the application sets is a new start.
+        field.set_text("new");
+        assert!(!field.undo(cx) && !field.redo(cx));
+        assert_eq!(field.text(), "new");
+    }
+
+    #[test]
+    fn undo_goes_back_before_what_an_input_method_composed() {
+        let mut cx = TextContext::default();
+        let cx = &mut cx;
+        let mut field = TextField::new("Name", "abc", 15.0, false);
+        // The composition replaced the selection.
+        field.select_bytes(cx, 1, 3);
+        field.compose(cx, "n", Some((1, 1)));
+        assert!(!field.undo(cx) && !field.redo(cx), "not while it composes");
+        field.compose(cx, "ni", Some((2, 2)));
+        field.commit(cx, "你");
+        assert_eq!(field.text(), "a你");
+        assert!(field.undo(cx));
+        assert_eq!(
+            (field.text().as_str(), field.selection()),
+            ("abc", Some((1, 3)))
+        );
+        // One called off leaves the selection deleted, which undo brings back.
+        field.compose(cx, "n", None);
+        field.compose(cx, "", None);
+        assert_eq!(field.text(), "a");
+        assert!(field.undo(cx));
+        assert_eq!(field.text(), "abc");
+    }
+
+    #[test]
+    fn a_field_takes_back_a_bounded_number_of_edits() {
+        let mut cx = TextContext::default();
+        let cx = &mut cx;
+        let mut field = TextField::new("Name", "", 15.0, false);
+        for _ in 0..History::MOST + 5 {
+            field.insert(cx, "ab");
+        }
+        assert_eq!(field.history.undo.len(), History::MOST);
+        while field.undo(cx) {}
+        assert_eq!(field.text(), "ab".repeat(5));
+        assert_eq!(field.history.redo.len(), History::MOST);
+    }
+
+    #[test]
+    fn a_private_field_keeps_no_edit_to_take_back() {
+        let mut cx = TextContext::default();
+        let cx = &mut cx;
+        let fields = [
+            TextField::password("Password", 15.0, false),
+            TextField::trusted_password("Password", 15.0, false),
+            TextField::typed("Answer", 15.0, false),
+        ];
+        for mut field in fields {
+            field.insert(cx, "a secret");
+            field.backspace(cx);
+            field.delete_word(cx, true);
+            field.compose(cx, "x", None);
+            field.commit(cx, "more");
+            let held = |field: &TextField| {
+                let history = &field.history;
+                !history.undo.is_empty() || !history.redo.is_empty() || history.composed.is_some()
+            };
+            assert!(!held(&field), "{}", field.name);
+            let text = field.text();
+            assert!(!field.undo(cx) && !field.redo(cx));
+            assert_eq!(field.text(), text);
+            assert!(!held(&field));
+        }
+    }
+
+    #[test]
+    fn a_password_is_one_word_to_a_step_and_a_deletion() {
+        let mut cx = TextContext::default();
+        let cx = &mut cx;
+        let at = |chars: usize| chars * MASK.len_utf8();
+        let text = "one two-three";
+        let len = at(text.len());
+        for trusted in [false, true] {
+            for rtl in [false, true] {
+                let field = |cx: &mut TextContext| {
+                    let mut field = if trusted {
+                        TextField::trusted_password("Password", 15.0, rtl)
+                    } else {
+                        TextField::password("Password", 15.0, rtl)
+                    };
+                    field.insert(cx, text);
+                    field.select_bytes(cx, at(6), at(6));
+                    field
+                };
+                let (left, right) = if rtl { (len, 0) } else { (0, len) };
+                let steps = [
+                    (Step::WordLeft, left),
+                    (Step::WordRight, right),
+                    (Step::LineStart, 0),
+                    (Step::LineEnd, len),
+                    (Step::TextStart, 0),
+                    (Step::TextEnd, len),
+                ];
+                for (step, to) in steps {
+                    let mut moved = field(cx);
+                    moved.step(cx, step, false);
+                    assert_eq!(moved.selection(), Some((to, to)), "{step:?} {rtl}");
+                    let mut selected = field(cx);
+                    selected.step(cx, step, true);
+                    // A trusted field keeps no selection.
+                    let anchor = if trusted { to } else { at(6) };
+                    assert_eq!(selected.selection(), Some((anchor, to)), "{step:?} {rtl}");
+                    assert_eq!(selected.selected_text(), None, "nothing to copy");
+                }
+                let mut before = field(cx);
+                before.delete_word(cx, true);
+                assert_eq!(before.password_text(), Some("o-three"));
+                assert_eq!(before.text().chars().count(), 7);
+                assert_eq!(before.selection(), Some((0, 0)));
+                let mut after = field(cx);
+                after.delete_word(cx, false);
+                assert_eq!(after.password_text(), Some("one tw"));
+                assert_eq!(after.selection(), Some((at(6), at(6))));
+                after.delete_word(cx, false);
+                assert_eq!(after.password_text(), Some("one tw"), "nothing after");
+            }
+        }
+        // A plain one's selection is deleted, and no more.
+        let mut field = TextField::password("Password", 15.0, false);
+        field.insert(cx, text);
+        field.select_bytes(cx, at(1), at(3));
+        field.delete_word(cx, true);
+        assert_eq!(field.password_text(), Some("o two-three"));
+    }
+
     /// The first family of the sans-serif family layouts are set in.
     fn first_sans(cx: &mut TextContext) -> Option<String> {
         let collection = &mut cx.fonts.collection;
         let first = collection.generic_families(GenericFamily::SansSerif).next();
-        first.and_then(|id| collection.family_name(id)).map(str::to_owned)
+        first
+            .and_then(|id| collection.family_name(id))
+            .map(str::to_owned)
     }
 
     #[test]
@@ -1256,7 +1997,10 @@ mod tests {
         // name such as "Noto Sans Arabic SemCond ExtLt" finds the id of "Noto Sans Arabic".
         let collection = &mut cx.fonts.collection;
         let names: Vec<String> = collection.family_names().map(str::to_owned).collect();
-        let ids: Vec<_> = names.iter().filter_map(|name| collection.family_id(name)).collect();
+        let ids: Vec<_> = names
+            .iter()
+            .filter_map(|name| collection.family_id(name))
+            .collect();
         let other = ids
             .into_iter()
             .filter_map(|id| collection.family_name(id).map(str::to_owned))

@@ -16,7 +16,6 @@ use athanor_apps::favorites::Store;
 use athanor_apps::i18n::tr;
 use athanor_apps::model;
 use athanor_apps::sal::{self as row, Icons, Press, Row};
-use athanor_sulphur_client::{Client, Event as Compositor, Opener};
 use athanor_dock::autohide::{self, AutoHide, Rect, Timer};
 use athanor_dock::i18n;
 use athanor_dock::intellihide::{self, Intellihide};
@@ -25,18 +24,19 @@ use athanor_layout::favorites;
 use athanor_layout::loader::Source;
 use athanor_layout::placement::Output;
 use athanor_layout::preset::Layout;
-use athanor_style::appearance::{self, Appearance};
-use athanor_style::sal::motion;
 use athanor_sal::driver::{
     Anchor as Edges, Application, LayerOptions, OutputInfo, Shell, SurfaceId,
 };
 use athanor_sal::{Curve, Event, Motion, Pose, Ui, WidgetId};
+use athanor_style::appearance::{self, Appearance};
+use athanor_style::sal::motion;
 use athanor_sulphur_client::dock_overlap::athanor_dock_overlap_manager_v1::{
     self as overlap_manager, AthanorDockOverlapManagerV1,
 };
 use athanor_sulphur_client::dock_overlap::athanor_dock_overlap_v1::{
     self as overlap, AthanorDockOverlapV1,
 };
+use athanor_sulphur_client::{Client, Event as Compositor, Opener};
 use gio::glib;
 use gio::prelude::*;
 use wayland_client::backend::ObjectId;
@@ -143,7 +143,11 @@ fn fade(from: Pose, shown: bool) -> Motion {
     let (to, duration, curve) = if shown {
         (Pose::REST, motion::NORMAL, motion::ENTER_CURVE)
     } else {
-        (HIDDEN, motion::NORMAL.mul_f32(motion::EXIT_RATIO), motion::CURVE)
+        (
+            HIDDEN,
+            motion::NORMAL.mul_f32(motion::EXIT_RATIO),
+            motion::CURVE,
+        )
     };
     Motion {
         from,
@@ -426,7 +430,9 @@ impl Dock {
         let opener =
             |dock: &mut Dock, ui: &mut Ui, acts: &mut Vec<(WidgetId, Act)>, opener: Opener| {
                 let (icon, name) = entries::opener(opener);
-                let button = dock.icons.button(ui, island, icon, size, scale, &name, None);
+                let button = dock
+                    .icons
+                    .button(ui, island, icon, size, scale, &name, None);
                 acts.push((button, opener));
             };
         opener(self, ui, acts, Opener::Launcher);
@@ -757,13 +763,21 @@ impl Dock {
         };
         let scale = out.info.scale_factor.clamp(1, 16) as u16;
         let mut ui = Ui::new(&row::menu_title(&state), self.look.menu.clone(), self.rtl);
-        let rows = row::menu(&mut ui, Ui::ROOT, &mut self.icons, scale, &state, &self.favorites, |pinned| {
-            if pinned {
-                tr("Unpin from Dock")
-            } else {
-                tr("Pin to Dock")
-            }
-        });
+        let rows = row::menu(
+            &mut ui,
+            Ui::ROOT,
+            &mut self.icons,
+            scale,
+            &state,
+            &self.favorites,
+            |pinned| {
+                if pinned {
+                    tr("Unpin from Dock")
+                } else {
+                    tr("Pin to Dock")
+                }
+            },
+        );
         self.stale |= rows.stale;
         match shell.open_popup(surface, button, ui, edge::menu_side(placement.anchor)) {
             Ok(popup) => {
@@ -841,7 +855,11 @@ impl Application for Dock {
         let placement = self.place(output);
         if let Some(out) = self.outs.get_mut(&surface) {
             let same = same_surface(
-                (out.placement, out.info.scale_factor, logical_size(&out.info).1),
+                (
+                    out.placement,
+                    out.info.scale_factor,
+                    logical_size(&out.info).1,
+                ),
                 (placement, output.scale_factor, logical_size(output).1),
             );
             out.info = output.clone();
@@ -941,7 +959,11 @@ impl Application for Dock {
             return;
         };
         out.keyboard = focused;
-        if out.hide.as_mut().is_some_and(|hide| hide.state.keyboard(focused)) {
+        if out
+            .hide
+            .as_mut()
+            .is_some_and(|hide| hide.state.keyboard(focused))
+        {
             self.fade(shell, surface, None);
         }
     }
@@ -954,7 +976,11 @@ impl Application for Dock {
         // The client reads its own connection: once it stops, the window list freezes and
         // no launch can go through the security context. End as the GTK dock does when
         // its one connection closes, so that systemd sees the failure and restarts it.
-        if self.client.as_ref().is_some_and(|client| client.is_closed()) {
+        if self
+            .client
+            .as_ref()
+            .is_some_and(|client| client.is_closed())
+        {
             shell.fail("the compositor client's connection closed".into());
             return;
         }
@@ -1021,11 +1047,26 @@ mod tests {
 
     #[test]
     fn an_output_change_rebuilds_the_surface_only_when_its_icons_or_scale_change() {
-        assert!(!same_surface((None, 1, 800), (None, 1, 801)), "40 px icons become 48");
-        assert!(!same_surface((None, 1, 801), (None, 1, 800)), "48 px icons become 40");
-        assert!(same_surface((None, 1, 800), (None, 1, 600)), "40 px icons stay");
-        assert!(same_surface((None, 1, 801), (None, 1, 1080)), "48 px icons stay");
-        assert!(!same_surface((None, 1, 1080), (None, 2, 1080)), "the scale changes");
+        assert!(
+            !same_surface((None, 1, 800), (None, 1, 801)),
+            "40 px icons become 48"
+        );
+        assert!(
+            !same_surface((None, 1, 801), (None, 1, 800)),
+            "48 px icons become 40"
+        );
+        assert!(
+            same_surface((None, 1, 800), (None, 1, 600)),
+            "40 px icons stay"
+        );
+        assert!(
+            same_surface((None, 1, 801), (None, 1, 1080)),
+            "48 px icons stay"
+        );
+        assert!(
+            !same_surface((None, 1, 1080), (None, 2, 1080)),
+            "the scale changes"
+        );
     }
 
     #[test]

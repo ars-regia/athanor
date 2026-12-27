@@ -55,9 +55,18 @@ impl Ranker {
     pub fn new(query: &str) -> Ranker {
         let query = query.trim().to_owned();
         // nucleo drops the field's accents only for a query that has none.
-        let pattern =
-            Pattern::new(&fold(&query), CaseMatching::Ignore, Normalization::Smart, AtomKind::Fuzzy);
-        Ranker { query, pattern, matcher: Matcher::new(Config::DEFAULT), buffer: Vec::new() }
+        let pattern = Pattern::new(
+            &fold(&query),
+            CaseMatching::Ignore,
+            Normalization::Smart,
+            AtomKind::Fuzzy,
+        );
+        Ranker {
+            query,
+            pattern,
+            matcher: Matcher::new(Config::DEFAULT),
+            buffer: Vec::new(),
+        }
     }
 
     /// The best match of the query in `primary` (a name) or in one of `secondary`
@@ -74,7 +83,9 @@ impl Ranker {
     }
 
     fn one(&mut self, field: &str, cap: Tier) -> Option<(Tier, i64)> {
-        let fuzzy = self.pattern.score(Utf32Str::new(field, &mut self.buffer), &mut self.matcher)?;
+        let fuzzy = self
+            .pattern
+            .score(Utf32Str::new(field, &mut self.buffer), &mut self.matcher)?;
         let tier = tier(field, &self.query).unwrap_or(Tier::Scattered).min(cap);
         Some((tier, tier as i64 * TIER_STEP + i64::from(fuzzy)))
     }
@@ -86,11 +97,27 @@ mod tests {
 
     /// The visible applications of the maintainer's desktop on 2026-10-01.
     const HOST: &[&str] = &[
-        "btop++", "Bulk Rename", "COSMIC Files", "COSMIC Settings", "COSMIC Store",
-        "COSMIC Terminal", "COSMIC Text Editor", "Files", "Firefox", "Foot", "Foot Client",
-        "Foot Server", "Layout", "mpv Media Player", "Panel", "Removable Drives and Media",
-        "Thunar File Manager", "Thunar Preferences", "Virtual Machine Manager",
-        "Fine Tuning Extras", "Frame Buffer Index",
+        "btop++",
+        "Bulk Rename",
+        "COSMIC Files",
+        "COSMIC Settings",
+        "COSMIC Store",
+        "COSMIC Terminal",
+        "COSMIC Text Editor",
+        "Files",
+        "Firefox",
+        "Foot",
+        "Foot Client",
+        "Foot Server",
+        "Layout",
+        "mpv Media Player",
+        "Panel",
+        "Removable Drives and Media",
+        "Thunar File Manager",
+        "Thunar Preferences",
+        "Virtual Machine Manager",
+        "Fine Tuning Extras",
+        "Frame Buffer Index",
     ];
 
     fn best(query: &str) -> Vec<&'static str> {
@@ -107,7 +134,10 @@ mod tests {
     fn tiers_follow_the_spec_order() {
         assert_eq!(tier("Firefox", "fire"), Some(Tier::Prefix));
         assert_eq!(tier("COSMIC Text Editor", "cte"), Some(Tier::Initials));
-        assert_eq!(tier("Virtual Machine Manager", "machine"), Some(Tier::Substring));
+        assert_eq!(
+            tier("Virtual Machine Manager", "machine"),
+            Some(Tier::Substring)
+        );
         assert_eq!(tier("Firefox", "fx"), None);
         assert_eq!(tier("Bulk-Rename_tool", "brt"), Some(Tier::Initials));
     }
@@ -126,7 +156,10 @@ mod tests {
         let cosmic_files = order.iter().position(|n| *n == "COSMIC Files");
         assert!(files < cosmic_files, "{order:?}");
         let cs = best("cs");
-        assert!(cs[..2].contains(&"COSMIC Settings") && cs[..2].contains(&"COSMIC Store"), "{cs:?}");
+        assert!(
+            cs[..2].contains(&"COSMIC Settings") && cs[..2].contains(&"COSMIC Store"),
+            "{cs:?}"
+        );
     }
 
     #[test]
@@ -135,14 +168,22 @@ mod tests {
         let (t_prefix, prefix) = ranker.score("Foot", &[]).expect("prefix");
         let (t_initials, initials) = ranker.score("Fine Output", &[]).expect("initials");
         let (t_substring, substring) = ranker.score("Big Foot", &[]).expect("substring");
-        assert_eq!((t_prefix, t_initials, t_substring), (Tier::Prefix, Tier::Initials, Tier::Substring));
-        assert!(prefix > initials && initials > substring, "{prefix} {initials} {substring}");
+        assert_eq!(
+            (t_prefix, t_initials, t_substring),
+            (Tier::Prefix, Tier::Initials, Tier::Substring)
+        );
+        assert!(
+            prefix > initials && initials > substring,
+            "{prefix} {initials} {substring}"
+        );
     }
 
     #[test]
     fn a_secondary_field_never_scores_above_a_substring() {
         let mut ranker = Ranker::new("net");
-        let (tier, _) = ranker.score("Wi-Fi", &["Network", "Connection"]).expect("keyword match");
+        let (tier, _) = ranker
+            .score("Wi-Fi", &["Network", "Connection"])
+            .expect("keyword match");
         assert_eq!(tier, Tier::Substring);
         let (name_tier, name) = ranker.score("Network Monitor", &[]).expect("name match");
         let (_, keyword) = ranker.score("Wi-Fi", &["Network"]).expect("keyword match");
@@ -172,6 +213,9 @@ mod tests {
     #[test]
     fn case_and_surrounding_space_do_not_matter() {
         assert_eq!(tier("Firefox", "FIRE"), Some(Tier::Prefix));
-        assert_eq!(Ranker::new("  Fire ").score("Firefox", &[]).map(|(t, _)| t), Some(Tier::Prefix));
+        assert_eq!(
+            Ranker::new("  Fire ").score("Firefox", &[]).map(|(t, _)| t),
+            Some(Tier::Prefix)
+        );
     }
 }

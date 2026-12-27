@@ -26,6 +26,7 @@ use zbus::names::BusName;
 use zbus::proxy::MethodFlags;
 use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath};
 
+use crate::client::{Client, Next};
 use crate::mirror::TIMEOUT;
 use crate::props::PROPERTIES;
 use crate::runtime::{Bus, Buses};
@@ -202,48 +203,89 @@ pub fn spawn(
 async fn run(
     buses: Buses,
     state_tx: watch::Sender<UsbguardState>,
-    mut cmd_rx: mpsc::UnboundedReceiver<UsbguardCommand>,
+    cmd_rx: mpsc::UnboundedReceiver<UsbguardCommand>,
 ) {
-    let connection = match buses.connection(Bus::System).await {
-        Ok(conn) => conn,
-        Err(err) => {
-            tracing::error!(error = %err, "no system bus; usbguard model stopped");
-            return;
+    let mut client = Client::new(buses, Bus::System, cmd_rx);
+    let mut refused = 0u32;
+    let mut again = false;
+    loop {
+        let next = tokio::select! {
+            next = client.connect() => next,
+            () = state_tx.closed() => return,
+        };
+        match next {
+            Next::Connection(connection) => {
+                match follow(&connection, &state_tx, &mut client, &mut refused, again).await {
+                    Ok(()) => return,
+                    Err(what) => {
+                        tracing::error!("{what}; usbguard is absent until the system bus is back");
+                    }
+                }
+                again = true;
+            }
+            Next::Refused(cmd) => {
+                if refuse_command(cmd) {
+                    refused = refused.saturating_add(1);
+                }
+            }
+            Next::Away => {}
+            Next::Ended => return,
         }
-    };
+        publish(&state_tx, false, &BTreeMap::new(), &[], refused);
+    }
+}
 
-    let Ok(dbus) = DBusProxy::new(&connection).await else {
-        tracing::error!("no DBusProxy; usbguard model stopped");
-        return;
-    };
-    let Ok(mut owners) = dbus.receive_name_owner_changed_with_args(&[(0, USBGUARD)]).await else {
-        tracing::error!("cannot watch org.usbguard1 owner; usbguard model stopped");
-        return;
-    };
+/// Answers a command that came with no bus to carry it out on, and says whether it counts as
+/// refused: a list asked for is not an action.
+fn refuse_command(cmd: UsbguardCommand) -> bool {
+    const NO_BUS: &str = "no system bus";
+    match cmd {
+        UsbguardCommand::ListBlocked | UsbguardCommand::ListRules => return false,
+        UsbguardCommand::AllowOnce { reply, .. } | UsbguardCommand::AllowAlways { reply, .. } => {
+            send_reply(reply, &Err(NO_BUS.to_owned()));
+        }
+        UsbguardCommand::RemoveRule { reply, .. } => send_reply(reply, &Err(NO_BUS.to_owned())),
+    }
+    true
+}
 
-    let Ok(devices_proxy) = DevicesProxy::new(&connection).await else {
-        tracing::error!("cannot build DevicesProxy; usbguard model stopped");
-        return;
-    };
-    let Ok(policy_proxy) = PolicyProxy::new(&connection).await else {
-        tracing::error!("cannot build PolicyProxy; usbguard model stopped");
-        return;
-    };
-
-    let Ok(mut presence_stream) = devices_proxy.receive_device_presence_changed().await else {
-        tracing::error!("cannot subscribe to DevicePresenceChanged; usbguard model stopped");
-        return;
-    };
-    let Ok(mut policy_stream) = devices_proxy.receive_device_policy_changed().await else {
-        tracing::error!("cannot subscribe to DevicePolicyChanged; usbguard model stopped");
-        return;
-    };
+/// The model on one connection. `Ok` once it has no user left; an error, what ended, when it goes
+/// on with a new connection. `again` for one opened after another closed: the rules are listed
+/// too then, since their reader asked for them on the connection before.
+async fn follow(
+    connection: &Connection,
+    state_tx: &watch::Sender<UsbguardState>,
+    client: &mut Client<UsbguardCommand>,
+    refused: &mut u32,
+    again: bool,
+) -> Result<(), &'static str> {
+    let dbus = DBusProxy::new(connection)
+        .await
+        .map_err(|_| "no DBusProxy")?;
+    let mut owners = dbus
+        .receive_name_owner_changed_with_args(&[(0, USBGUARD)])
+        .await
+        .map_err(|_| "cannot watch org.usbguard1 owner")?;
+    let devices_proxy = DevicesProxy::new(connection)
+        .await
+        .map_err(|_| "cannot build DevicesProxy")?;
+    let policy_proxy = PolicyProxy::new(connection)
+        .await
+        .map_err(|_| "cannot build PolicyProxy")?;
+    let mut presence_stream = devices_proxy
+        .receive_device_presence_changed()
+        .await
+        .map_err(|_| "cannot subscribe to DevicePresenceChanged")?;
+    let mut policy_stream = devices_proxy
+        .receive_device_policy_changed()
+        .await
+        .map_err(|_| "cannot subscribe to DevicePolicyChanged")?;
 
     // logind emits a session's PropertiesChanged on the session's own path, so the match rule
     // needs the path of the user's display session, the one the lock sets LockedHint on.
     // Without it the list is still refreshed at start, on usbguard's return and on
     // ListBlocked, but not on unlock.
-    let session = match session_path(&connection).await {
+    let session = match session_path(connection).await {
         Ok(path) => Some(path),
         Err(err) => {
             tracing::warn!(error = %err, "cannot resolve the session's logind path; blocked devices are not refreshed on unlock");
@@ -251,7 +293,7 @@ async fn run(
         }
     };
     let mut lock_signals = match &session {
-        Some(path) => match subscribe_lock_signals(&connection, path).await {
+        Some(path) => match subscribe_lock_signals(connection, path).await {
             Ok(stream) => Some(stream),
             Err(err) => {
                 tracing::warn!(error = %err, "cannot follow the session's LockedHint; blocked devices are not refreshed on unlock");
@@ -261,7 +303,7 @@ async fn run(
         None => None,
     };
     let mut was_locked = match &session {
-        Some(path) => match read_locked_hint(&connection, path).await {
+        Some(path) => match read_locked_hint(connection, path).await {
             Ok(locked) => locked,
             Err(err) => {
                 // Unknown counts as locked: the first LockedHint=false then refreshes the list,
@@ -287,18 +329,20 @@ async fn run(
 
     let mut blocked_map: BTreeMap<u32, BlockedDevice> = BTreeMap::new();
     let mut allowed_rules: Vec<AllowedRule> = Vec::new();
-    let mut refused = 0u32;
 
     if available {
         refresh_blocked(&devices_proxy, &mut blocked_map).await;
+        if again {
+            refresh_rules(&policy_proxy, &mut allowed_rules).await;
+        }
     }
-    publish(&state_tx, available, &blocked_map, &allowed_rules, refused);
+    publish(state_tx, available, &blocked_map, &allowed_rules, *refused);
 
     loop {
         tokio::select! {
             owner_change = owners.next() => {
                 let Some(owner_change) = owner_change else {
-                    return stop(&state_tx, refused, "the org.usbguard1 owner stream");
+                    return Err("the org.usbguard1 owner stream ended");
                 };
                 if let Some(args) = logged(owner_change.args(), "NameOwnerChanged") {
                     let now_available = args.new_owner().is_some();
@@ -310,12 +354,12 @@ async fn run(
                         blocked_map.clear();
                         allowed_rules.clear();
                     }
-                    publish(&state_tx, available, &blocked_map, &allowed_rules, refused);
+                    publish(state_tx, available, &blocked_map, &allowed_rules, *refused);
                 }
             }
             presence = presence_stream.next() => {
                 let Some(signal) = presence else {
-                    return stop(&state_tx, refused, "the DevicePresenceChanged stream");
+                    return Err("the DevicePresenceChanged stream ended");
                 };
                 if let Some(args) = logged(signal.args(), "DevicePresenceChanged") {
                     apply_presence_event(
@@ -326,12 +370,12 @@ async fn run(
                         &args.device_rule,
                         &args.attributes,
                     );
-                    publish(&state_tx, available, &blocked_map, &allowed_rules, refused);
+                    publish(state_tx, available, &blocked_map, &allowed_rules, *refused);
                 }
             }
             policy_ev = policy_stream.next() => {
                 let Some(signal) = policy_ev else {
-                    return stop(&state_tx, refused, "the DevicePolicyChanged stream");
+                    return Err("the DevicePolicyChanged stream ended");
                 };
                 if let Some(args) = logged(signal.args(), "DevicePolicyChanged") {
                     apply_policy_event(
@@ -341,7 +385,7 @@ async fn run(
                         &args.device_rule,
                         &args.attributes,
                     );
-                    publish(&state_tx, available, &blocked_map, &allowed_rules, refused);
+                    publish(state_tx, available, &blocked_map, &allowed_rules, *refused);
                 }
             }
             msg = next_lock_signal(&mut lock_signals) => {
@@ -350,20 +394,20 @@ async fn run(
                     was_locked = now_locked;
                     if unlocked && available {
                         refresh_blocked(&devices_proxy, &mut blocked_map).await;
-                        publish(&state_tx, available, &blocked_map, &allowed_rules, refused);
+                        publish(state_tx, available, &blocked_map, &allowed_rules, *refused);
                     }
                 }
             }
-            cmd = cmd_rx.recv() => {
+            cmd = client.command() => {
                 let Some(cmd) = cmd else {
                     tracing::info!("every usbguard command sender is gone; usbguard model stopped");
-                    return;
+                    return Ok(());
                 };
                 match cmd {
                     UsbguardCommand::ListBlocked => {
                         if available {
                             refresh_blocked(&devices_proxy, &mut blocked_map).await;
-                            publish(&state_tx, available, &blocked_map, &allowed_rules, refused);
+                            publish(state_tx, available, &blocked_map, &allowed_rules, *refused);
                         }
                     }
                     UsbguardCommand::AllowOnce { id, reply } => {
@@ -376,10 +420,10 @@ async fn run(
                         if res.is_ok() {
                             blocked_map.remove(&id);
                         } else {
-                            refused = refused.saturating_add(1);
+                            *refused = refused.saturating_add(1);
                         }
                         send_reply(reply, &res);
-                        publish(&state_tx, available, &blocked_map, &allowed_rules, refused);
+                        publish(state_tx, available, &blocked_map, &allowed_rules, *refused);
                     }
                     UsbguardCommand::AllowAlways { id, reply } => {
                         let has_serial = blocked_map
@@ -394,15 +438,15 @@ async fn run(
                             blocked_map.remove(&id);
                             refresh_rules(&policy_proxy, &mut allowed_rules).await;
                         } else {
-                            refused = refused.saturating_add(1);
+                            *refused = refused.saturating_add(1);
                         }
                         send_reply(reply, &res);
-                        publish(&state_tx, available, &blocked_map, &allowed_rules, refused);
+                        publish(state_tx, available, &blocked_map, &allowed_rules, *refused);
                     }
                     UsbguardCommand::ListRules => {
                         if available {
                             refresh_rules(&policy_proxy, &mut allowed_rules).await;
-                            publish(&state_tx, available, &blocked_map, &allowed_rules, refused);
+                            publish(state_tx, available, &blocked_map, &allowed_rules, *refused);
                         }
                     }
                     UsbguardCommand::RemoveRule { id, reply } => {
@@ -415,23 +459,16 @@ async fn run(
                         if res.is_ok() {
                             refresh_rules(&policy_proxy, &mut allowed_rules).await;
                         } else {
-                            refused = refused.saturating_add(1);
+                            *refused = refused.saturating_add(1);
                         }
                         send_reply(reply, &res);
-                        publish(&state_tx, available, &blocked_map, &allowed_rules, refused);
+                        publish(state_tx, available, &blocked_map, &allowed_rules, *refused);
                     }
                 }
             }
-            () = state_tx.closed() => return,
+            () = state_tx.closed() => return Ok(()),
         }
     }
-}
-
-/// Ends the model when a stream it depends on ends: says so, and publishes usbguard as
-/// unavailable, so that no consumer acts on a list nothing updates any more.
-fn stop(state_tx: &watch::Sender<UsbguardState>, refused: u32, what: &str) {
-    tracing::error!("{what} ended; usbguard model stopped");
-    publish(state_tx, false, &BTreeMap::new(), &[], refused);
 }
 
 /// The arguments of a signal, or `None` after a warning naming it.
@@ -460,7 +497,10 @@ fn publish(
     });
 }
 
-fn send_reply<T: Clone>(reply: Option<oneshot::Sender<Result<T, String>>>, res: &Result<T, String>) {
+fn send_reply<T: Clone>(
+    reply: Option<oneshot::Sender<Result<T, String>>>,
+    res: &Result<T, String>,
+) {
     if let Some(tx) = reply {
         let _ = tx.send(res.clone());
     }
@@ -535,7 +575,12 @@ async fn remove_rule_interactive(policy_proxy: &PolicyProxy<'_>, id: u32) -> Res
 async fn session_path(connection: &Connection) -> zbus::Result<OwnedObjectPath> {
     timeout(TIMEOUT, logind::display_session(connection))
         .await
-        .map_err(|_| zbus::Error::Failure(format!("the display session: no answer within {} s", TIMEOUT.as_secs())))??
+        .map_err(|_| {
+            zbus::Error::Failure(format!(
+                "the display session: no answer within {} s",
+                TIMEOUT.as_secs()
+            ))
+        })??
         .ok_or_else(|| zbus::Error::Failure("the user has no display session".into()))
 }
 
@@ -562,7 +607,9 @@ async fn next_lock_signal(stream: &mut Option<MessageStream>) -> zbus::Message {
         };
         match signals.next().await {
             Some(Ok(msg)) => return msg,
-            Some(Err(err)) => tracing::warn!(error = %err, "unreadable message on logind's LockedHint stream"),
+            Some(Err(err)) => {
+                tracing::warn!(error = %err, "unreadable message on logind's LockedHint stream")
+            }
             None => {
                 tracing::warn!("logind's LockedHint stream ended; blocked devices are no longer refreshed on unlock");
                 *stream = None;
@@ -571,10 +618,18 @@ async fn next_lock_signal(stream: &mut Option<MessageStream>) -> zbus::Message {
     }
 }
 
-async fn read_locked_hint(connection: &Connection, session: &OwnedObjectPath) -> zbus::Result<bool> {
+async fn read_locked_hint(
+    connection: &Connection,
+    session: &OwnedObjectPath,
+) -> zbus::Result<bool> {
     timeout(TIMEOUT, logind::locked_hint(connection, session.clone()))
         .await
-        .map_err(|_| zbus::Error::Failure(format!("LockedHint: no answer within {} s", TIMEOUT.as_secs())))?
+        .map_err(|_| {
+            zbus::Error::Failure(format!(
+                "LockedHint: no answer within {} s",
+                TIMEOUT.as_secs()
+            ))
+        })?
 }
 
 /// Applies a `DevicePresenceChanged` event to `map`.
@@ -847,7 +902,10 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(format!("applyDevicePolicy({id}, {target}, {permanent})"));
-            self.blocked.lock().unwrap().retain(|(dev_id, _)| *dev_id != id);
+            self.blocked
+                .lock()
+                .unwrap()
+                .retain(|(dev_id, _)| *dev_id != id);
             42
         }
 
@@ -891,10 +949,7 @@ mod tests {
 
         #[zbus(name = "removeRule")]
         fn remove_rule(&self, id: u32) {
-            self.calls
-                .lock()
-                .unwrap()
-                .push(format!("removeRule({id})"));
+            self.calls.lock().unwrap().push(format!("removeRule({id})"));
             self.rules.lock().unwrap().retain(|(r, _)| *r != id);
         }
     }
@@ -949,7 +1004,8 @@ mod tests {
             ),
             (
                 11,
-                r#"block id 0951:1666 serial "" name "NoSerial" with-interface 08:06:50"#.to_owned(),
+                r#"block id 0951:1666 serial "" name "NoSerial" with-interface 08:06:50"#
+                    .to_owned(),
             ),
         ]));
         let rules = Arc::new(Mutex::new(vec![
@@ -1108,7 +1164,8 @@ mod tests {
     impl FakeUser {
         #[zbus(property)]
         fn display(&self) -> zbus::fdo::Result<(String, OwnedObjectPath)> {
-            let path = OwnedObjectPath::try_from(SESSION).map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
+            let path = OwnedObjectPath::try_from(SESSION)
+                .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
             Ok(("_32".into(), path))
         }
     }
@@ -1188,5 +1245,66 @@ mod tests {
             *calls.lock().unwrap(),
             vec!["listDevices(block)", "listDevices(block)"]
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn blocked_devices_are_shown_again_after_the_connection_closes_and_no_command_is_sent_later(
+    ) {
+        let bus = TestBus::start();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let rule = r#"block id 0781:5581 serial "SER123" name "Stick" with-interface 08:06:50"#;
+        let _usbguard = bus
+            .builder()
+            .serve_at(
+                DEVICES_PATH,
+                FakeDevices {
+                    calls: calls.clone(),
+                    blocked: Arc::new(Mutex::new(vec![(10, rule.to_owned())])),
+                },
+            )
+            .serve_at(
+                POLICY_PATH,
+                FakePolicy {
+                    calls: calls.clone(),
+                    rules: Arc::new(Mutex::new(Vec::new())),
+                },
+            )
+            .name(USBGUARD)
+            .build()
+            .await
+            .expect("usbguard server");
+        let buses = Buses::at(Handle::current(), &bus.address);
+        let (mut state_rx, cmd_tx) = spawn(&Handle::current(), buses.clone());
+        wait_state(&mut state_rx, |s| s.available && s.blocked.len() == 1).await;
+        crate::testbus::cut(&buses, Bus::System).await;
+        wait_state(&mut state_rx, |s| !s.available && s.blocked.is_empty()).await;
+        let (reply_tx, reply_rx) = oneshot::channel();
+        cmd_tx
+            .send(UsbguardCommand::AllowAlways {
+                id: 10,
+                reply: Some(reply_tx),
+            })
+            .unwrap();
+        cmd_tx
+            .send(UsbguardCommand::AllowOnce {
+                id: 10,
+                reply: None,
+            })
+            .unwrap();
+        let reply = timeout(WAIT, reply_rx).await.expect("answered in time");
+        assert!(reply.expect("answered").is_err());
+        wait_state(&mut state_rx, |s| s.available && s.blocked.len() == 1).await;
+        assert_eq!(state_rx.borrow().refused, 2);
+        let (reply_tx, reply_rx) = oneshot::channel();
+        cmd_tx
+            .send(UsbguardCommand::AllowOnce {
+                id: 10,
+                reply: Some(reply_tx),
+            })
+            .unwrap();
+        reply_rx.await.unwrap().unwrap();
+        let calls = calls.lock().unwrap();
+        let applied: Vec<_> = calls.iter().filter(|c| c.starts_with("apply")).collect();
+        assert_eq!(applied, ["applyDevicePolicy(10, 0, false)"], "{calls:?}");
     }
 }

@@ -448,7 +448,11 @@ fn an_attached_full_screen_window_is_not_the_target() {
     run.state
         .pointer_to((550.0, 150.0).into(), InputTime::now());
     let (surface, _, _) = to.entered(&mut run, 1);
-    assert_eq!(surface, to.surface.id(), "the window below the full-screen one");
+    assert_eq!(
+        surface,
+        to.surface.id(),
+        "the window below the full-screen one"
+    );
     from.local.roundtrip(&mut run);
     assert!(
         from.heard
@@ -484,7 +488,11 @@ fn an_attached_full_screen_window_below_another_hides_nothing() {
     run.state
         .pointer_to((550.0, 150.0).into(), InputTime::now());
     let (surface, _, _) = to.entered(&mut run, 1);
-    assert_eq!(surface, to.surface.id(), "the window below the full-screen one");
+    assert_eq!(
+        surface,
+        to.surface.id(),
+        "the window below the full-screen one"
+    );
     release(&mut run);
     run.stop();
 }
@@ -515,7 +523,11 @@ fn a_toplevel_destroyed_during_the_drag_is_forgotten() {
         "a toplevel destroyed while attached"
     );
     let [drags, attached, started, _, _, _] = run.state.toplevel_drags.sizes();
-    assert_eq!((drags, attached, started), (1, 0, 0), "the drag object alone");
+    assert_eq!(
+        (drags, attached, started),
+        (1, 0, 0),
+        "the drag object alone"
+    );
     carry.drag.destroy();
     from.local.roundtrip(&mut run);
     assert!(from.local.connection.protocol_error().is_none());
@@ -605,7 +617,10 @@ fn the_marks_of_sources_stay_bounded() {
     );
     let [drags, _, _, used, selected, prunes] = run.state.toplevel_drags.sizes();
     assert_eq!(drags, 0, "no drag object left");
-    assert!(used <= 64, "the marks of used sources gone are dropped: {used}");
+    assert!(
+        used <= 64,
+        "the marks of used sources gone are dropped: {used}"
+    );
     let alive = live.len() + 1;
     assert!(
         // The source being marked counts at the prune, and goes after it.

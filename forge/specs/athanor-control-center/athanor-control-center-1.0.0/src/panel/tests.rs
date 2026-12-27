@@ -566,6 +566,53 @@ fn the_media_section_and_the_airplane_tile_need_what_they_show() {
     });
 }
 
+/// The next track, and a battery that loses a percent, change the texts beside buttons that stay
+/// the same. `Ui::carry` passes the focus by the same match as the accessible objects.
+#[test]
+fn another_track_and_level_leave_the_buttons_beside_them_the_same() {
+    on_context(|context| {
+        let rig = rig();
+        let mut icons = Icons::new(Theme::default().text);
+        let mut panel = Panel::new(Some(rig.services.clone()), None, false, false);
+        let mut drawn = |title: &str, percent: f64| {
+            let mut state = battery_state();
+            if let Some(battery) = &mut state.battery {
+                battery.percent = percent;
+            }
+            rig.battery.send(state).unwrap();
+            let mut player = player();
+            player.track = Some(Track {
+                title: title.to_owned(),
+                artist: Some(format!("The artist of {title}")),
+            });
+            rig.media
+                .send(MediaState {
+                    players: vec![player],
+                    current: Some(0),
+                    refused: 0,
+                    settled: true,
+                })
+                .unwrap();
+            settle(context);
+            let ui = view(&mut panel, &mut icons);
+            assert!(says(&ui, title));
+            assert!(shown(&ui)
+                .into_iter()
+                .any(|id| text(&ui, id).is_some_and(|text| text.contains(&percent.to_string()))));
+            ui
+        };
+        for button in ["Previous track", "Pause", "Next track", "Settings"] {
+            let mut before = drawn("A song", 80.0);
+            let focus = Some(named(&before, button));
+            before.set_focus(focus);
+            assert_eq!(before.focus(), focus);
+            let mut after = drawn("Another song", 79.0);
+            after.carry(&before);
+            assert_eq!(after.focus(), Some(named(&after, button)), "{button}");
+        }
+    });
+}
+
 #[test]
 fn without_the_models_only_dark_mode_shows_and_a_page_says_it_is_unavailable() {
     on_context(|_| {
@@ -626,7 +673,11 @@ fn the_night_light_tile_shows_the_state_and_a_press_writes_until_alone() {
         assert!(!ui.is_active(tile));
 
         press(&mut panel, &mut ui, tile);
-        assert_eq!(settings.int64("until"), 0, "the second press gives the schedule back");
+        assert_eq!(
+            settings.int64("until"),
+            0,
+            "the second press gives the schedule back"
+        );
         panel.turn(&mut ui, &mut icons);
         assert_eq!(subtitle(&ui, tile), "On");
     });

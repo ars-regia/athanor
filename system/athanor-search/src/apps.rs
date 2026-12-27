@@ -34,10 +34,15 @@ impl Catalog {
         Catalog::from_infos(gio::AppInfo::all(), settings_prefix)
     }
 
-    pub fn from_infos(infos: impl IntoIterator<Item = gio::AppInfo>, settings_prefix: &str) -> Catalog {
+    pub fn from_infos(
+        infos: impl IntoIterator<Item = gio::AppInfo>,
+        settings_prefix: &str,
+    ) -> Catalog {
         let mut catalog = Catalog::default();
         for info in infos {
-            let Some(id) = info.id().map(|id| id.to_string()) else { continue };
+            let Some(id) = info.id().map(|id| id.to_string()) else {
+                continue;
+            };
             if info.should_show() {
                 catalog.apps.extend(entry(&info, id));
             } else if id.starts_with(settings_prefix) {
@@ -54,12 +59,18 @@ fn entry(info: &gio::AppInfo, id: String) -> Option<Entry> {
         // The entry's own name, which the shown one, translated, may not resemble.
         secondary.extend(desktop.string("Name").map(|name| name.to_string()));
         secondary.extend(desktop.generic_name().map(|name| name.to_string()));
-        secondary.extend(desktop.keywords().iter().take(MAX_KEYWORDS).map(|keyword| keyword.to_string()));
+        secondary.extend(
+            desktop
+                .keywords()
+                .iter()
+                .take(MAX_KEYWORDS)
+                .map(|keyword| keyword.to_string()),
+        );
     }
-    secondary.extend(
-        info.executable()
-            .and_then(|path| path.file_name().map(|name| name.to_string_lossy().into_owned())),
-    );
+    secondary.extend(info.executable().and_then(|path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    }));
     secondary.extend(
         id.strip_suffix(".desktop")
             .and_then(|stem| stem.rsplit('.').next())
@@ -71,7 +82,10 @@ fn entry(info: &gio::AppInfo, id: String) -> Option<Entry> {
     }
     Some(Entry {
         name,
-        secondary: secondary.iter().map(|field| text::line(field, text::NAME_CHARS)).collect(),
+        secondary: secondary
+            .iter()
+            .map(|field| text::line(field, text::NAME_CHARS))
+            .collect(),
         icon: info.icon(),
         id,
     })
@@ -100,7 +114,9 @@ pub fn search(
                 tier,
                 score: score.saturating_add(bonus),
                 learned,
-                action: Action::Launch { desktop_id: entry.id.clone() },
+                action: Action::Launch {
+                    desktop_id: entry.id.clone(),
+                },
                 key,
             })
         })

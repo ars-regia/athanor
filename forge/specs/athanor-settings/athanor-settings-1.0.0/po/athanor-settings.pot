@@ -95,6 +95,7 @@ msgid "{device}, in use"
 msgstr ""
 
 #: ../../../../system/athanor-controls/src/sal/audio.rs:510
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:122
 msgid "Next track"
 msgstr ""
 
@@ -104,6 +105,7 @@ msgid "Pause"
 msgstr ""
 
 #: ../../../../system/athanor-controls/src/sal/audio.rs:510
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:123
 msgid "Previous track"
 msgstr ""
 
@@ -222,6 +224,7 @@ msgid "Wi-Fi"
 msgstr ""
 
 #: ../../../../system/athanor-controls/src/sal/network.rs:243
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:169
 msgid "Airplane mode"
 msgstr ""
 
@@ -238,7 +241,7 @@ msgid "Connections"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:34
-#: src/pages/about.rs:35
+#: src/pages/about.rs:41
 msgid "Device"
 msgstr ""
 
@@ -247,7 +250,7 @@ msgid "Personalisation"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:37
-#: src/pages/about.rs:43 src/pages/about.rs:45
+#: src/pages/about.rs:49 src/pages/about.rs:51
 msgid "System"
 msgstr ""
 
@@ -260,7 +263,7 @@ msgid "bluetooth;pairing;headphones;wireless;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:132
-#: src/pages/displays.rs:845
+#: src/pages/displays.rs:850
 msgid "Displays"
 msgstr ""
 
@@ -269,7 +272,7 @@ msgid "display;monitor;screen;resolution;refresh rate;scale;rotation;night light
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:133
-#: src/pages/sound.rs:349
+#: src/pages/sound.rs:352
 msgid "Sound"
 msgstr ""
 
@@ -278,7 +281,7 @@ msgid "sound;audio;volume;speakers;microphone;headset;output;input;alert;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:134
-#: src/pages/power.rs:126
+#: src/pages/power.rs:130
 msgid "Power"
 msgstr ""
 
@@ -287,7 +290,7 @@ msgid "power;battery;charge;energy;profile;suspend;sleep;blank;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:135
-#: src/pages/keyboard.rs:675
+#: src/pages/keyboard.rs:679
 msgid "Keyboard"
 msgstr ""
 
@@ -296,7 +299,7 @@ msgid "keyboard;layout;shortcuts;keys;repeat;input method;input source;num lock;
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:136
-#: src/pages/mouse.rs:326
+#: src/pages/mouse.rs:334
 msgid "Mouse and Touchpad"
 msgstr ""
 
@@ -305,7 +308,7 @@ msgid "mouse;touchpad;trackpad;pointer;scrolling;tap;click;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:137
-#: src/pages/appearance.rs:108
+#: src/pages/appearance.rs:116
 msgid "Appearance"
 msgstr ""
 
@@ -314,7 +317,7 @@ msgid "appearance;theme;dark;light;accent;colour;color;contrast;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:138
-#: src/pages/wallpaper.rs:271 src/pages/wallpaper.rs:280
+#: src/pages/wallpaper.rs:276 src/pages/wallpaper.rs:286
 msgid "Wallpaper"
 msgstr ""
 
@@ -323,7 +326,7 @@ msgid "wallpaper;background;picture;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:139
-#: src/pages/desktop.rs:201
+#: src/pages/desktop.rs:209
 msgid "Desktop"
 msgstr ""
 
@@ -340,7 +343,7 @@ msgid "notifications;alerts;do not disturb;popups;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:141
-#: src/pages/accessibility.rs:346
+#: src/pages/accessibility.rs:356
 msgid "Accessibility"
 msgstr ""
 
@@ -349,7 +352,7 @@ msgid "accessibility;screen reader;magnifier;zoom;contrast;large text;cursor;mot
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:142
-#: src/pages/region.rs:490
+#: src/pages/region.rs:621
 msgid "Language and Region"
 msgstr ""
 
@@ -358,7 +361,7 @@ msgid "language;region;locale;formats;translation;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:143
-#: src/pages/datetime.rs:382 src/pages/datetime.rs:393
+#: src/pages/datetime.rs:448 src/pages/datetime.rs:459
 msgid "Date and Time"
 msgstr ""
 
@@ -407,7 +410,7 @@ msgid "firmware;bios;uefi;fwupd;device updates;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:149
-#: src/pages/about.rs:32
+#: src/pages/about.rs:38
 msgid "About"
 msgstr ""
 
@@ -456,7 +459,7 @@ msgid "display mode;mirror;extend;projector;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:188
-#: src/pages/power.rs:141
+#: src/pages/power.rs:145
 msgid "Blank and suspend"
 msgstr ""
 
@@ -504,311 +507,660 @@ msgstr ""
 msgid "Keyboard brightness up"
 msgstr ""
 
-#: src/pages/about.rs:37
-msgid "Device name"
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:115
+msgid "Open the app library"
 msgstr ""
 
-#: src/pages/about.rs:38
-msgid "Manufacturer"
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:116
+msgid "Switch displays"
 msgstr ""
 
-#: src/pages/about.rs:39
-msgid "Model"
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:117
+msgid "Open the home folder"
 msgstr ""
 
-#: src/pages/about.rs:46
-msgid "System integrity"
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:118
+msgid "Open the launcher"
 msgstr ""
 
-#: src/pages/about.rs:51
-msgid "Processor"
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:119
+msgid "Lock the screen"
 msgstr ""
 
-#: src/pages/about.rs:52
-msgid "Memory"
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:120
+msgid "Log out"
 msgstr ""
 
-#: src/pages/about.rs:58
-msgid "Graphics"
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:121
+msgid "Play or pause"
 msgstr ""
 
-#: src/pages/about.rs:60
-msgid "Disk capacity"
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:124
+msgid "Shut down"
 msgstr ""
 
-#: src/pages/about.rs:61
-msgid "Hardware"
-msgstr ""
-
-#: src/pages/about.rs:90 src/pages/about.rs:94 src/pages/about.rs:112
-#: src/pages/about.rs:171 src/pages/about.rs:206
-msgid "Not verified"
-msgstr ""
-
-#: src/pages/about.rs:93 src/pages/about.rs:173
-msgid "Verified"
-msgstr ""
-
-#: src/pages/about.rs:95 src/pages/about.rs:193 src/pages/about.rs:196
-msgid "Not verified yet"
-msgstr ""
-
-#: src/pages/about.rs:97 src/pages/about.rs:212
-msgid "Not verified: installed from media"
-msgstr ""
-
-#: src/pages/about.rs:98
-msgid "Not verified: no signature"
-msgstr ""
-
-#: src/pages/about.rs:99
-msgid "Not verified: its key is not in the policy"
-msgstr ""
-
-#: src/pages/about.rs:100
-msgid "Not verified: fetched under a permissive policy"
-msgstr ""
-
-#: src/pages/about.rs:102
-msgid "Not verified: the image is outside the policy's scope"
-msgstr ""
-
-#: src/pages/about.rs:104
-msgid "Not verified: the system was changed on this machine"
-msgstr ""
-
-#: src/pages/about.rs:106
-msgid "Not verified: waiting for the stable channel to be published"
-msgstr ""
-
-#: src/pages/about.rs:109
-msgid "Not verified: this machine does not verify its updates"
-msgstr ""
-
-#: src/pages/about.rs:111 src/pages/about.rs:201
-msgid "Signed, but pinned to one build: it receives no updates"
-msgstr ""
-
-#: src/pages/accessibility.rs:99
-msgid "Always show the accessibility menu"
-msgstr ""
-
-#: src/pages/accessibility.rs:100
-msgid "Keep the menu in the bar when no aid is on"
-msgstr ""
-
-#: src/pages/accessibility.rs:102
-msgid "Read the screen aloud"
-msgstr ""
-
-#: src/pages/accessibility.rs:102
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:125
+#: src/pages/accessibility.rs:101
 msgid "Screen reader"
 msgstr ""
 
-#: src/pages/accessibility.rs:104
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:126
+msgid "Take a screenshot"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:127
+msgid "Suspend"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:128
+msgid "Open a terminal"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:129
+msgid "Turn the touchpad on or off"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:130
+msgid "Open the web browser"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:131
+msgid "Switch to the next window"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:132
+msgid "Switch to the previous window"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:133
+msgid "Show the workspaces"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:134
+msgid "Close the window"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:135
+msgid "Show the compositor's debugging view"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:136
+msgid "Disabled"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:137
+msgid "Go to the last workspace"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:138
+msgid "Maximise the window"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:139
+msgid "Full screen"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:140
+msgid "Minimise the window"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:141
+msgid "Move the workspace to the next screen"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:142
+msgid "Move the workspace to the previous screen"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:143
+msgid "Move the window to the last workspace"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:144
+msgid "Move the window to the next screen"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:145
+msgid "Move the window to the next workspace"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:146
+msgid "Move the window to the previous screen"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:147
+msgid "Move the window to the previous workspace"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:148
+msgid "Send the window to the last workspace"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:149
+msgid "Send the window to the next screen"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:150
+msgid "Send the window to the next workspace"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:151
+msgid "Send the window to the previous screen"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:152
+msgid "Send the window to the previous workspace"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:153
+msgid "Go to the next screen"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:154
+msgid "Go to the next workspace"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:155
+msgid "Go to the previous screen"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:156
+msgid "Go to the previous workspace"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:157
+msgid "Swap windows"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:158
+msgid "End the session"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:159
+msgid "Change the tiling orientation"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:160
+msgid "Stack or unstack windows"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:161
+msgid "Show the window on every workspace"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:162
+msgid "Turn tiling on or off"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:163
+msgid "Float or tile the window"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:164
+msgid "Zoom in"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:165
+msgid "Zoom out"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:166
+msgid "Show the panels"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:167
+msgid "Move the focus between the window and the panels"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:168
+msgid "Change the keyboard light"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:170
+msgid "Tile side by side"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:171
+msgid "Tile one above the other"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:172
+msgid "Shrink the window"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:173
+msgid "Grow the window"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:174
+msgid "Focus into the group"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:175
+msgid "Focus out of the group"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:176
+msgid "Focus the window to the left"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:177
+msgid "Move the window left"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:178
+msgid "Move the window to the screen to the left"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:179
+msgid "Send the window to the screen to the left"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:180
+msgid "Go to the screen to the left"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:181
+msgid "Move the workspace to the screen to the left"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:182
+msgid "Focus the window to the right"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:183
+msgid "Move the window right"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:184
+msgid "Move the window to the screen to the right"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:185
+msgid "Send the window to the screen to the right"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:186
+msgid "Go to the screen to the right"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:187
+msgid "Move the workspace to the screen to the right"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:188
+msgid "Focus the window above"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:189
+msgid "Move the window up"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:190
+msgid "Move the window to the screen above"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:191
+msgid "Send the window to the screen above"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:192
+msgid "Go to the screen above"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:193
+msgid "Move the workspace to the screen above"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:194
+msgid "Focus the window below"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:195
+msgid "Move the window down"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:196
+msgid "Move the window to the screen below"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:197
+msgid "Send the window to the screen below"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:198
+msgid "Go to the screen below"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:199
+msgid "Move the workspace to the screen below"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:208
+#, rust-format
+msgid "Workspace {}"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:209
+#, rust-format
+msgid "Move the window to workspace {}"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:210
+#, rust-format
+msgid "Send the window to workspace {}"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:211
+#, rust-format
+msgid "Run {}"
+msgstr ""
+
+#: src/pages/about.rs:43
+msgid "Device name"
+msgstr ""
+
+#: src/pages/about.rs:44
+msgid "Manufacturer"
+msgstr ""
+
+#: src/pages/about.rs:45
+msgid "Model"
+msgstr ""
+
+#: src/pages/about.rs:52
+msgid "System integrity"
+msgstr ""
+
+#: src/pages/about.rs:57
+msgid "Processor"
+msgstr ""
+
+#: src/pages/about.rs:58
+msgid "Memory"
+msgstr ""
+
+#: src/pages/about.rs:64
+msgid "Graphics"
+msgstr ""
+
+#: src/pages/about.rs:66
+msgid "Disk capacity"
+msgstr ""
+
+#: src/pages/about.rs:67
+msgid "Hardware"
+msgstr ""
+
+#: src/pages/about.rs:97 src/pages/about.rs:195
+msgid "Checking…"
+msgstr ""
+
+#: src/pages/about.rs:100 src/pages/about.rs:104 src/pages/about.rs:122
+#: src/pages/about.rs:181 src/pages/about.rs:216
+msgid "Not verified"
+msgstr ""
+
+#: src/pages/about.rs:103 src/pages/about.rs:183
+msgid "Verified"
+msgstr ""
+
+#: src/pages/about.rs:105 src/pages/about.rs:203 src/pages/about.rs:206
+msgid "Not verified yet"
+msgstr ""
+
+#: src/pages/about.rs:107 src/pages/about.rs:222
+msgid "Not verified: installed from media"
+msgstr ""
+
+#: src/pages/about.rs:108
+msgid "Not verified: no signature"
+msgstr ""
+
+#: src/pages/about.rs:109
+msgid "Not verified: its key is not in the policy"
+msgstr ""
+
+#: src/pages/about.rs:110
+msgid "Not verified: fetched under a permissive policy"
+msgstr ""
+
+#: src/pages/about.rs:112
+msgid "Not verified: the image is outside the policy's scope"
+msgstr ""
+
+#: src/pages/about.rs:114
+msgid "Not verified: the system was changed on this machine"
+msgstr ""
+
+#: src/pages/about.rs:116
+msgid "Not verified: waiting for the stable channel to be published"
+msgstr ""
+
+#: src/pages/about.rs:119
+msgid "Not verified: this machine does not verify its updates"
+msgstr ""
+
+#: src/pages/about.rs:121 src/pages/about.rs:211
+msgid "Signed, but pinned to one build: it receives no updates"
+msgstr ""
+
+#: src/pages/accessibility.rs:98
+msgid "Always show the accessibility menu"
+msgstr ""
+
+#: src/pages/accessibility.rs:99
+msgid "Keep the menu in the bar when no aid is on"
+msgstr ""
+
+#: src/pages/accessibility.rs:101
+msgid "Read the screen aloud"
+msgstr ""
+
+#: src/pages/accessibility.rs:103
 msgid "Magnifier"
 msgstr ""
 
-#: src/pages/accessibility.rs:105
+#: src/pages/accessibility.rs:104
 msgid "Zoom in and out with Super+= and Super+-"
 msgstr ""
 
-#: src/pages/accessibility.rs:108
+#: src/pages/accessibility.rs:107
 msgid "Zoom with the mouse"
 msgstr ""
 
-#: src/pages/accessibility.rs:109
+#: src/pages/accessibility.rs:108
 msgid "Super and the scroll wheel zoom in and out"
 msgstr ""
 
-#: src/pages/accessibility.rs:111
+#: src/pages/accessibility.rs:110
 msgid "Invert colours"
 msgstr ""
 
-#: src/pages/accessibility.rs:112 src/pages/appearance.rs:130
+#: src/pages/accessibility.rs:111 src/pages/appearance.rs:138
 msgid "High contrast"
 msgstr ""
 
-#: src/pages/accessibility.rs:113
+#: src/pages/accessibility.rs:112
 msgid "Nothing moves, blinks or slides"
 msgstr ""
 
-#: src/pages/accessibility.rs:113
+#: src/pages/accessibility.rs:112
 msgid "Reduce motion"
 msgstr ""
 
-#: src/pages/accessibility.rs:115
+#: src/pages/accessibility.rs:114
 msgid "Status shapes"
 msgstr ""
 
-#: src/pages/accessibility.rs:116
+#: src/pages/accessibility.rs:115
 msgid "Show a state with a shape as well as a colour"
 msgstr ""
 
-#: src/pages/accessibility.rs:119
+#: src/pages/accessibility.rs:118
 msgid "Mono audio"
 msgstr ""
 
-#: src/pages/accessibility.rs:120
+#: src/pages/accessibility.rs:119
 msgid "Play the same sound on the left and on the right"
 msgstr ""
 
-#: src/pages/accessibility.rs:123
+#: src/pages/accessibility.rs:122
 msgid "On-screen keyboard"
 msgstr ""
 
-#: src/pages/accessibility.rs:124
+#: src/pages/accessibility.rs:123
 msgid "Type with a keyboard on screen"
 msgstr ""
 
-#: src/pages/accessibility.rs:127
+#: src/pages/accessibility.rs:126
 msgid "Sticky keys"
 msgstr ""
 
-#: src/pages/accessibility.rs:128
+#: src/pages/accessibility.rs:127
 msgid "Press the keys of a shortcut one at a time"
 msgstr ""
 
-#: src/pages/accessibility.rs:131
+#: src/pages/accessibility.rs:130
 msgid "Slow keys"
 msgstr ""
 
-#: src/pages/accessibility.rs:132
+#: src/pages/accessibility.rs:131
 msgid "A key types only once it has been held"
 msgstr ""
 
-#: src/pages/accessibility.rs:134
+#: src/pages/accessibility.rs:133
 msgid "Bounce keys"
 msgstr ""
 
-#: src/pages/accessibility.rs:134
+#: src/pages/accessibility.rs:133
 msgid "Ignore a key pressed again at once"
 msgstr ""
 
-#: src/pages/accessibility.rs:255
+#: src/pages/accessibility.rs:256
 msgid "How much each step zooms in, in percent"
 msgstr ""
 
-#: src/pages/accessibility.rs:260
+#: src/pages/accessibility.rs:262
 msgid "Zoom step"
 msgstr ""
 
-#: src/pages/accessibility.rs:278
+#: src/pages/accessibility.rs:280
 msgid "Magnified view"
 msgstr ""
 
-#: src/pages/accessibility.rs:295
+#: src/pages/accessibility.rs:297
 msgid "Colour filter"
 msgstr ""
 
-#: src/pages/accessibility.rs:309 src/pages/keyboard.rs:339
+#: src/pages/accessibility.rs:311 src/pages/keyboard.rs:339
 msgid "In milliseconds"
 msgstr ""
 
-#: src/pages/accessibility.rs:354
+#: src/pages/accessibility.rs:364
 msgid "Seeing"
 msgstr ""
 
-#: src/pages/accessibility.rs:362 src/pages/accessibility.rs:374
+#: src/pages/accessibility.rs:372 src/pages/accessibility.rs:384
 #: src/pages/mouse.rs:204
 msgid "Default"
 msgstr ""
 
-#: src/pages/accessibility.rs:362 src/pages/accessibility.rs:376
+#: src/pages/accessibility.rs:372 src/pages/accessibility.rs:386
 msgid "Large"
 msgstr ""
 
-#: src/pages/accessibility.rs:362 src/pages/accessibility.rs:377
+#: src/pages/accessibility.rs:372 src/pages/accessibility.rs:387
 msgid "Larger"
 msgstr ""
 
-#: src/pages/accessibility.rs:366
+#: src/pages/accessibility.rs:376
 msgid "Text size"
 msgstr ""
 
-#: src/pages/accessibility.rs:375
+#: src/pages/accessibility.rs:385
 msgid "Medium"
 msgstr ""
 
-#: src/pages/accessibility.rs:378
+#: src/pages/accessibility.rs:388
 msgid "Largest"
 msgstr ""
 
-#: src/pages/accessibility.rs:384
+#: src/pages/accessibility.rs:394
 msgid "Cursor size"
 msgstr ""
 
-#: src/pages/accessibility.rs:385
+#: src/pages/accessibility.rs:395
 msgid "Applications follow at once; the pointer the desktop draws changes at the next login"
 msgstr ""
 
-#: src/pages/accessibility.rs:396
+#: src/pages/accessibility.rs:406
 msgid "Hearing"
 msgstr ""
 
-#: src/pages/accessibility.rs:400 src/pages/keyboard.rs:295
+#: src/pages/accessibility.rs:410 src/pages/keyboard.rs:295
 msgid "Typing"
 msgstr ""
 
-#: src/pages/accessibility.rs:404
+#: src/pages/accessibility.rs:414
 msgid "Slow keys delay"
 msgstr ""
 
-#: src/pages/accessibility.rs:411
+#: src/pages/accessibility.rs:421
 msgid "Bounce keys delay"
 msgstr ""
 
-#: src/pages/accessibility.rs:416
+#: src/pages/accessibility.rs:426
 msgid "Set on the Keyboard page"
 msgstr ""
 
-#: src/pages/accessibility.rs:417
+#: src/pages/accessibility.rs:427
 #, rust-format
 msgid "{} ms"
 msgstr ""
 
-#: src/pages/accessibility.rs:418 src/pages/keyboard.rs:345
+#: src/pages/accessibility.rs:428 src/pages/keyboard.rs:345
 msgid "Repeat delay"
 msgstr ""
 
-#: src/pages/accessibility.rs:419
+#: src/pages/accessibility.rs:429
 #, rust-format
 msgid "{} per second"
 msgstr ""
 
-#: src/pages/accessibility.rs:420 src/pages/keyboard.rs:365
+#: src/pages/accessibility.rs:430 src/pages/keyboard.rs:365
 msgid "Repeat rate"
 msgstr ""
 
-#: src/pages/accessibility.rs:499
+#: src/pages/accessibility.rs:517
 msgid "Moves when the pointer reaches its edge"
 msgstr ""
 
-#: src/pages/accessibility.rs:500
+#: src/pages/accessibility.rs:518
 msgid "Keeps the pointer in the middle"
 msgstr ""
 
-#: src/pages/accessibility.rs:501
+#: src/pages/accessibility.rs:519
 msgid "Moves with the pointer"
 msgstr ""
 
-#: src/pages/accessibility.rs:507
+#: src/pages/accessibility.rs:525
 msgid "Greyscale"
 msgstr ""
 
-#: src/pages/accessibility.rs:508
+#: src/pages/accessibility.rs:526
 msgid "Red-green (protanopia)"
 msgstr ""
 
-#: src/pages/accessibility.rs:509
+#: src/pages/accessibility.rs:527
 msgid "Green-red (deuteranopia)"
 msgstr ""
 
-#: src/pages/accessibility.rs:510
+#: src/pages/accessibility.rs:528
 msgid "Blue-yellow (tritanopia)"
 msgstr ""
 
-#: src/pages/accessibility.rs:511
+#: src/pages/accessibility.rs:529
 msgid "No colour filter"
 msgstr ""
 
@@ -848,117 +1200,117 @@ msgstr ""
 msgid "Slate"
 msgstr ""
 
-#: src/pages/appearance.rs:113
+#: src/pages/appearance.rs:121
 msgid "Dark"
 msgstr ""
 
-#: src/pages/appearance.rs:113
+#: src/pages/appearance.rs:121
 msgid "Light"
 msgstr ""
 
-#: src/pages/appearance.rs:117
+#: src/pages/appearance.rs:125
 msgid "Colour scheme"
 msgstr ""
 
-#: src/pages/appearance.rs:131
+#: src/pages/appearance.rs:139
 msgid "Stronger colours and outlines"
 msgstr ""
 
-#: src/pages/appearance.rs:135
+#: src/pages/appearance.rs:143
 msgid "Accent colour"
 msgstr ""
 
-#: src/pages/datetime.rs:112
+#: src/pages/datetime.rs:136
 msgid "Previous month"
 msgstr ""
 
-#: src/pages/datetime.rs:113
+#: src/pages/datetime.rs:137
 msgid "Next month"
 msgstr ""
 
-#: src/pages/datetime.rs:114
+#: src/pages/datetime.rs:138
 msgid "Previous year"
 msgstr ""
 
-#: src/pages/datetime.rs:115
+#: src/pages/datetime.rs:139
 msgid "Next year"
 msgstr ""
 
-#: src/pages/datetime.rs:287 src/pages/datetime.rs:289
+#: src/pages/datetime.rs:327 src/pages/datetime.rs:329
 msgid "Time"
 msgstr ""
 
-#: src/pages/datetime.rs:290
+#: src/pages/datetime.rs:330
 msgid "Hours"
 msgstr ""
 
-#: src/pages/datetime.rs:291
+#: src/pages/datetime.rs:331
 msgid "Minutes"
 msgstr ""
 
-#: src/pages/datetime.rs:292
+#: src/pages/datetime.rs:332
 msgid "AM"
 msgstr ""
 
-#: src/pages/datetime.rs:293
+#: src/pages/datetime.rs:333
 msgid "PM"
 msgstr ""
 
-#: src/pages/datetime.rs:298 src/pages/datetime.rs:398
-#: src/pages/datetime.rs:411 src/pages/region.rs:528
+#: src/pages/datetime.rs:338 src/pages/datetime.rs:464
+#: src/pages/datetime.rs:477 src/pages/region.rs:659
 msgid "Asks for an administrator's password"
 msgstr ""
 
-#: src/pages/datetime.rs:300
+#: src/pages/datetime.rs:340
 msgid "Turn off the automatic time to set them by hand"
 msgstr ""
 
-#: src/pages/datetime.rs:303
+#: src/pages/datetime.rs:343
 msgid "Set the date and the time"
 msgstr ""
 
-#: src/pages/datetime.rs:304
+#: src/pages/datetime.rs:344
 msgid "Set"
 msgstr ""
 
-#: src/pages/datetime.rs:333
+#: src/pages/datetime.rs:391
 msgid "This date and time do not exist"
 msgstr ""
 
-#: src/pages/datetime.rs:388
+#: src/pages/datetime.rs:454
 #, rust-format
 msgid "The time settings cannot be read: {}"
 msgstr ""
 
-#: src/pages/datetime.rs:397
+#: src/pages/datetime.rs:463
 msgid "Set the time automatically"
 msgstr ""
 
-#: src/pages/datetime.rs:410
+#: src/pages/datetime.rs:476
 msgid "Time zone"
 msgstr ""
 
-#: src/pages/datetime.rs:417
+#: src/pages/datetime.rs:483
 msgid "Clock"
 msgstr ""
 
-#: src/pages/datetime.rs:421
+#: src/pages/datetime.rs:487
 msgid "24-hour"
 msgstr ""
 
-#: src/pages/datetime.rs:422
+#: src/pages/datetime.rs:488
 msgid "12-hour"
 msgstr ""
 
-#: src/pages/datetime.rs:425
+#: src/pages/datetime.rs:491
 msgid "Clock format"
 msgstr ""
 
-#: src/pages/datetime.rs:443
+#: src/pages/datetime.rs:509
 msgid "Week numbers"
 msgstr ""
 
-#: src/pages/datetime.rs:444
+#: src/pages/datetime.rs:510
 msgid "Show the number of the week in the calendar"
 msgstr ""
 
@@ -986,7 +1338,7 @@ msgstr ""
 msgid "Auto-hide"
 msgstr ""
 
-#: src/pages/desktop.rs:96 src/pages/displays.rs:667 src/pages/keyboard.rs:304
+#: src/pages/desktop.rs:96 src/pages/displays.rs:668 src/pages/keyboard.rs:304
 msgid "None"
 msgstr ""
 
@@ -1018,194 +1370,194 @@ msgstr ""
 msgid "the layout file was written by a newer version of Athanor"
 msgstr ""
 
-#: src/pages/desktop.rs:209
+#: src/pages/desktop.rs:217
 msgid "Layout"
 msgstr ""
 
-#: src/pages/desktop.rs:215
+#: src/pages/desktop.rs:223
 msgid "Behaviour"
 msgstr ""
 
-#: src/pages/desktop.rs:226
+#: src/pages/desktop.rs:234
 msgid "Highlight the active window"
 msgstr ""
 
-#: src/pages/desktop.rs:227
+#: src/pages/desktop.rs:235
 msgid "Draw an outline round the window you are working in"
 msgstr ""
 
-#: src/pages/desktop.rs:238
+#: src/pages/desktop.rs:246
 msgid "Hot corner"
 msgstr ""
 
-#: src/pages/desktop.rs:239
+#: src/pages/desktop.rs:247
 msgid "Open the overview from the top corner of the screen"
 msgstr ""
 
-#: src/pages/displays.rs:168
+#: src/pages/displays.rs:169
 msgid "no connection to the compositor"
 msgstr ""
 
-#: src/pages/displays.rs:395 src/pages/displays.rs:448
+#: src/pages/displays.rs:396 src/pages/displays.rs:449
 msgid "The previous settings could not be restored"
 msgstr ""
 
-#: src/pages/displays.rs:413
+#: src/pages/displays.rs:414
 msgid "The previous settings could not be restored: the displays changed meanwhile"
 msgstr ""
 
-#: src/pages/displays.rs:419
+#: src/pages/displays.rs:420
 #, rust-format
 msgid "The previous settings could not be restored: {error}"
 msgstr ""
 
-#: src/pages/displays.rs:446
+#: src/pages/displays.rs:447
 msgid "The previous settings could not be restored: each display is at its preferred mode"
 msgstr ""
 
-#: src/pages/displays.rs:549
+#: src/pages/displays.rs:550
 msgid "At least one display stays on"
 msgstr ""
 
-#: src/pages/displays.rs:565
+#: src/pages/displays.rs:566
 msgid "Not applied: the display refused it"
 msgstr ""
 
-#: src/pages/displays.rs:566
+#: src/pages/displays.rs:567
 msgid "Not applied: the displays changed meanwhile"
 msgstr ""
 
-#: src/pages/displays.rs:567
+#: src/pages/displays.rs:568
 #, rust-format
 msgid "Not applied: {error}"
 msgstr ""
 
-#: src/pages/displays.rs:606
+#: src/pages/displays.rs:607
 msgid "Use this display"
 msgstr ""
 
-#: src/pages/displays.rs:620
+#: src/pages/displays.rs:621
 #, rust-format
 msgid "{size} (recommended)"
 msgstr ""
 
-#: src/pages/displays.rs:635
+#: src/pages/displays.rs:636
 msgid "Resolution"
 msgstr ""
 
-#: src/pages/displays.rs:653
+#: src/pages/displays.rs:654
 msgid "Refresh rate"
 msgstr ""
 
-#: src/pages/displays.rs:664
+#: src/pages/displays.rs:665
 msgid "Scale"
 msgstr ""
 
-#: src/pages/displays.rs:667
+#: src/pages/displays.rs:668
 msgid "180°"
 msgstr ""
 
-#: src/pages/displays.rs:667
+#: src/pages/displays.rs:668
 msgid "270°"
 msgstr ""
 
-#: src/pages/displays.rs:667
+#: src/pages/displays.rs:668
 msgid "90°"
 msgstr ""
 
-#: src/pages/displays.rs:673
+#: src/pages/displays.rs:674
 msgid "Rotation"
 msgstr ""
 
-#: src/pages/displays.rs:677
+#: src/pages/displays.rs:678
 msgid "Variable refresh rate"
 msgstr ""
 
-#: src/pages/displays.rs:747
+#: src/pages/displays.rs:748
 msgid "Automatic"
-msgstr ""
-
-#: src/pages/displays.rs:798
-#, rust-format
-msgid "left of {}"
 msgstr ""
 
 #: src/pages/displays.rs:799
 #, rust-format
-msgid "right of {}"
+msgid "left of {}"
 msgstr ""
 
 #: src/pages/displays.rs:800
 #, rust-format
-msgid "above {}"
+msgid "right of {}"
 msgstr ""
 
 #: src/pages/displays.rs:801
 #, rust-format
+msgid "above {}"
+msgstr ""
+
+#: src/pages/displays.rs:802
+#, rust-format
 msgid "below {}"
 msgstr ""
 
-#: src/pages/displays.rs:803
+#: src/pages/displays.rs:804
 msgid "at the bottom"
 msgstr ""
 
-#: src/pages/displays.rs:803 src/pages/displays.rs:804
+#: src/pages/displays.rs:804 src/pages/displays.rs:805
 msgid "at the centre"
 msgstr ""
 
-#: src/pages/displays.rs:803
+#: src/pages/displays.rs:804
 msgid "at the top"
 msgstr ""
 
-#: src/pages/displays.rs:804
+#: src/pages/displays.rs:805
 msgid "at the left"
 msgstr ""
 
-#: src/pages/displays.rs:804
+#: src/pages/displays.rs:805
 msgid "at the right"
 msgstr ""
 
-#: src/pages/displays.rs:805
+#: src/pages/displays.rs:806
 msgid ", "
 msgstr ""
 
-#: src/pages/displays.rs:806
+#: src/pages/displays.rs:807
 msgid "The display cannot move there"
 msgstr ""
 
-#: src/pages/displays.rs:853
+#: src/pages/displays.rs:858
 msgid "Keep these display settings?"
 msgstr ""
 
-#: src/pages/displays.rs:859
+#: src/pages/displays.rs:864
 msgid "Revert"
 msgstr ""
 
-#: src/pages/displays.rs:860
+#: src/pages/displays.rs:865
 msgid "Keep"
 msgstr ""
 
-#: src/pages/displays.rs:871
+#: src/pages/displays.rs:876
 msgid "No display found"
 msgstr ""
 
-#: src/pages/displays.rs:894
+#: src/pages/displays.rs:899
 msgid "Arrangement"
 msgstr ""
 
-#: src/pages/displays.rs:901
+#: src/pages/displays.rs:906
 msgid "Hide numbers"
 msgstr ""
 
-#: src/pages/displays.rs:903
+#: src/pages/displays.rs:908
 msgid "Identify"
 msgstr ""
 
-#: src/pages/displays.rs:905
+#: src/pages/displays.rs:910
 msgid "Identify displays"
 msgstr ""
 
-#: src/pages/displays.rs:1080
+#: src/pages/displays.rs:1093
 #, rust-format
 msgid "Reverting in {seconds} seconds"
 msgstr ""
@@ -1328,12 +1680,12 @@ msgstr ""
 msgid "{} can be reassigned, not removed"
 msgstr ""
 
-#: src/pages/keyboard.rs:690
+#: src/pages/keyboard.rs:694
 #, rust-format
 msgid "The keyboard settings cannot be read: {}"
 msgstr ""
 
-#: src/pages/mod.rs:106
+#: src/pages/mod.rs:116
 #, rust-format
 msgid "Not saved: {}"
 msgstr ""
@@ -1502,181 +1854,189 @@ msgstr ""
 msgid "Ignore the touchpad while keys are pressed"
 msgstr ""
 
-#: src/pages/mouse.rs:337
+#: src/pages/mouse.rs:345
 #, rust-format
 msgid "The input settings cannot be read: {}"
 msgstr ""
 
-#: src/pages/power.rs:145
+#: src/pages/power.rs:149
 msgid "Blank screen after"
 msgstr ""
 
-#: src/pages/power.rs:146
+#: src/pages/power.rs:150
 msgid "The screen locks when it blanks"
 msgstr ""
 
-#: src/pages/power.rs:150
+#: src/pages/power.rs:154
 msgid "Suspend after, on battery"
 msgstr ""
 
-#: src/pages/power.rs:153
+#: src/pages/power.rs:157
 msgid "Suspend after, plugged in"
 msgstr ""
 
-#: src/pages/power.rs:218
+#: src/pages/power.rs:227
 msgid "Never"
 msgstr ""
 
-#: src/pages/power.rs:219
+#: src/pages/power.rs:228
 msgid "1 minute"
 msgstr ""
 
-#: src/pages/power.rs:220
+#: src/pages/power.rs:229
 #, rust-format
 msgid "{} minutes"
 msgstr ""
 
-#: src/pages/region.rs:99
+#: src/pages/region.rs:185
 msgid "the user's id cannot be read"
 msgstr ""
 
-#: src/pages/region.rs:116
+#: src/pages/region.rs:202
 msgid "AccountsService named no user"
 msgstr ""
 
-#: src/pages/region.rs:453
+#: src/pages/region.rs:565
 msgid "Complete"
 msgstr ""
 
-#: src/pages/region.rs:455
+#: src/pages/region.rs:567
 msgid "Partial translation"
 msgstr ""
 
-#: src/pages/region.rs:498
-#, rust-format
-msgid "The languages cannot be listed: {}"
-msgstr ""
-
-#: src/pages/region.rs:503
-#, rust-format
-msgid "The language settings cannot be read: {}"
-msgstr ""
-
-#: src/pages/region.rs:509 src/pages/region.rs:519
-msgid "Language"
-msgstr ""
-
-#: src/pages/region.rs:513
-msgid "The language of your programs"
-msgstr ""
-
-#: src/pages/region.rs:525
-msgid "Login screen and new users"
-msgstr ""
-
-#: src/pages/region.rs:535
-msgid "System language"
-msgstr ""
-
-#: src/pages/region.rs:544 src/pages/region.rs:572
-msgid "Formats"
-msgstr ""
-
-#: src/pages/region.rs:556
-msgid "Same as the language"
-msgstr ""
-
-#: src/pages/region.rs:569
-msgid "Dates, numbers, currency and units"
-msgstr ""
-
-#: src/pages/region.rs:581
-msgid "Next login"
-msgstr ""
-
-#: src/pages/region.rs:585
+#: src/pages/region.rs:586 src/pages/region.rs:717
 #, rust-format
 msgid "Cannot log out: {}"
 msgstr ""
 
-#: src/pages/region.rs:590
+#: src/pages/region.rs:629
+#, rust-format
+msgid "The languages cannot be listed: {}"
+msgstr ""
+
+#: src/pages/region.rs:634
+#, rust-format
+msgid "The language settings cannot be read: {}"
+msgstr ""
+
+#: src/pages/region.rs:640 src/pages/region.rs:650
+msgid "Language"
+msgstr ""
+
+#: src/pages/region.rs:644
+msgid "The language of your programs"
+msgstr ""
+
+#: src/pages/region.rs:656
+msgid "Login screen and new users"
+msgstr ""
+
+#: src/pages/region.rs:666
+msgid "System language"
+msgstr ""
+
+#: src/pages/region.rs:675 src/pages/region.rs:704
+msgid "Formats"
+msgstr ""
+
+#: src/pages/region.rs:688
+msgid "Same as the language"
+msgstr ""
+
+#: src/pages/region.rs:701
+msgid "Dates, numbers, currency and units"
+msgstr ""
+
+#: src/pages/region.rs:713
+msgid "Next login"
+msgstr ""
+
+#: src/pages/region.rs:722
 msgid "Applies at your next login"
 msgstr ""
 
-#: src/pages/region.rs:592
+#: src/pages/region.rs:724
 msgid "Log Out"
 msgstr ""
 
-#: src/pages/sound.rs:180
+#: src/pages/sound.rs:176
 msgid "Devices"
 msgstr ""
 
-#: src/pages/sound.rs:188
+#: src/pages/sound.rs:184
 #, rust-format
 msgid "Balance of {}"
 msgstr ""
 
-#: src/pages/sound.rs:189
+#: src/pages/sound.rs:187
 msgid "From the left to the right channel"
 msgstr ""
 
-#: src/pages/sound.rs:207
+#: src/pages/sound.rs:206
 #, rust-format
 msgid "Profile of {}"
 msgstr ""
 
-#: src/pages/sound.rs:220
+#: src/pages/sound.rs:219
 msgid "Volume"
 msgstr ""
 
-#: src/pages/sound.rs:223
+#: src/pages/sound.rs:222
 msgid "Volume above 100%"
 msgstr ""
 
-#: src/pages/sound.rs:224
+#: src/pages/sound.rs:223
 msgid "Let the output go up to 150%; the sound can distort"
 msgstr ""
 
-#: src/pages/sound.rs:234 src/pages/sound.rs:237
+#: src/pages/sound.rs:233 src/pages/sound.rs:236
 msgid "Event sounds"
 msgstr ""
 
-#: src/pages/sound.rs:238
+#: src/pages/sound.rs:237
 msgid "Play a sound for alerts and other events"
 msgstr ""
 
-#: src/pages/sound.rs:256
+#: src/pages/sound.rs:255
 msgid "Sound theme"
 msgstr ""
 
-#: src/pages/wallpaper.rs:161
+#: src/pages/sound.rs:386
+msgid "the sound service stopped"
+msgstr ""
+
+#: src/pages/wallpaper.rs:162
 msgid "Hearth"
 msgstr ""
 
-#: src/pages/wallpaper.rs:230
+#: src/pages/wallpaper.rs:231
 msgid "Same picture on every display"
 msgstr ""
 
-#: src/window.rs:91 src/window.rs:377
+#: src/window.rs:93 src/window.rs:427
 msgid "Settings"
 msgstr ""
 
-#: src/window.rs:98
+#: src/window.rs:100 src/window.rs:101
 msgid "Search settings"
 msgstr ""
 
-#: src/window.rs:99
+#: src/window.rs:102
 msgid "Pages"
 msgstr ""
 
-#: src/window.rs:380 src/window.rs:381
+#: src/window.rs:283
+msgid "No results"
+msgstr ""
+
+#: src/window.rs:430 src/window.rs:431
 msgid "Your account"
 msgstr ""
 
-#: src/window.rs:387 src/window.rs:388 src/window.rs:392
+#: src/window.rs:440 src/window.rs:441 src/window.rs:445
 msgid "This device"
 msgstr ""
 
-#: src/window.rs:405
+#: src/window.rs:458
 msgid "Groups"
 msgstr ""

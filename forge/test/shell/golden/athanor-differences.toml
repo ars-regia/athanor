@@ -19,6 +19,7 @@
 #   #2130: at scale 1.5 the notifications popover sits one physical pixel off the golden's place, one right and one down left to right and one down right to left, by rounding (accepted, maintainer decision, 2026-12-22)
 #   #2131: under athanor-sulphur the auto-hidden dock of the bottom layout sits lower on the left edge than in cosmic-comp's golden; the difference lies within the left 72 pixels
 #   #136: the night light tile, offered only where the compositor runs night light (doc_control_center.md CC4), stands in the panel, and what follows it moves down; bounded as #1994 is, from the run of 2026-12-22 (#1602)
+#   #2244: in a right-to-left interface an English sentence ends with its full stop after the last word, as each text takes the direction of its first letter; cosmic-comp's golden was drawn when a text took the interface's direction, with the full stop before the first word; the frozen golden stays as it is, bounded per line of text from the CI run of 2026-12-26 with the margins above (#2242)
 
 [[difference]]
 case = "chooser-light-1.0-en"
@@ -691,6 +692,62 @@ cause = "the night light tile, offered only where the compositor runs night ligh
 issue = 136
 regions = [[580, 167, 689, 587]]
 pixels = 129967
+
+[[difference]]
+case = "bar-popups-light-1.0-rtl"
+cause = "in a right-to-left interface an English sentence ends with its full stop after the last word, as each text takes the direction of its first letter; cosmic-comp's golden was drawn when a text took the interface's direction, with the full stop before the first word"
+issue = 2244
+regions = [[121, 219, 180, 18]]
+pixels = 1377
+
+[[difference]]
+case = "bar-popups-light-1.5-rtl"
+cause = "in a right-to-left interface an English sentence ends with its full stop after the last word, as each text takes the direction of its first letter; cosmic-comp's golden was drawn when a text took the interface's direction, with the full stop before the first word"
+issue = 2244
+regions = [[182, 328, 269, 26]]
+pixels = 3032
+
+[[difference]]
+case = "bar-notifications-light-1.0-rtl"
+cause = "in a right-to-left interface an English sentence ends with its full stop after the last word, as each text takes the direction of its first letter; cosmic-comp's golden was drawn when a text took the interface's direction, with the full stop before the first word"
+issue = 2244
+regions = [[109, 218, 210, 18], [139, 309, 180, 18]]
+pixels = 2885
+
+[[difference]]
+case = "bar-notifications-light-1.5-rtl"
+cause = "in a right-to-left interface an English sentence ends with its full stop after the last word, as each text takes the direction of its first letter; cosmic-comp's golden was drawn when a text took the interface's direction, with the full stop before the first word"
+issue = 2244
+regions = [[165, 324, 313, 26], [209, 460, 269, 26]]
+pixels = 6550
+
+[[difference]]
+case = "bar-popups-dark-1.0-rtl"
+cause = "in a right-to-left interface an English sentence ends with its full stop after the last word, as each text takes the direction of its first letter; cosmic-comp's golden was drawn when a text took the interface's direction, with the full stop before the first word"
+issue = 2244
+regions = [[121, 219, 180, 18]]
+pixels = 1372
+
+[[difference]]
+case = "bar-popups-dark-1.5-rtl"
+cause = "in a right-to-left interface an English sentence ends with its full stop after the last word, as each text takes the direction of its first letter; cosmic-comp's golden was drawn when a text took the interface's direction, with the full stop before the first word"
+issue = 2244
+regions = [[182, 328, 269, 26]]
+pixels = 2995
+
+[[difference]]
+case = "bar-notifications-dark-1.0-rtl"
+cause = "in a right-to-left interface an English sentence ends with its full stop after the last word, as each text takes the direction of its first letter; cosmic-comp's golden was drawn when a text took the interface's direction, with the full stop before the first word"
+issue = 2244
+regions = [[109, 218, 210, 18], [139, 309, 180, 18]]
+pixels = 2876
+
+[[difference]]
+case = "bar-notifications-dark-1.5-rtl"
+cause = "in a right-to-left interface an English sentence ends with its full stop after the last word, as each text takes the direction of its first letter; cosmic-comp's golden was drawn when a text took the interface's direction, with the full stop before the first word"
+issue = 2244
+regions = [[165, 324, 313, 26], [209, 460, 269, 26]]
+pixels = 6475
 
 # The layout chooser drawn with athanor-sal against the GTK chooser's goldens, by the item of
 # docs/spikes/t1-own-toolkit.md task 4 (the toolkit's look, then GTK's): closed, or recorded with

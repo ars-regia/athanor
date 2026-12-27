@@ -15,11 +15,18 @@ with gdbus. Each expectation is printed; the script exits 1 if one fails.
   answered, and its trace opens the overview's layer surfaces and the hot corner's (OV4, OV14);
   a malformed app id is InvalidArgs (D5). With LockedHint true every call is AccessDenied, and the refusal is logged
   at info (OV10, D4).
+- The overview's system bus is a Relay (switcher_e2e.py): once it cut the connections the lock
+  state is read and watched on, the bus still up, a call is answered again, and the overview
+  shown then hides when the session locks.
 - A second athanor-overview exits non-zero, since the name is taken, and the first keeps it.
 - No libvulkan is mapped into the process (OV30, acceptance item 9).
 - SIGTERM ends it with status 0.
 - Run again as rig-overview-ungranted.service, a unit with no line of the allow-list, it keeps
   its name, answers every call Failed naming the globals it lacks, and ends with status 0.
+- The session bus away for 30 s (switcher_e2e.py, without_the_bus): the overview, granted and
+  shown or ungranted, stays the same process, with no surface and next to no processor time, and
+  ends once, with a failure, when the bus is back; SIGTERM meanwhile ends it with status 0
+  within a second.
 """
 
 import os
@@ -29,6 +36,9 @@ import sys
 import time
 from pathlib import Path
 
+from switcher_e2e import (Client, Relay, expect, failures, on, picture, until,
+                          without_the_bus)
+
 HERE = Path(__file__).resolve().parent
 IN_UNIT = str(HERE / "in-unit.sh")
 OVERVIEW = "/out/bin/athanor-overview"
@@ -37,7 +47,8 @@ UNGRANTED_TRACE = Path("/out/overview-e2e-ungranted.trace")
 LOCKED = Path("/tmp/overview-e2e.locked")
 NAME = "os.athanor.Overview1"
 # logind as the overview reads it: the user's display session and its LockedHint, which is true
-# while LOCKED holds "true". It prints "ready" once it owns the name (switcher_e2e.py's).
+# while LOCKED holds "true", and signalled when it changes. It prints "ready" once it owns the
+# name (switcher_e2e.py's).
 FAKE_LOGIND = """
 import sys
 from gi.repository import Gio, GLib
@@ -51,11 +62,22 @@ bus = Gio.DBusConnection.new_for_address_sync(
     "unix:path=/run/dbus/system_bus_socket",
     Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
     None, None)
+def locked():
+    with open(sys.argv[1], encoding="utf-8") as state:
+        return state.read().strip() == "true"
 def get(_connection, _sender, _path, _interface, name):
     if name == "Display":
         return GLib.Variant("(so)", ("c1", SESSION))
-    with open(sys.argv[1], encoding="utf-8") as state:
-        return GLib.Variant("b", state.read().strip() == "true")
+    return GLib.Variant("b", locked())
+said = [locked()]
+def tell():
+    if (now := locked()) != said[0]:
+        said[0] = now
+        bus.emit_signal(None, SESSION, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                        GLib.Variant("(sa{sv}as)", ("org.freedesktop.login1.Session",
+                                                    {"LockedHint": GLib.Variant("b", now)}, [])))
+    return True
+GLib.timeout_add(100, tell)
 bus.register_object("/org/freedesktop/login1/user/self", NODE.interfaces[0], None, get, None)
 bus.register_object(SESSION, NODE.interfaces[1], None, get, None)
 reply = bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
@@ -74,19 +96,11 @@ SURFACE = re.compile(
     r'get_layer_surface\((?:new id )?zwlr_layer_surface_v1[@#](\d+), .*"athanor-overview"\)'
 )
 CORNER = re.compile(r'get_layer_surface\(.*"athanor-overview-corner"\)')
-failures = []
 
 
-def expect(what, holds, detail=""):
-    print(("ok   " if holds else "FAIL ") + what)
-    if not holds:
-        failures.append(what)
-        if detail:
-            print("     " + str(detail), file=sys.stderr)
-
-
-def call(method, *args):
-    """Calls the overview: its return code and stderr, which names the D-Bus error."""
+def call(method, *args, bus=None):
+    """Calls the overview, on the session bus or on the one at `bus`: its return code and stderr,
+    which names the D-Bus error."""
     run = subprocess.run(
         [
             "gdbus",
@@ -100,6 +114,7 @@ def call(method, *args):
             f"{NAME}.{method}",
             *args,
         ],
+        env=on(bus),
         capture_output=True,
         text=True,
         timeout=10,
@@ -117,7 +132,7 @@ def every_call_is(error, also=""):
     return held, answers
 
 
-def owned():
+def owned(bus=None):
     run = subprocess.run(
         [
             "gdbus",
@@ -131,20 +146,12 @@ def owned():
             "org.freedesktop.DBus.NameHasOwner",
             NAME,
         ],
+        env=on(bus),
         capture_output=True,
         text=True,
         timeout=10,
     )
     return "true" in run.stdout
-
-
-def until(holds, seconds):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if holds():
-            return True
-        time.sleep(0.1)
-    return holds()
 
 
 def surface_requests(request):
@@ -177,8 +184,8 @@ def text(path):
     return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
 
 
-def start(unit, trace):
-    env = dict(os.environ, WAYLAND_DEBUG="1")
+def start(unit, trace, **env):
+    env = dict(os.environ, WAYLAND_DEBUG="1", **env)
     with trace.open("w", encoding="utf-8") as out:
         return subprocess.Popen(
             [IN_UNIT, unit, OVERVIEW], env=env, stdout=subprocess.DEVNULL, stderr=out
@@ -194,13 +201,41 @@ def stop(overview, what):
         code = overview.wait(timeout=10)
     expect(f"{what} ends with status 0 at SIGTERM", code == 0, code)
     # What the unit's ExecStopPost does after a clean stop: the run leaves the crash-loop record.
+    record_exit()
+    until(lambda: not owned(), 5)
+
+
+def record_exit():
     subprocess.run(
         [OVERVIEW, "--record-exit"],
         env=dict(os.environ, SERVICE_RESULT="success"),
         check=False,
         timeout=10,
     )
-    until(lambda: not owned(), 5)
+
+
+def without_a_session_bus():
+    def client(grant, ends=None):
+        unit = f"{'athanor' if grant == 'granted' else 'rig-ungranted'}-overview.service"
+        client = Client(
+            f"the {grant} overview{' that is stopped' if ends else ''}", unit, OVERVIEW,
+            Path(f"/out/overview-e2e-{grant}-{'stopped' if ends else 'waits'}.trace"), ends)
+        bus = client.bus.address
+        expect(f"{client.what} owns its name on a bus of its own", until(lambda: owned(bus), 15))
+        # What the unit's ExecStopPost does: no start of this scene counts as a failure.
+        record_exit()
+        expect(f"{client.what} is {grant}", client.granted() == (grant == "granted"))
+        if grant == "granted":
+            client.plain = picture()
+            code, error = call("Show", bus=bus)
+            expect(f"{client.what} is shown",
+                   code == 0 and until(lambda: "set_keyboard_interactivity(1)"
+                                       in text(client.trace), 10)
+                   and until(lambda: picture() != client.plain, 3), (code, error))
+        return client
+
+    without_the_bus([client("granted"), client("ungranted"), client("ungranted", 10)], 30, (0,))
+    without_the_bus([client("granted", 10)], 10, (0,))
 
 
 def main():
@@ -215,7 +250,10 @@ def main():
         check=True,
         timeout=10,
     )
-    overview = start("athanor-overview.service", TRACE)
+    system = Relay("/tmp/overview-e2e.system", "/run/dbus/system_bus_socket")
+    overview = start(
+        "athanor-overview.service", TRACE, DBUS_SYSTEM_BUS_ADDRESS=system.address
+    )
     expect("the overview owns os.athanor.Overview1", until(owned, 15))
     bound = until(lambda: BIND.search(text(TRACE)), 10)
     trace = text(TRACE)
@@ -299,6 +337,30 @@ def main():
     )
     LOCKED.write_text("false", encoding="utf-8")
 
+    cut = system.cut()
+    expect("the lock state was read through the relay, which cut it", cut > 0, cut)
+    before = surface_requests("set_keyboard_interactivity(1)")
+    expect(
+        "a call is answered again once those connections closed",
+        until(lambda: call("Show")[0] == 0, 5)
+        and until(lambda: surface_requests("set_keyboard_interactivity(1)") > before, 5),
+        call("Show"),
+    )
+    # The watch waits a second before it is made again.
+    time.sleep(3)
+    before = surface_requests("set_keyboard_interactivity(0)")
+    LOCKED.write_text("true", encoding="utf-8")
+    expect(
+        "the overview shown hides when the session locks after that",
+        until(lambda: surface_requests("set_keyboard_interactivity(0)") > before, 5),
+        text(TRACE)[-2000:],
+    )
+    LOCKED.write_text("false", encoding="utf-8")
+    expect("the same process runs after that", overview.poll() is None, overview.poll())
+    if overview.poll() is not None:
+        overview = start("athanor-overview.service", TRACE)
+        until(owned, 10)
+
     second = subprocess.run(
         [IN_UNIT, "athanor-overview.service", OVERVIEW],
         capture_output=True,
@@ -331,6 +393,7 @@ def main():
     )
     expect("without its line it does not crash", ungranted.poll() is None)
     stop(ungranted, "the ungranted overview")
+    without_a_session_bus()
 
     logind.terminate()
     logind.wait(timeout=10)

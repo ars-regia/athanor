@@ -158,9 +158,15 @@ mod tests {
         let registry = Registry::new();
         let dir = dir("connect");
         save(&dir, Target::Page("about")).expect("save");
-        assert_eq!(reopen(&registry, &dir).expect("reopen"), Some(Target::Page("about")));
+        assert_eq!(
+            reopen(&registry, &dir).expect("reopen"),
+            Some(Target::Page("about"))
+        );
         // The compositor did not answer: no marker was written.
-        assert_eq!(reopen(&registry, &dir).expect("reopen"), Some(Target::Page("about")));
+        assert_eq!(
+            reopen(&registry, &dir).expect("reopen"),
+            Some(Target::Page("about"))
+        );
         fs::remove_dir_all(&dir).expect("cleaned up");
     }
 
@@ -169,18 +175,30 @@ mod tests {
         let registry = Registry::new();
         let dir = dir("abort");
         save(&dir, Target::Page("about")).expect("save");
-        assert_eq!(reopen(&registry, &dir).expect("reopen"), Some(Target::Page("about")));
+        assert_eq!(
+            reopen(&registry, &dir).expect("reopen"),
+            Some(Target::Page("about"))
+        );
         mark(&dir).expect("mark");
         // The page aborted before its first frame: the marker stays.
-        assert_eq!(reopen(&registry, &dir).expect("skip"), Some(Target::Landing));
+        assert_eq!(
+            reopen(&registry, &dir).expect("skip"),
+            Some(Target::Landing)
+        );
         assert!(!dir.join(MARKER).exists(), "the marker is one-shot");
         // Even if that start fails before it draws, the page is not tried again.
-        assert_eq!(reopen(&registry, &dir).expect("reopen"), Some(Target::Landing));
+        assert_eq!(
+            reopen(&registry, &dir).expect("reopen"),
+            Some(Target::Landing)
+        );
         // A reopened page that drew removes the marker.
         save(&dir, Target::Page("about")).expect("save");
         mark(&dir).expect("mark");
         unmark(&dir).expect("drawn");
-        assert_eq!(reopen(&registry, &dir).expect("reopen"), Some(Target::Page("about")));
+        assert_eq!(
+            reopen(&registry, &dir).expect("reopen"),
+            Some(Target::Page("about"))
+        );
         fs::remove_dir_all(&dir).expect("cleaned up");
     }
 }

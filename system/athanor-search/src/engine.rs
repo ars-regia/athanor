@@ -68,7 +68,9 @@ impl Drop for Inner {
 pub struct Engine(Rc<Inner>);
 
 fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 impl Engine {
@@ -108,7 +110,9 @@ impl Engine {
 
     /// The library writes usage too (plan 3b): read it again before a query session.
     pub fn reload_usage(&self) {
-        self.0.usage.replace(Rc::new(Usage::load(&self.0.usage_path)));
+        self.0
+            .usage
+            .replace(Rc::new(Usage::load(&self.0.usage_path)));
     }
 
     pub fn current(&self) -> String {
@@ -124,7 +128,10 @@ impl Engine {
         let usage = Rc::make_mut(&mut usage);
         usage.record(query, key, now());
         if let Err(err) = usage.save(&self.0.usage_path) {
-            tracing::warn!("usage was not saved to {}: {err}", self.0.usage_path.display());
+            tracing::warn!(
+                "usage was not saved to {}: {err}",
+                self.0.usage_path.display()
+            );
         }
     }
 
@@ -134,7 +141,12 @@ impl Engine {
     }
 
     fn put(&self, generation: u64, group: Group, source: &str, title: &str, hits: Vec<Hit>) {
-        if self.0.board.borrow_mut().put(generation, group, source, title, hits) {
+        if self
+            .0
+            .board
+            .borrow_mut()
+            .put(generation, group, source, title, hits)
+        {
             self.notify();
         }
     }
@@ -177,10 +189,41 @@ impl Engine {
         {
             let usage = self.0.usage.borrow();
             let mut board = self.0.board.borrow_mut();
-            board.put(generation, Group::Apps, "", "", apps::search(&catalog.apps, Group::Apps, text, &mut ranker, &usage, now));
-            board.put(generation, Group::Settings, "", "", apps::search(&catalog.settings, Group::Settings, text, &mut ranker, &usage, now));
-            board.put(generation, Group::Windows, "", "", windows::search(&windows, text, &mut ranker, &usage, now));
-            board.put(generation, Group::Web, "", "", web::hit(text).into_iter().collect());
+            board.put(
+                generation,
+                Group::Apps,
+                "",
+                "",
+                apps::search(&catalog.apps, Group::Apps, text, &mut ranker, &usage, now),
+            );
+            board.put(
+                generation,
+                Group::Settings,
+                "",
+                "",
+                apps::search(
+                    &catalog.settings,
+                    Group::Settings,
+                    text,
+                    &mut ranker,
+                    &usage,
+                    now,
+                ),
+            );
+            board.put(
+                generation,
+                Group::Windows,
+                "",
+                "",
+                windows::search(&windows, text, &mut ranker, &usage, now),
+            );
+            board.put(
+                generation,
+                Group::Web,
+                "",
+                "",
+                web::hit(text).into_iter().collect(),
+            );
         }
 
         let weak = self.weak();
@@ -219,10 +262,19 @@ impl Engine {
                 match within(DEADLINE, calc::evaluate(&text)).await {
                     Some(answer) => {
                         if let Some(engine) = Engine::upgrade(&weak) {
-                            engine.put(generation, Group::Calc, "", "", answer.iter().map(calc::hit).collect());
+                            engine.put(
+                                generation,
+                                Group::Calc,
+                                "",
+                                "",
+                                answer.iter().map(calc::hit).collect(),
+                            );
                         }
                     }
-                    None => tracing::warn!("the calculator missed the deadline of {} ms", DEADLINE.as_millis()),
+                    None => tracing::warn!(
+                        "the calculator missed the deadline of {} ms",
+                        DEADLINE.as_millis()
+                    ),
                 }
             });
         }
@@ -231,9 +283,16 @@ impl Engine {
             let usage = Rc::clone(&self.0.usage.borrow());
             self.spawn(async move {
                 let answer = files.search(&text, &usage, now()).await;
-                let Some(engine) = Engine::upgrade(&weak) else { return };
+                let Some(engine) = Engine::upgrade(&weak) else {
+                    return;
+                };
                 if let Some(answer) = answer {
-                    if engine.0.board.borrow_mut().set_indexing(generation, answer.indexing) {
+                    if engine
+                        .0
+                        .board
+                        .borrow_mut()
+                        .set_indexing(generation, answer.indexing)
+                    {
                         engine.put(generation, Group::Files, "", "", answer.hits);
                     }
                 }
@@ -245,9 +304,17 @@ impl Engine {
             let (weak, terms) = (self.weak(), terms.clone());
             self.spawn(async move {
                 let hits = providers::search(&provider, &terms).await;
-                let Some(engine) = Engine::upgrade(&weak) else { return };
+                let Some(engine) = Engine::upgrade(&weak) else {
+                    return;
+                };
                 if let Some(hits) = hits {
-                    engine.put(generation, Group::Providers, &provider.bus_name, &provider.name, hits);
+                    engine.put(
+                        generation,
+                        Group::Providers,
+                        &provider.bus_name,
+                        &provider.name,
+                        hits,
+                    );
                 }
             });
         }

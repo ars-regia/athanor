@@ -169,7 +169,13 @@ impl FakeDevice {
         let (registered, hold, display, wait, cancel) = {
             let log = lock(&self.log);
             let shown = (log.display.clone(), log.confirm_delay);
-            (log.registered.clone(), log.hold_pair, shown.0, shown.1, log.cancel.clone())
+            (
+                log.registered.clone(),
+                log.hold_pair,
+                shown.0,
+                shown.1,
+                log.cancel.clone(),
+            )
         };
         if hold {
             note(&self.log, format!("Pair started {}", self.path));

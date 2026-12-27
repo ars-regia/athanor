@@ -461,9 +461,7 @@ fn event(message: &Message) -> zbus::Result<Option<Event>> {
             eprintln!("<5>athanor-lock: logind's Unlock for the session");
             Ok(Some(Event::Unlock))
         }
-        Some("PrepareForSleep") => {
-            Ok(Some(Event::PrepareForSleep(message.body().deserialize()?)))
-        }
+        Some("PrepareForSleep") => Ok(Some(Event::PrepareForSleep(message.body().deserialize()?))),
         Some("NameOwnerChanged") => {
             let (_, _, owner): (String, String, String) = message.body().deserialize()?;
             Ok((!owner.is_empty()).then(|| {

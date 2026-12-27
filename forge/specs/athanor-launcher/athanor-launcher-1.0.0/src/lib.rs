@@ -29,7 +29,9 @@ mod tests {
             let write = dirs::existing(&[dir.as_path()], dirs::owned_dir);
             sandbox::restrict_writes(&write, &devices).map_err(|err| err.to_string())?;
             let flags = gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE;
-            gio::Subprocess::newv(&[std::ffi::OsStr::new("true")], flags).map(drop).map_err(|err| err.to_string())
+            gio::Subprocess::newv(&[std::ffi::OsStr::new("true")], flags)
+                .map(drop)
+                .map_err(|err| err.to_string())
         })
         .join();
         assert_eq!(started.map_err(|_| "panic".to_owned()), Ok(Ok(())));

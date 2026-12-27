@@ -6,8 +6,6 @@
 //! #2134). High contrast goes through the apply function of doc_visual_language.md VL4, as the
 //! bar's row does, so that the compositor's outline follows it.
 
-use std::convert::Infallible;
-
 use athanor_sal::{Event, Kind, Ui, WidgetId};
 use athanor_settings_core::writes::{handle, Value, KEY_DELAY};
 use athanor_style::appearance;
@@ -152,11 +150,10 @@ enum Control {
 }
 
 impl Bind for Control {
-    type Slot = Infallible;
+    type Slot = Self;
 
-    /// None: a refused write is logged, and the page drawn again shows what the store holds.
-    fn slot(self) -> Option<Infallible> {
-        None
+    fn slot(self) -> Option<Self> {
+        Some(self)
     }
 }
 
@@ -216,7 +213,10 @@ impl Accessibility {
         // The reader needs every toolkit on the accessibility bus. Turning it off leaves the
         // bus on: the on-screen keyboard and other assistive technologies may still read it.
         if switch == Switch::Reader && on {
-            self.set(INTERFACE, "toolkit-accessibility", true)?;
+            if let Err(error) = self.set(INTERFACE, "toolkit-accessibility", true) {
+                self.set(schema, key, false)?;
+                return Err(error);
+            }
         }
         Ok(())
     }
@@ -253,6 +253,7 @@ impl Accessibility {
         };
         let max = *magnifier::INCREMENT.end();
         let note = tr("How much each step zooms in, in percent");
+        let note = self.bound.note(Control::Increment, note);
         let added = row::slider(
             ui,
             parent,
@@ -306,7 +307,7 @@ impl Accessibility {
         };
         let (min, max) = KEY_DELAY;
         let value = f64::from(value.clamp(min, max));
-        let note = tr("In milliseconds");
+        let note = self.bound.note(Control::Delay(key), tr("In milliseconds"));
         let added = row::slider(
             ui,
             parent,
@@ -338,6 +339,14 @@ impl Accessibility {
 }
 
 impl Page for Accessibility {
+    fn leave(&mut self) {
+        self.bound.saved();
+    }
+
+    fn refusal(&mut self) -> Option<String> {
+        self.bound.refusal()
+    }
+
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
         self.bound.clear_controls();
         let title = ctx
@@ -460,11 +469,19 @@ impl Page for Accessibility {
                 None => Ok(()),
             },
         };
-        if let Err(error) = written {
-            tracing::error!(%error, "cannot write an accessibility preference");
-            // Drawn again from the store, so the control shows what holds.
-            ctx.dirty.notify();
+        match written {
+            Ok(()) => {
+                if !self.bound.saved() {
+                    return;
+                }
+            }
+            Err(error) => {
+                tracing::error!(%error, "cannot write an accessibility preference");
+                self.bound.refuse(control, error);
+            }
         }
+        // Drawn again from the store, so the control shows what holds.
+        ctx.dirty.notify();
     }
 }
 
@@ -605,5 +622,60 @@ mod tests {
             assert!(handle::<bool>(PAGE, schema, key).is_some(), "{switch:?}");
             assert!(!switch.texts().0.is_empty(), "{switch:?} is named");
         }
+    }
+
+    use crate::gsettings::testing::{self, gnome_schema, TempDir};
+    use crate::pages::test_harness::Harness;
+
+    /// The page on a private store whose keyfile writes beneath `root` alone.
+    fn page(name: &str, root: &str) -> (Accessibility, TempDir) {
+        let schemas = [
+            "org.gnome.desktop.enums.xml",
+            "org.gnome.desktop.a11y.applications.gschema.xml",
+            "org.gnome.desktop.interface.gschema.xml",
+        ]
+        .map(|file| (file, gnome_schema(file)));
+        let (store, _, dir) = testing::store(&format!("a11y-{name}"), &schemas, root);
+        let page = Accessibility {
+            store,
+            bound: Bound::default(),
+        };
+        (page, dir)
+    }
+
+    fn says_not_saved(harness: &Harness) -> bool {
+        let spoken = harness
+            .ui
+            .announcement()
+            .is_some_and(|(text, _)| text.starts_with("Not saved: "));
+        let shown = harness
+            .labels()
+            .iter()
+            .any(|label| label.starts_with("Not saved: "));
+        spoken && shown
+    }
+
+    /// M14f: a refused write is shown on the row and spoken, not only logged.
+    #[test]
+    fn a_refused_write_is_shown_and_spoken() {
+        let (mut page, _dir) = page("refused", "/org/elsewhere/");
+        let mut harness = Harness::new();
+        harness.draw(&mut page);
+        harness.toggle(&mut page, "Screen reader", true);
+        assert!(says_not_saved(&harness));
+        page.leave();
+        harness.draw(&mut page);
+        assert!(page.bound.error(Control::Switch(Switch::Reader)).is_none());
+    }
+
+    /// The reader's second write failing leaves the reader as it was.
+    #[test]
+    fn a_reader_that_cannot_reach_the_bus_is_not_left_on() {
+        let (mut page, _dir) = page("reader", "/org/gnome/desktop/a11y/");
+        let mut harness = Harness::new();
+        harness.draw(&mut page);
+        harness.toggle(&mut page, "Screen reader", true);
+        assert_eq!(page.get::<bool>(APPS, "screen-reader-enabled"), Some(false));
+        assert!(says_not_saved(&harness));
     }
 }

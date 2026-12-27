@@ -19,16 +19,13 @@ mod cursor;
 mod decoration;
 mod dnd;
 mod dock_overlap;
-mod eis;
 mod drm_lease;
+mod eis;
 mod focus_theme;
 mod foreign;
 // The protocol fuzz target's entry (issue #1172), for athanor-fuzz-entries.
 #[cfg(feature = "fuzz")]
 pub mod fuzz;
-// The readers of the files Settings writes (issue #2070), for athanor-fuzz-entries.
-#[cfg(feature = "fuzz")]
-pub mod readers;
 mod gestures;
 mod grabs;
 mod greeter_mode;
@@ -39,8 +36,8 @@ mod idle_inhibit;
 mod input;
 mod input_method;
 mod input_settings;
-mod keyboard_monitor;
 mod keyboard_group;
+mod keyboard_monitor;
 mod layer;
 mod lock;
 mod look;
@@ -49,9 +46,12 @@ mod marks;
 mod material;
 mod origin;
 mod output_management;
-mod output_state;
 mod output_power;
+mod output_state;
 mod pacing;
+// The readers of the files Settings writes (issue #2070), for athanor-fuzz-entries.
+#[cfg(feature = "fuzz")]
+pub mod readers;
 mod ready;
 mod reveal;
 
@@ -61,13 +61,12 @@ mod state;
 mod tablet;
 mod tearing;
 mod tiling;
-mod touchpad_switch;
 mod toplevel_drag;
 mod toplevel_icon;
-mod toplevel_tag;
 mod toplevel_state;
+mod toplevel_tag;
 mod touch;
-mod xkb_config;
+mod touchpad_switch;
 mod udev;
 mod user_bindings;
 mod window_settings;
@@ -76,6 +75,7 @@ mod wl_drm;
 mod workspace;
 mod workspace_manager;
 mod workspace_tiling;
+mod xkb_config;
 mod xwayland;
 
 use headless::VirtualOutput;
@@ -226,9 +226,7 @@ fn options(mut args: impl Iterator<Item = OsString>) -> Result<Options, Error> {
             _ if !programs.is_empty() && !arg.as_encoded_bytes().starts_with(b"-") => {
                 programs.push(PathBuf::from(arg.clone()))
             }
-            _ => {
-                return Err(format!("unknown argument {}\n{USAGE}", arg.to_string_lossy()).into())
-            }
+            _ => return Err(format!("unknown argument {}\n{USAGE}", arg.to_string_lossy()).into()),
         }
     }
     if !programs.is_empty() {
@@ -363,7 +361,9 @@ pub fn run() -> Result<(), Error> {
     };
     // The program once the socket listens, with `WAYLAND_DISPLAY` naming it.
     if let Options::Greeter { program } = &options {
-        greeter_mode::start(&mut state, || greeter_mode::command(program, &socket).spawn())?;
+        greeter_mode::start(&mut state, || {
+            greeter_mode::command(program, &socket).spawn()
+        })?;
     }
     tracing::info!(?socket, ?x11, ?options, "listening");
     if plan.contains(&Part::Ready) {
@@ -428,12 +428,19 @@ mod tests {
     #[test]
     fn a_render_node_keeps_the_bytes_it_was_given() {
         let node = OsString::from_vec(b"/dev/dri/render\xffD128".to_vec());
-        let args = ["--headless", "--render-node"].map(OsString::from).into_iter().chain([node.clone()]);
+        let args = ["--headless", "--render-node"]
+            .map(OsString::from)
+            .into_iter()
+            .chain([node.clone()]);
         assert_eq!(
             options(args).map_err(|e| e.to_string()),
             Ok(Options::Headless {
                 node: Some(PathBuf::from(node)),
-                outputs: vec![VirtualOutput { width: 1920, height: 1080, scale: 1.0 }]
+                outputs: vec![VirtualOutput {
+                    width: 1920,
+                    height: 1080,
+                    scale: 1.0
+                }]
             })
         );
     }
@@ -529,9 +536,15 @@ mod tests {
             Part::MagnifierSettings,
             Part::AllowList,
         ] {
-            assert!(!plan(&greeter).contains(&part), "{part:?} in the greeter's mode");
+            assert!(
+                !plan(&greeter).contains(&part),
+                "{part:?} in the greeter's mode"
+            );
             for session in [Options::Drm, Options::Nested { scale: 1.0 }] {
-                assert!(plan(&session).contains(&part), "{part:?} not in {session:?}");
+                assert!(
+                    plan(&session).contains(&part),
+                    "{part:?} not in {session:?}"
+                );
             }
         }
         assert_eq!(SESSION.len(), 15);

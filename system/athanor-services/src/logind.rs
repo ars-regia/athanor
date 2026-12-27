@@ -19,6 +19,7 @@ use zbus::proxy::MethodFlags;
 use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath, Proxy};
 
 use crate::props::PROPERTIES;
+use crate::reopen::Reopening;
 use crate::runtime::{Bus, Buses};
 
 const LOGIN1: &str = "org.freedesktop.login1";
@@ -89,30 +90,27 @@ async fn display_session(connection: &Connection) -> zbus::Result<OwnedObjectPat
         .ok_or_else(|| zbus::Error::Failure("the user has no display session".into()))
 }
 
-/// The longest wait between two attempts to follow `LockedHint`.
-const FOLLOW_RETRY_MAX: Duration = Duration::from_secs(60);
-
 /// Follows the session's `LockedHint` from `handle`'s runtime, for as long as a receiver is
 /// left: `Some` of what logind says, and `None` while it cannot be read, which a reader takes as
-/// locked (`doc_lock_and_prompts.md` D41). After a failure it is followed again, after a wait
-/// that starts at a second and doubles to a minute.
+/// locked (`doc_lock_and_prompts.md` D41). After a failure, also of the bus, it is followed
+/// again, after a wait that starts at a second and doubles to a minute.
 pub fn follow_locked(
     handle: &tokio::runtime::Handle,
     buses: Buses,
 ) -> watch::Receiver<Option<bool>> {
     let (tx, rx) = watch::channel(None);
     handle.spawn(async move {
-        let mut delay = Duration::from_secs(1);
+        let mut reopening = Reopening::shared();
         loop {
+            reopening.opened();
             if let Err(err) = follow(&buses, &tx).await {
-                tracing::warn!(error = %err, retry_in = ?delay, "cannot follow the session's LockedHint; counted as locked");
+                tracing::warn!(error = %err, "cannot follow the session's LockedHint; unknown until logind answers");
             }
             tx.send_replace(None);
             tokio::select! {
-                () = tokio::time::sleep(delay) => {}
+                () = reopening.wait() => {}
                 () = tx.closed() => return,
             }
-            delay = delay.saturating_mul(2).min(FOLLOW_RETRY_MAX);
         }
     });
     rx
@@ -214,10 +212,7 @@ pub async fn end(buses: &Buses, end: SessionEnd) -> zbus::Result<()> {
         return within(TIMEOUT, async {
             let proxy = Proxy::new(&connection, SYSTEMD, SYSTEMD_PATH, SYSTEMD_MANAGER).await?;
             proxy
-                .call::<_, _, zbus::OwnedObjectPath>(
-                    "StopUnit",
-                    &(SESSION_TARGET, "replace"),
-                )
+                .call::<_, _, zbus::OwnedObjectPath>("StopUnit", &(SESSION_TARGET, "replace"))
                 .await
                 .map(|_job| ())
         })
@@ -251,7 +246,7 @@ mod tests {
     use zbus::OwnedObjectPath;
 
     use super::*;
-    use crate::testbus::TestBus;
+    use crate::testbus::{self, TestBus};
 
     /// logind's manager, recording each call, and its session.
     struct FakeManager {
@@ -398,7 +393,35 @@ mod tests {
         assert_eq!(wait(&mut locked, Some(true)).await, Some(true));
         drop(session);
         logind.close().await.expect("logind leaves");
-        assert_eq!(wait(&mut locked, None).await, None, "logind gone: counted as locked");
+        assert_eq!(
+            wait(&mut locked, None).await,
+            None,
+            "logind gone: counted as locked"
+        );
+    }
+
+    /// logind stays up and unlocked: only the connection to it is lost.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_lock_is_followed_again_after_its_connection_closes() {
+        let bus = TestBus::start();
+        let _logind = bus
+            .builder()
+            .serve_at(USER_SELF, FakeUser)
+            .serve_at(REAL_SESSION, FakeSession { locked: false })
+            .name(LOGIN1)
+            .build()
+            .await
+            .expect("logind");
+        let handle = tokio::runtime::Handle::current();
+        let buses = Buses::at(handle.clone(), &bus.address);
+        let mut locked = follow_locked(&handle, buses.clone());
+        assert_eq!(wait(&mut locked, Some(false)).await, Some(false));
+        testbus::cut(&buses, Bus::System).await;
+        assert_eq!(wait(&mut locked, None).await, None, "unknown meanwhile");
+        assert_eq!(wait(&mut locked, Some(false)).await, Some(false));
+        assert!(!super::locked(&buses)
+            .await
+            .expect("a single read opens too"));
     }
 
     struct FakeSystemd {

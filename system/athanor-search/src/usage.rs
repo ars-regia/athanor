@@ -39,7 +39,11 @@ pub struct Usage {
 
 impl Default for Usage {
     fn default() -> Usage {
-        Usage { version: VERSION, items: BTreeMap::new(), queries: BTreeMap::new() }
+        Usage {
+            version: VERSION,
+            items: BTreeMap::new(),
+            queries: BTreeMap::new(),
+        }
     }
 }
 
@@ -50,16 +54,23 @@ pub fn boost(weight: f64) -> i64 {
 }
 
 fn now_seconds() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// The file is user-writable: anything larger than `MAX_FILE_BYTES` is not ours.
 fn read_bounded(path: &Path) -> io::Result<String> {
     use std::io::Read;
     let mut text = String::new();
-    std::fs::File::open(path)?.take(MAX_FILE_BYTES + 1).read_to_string(&mut text)?;
+    std::fs::File::open(path)?
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_string(&mut text)?;
     if text.len() as u64 > MAX_FILE_BYTES {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "larger than 1 MiB"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "larger than 1 MiB",
+        ));
     }
     Ok(text)
 }
@@ -83,11 +94,18 @@ impl Usage {
         match serde_json::from_str::<Usage>(&text) {
             Ok(usage) if usage.version == VERSION => usage.sanitized(now_seconds()),
             Ok(usage) => {
-                tracing::warn!("{} has version {}; usage starts empty", path.display(), usage.version);
+                tracing::warn!(
+                    "{} has version {}; usage starts empty",
+                    path.display(),
+                    usage.version
+                );
                 Usage::default()
             }
             Err(err) => {
-                tracing::warn!("{} is not valid usage: {err}; usage starts empty", path.display());
+                tracing::warn!(
+                    "{} is not valid usage: {err}; usage starts empty",
+                    path.display()
+                );
                 Usage::default()
             }
         }
@@ -96,7 +114,8 @@ impl Usage {
     /// A loaded file is untrusted: drop unusable scores, clamp timestamps to `now` (a
     /// future one would never decay) and enforce the caps by sorting, not by `prune`.
     fn sanitized(mut self, now: u64) -> Usage {
-        self.items.retain(|_, used| used.score.is_finite() && used.score > 0.0);
+        self.items
+            .retain(|_, used| used.score.is_finite() && used.score > 0.0);
         for used in self.items.values_mut() {
             used.at = used.at.min(now);
         }
@@ -104,16 +123,22 @@ impl Usage {
             learned.at = learned.at.min(now);
         }
         if self.items.len() > MAX_ITEMS {
-            let mut ranked: Vec<(String, f64)> =
-                self.items.keys().map(|key| (key.clone(), self.weight(key, now))).collect();
+            let mut ranked: Vec<(String, f64)> = self
+                .items
+                .keys()
+                .map(|key| (key.clone(), self.weight(key, now)))
+                .collect();
             ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
             for (key, _) in ranked.split_off(MAX_ITEMS) {
                 self.items.remove(&key);
             }
         }
         if self.queries.len() > MAX_QUERIES {
-            let mut ranked: Vec<(String, u64)> =
-                self.queries.iter().map(|(query, learned)| (query.clone(), learned.at)).collect();
+            let mut ranked: Vec<(String, u64)> = self
+                .queries
+                .iter()
+                .map(|(query, learned)| (query.clone(), learned.at))
+                .collect();
             ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
             for (query, _) in ranked.split_off(MAX_QUERIES) {
                 self.queries.remove(&query);
@@ -149,7 +174,10 @@ impl Usage {
     /// query with this item before.
     pub fn bonus(&self, query: &str, key: &str, now: u64) -> (i64, bool) {
         let learned = self.learned(query) == Some(key);
-        (boost(self.weight(key, now)) + if learned { LEARNED_BONUS } else { 0 }, learned)
+        (
+            boost(self.weight(key, now)) + if learned { LEARNED_BONUS } else { 0 },
+            learned,
+        )
     }
 
     pub fn record(&mut self, query: &str, key: &str, now: u64) {
@@ -157,7 +185,13 @@ impl Usage {
         self.items.insert(key.to_owned(), Use { score, at: now });
         let query = normalize(query);
         if !query.is_empty() {
-            self.queries.insert(query, Learned { key: key.to_owned(), at: now });
+            self.queries.insert(
+                query,
+                Learned {
+                    key: key.to_owned(),
+                    at: now,
+                },
+            );
         }
         self.prune(now);
     }
@@ -175,7 +209,11 @@ impl Usage {
             };
         }
         while self.queries.len() > MAX_QUERIES {
-            let oldest = self.queries.iter().min_by_key(|(_, learned)| learned.at).map(|(q, _)| q.clone());
+            let oldest = self
+                .queries
+                .iter()
+                .min_by_key(|(_, learned)| learned.at)
+                .map(|(q, _)| q.clone());
             match oldest {
                 Some(query) => self.queries.remove(&query),
                 None => break,
@@ -212,7 +250,10 @@ mod tests {
     fn a_completed_query_is_learned_case_and_space_insensitively() {
         let mut usage = Usage::default();
         usage.record(" Rel ", "file:///home/u/Relazione_Q3.odt", 0);
-        assert_eq!(usage.learned("rel"), Some("file:///home/u/Relazione_Q3.odt"));
+        assert_eq!(
+            usage.learned("rel"),
+            Some("file:///home/u/Relazione_Q3.odt")
+        );
         assert_eq!(usage.learned("re"), None);
         usage.record("", "app:firefox.desktop", 1);
         assert!(usage.learned("").is_none());
@@ -277,24 +318,42 @@ mod tests {
     }
 
     fn now() -> u64 {
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs())
     }
 
     #[test]
     fn an_oversize_file_loads_empty() {
         let padding = " ".repeat(MAX_FILE_BYTES as usize + 1);
-        let (_, usage) = stored("big", &format!(r#"{{"version":1,"items":{{"k":{{"score":1.0,"at":1}}}},"queries":{{}}}}{padding}"#));
+        let (_, usage) = stored(
+            "big",
+            &format!(
+                r#"{{"version":1,"items":{{"k":{{"score":1.0,"at":1}}}},"queries":{{}}}}{padding}"#
+            ),
+        );
         assert_eq!(usage, Usage::default());
     }
 
     #[test]
     fn a_file_over_the_caps_loads_capped_keeping_the_heaviest() {
         let at = now();
-        let items: Vec<String> =
-            (0..MAX_ITEMS * 3).map(|i| format!(r#""k{i}":{{"score":{},"at":{at}}}"#, i + 1)).collect();
-        let queries: Vec<String> =
-            (0..MAX_QUERIES * 3).map(|i| format!(r#""q{i}":{{"key":"k","at":{}}}"#, at - 1000 + i as u64 % 1000)).collect();
-        let text = format!(r#"{{"version":1,"items":{{{}}},"queries":{{{}}}}}"#, items.join(","), queries.join(","));
+        let items: Vec<String> = (0..MAX_ITEMS * 3)
+            .map(|i| format!(r#""k{i}":{{"score":{},"at":{at}}}"#, i + 1))
+            .collect();
+        let queries: Vec<String> = (0..MAX_QUERIES * 3)
+            .map(|i| {
+                format!(
+                    r#""q{i}":{{"key":"k","at":{}}}"#,
+                    at - 1000 + i as u64 % 1000
+                )
+            })
+            .collect();
+        let text = format!(
+            r#"{{"version":1,"items":{{{}}},"queries":{{{}}}}}"#,
+            items.join(","),
+            queries.join(",")
+        );
         let (_, usage) = stored("caps", &text);
         assert_eq!(usage.items.len(), MAX_ITEMS);
         assert_eq!(usage.queries.len(), MAX_QUERIES);
@@ -320,10 +379,14 @@ mod tests {
     #[test]
     fn a_future_timestamp_does_not_make_an_entry_immune_to_pruning() {
         let at = now();
-        let mut items: Vec<String> =
-            (0..MAX_ITEMS).map(|i| format!(r#""k{i}":{{"score":1.0,"at":{at}}}"#)).collect();
+        let mut items: Vec<String> = (0..MAX_ITEMS)
+            .map(|i| format!(r#""k{i}":{{"score":1.0,"at":{at}}}"#))
+            .collect();
         items.push(format!(r#""future":{{"score":0.5,"at":{}}}"#, u64::MAX));
-        let text = format!(r#"{{"version":1,"items":{{{}}},"queries":{{}}}}"#, items.join(","));
+        let text = format!(
+            r#"{{"version":1,"items":{{{}}},"queries":{{}}}}"#,
+            items.join(",")
+        );
         let (_, usage) = stored("future", &text);
         assert_eq!(usage.items.len(), MAX_ITEMS);
         assert!(!usage.items.contains_key("future"));

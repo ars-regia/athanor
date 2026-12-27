@@ -13,6 +13,8 @@ athanor-sal = { path = "../../../../system/athanor-sal" }
 athanor-style = { path = "../../../../system/athanor-style", default-features = false, features = ["dconf"] }
 # Landlock by checked descriptors (`dirs`, `sandbox`); without the bus-caller feature it adds no zbus.
 athanor-unit = { path = "../../../../system/athanor-unit" }
+# The ping that wakes Sal's loop for a second launch; the toolkit's loop already links it.
+calloop = { workspace = true }
 tracing = { workspace = true }
 # The zbus the toolkit's AT-SPI bridge, accesskit_unix, already runs on its own executor, with
 # the blocking API: the workspace's zbus would bring a tokio runtime to this binary.

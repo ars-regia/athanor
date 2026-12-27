@@ -155,7 +155,10 @@ fn rects_of(region: &RegionAttributes) -> Vec<Rectangle<i32, Logical>> {
             RectangleKind::Subtract => rects = Rectangle::subtract_rects_many(rects, [*rect]),
         }
         if rects.len() > AREA_RECTS {
-            let adds = region.rects.iter().filter(|(kind, _)| matches!(kind, RectangleKind::Add));
+            let adds = region
+                .rects
+                .iter()
+                .filter(|(kind, _)| matches!(kind, RectangleKind::Add));
             return bounds(adds.map(|(_, rect)| *rect)).into_iter().collect();
         }
     }
@@ -174,7 +177,11 @@ fn area_of<'a>(
             let rects = rects_of(region);
             let cut: Vec<_> = areas
                 .iter()
-                .flat_map(|area| rects.iter().filter_map(move |rect| rect.intersection(*area)))
+                .flat_map(|area| {
+                    rects
+                        .iter()
+                        .filter_map(move |rect| rect.intersection(*area))
+                })
                 .collect();
             if cut.len() > AREA_RECTS {
                 bounds(cut).into_iter().collect()

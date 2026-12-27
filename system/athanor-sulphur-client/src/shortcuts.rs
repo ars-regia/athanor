@@ -73,7 +73,11 @@ impl Scanner<'_> {
     }
 
     fn require(&mut self, c: char) -> Result<(), String> {
-        if self.eat(c) { Ok(()) } else { Err(format!("expected '{c}'")) }
+        if self.eat(c) {
+            Ok(())
+        } else {
+            Err(format!("expected '{c}'"))
+        }
     }
 
     fn ident(&mut self) -> Result<String, String> {
@@ -159,7 +163,11 @@ pub fn parse(text: &str) -> Result<Vec<(String, String)>, String> {
         }
     }
     s.skip()?;
-    if s.rest.is_empty() { Ok(entries) } else { Err("text after the map".to_owned()) }
+    if s.rest.is_empty() {
+        Ok(entries)
+    } else {
+        Err("text after the map".to_owned())
+    }
 }
 
 mod grammar;
@@ -194,7 +202,11 @@ fn os13() -> Os13 {
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
-                .map(|value| value.as_table().ok_or("a binding that is not a table".to_owned()))
+                .map(|value| {
+                    value
+                        .as_table()
+                        .ok_or("a binding that is not a table".to_owned())
+                })
                 .map(|table| table.and_then(grammar::binding))
                 .collect()
         };
@@ -207,7 +219,10 @@ fn os13() -> Os13 {
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .map(|key| key.as_str().ok_or("a protected key that is not a string".to_owned()))
+            .map(|key| {
+                key.as_str()
+                    .ok_or("a protected key that is not a string".to_owned())
+            })
             .map(|key| key.and_then(grammar::keys))
             .collect::<Result<_, _>>()?;
         let keyless = table
@@ -215,18 +230,34 @@ fn os13() -> Os13 {
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .map(|name| name.as_str().map(str::to_owned).ok_or("a keyless system that is not a string".to_owned()))
+            .map(|name| {
+                name.as_str()
+                    .map(str::to_owned)
+                    .ok_or("a keyless system that is not a string".to_owned())
+            })
             .collect::<Result<_, _>>()?;
         let systems = cosmic
             .and_then(|c| c.get("system_actions"))
             .and_then(Value::as_table)
             .cloned()
             .unwrap_or_default();
-        Ok(Os13 { bindings, defaults, protected, keyless, systems })
+        Ok(Os13 {
+            bindings,
+            defaults,
+            protected,
+            keyless,
+            systems,
+        })
     };
     read().unwrap_or_else(|reason| {
         tracing::error!("the compiled-in defaults of {FILE} do not read: {reason}");
-        Os13 { bindings: Vec::new(), defaults: Vec::new(), protected: Vec::new(), keyless: Vec::new(), systems: Table::new() }
+        Os13 {
+            bindings: Vec::new(),
+            defaults: Vec::new(),
+            protected: Vec::new(),
+            keyless: Vec::new(),
+            systems: Table::new(),
+        }
     })
 }
 
@@ -265,12 +296,18 @@ pub struct Listed {
 impl Listed {
     /// The canonical keys.
     pub fn keys(&self) -> &str {
-        self.binding.get("keys").and_then(Value::as_str).unwrap_or_default()
+        self.binding
+            .get("keys")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
     }
 
     /// The action's name.
     pub fn action(&self) -> &str {
-        self.binding.get("action").and_then(Value::as_str).unwrap_or_default()
+        self.binding
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
     }
 }
 
@@ -308,8 +345,12 @@ pub fn list(store: &Store) -> Result<Listing, Error> {
             for (name, line) in commands {
                 let checked = match (grammar::SYSTEMS.contains(&name.as_str()), line.as_str()) {
                     (false, _) => Err("not a system action".to_owned()),
-                    (true, _) if grammar::KEPT_SYSTEMS.contains(&name.as_str()) => Err("not the user's to replace".to_owned()),
-                    (true, Some(line)) if os13.stock(&name, line) => Err("COSMIC's stock command".to_owned()),
+                    (true, _) if grammar::KEPT_SYSTEMS.contains(&name.as_str()) => {
+                        Err("not the user's to replace".to_owned())
+                    }
+                    (true, Some(line)) if os13.stock(&name, line) => {
+                        Err("COSMIC's stock command".to_owned())
+                    }
                     (true, Some(line)) => grammar::runnable(line).map(|()| line.to_owned()),
                     (true, None) => Err("not a command line".to_owned()),
                 };
@@ -328,13 +369,28 @@ pub fn list(store: &Store) -> Result<Listing, Error> {
             for (at, entry) in entries.iter().enumerate() {
                 match listed(entry, &os13, &listing.commands) {
                     Ok(binding) => {
-                        let keys = binding.get("keys").and_then(Value::as_str).unwrap_or_default().to_owned();
+                        let keys = binding
+                            .get("keys")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
                         if binding.get("action").and_then(Value::as_str) == Some("disable") {
                             disabled.push(keys);
-                        } else if listing.bindings.iter().any(|other| grammar::same(other.keys(), &keys)) {
-                            skip(format!("binding {}: {keys} is bound earlier in the file", at.saturating_add(1)));
+                        } else if listing
+                            .bindings
+                            .iter()
+                            .any(|other| grammar::same(other.keys(), &keys))
+                        {
+                            skip(format!(
+                                "binding {}: {keys} is bound earlier in the file",
+                                at.saturating_add(1)
+                            ));
                         } else {
-                            listing.bindings.push(Listed { binding, origin: Origin::User, protected: false });
+                            listing.bindings.push(Listed {
+                                binding,
+                                origin: Origin::User,
+                                protected: false,
+                            });
                         }
                     }
                     Err(reason) => skip(format!("binding {}: {reason}", at.saturating_add(1))),
@@ -347,13 +403,22 @@ pub fn list(store: &Store) -> Result<Listing, Error> {
         skip(format!("{key}: unknown key"));
     }
     for binding in os13.defaults {
-        let keys = binding.get("keys").and_then(Value::as_str).unwrap_or_default();
+        let keys = binding
+            .get("keys")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         let taken = |other: &str| grammar::same(other, keys);
-        if listing.bindings.iter().any(|other| taken(other.keys())) || disabled.iter().any(|other| taken(other.as_str())) {
+        if listing.bindings.iter().any(|other| taken(other.keys()))
+            || disabled.iter().any(|other| taken(other.as_str()))
+        {
             continue;
         }
         let protected = grammar::protected(keys, &os13.protected);
-        listing.bindings.push(Listed { binding, origin: Origin::Default, protected });
+        listing.bindings.push(Listed {
+            binding,
+            origin: Origin::Default,
+            protected,
+        });
     }
     Ok(listing)
 }
@@ -363,16 +428,27 @@ pub fn list(store: &Store) -> Result<Listing, Error> {
 fn listed(entry: &Value, os13: &Os13, commands: &[(String, String)]) -> Result<Table, String> {
     let table = entry.as_table().ok_or("not a table")?;
     let binding = grammar::fields(table, grammar::Check::Read)?;
-    let keys = binding.get("keys").and_then(Value::as_str).unwrap_or_default();
-    for field in table.keys().filter(|field| !binding.contains_key(field.as_str())) {
+    let keys = binding
+        .get("keys")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    for field in table
+        .keys()
+        .filter(|field| !binding.contains_key(field.as_str()))
+    {
         tracing::warn!("{FILE}: {keys}: the field {field} is skipped");
     }
     let text = |key: &str| binding.get(key).and_then(Value::as_str);
     if text("action") == Some("focus") && matches!(text("direction"), Some("in" | "out")) {
-        return Err(format!("{keys}: focus in or out is not carried out by the compositor"));
+        return Err(format!(
+            "{keys}: focus in or out is not carried out by the compositor"
+        ));
     }
     if let (Some("system"), Some(system)) = (text("action"), text("system")) {
-        let defaulted = os13.defaults.iter().any(|default| default.get("system").and_then(Value::as_str) == Some(system))
+        let defaulted = os13
+            .defaults
+            .iter()
+            .any(|default| default.get("system").and_then(Value::as_str) == Some(system))
             || os13.keyless.iter().any(|name| name == system);
         if !defaulted && !commands.iter().any(|(name, _)| name == system) {
             return Err(format!("{keys}: {system} has no command"));
@@ -446,9 +522,16 @@ pub fn rebind(store: &Store, binding: &Table, from: &str, default: bool) -> Resu
 
 /// `bind`'s change to the file's table.
 fn bind_in(path: &Path, table: &mut Table, binding: &Table) -> Result<(), Error> {
-    let refuse = |reason: String| Error::Refused { path: path.to_owned(), reason };
+    let refuse = |reason: String| Error::Refused {
+        path: path.to_owned(),
+        reason,
+    };
     let binding = grammar::binding(binding).map_err(refuse)?;
-    let keys = binding.get("keys").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let keys = binding
+        .get("keys")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
     if grammar::protected(&keys, &os13().protected) {
         return Err(refuse(format!("{keys} is a protected key")));
     }
@@ -460,7 +543,10 @@ fn bind_in(path: &Path, table: &mut Table, binding: &Table) -> Result<(), Error>
 
 /// `unbind`'s change to the file's table.
 fn unbind_in(path: &Path, table: &mut Table, keys: &str) -> Result<(), Error> {
-    let keys = grammar::keys(keys).map_err(|reason| Error::Refused { path: path.to_owned(), reason })?;
+    let keys = grammar::keys(keys).map_err(|reason| Error::Refused {
+        path: path.to_owned(),
+        reason,
+    })?;
     bindings_mut(path, table)?.retain(|other| !on_keys(other, &keys, None));
     Ok(())
 }
@@ -469,12 +555,17 @@ fn unbind_in(path: &Path, table: &mut Table, keys: &str) -> Result<(), Error> {
 /// removes it with `None`. The lock's and the screen reader's are refused (decision 30).
 pub fn set_command(store: &Store, system: &str, command: Option<&str>) -> Result<(), Error> {
     store.update(FILE, |path, table| {
-        let refuse = |reason: String| Error::Refused { path: path.to_owned(), reason };
+        let refuse = |reason: String| Error::Refused {
+            path: path.to_owned(),
+            reason,
+        };
         if !grammar::SYSTEMS.contains(&system) {
             return Err(refuse(format!("{system} is not a system action")));
         }
         if grammar::KEPT_SYSTEMS.contains(&system) {
-            return Err(refuse(format!("the command of {system} is not the user's to replace")));
+            return Err(refuse(format!(
+                "the command of {system} is not the user's to replace"
+            )));
         }
         let commands = store::table_mut(path, table, "system_actions")?;
         match command {
@@ -501,7 +592,10 @@ pub fn set_command(store: &Store, system: &str, command: Option<&str>) -> Result
 /// (`import::transient`). Of the rest every
 /// entry the grammar takes is imported, but those equal to a default, Athanor's own writes,
 /// and those on a protected key or of the lock's or the screen reader's command, each logged.
-pub(crate) fn import(locked: &store::Locked<'_>, cosmic: Option<&Path>) -> Result<&'static str, Error> {
+pub(crate) fn import(
+    locked: &store::Locked<'_>,
+    cosmic: Option<&Path>,
+) -> Result<&'static str, Error> {
     match locked.read(FILE) {
         Ok(Some(_)) => return Ok("kept"),
         Ok(None) => {}
@@ -550,14 +644,19 @@ pub(crate) fn import(locked: &store::Locked<'_>, cosmic: Option<&Path>) -> Resul
             }
         };
         for entry in entries {
-            let checked = entry.and_then(|fields| grammar::binding(&fields)).and_then(|binding| {
-                let keys = binding.get("keys").and_then(Value::as_str).unwrap_or_default();
-                if grammar::protected(keys, &os13.protected) {
-                    Err(format!("{keys} is a protected key"))
-                } else {
-                    Ok(binding)
-                }
-            });
+            let checked = entry
+                .and_then(|fields| grammar::binding(&fields))
+                .and_then(|binding| {
+                    let keys = binding
+                        .get("keys")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    if grammar::protected(keys, &os13.protected) {
+                        Err(format!("{keys} is a protected key"))
+                    } else {
+                        Ok(binding)
+                    }
+                });
             match checked {
                 Ok(binding) if default(&binding) => {}
                 Ok(binding) => bindings.push(Value::Table(binding)),
@@ -577,9 +676,9 @@ pub(crate) fn import(locked: &store::Locked<'_>, cosmic: Option<&Path>) -> Resul
         for (name, line) in entries {
             let checked = match grammar::system(&name) {
                 None => Err(format!("{name} is not a system action")),
-                Some(system) if grammar::KEPT_SYSTEMS.contains(&system) => {
-                    Err(format!("the command of {system} is not the user's to replace"))
-                }
+                Some(system) if grammar::KEPT_SYSTEMS.contains(&system) => Err(format!(
+                    "the command of {system} is not the user's to replace"
+                )),
                 Some(system) => grammar::command(&line).map(|()| system),
             };
             match checked {
@@ -640,14 +739,23 @@ mod tests {
         let dir = crate::store::tests::scratch("list-absent").join("store");
         let listing = list(&Store::at(dir.clone())).expect("list");
         assert_eq!(listing.bindings.len(), 90);
-        assert!(listing.bindings.iter().all(|listed| listed.origin == Origin::Default));
+        assert!(listing
+            .bindings
+            .iter()
+            .all(|listed| listed.origin == Origin::Default));
         assert!(listing.commands.is_empty());
         let lock = find(&listing, "Super+Escape").expect("the lock");
         assert_eq!((lock.action(), lock.protected), ("system", true));
-        assert_eq!(lock.binding.get("system").and_then(Value::as_str), Some("lock_screen"));
+        assert_eq!(
+            lock.binding.get("system").and_then(Value::as_str),
+            Some("lock_screen")
+        );
         let close = find(&listing, "Super+q").expect("close");
         assert_eq!((close.action(), close.protected), ("close", false));
-        assert!(find(&listing, "Super+c").is_some_and(|cc| cc.action() == "control_center"), "not Athanor's COSMIC write");
+        assert!(
+            find(&listing, "Super+c").is_some_and(|cc| cc.action() == "control_center"),
+            "not Athanor's COSMIC write"
+        );
         assert!(!dir.exists(), "nothing made");
         fs::remove_dir_all(dir.parent().expect("parent")).expect("cleanup");
     }
@@ -674,11 +782,31 @@ mod tests {
             .map(|listed| (listed.keys(), listed.action()))
             .collect();
         assert_eq!(user, [("Super+t", "spawn"), ("Super+q", "workspace")]);
-        assert_eq!(listing.bindings[0].binding.get("command").and_then(Value::as_str), Some("foot"));
-        assert_eq!(listing.bindings.len(), 2 + 90 - 2, "Super+q displaced, Super+o disabled");
+        assert_eq!(
+            listing.bindings[0]
+                .binding
+                .get("command")
+                .and_then(Value::as_str),
+            Some("foot")
+        );
+        assert_eq!(
+            listing.bindings.len(),
+            2 + 90 - 2,
+            "Super+q displaced, Super+o disabled"
+        );
         assert!(find(&listing, "Super+o").is_none());
-        assert!(listing.bindings.iter().filter(|listed| listed.keys() == "Super+q").count() == 1);
-        assert_eq!(listing.commands, [("terminal".to_owned(), "foot".to_owned())]);
+        assert!(
+            listing
+                .bindings
+                .iter()
+                .filter(|listed| listed.keys() == "Super+q")
+                .count()
+                == 1
+        );
+        assert_eq!(
+            listing.commands,
+            [("terminal".to_owned(), "foot".to_owned())]
+        );
         fs::remove_dir_all(dir).expect("cleanup");
     }
 
@@ -691,7 +819,10 @@ mod tests {
             "schema = 1\n[system_actions]\nworkspace_overview = \"cosmic-workspaces\"\nterminal = \"foot\"\n",
         );
         let listing = list(&store).expect("list");
-        assert_eq!(listing.commands, [("terminal".to_owned(), "foot".to_owned())]);
+        assert_eq!(
+            listing.commands,
+            [("terminal".to_owned(), "foot".to_owned())]
+        );
         assert!(find(&listing, "Super+w").is_some_and(|listed| listed.origin == Origin::Default));
         set_command(&store, "workspace_overview", Some("cosmic-workspaces")).expect_err("refused");
         fs::remove_dir_all(dir).expect("cleanup");
@@ -709,7 +840,10 @@ mod tests {
         );
         let listing = list(&store).expect("list");
         assert!(find(&listing, "Super+y").is_some_and(|listed| listed.origin == Origin::User));
-        assert!(find(&listing, "Super+u").is_none(), "the terminal has no command");
+        assert!(
+            find(&listing, "Super+u").is_none(),
+            "the terminal has no command"
+        );
         fs::remove_dir_all(dir).expect("cleanup");
     }
 
@@ -720,15 +854,26 @@ mod tests {
         let dir = crate::store::tests::scratch("list-refused");
         let store = Store::at(dir.clone());
         let file = dir.join(FILE);
-        for text in ["schema = 1\n[[binding]\n", "schema = 2\n", "[[binding]]\nkeys = \"Super+t\"\naction = \"close\"\n"] {
+        for text in [
+            "schema = 1\n[[binding]\n",
+            "schema = 2\n",
+            "[[binding]]\nkeys = \"Super+t\"\naction = \"close\"\n",
+        ] {
             fs::write(&file, text).expect("seed");
             assert!(list(&store).is_err(), "{text}");
         }
         fs::write(&file, vec![b' '; crate::store::LIMIT as usize + 1]).expect("large");
         assert!(matches!(list(&store), Err(Error::TooLarge { .. })));
         fs::remove_file(&file).expect("remove");
-        assert!(std::process::Command::new("mkfifo").arg(&file).status().expect("mkfifo").success());
-        assert!(matches!(list(&store), Err(Error::NotRegular { .. })), "a FIFO, without blocking");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&file)
+            .status()
+            .expect("mkfifo")
+            .success());
+        assert!(
+            matches!(list(&store), Err(Error::NotRegular { .. })),
+            "a FIFO, without blocking"
+        );
         fs::remove_dir_all(dir).expect("cleanup");
     }
 
@@ -737,11 +882,17 @@ mod tests {
     /// both files to the same bindings in force.
     #[test]
     fn list_the_shared_fixture_as_the_compositor_does() {
-        let (dir, store) = listed_store("list-fixture", include_str!("../tests/fixtures/bindings.toml"));
+        let (dir, store) = listed_store(
+            "list-fixture",
+            include_str!("../tests/fixtures/bindings.toml"),
+        );
         let clean = include_str!("../tests/fixtures/bindings-effective.toml");
         let (dir_clean, store_clean) = listed_store("list-fixture-clean", clean);
         let listing = list(&store).expect("list");
-        assert_eq!(listing, list(&store_clean).expect("list the effective form"));
+        assert_eq!(
+            listing,
+            list(&store_clean).expect("list the effective form")
+        );
         let written: Table = toml::from_str(clean).expect("toml");
         let users: Vec<&Table> = written
             .get("binding")
@@ -751,13 +902,21 @@ mod tests {
             .filter_map(Value::as_table)
             .filter(|table| table.get("action").and_then(Value::as_str) != Some("disable"))
             .collect();
-        let listed: Vec<&Table> = listing.bindings.iter().filter(|l| l.origin == Origin::User).map(|l| &l.binding).collect();
+        let listed: Vec<&Table> = listing
+            .bindings
+            .iter()
+            .filter(|l| l.origin == Origin::User)
+            .map(|l| &l.binding)
+            .collect();
         assert_eq!(listed, users);
         // A protected key keeps its default; the lock's and the screen reader's commands are absent.
         let lock = find(&listing, "Super+Escape").expect("the lock");
         assert_eq!((lock.origin, lock.protected), (Origin::Default, true));
         assert!(find(&listing, "Super+Alt+t").is_some_and(|reveal| reveal.protected));
-        assert!(listing.commands.iter().all(|(name, _)| !grammar::KEPT_SYSTEMS.contains(&name.as_str())));
+        assert!(listing
+            .commands
+            .iter()
+            .all(|(name, _)| !grammar::KEPT_SYSTEMS.contains(&name.as_str())));
         assert_eq!(listing.commands.len(), 3);
         fs::remove_dir_all(dir).expect("cleanup");
         fs::remove_dir_all(dir_clean).expect("cleanup");
@@ -775,16 +934,34 @@ mod tests {
                 .bindings
                 .into_iter()
                 .filter(|listed| listed.origin == Origin::User)
-                .map(|listed| (listed.keys().to_owned(), listed.binding.get("command").and_then(Value::as_str).unwrap_or_default().to_owned()))
+                .map(|listed| {
+                    (
+                        listed.keys().to_owned(),
+                        listed
+                            .binding
+                            .get("command")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                    )
+                })
                 .collect()
         };
-        let spawn = |command: &str| -> Table { toml::from_str(&format!("keys = \"Super+t\"\naction = \"spawn\"\ncommand = \"{command}\"")).expect("toml") };
+        let spawn = |command: &str| -> Table {
+            toml::from_str(&format!(
+                "keys = \"Super+t\"\naction = \"spawn\"\ncommand = \"{command}\""
+            ))
+            .expect("toml")
+        };
         bind(&store, &spawn("foot")).expect("bind");
         assert_eq!(user(&store), [("Super+t".to_owned(), "foot".to_owned())]);
         bind(&store, &spawn("kitty")).expect("rebind");
         assert_eq!(user(&store), [("Super+t".to_owned(), "kitty".to_owned())]);
         set_command(&store, "terminal", Some("foot")).expect("command");
-        assert_eq!(list(&store).expect("list").commands, [("terminal".to_owned(), "foot".to_owned())]);
+        assert_eq!(
+            list(&store).expect("list").commands,
+            [("terminal".to_owned(), "foot".to_owned())]
+        );
         unbind(&store, "Super+T").expect("unbind");
         set_command(&store, "terminal", None).expect("remove");
         let listing = list(&store).expect("list");
@@ -796,7 +973,10 @@ mod tests {
     /// refuses it.
     #[test]
     fn list_follows_a_link() {
-        let (dir, _) = listed_store("list-link", "schema = 1\n[[binding]]\nkeys = \"Super+t\"\naction = \"close\"\n");
+        let (dir, _) = listed_store(
+            "list-link",
+            "schema = 1\n[[binding]]\nkeys = \"Super+t\"\naction = \"close\"\n",
+        );
         let store = Store::at(dir.join("store"));
         fs::create_dir(store.dir()).expect("store");
         std::os::unix::fs::symlink(dir.join(FILE), store.dir().join(FILE)).expect("link");
@@ -810,13 +990,29 @@ mod tests {
     /// no `.lock` is made.
     #[test]
     fn list_reads_without_writing() {
-        let (dir, store) = listed_store("list-read-only", include_str!("../tests/fixtures/bindings.toml"));
+        let (dir, store) = listed_store(
+            "list-read-only",
+            include_str!("../tests/fixtures/bindings.toml"),
+        );
         let file = dir.join(FILE);
-        let (bytes, modified) = (fs::read(&file).expect("read"), fs::metadata(&file).and_then(|m| m.modified()).expect("mtime"));
+        let (bytes, modified) = (
+            fs::read(&file).expect("read"),
+            fs::metadata(&file)
+                .and_then(|m| m.modified())
+                .expect("mtime"),
+        );
         list(&store).expect("list");
         assert_eq!(fs::read(&file).expect("read"), bytes);
-        assert_eq!(fs::metadata(&file).and_then(|m| m.modified()).expect("mtime"), modified);
-        let names: Vec<_> = fs::read_dir(&dir).expect("list").map(|entry| entry.expect("entry").file_name()).collect();
+        assert_eq!(
+            fs::metadata(&file)
+                .and_then(|m| m.modified())
+                .expect("mtime"),
+            modified
+        );
+        let names: Vec<_> = fs::read_dir(&dir)
+            .expect("list")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
         assert_eq!(names, [FILE], "no lock, no temporary");
         fs::remove_dir_all(dir).expect("cleanup");
     }
@@ -825,9 +1021,9 @@ mod tests {
 #[cfg(test)]
 mod store_tests {
     use super::*;
+    use crate::store::tests::scratch;
     use std::path::PathBuf;
     use std::{fs, io};
-    use crate::store::tests::scratch;
 
     fn table(text: &str) -> Table {
         toml::from_str(text).expect("toml")
@@ -847,12 +1043,20 @@ mod store_tests {
         assert_eq!(os13.protected.len(), 8);
         assert_eq!(os13.keyless, ["launcher"]);
         let ours = |system: &str| -> Vec<&str> {
-            os13.systems[system].as_array().expect("a list").iter().filter_map(Value::as_str).collect()
+            os13.systems[system]
+                .as_array()
+                .expect("a list")
+                .iter()
+                .filter_map(Value::as_str)
+                .collect()
         };
         assert_eq!(ours("launcher").len(), 2);
         assert_eq!(ours("launcher")[0], "cosmic-launcher");
         assert_eq!(ours("window_switcher"), ["cosmic-launcher alt-tab"]);
-        assert_eq!(ours("window_switcher_previous"), ["cosmic-launcher shift-alt-tab"]);
+        assert_eq!(
+            ours("window_switcher_previous"),
+            ["cosmic-launcher shift-alt-tab"]
+        );
         assert_eq!(ours("app_library"), ["cosmic-app-library"]);
         assert_eq!(ours("workspace_overview"), ["cosmic-workspaces"]);
         let osd = |list: &Value| list.to_string().contains("--dest os.athanor.Osd1 ");
@@ -870,8 +1074,16 @@ mod store_tests {
         )
         .expect("seed");
         let store = Store::at(dir.clone());
-        bind(&store, &table("keys = \"super+T\"\naction = \"spawn\"\ncommand = \"foot\"")).expect("bind");
-        bind(&store, &table("keys = \"Super+t\"\naction = \"spawn\"\ncommand = \"kitty\"")).expect("rebind");
+        bind(
+            &store,
+            &table("keys = \"super+T\"\naction = \"spawn\"\ncommand = \"foot\""),
+        )
+        .expect("bind");
+        bind(
+            &store,
+            &table("keys = \"Super+t\"\naction = \"spawn\"\ncommand = \"kitty\""),
+        )
+        .expect("rebind");
         set_command(&store, "terminal", Some("foot")).expect("command");
         let file = written(&dir);
         assert_eq!(file["future"].as_integer(), Some(3));
@@ -884,7 +1096,9 @@ mod store_tests {
         set_command(&store, "terminal", None).expect("remove");
         let file = written(&dir);
         assert_eq!(file["binding"].as_array().map(Vec::len), Some(1));
-        assert!(file["system_actions"].as_table().is_some_and(Table::is_empty));
+        assert!(file["system_actions"]
+            .as_table()
+            .is_some_and(Table::is_empty));
         fs::remove_dir_all(dir).expect("cleanup");
     }
 
@@ -896,27 +1110,57 @@ mod store_tests {
         let seed = "schema = 1\n[[binding]]\nkeys = \"Super+b\"\naction = \"close\"\n";
         fs::write(dir.join(FILE), seed).expect("seed");
         let store = Store::at(dir.clone());
-        rebind(&store, &table("keys = \"Super+n\"\naction = \"close\""), "Super+b", false).expect("the user's");
+        rebind(
+            &store,
+            &table("keys = \"Super+n\"\naction = \"close\""),
+            "Super+b",
+            false,
+        )
+        .expect("the user's");
         let file = written(&dir);
         let list = file["binding"].as_array().expect("bindings");
         assert_eq!(list.len(), 1, "{list:?}");
         assert_eq!(list[0]["keys"].as_str(), Some("Super+n"));
 
-        rebind(&store, &table("keys = \"Super+m\"\naction = \"close\""), "Super+q", true).expect("a default's");
+        rebind(
+            &store,
+            &table("keys = \"Super+m\"\naction = \"close\""),
+            "Super+q",
+            true,
+        )
+        .expect("a default's");
         let file = written(&dir);
         let list = file["binding"].as_array().expect("bindings");
         let pairs: Vec<(&str, &str)> = list
             .iter()
-            .map(|b| (b["keys"].as_str().unwrap_or_default(), b["action"].as_str().unwrap_or_default()))
+            .map(|b| {
+                (
+                    b["keys"].as_str().unwrap_or_default(),
+                    b["action"].as_str().unwrap_or_default(),
+                )
+            })
             .collect();
-        assert_eq!(pairs, [("Super+n", "close"), ("Super+m", "close"), ("Super+q", "disable")]);
+        assert_eq!(
+            pairs,
+            [
+                ("Super+n", "close"),
+                ("Super+m", "close"),
+                ("Super+q", "disable")
+            ]
+        );
 
         // The second half refused, a protected key's or keys the grammar does not take: the
         // file keeps its bytes, the new keys included, which are not bound.
         let before = fs::read(dir.join(FILE)).expect("read");
         for (from, default) in [("Super+Escape", true), ("Super+", false)] {
             assert!(
-                rebind(&store, &table("keys = \"Super+j\"\naction = \"close\""), from, default).is_err(),
+                rebind(
+                    &store,
+                    &table("keys = \"Super+j\"\naction = \"close\""),
+                    from,
+                    default
+                )
+                .is_err(),
                 "{from}"
             );
             assert_eq!(fs::read(dir.join(FILE)).expect("read"), before, "{from}");
@@ -932,7 +1176,11 @@ mod store_tests {
         let seed = "schema = 1\n[[binding]]\nkeys = \"Super+Super+u\"\naction = \"close\"\n";
         fs::write(dir.join(FILE), seed).expect("seed");
         let store = Store::at(dir.clone());
-        bind(&store, &table("keys = \"Super+u\"\naction = \"spawn\"\ncommand = \"foot\"")).expect("bind");
+        bind(
+            &store,
+            &table("keys = \"Super+u\"\naction = \"spawn\"\ncommand = \"foot\""),
+        )
+        .expect("bind");
         let file = written(&dir);
         let list = file["binding"].as_array().expect("bindings");
         assert_eq!(list.len(), 1, "{list:?}");
@@ -956,10 +1204,16 @@ mod store_tests {
             "keys = \"alt+super+T\"\naction = \"disable\"",
         ] {
             let result = bind(&store, &table(bad));
-            assert!(matches!(result, Err(Error::Refused { .. })), "{bad}: {result:?}");
+            assert!(
+                matches!(result, Err(Error::Refused { .. })),
+                "{bad}: {result:?}"
+            );
         }
         for system in ["lock_screen", "screen_reader", "rocket"] {
-            assert!(set_command(&store, system, Some("true")).is_err(), "{system}");
+            assert!(
+                set_command(&store, system, Some("true")).is_err(),
+                "{system}"
+            );
         }
         assert!(set_command(&store, "terminal", Some("a\u{0}b")).is_err());
         assert!(!dir.join(FILE).exists(), "nothing written");
@@ -1029,10 +1283,21 @@ mod store_tests {
         assert_eq!(import(&locked, None).expect("no directory"), "absent");
         let empty = cosmic(&dir, None, None);
         assert_eq!(import(&locked, Some(&empty)).expect("no copies"), "absent");
-        let bad = cosmic(&dir, Some("{ (modifiers: [Super], key: \"t\") Close }"), None);
+        let bad = cosmic(
+            &dir,
+            Some("{ (modifiers: [Super], key: \"t\") Close }"),
+            None,
+        );
         assert_eq!(import(&locked, Some(&bad)).expect("malformed"), "refused");
-        let defaults = cosmic(&dir, Some("{ (modifiers: [Super], key: \"q\"): Close }"), None);
-        assert_eq!(import(&locked, Some(&defaults)).expect("defaults only"), "imported");
+        let defaults = cosmic(
+            &dir,
+            Some("{ (modifiers: [Super], key: \"q\"): Close }"),
+            None,
+        );
+        assert_eq!(
+            import(&locked, Some(&defaults)).expect("defaults only"),
+            "imported"
+        );
         assert!(!store.dir().join(FILE).exists(), "nothing to write");
         // COSMIC's stock launcher is not the user's command: Super alone keeps the launcher.
         let stock = cosmic(
@@ -1040,8 +1305,14 @@ mod store_tests {
             None,
             Some("{ Launcher: \"cosmic-launcher\", WindowSwitcher: \"cosmic-launcher alt-tab\" }"),
         );
-        assert_eq!(import(&locked, Some(&stock)).expect("stock launcher"), "imported");
-        assert!(!store.dir().join(FILE).exists(), "no command for the launcher");
+        assert_eq!(
+            import(&locked, Some(&stock)).expect("stock launcher"),
+            "imported"
+        );
+        assert!(
+            !store.dir().join(FILE).exists(),
+            "no command for the launcher"
+        );
         fs::remove_dir_all(dir).expect("cleanup");
     }
 

@@ -29,10 +29,7 @@ const XML: &str = r#"<node><interface name="os.athanor.Settings1">
 /// window's next turn; an unknown target is the window's to log (SE4), so `Show` itself always
 /// succeeds. `on_ready` runs once the name is ours. Losing the name ends the process, since no
 /// caller could reach it.
-pub fn own(
-    shows: Rc<RefCell<VecDeque<Show>>>,
-    on_ready: impl FnOnce() + 'static,
-) -> gio::OwnerId {
+pub fn own(shows: Rc<RefCell<VecDeque<Show>>>, on_ready: impl FnOnce() + 'static) -> gio::OwnerId {
     let on_ready = Cell::new(Some(on_ready));
     gio::bus_own_name(
         gio::BusType::Session,
@@ -185,7 +182,10 @@ mod tests {
         assert_eq!(token(Some("".to_variant())), None);
         assert_eq!(token(Some(7u32.to_variant())), None);
         assert_eq!(token(Some("a".repeat(MAX_TOKEN + 1).to_variant())), None);
-        assert_eq!(token(Some("a".repeat(MAX_TOKEN).to_variant())), Some("a".repeat(MAX_TOKEN)));
+        assert_eq!(
+            token(Some("a".repeat(MAX_TOKEN).to_variant())),
+            Some("a".repeat(MAX_TOKEN))
+        );
         assert_eq!(activation_token(&"not a dictionary".to_variant()), None);
         let shows = RefCell::default();
         assert_eq!(enqueue(&shows, "about", Some("abc".to_owned())), Ok(()));

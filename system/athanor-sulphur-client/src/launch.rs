@@ -67,7 +67,9 @@ pub(crate) struct Target<'a> {
 /// What a file or URL code becomes: the target as a path (`%f`, `%F`) or as a URI (`%u`,
 /// `%U`), or nothing when there is no target.
 fn target_for(code: char, fields: &Fields<'_>) -> Result<Option<String>, String> {
-    let Some(target) = fields.target else { return Ok(None) };
+    let Some(target) = fields.target else {
+        return Ok(None);
+    };
     match code {
         'f' | 'F' => target
             .path
@@ -156,7 +158,10 @@ pub(crate) fn expand(exec: &str, fields: &Fields<'_>) -> Result<Vec<String>, Str
             // Two words, so only where the code is a word of its own.
             'i' => {
                 let after = code_at + code.len_utf8();
-                let alone = exec[..at].chars().next_back().is_none_or(char::is_whitespace)
+                let alone = exec[..at]
+                    .chars()
+                    .next_back()
+                    .is_none_or(char::is_whitespace)
                     && exec[after..].chars().next().is_none_or(char::is_whitespace);
                 if !alone {
                     return Err("the field code %i is not valid inside a word".to_owned());
@@ -177,7 +182,10 @@ pub(crate) fn expand(exec: &str, fields: &Fields<'_>) -> Result<Vec<String>, Str
     let argv = glib::shell_parse_argv(&line)
         .map_err(|err| err.to_string())?
         .into_iter()
-        .map(|word| word.into_string().map_err(|_| "an argument is not UTF-8".to_owned()))
+        .map(|word| {
+            word.into_string()
+                .map_err(|_| "an argument is not UTF-8".to_owned())
+        })
         .collect::<Result<Vec<String>, String>>()?;
     if fields.target.is_some() && !used {
         return Err("the application does not take a file to open".to_owned());
@@ -203,7 +211,11 @@ fn insert(line: &mut String, value: &str, quoted: bool, target: bool) -> Result<
         line.push_str(&value);
         return Ok(());
     }
-    if target && !value.chars().all(|c| c.is_alphanumeric() || "/._-+,:@=".contains(c)) {
+    if target
+        && !value
+            .chars()
+            .all(|c| c.is_alphanumeric() || "/._-+,:@=".contains(c))
+    {
         return Err("the file name cannot be passed safely to this application".to_owned());
     }
     line.push_str(value);
@@ -643,12 +655,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("athanor-action-{}", std::process::id()));
         fs::create_dir_all(&dir).expect("scratch");
         let path = dir.join("org.example.Editor.desktop");
-        let entry = "[Desktop Entry]\nType=Application\nName=Editor\nExec=true %U\nActions=new-window;\n\n\
+        let entry =
+            "[Desktop Entry]\nType=Application\nName=Editor\nExec=true %U\nActions=new-window;\n\n\
                      [Desktop Action new-window]\nName=New Window\nExec=true --new-window\n\n\
                      [Desktop Action hidden]\nName=Hidden\nExec=undeclared-tool\n";
         fs::write(&path, entry).expect("entry");
         let app = gio_unix::DesktopAppInfo::from_filename(&path).expect("parsed");
-        assert_eq!(action_exec(&app, "new-window").as_deref(), Ok("true --new-window"));
+        assert_eq!(
+            action_exec(&app, "new-window").as_deref(),
+            Ok("true --new-window")
+        );
         assert!(action_exec(&app, "hidden").is_err(), "not in Actions");
         assert!(action_exec(&app, "missing").is_err());
         fs::remove_file(&path).expect("cleanup");
@@ -667,13 +683,19 @@ mod tests {
                 "DESKTOP_STARTUP_ID=a-token".to_owned(),
             ]
         );
-        assert_eq!(environment(display, None), [format!("WAYLAND_DISPLAY={display}")]);
+        assert_eq!(
+            environment(display, None),
+            [format!("WAYLAND_DISPLAY={display}")]
+        );
     }
 
     #[test]
     fn settings_from_the_image_keeps_the_main_socket() {
         let image = Some("/usr/share/applications/com.system76.CosmicSettings.desktop");
-        assert!(keeps_main_socket("com.system76.CosmicSettings.desktop", image));
+        assert!(keeps_main_socket(
+            "com.system76.CosmicSettings.desktop",
+            image
+        ));
         assert!(keeps_main_socket(
             "com.system76.CosmicSettings.Displays.desktop",
             image
@@ -698,7 +720,10 @@ mod tests {
     fn any_other_entry_of_the_image_starts_behind_a_context() {
         let image = Some("/usr/share/applications/org.gnome.Nautilus.desktop");
         assert!(!keeps_main_socket("org.gnome.Nautilus.desktop", image));
-        assert!(!keeps_main_socket("com.system76.CosmicSettingsDaemon.desktop", image));
+        assert!(!keeps_main_socket(
+            "com.system76.CosmicSettingsDaemon.desktop",
+            image
+        ));
     }
 
     #[test]
@@ -728,8 +753,14 @@ mod tests {
     #[test]
     fn a_target_goes_where_the_exec_line_asks() {
         let file = with("file:///h/a%20b.png", Some("/h/a b.png"));
-        assert_eq!(expand("viewer %f", &file).unwrap(), ["viewer", "/h/a b.png"]);
-        assert_eq!(expand("viewer %F", &file).unwrap(), ["viewer", "/h/a b.png"]);
+        assert_eq!(
+            expand("viewer %f", &file).unwrap(),
+            ["viewer", "/h/a b.png"]
+        );
+        assert_eq!(
+            expand("viewer %F", &file).unwrap(),
+            ["viewer", "/h/a b.png"]
+        );
         assert_eq!(
             expand("browser %U", &file).unwrap(),
             ["browser", "file:///h/a%20b.png"]
@@ -793,13 +824,23 @@ mod tests {
     fn a_code_outside_quotes_cannot_inject() {
         let name = "/h/x$(id>/tmp/p).png";
         let file = Fields {
-            target: Some(Target { uri: "file:///h/x%24(id%3E/tmp/p).png", path: Some(name) }),
+            target: Some(Target {
+                uri: "file:///h/x%24(id%3E/tmp/p).png",
+                path: Some(name),
+            }),
             ..FIELDS
         };
         let argv = expand(r#"sh -c 'printf %%s "$1"' sh %f"#, &file).unwrap();
         assert_eq!(argv, ["sh", "-c", r#"printf %s "$1""#, "sh", name]);
-        let out = std::process::Command::new(&argv[0]).args(&argv[1..]).output().unwrap();
-        assert_eq!(String::from_utf8(out.stdout).unwrap(), name, "sh printed the name literally");
+        let out = std::process::Command::new(&argv[0])
+            .args(&argv[1..])
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            name,
+            "sh printed the name literally"
+        );
         // The same name inside a quoted body is refused (residual-rereview.md, I1).
         assert!(expand(r#"sh -c "echo %f""#, &file).is_err());
     }
@@ -807,7 +848,10 @@ mod tests {
     #[test]
     fn a_code_inside_quotes_takes_only_a_plain_value() {
         let hostile = |path: &'static str| Fields {
-            target: Some(Target { uri: "file:///h/hostile", path: Some(path) }),
+            target: Some(Target {
+                uri: "file:///h/hostile",
+                path: Some(path),
+            }),
             ..FIELDS
         };
         for (exec, path) in [
@@ -820,44 +864,83 @@ mod tests {
             (r#"viewer \%f"#, "/h/a b.png"),
         ] {
             let err = expand(exec, &hostile(path)).unwrap_err();
-            assert!(err.contains("cannot be passed safely"), "{exec} with {path:?}: {err}");
+            assert!(
+                err.contains("cannot be passed safely"),
+                "{exec} with {path:?}: {err}"
+            );
         }
-        let plain = with("file:///h/Ünïcode-1_2+a,b:c@d=e.png", Some("/h/Ünïcode-1_2+a,b:c@d=e.png"));
-        assert_eq!(expand(r#"viewer "%f""#, &plain).unwrap(), ["viewer", "/h/Ünïcode-1_2+a,b:c@d=e.png"]);
+        let plain = with(
+            "file:///h/Ünïcode-1_2+a,b:c@d=e.png",
+            Some("/h/Ünïcode-1_2+a,b:c@d=e.png"),
+        );
+        assert_eq!(
+            expand(r#"viewer "%f""#, &plain).unwrap(),
+            ["viewer", "/h/Ünïcode-1_2+a,b:c@d=e.png"]
+        );
         assert_eq!(
             expand(r#"sh -c "viewer %f""#, &plain).unwrap(),
             ["sh", "-c", "viewer /h/Ünïcode-1_2+a,b:c@d=e.png"]
         );
-        assert_eq!(expand(r#"sh -c 'viewer %f'"#, &plain).unwrap(), ["sh", "-c", "viewer /h/Ünïcode-1_2+a,b:c@d=e.png"]);
+        assert_eq!(
+            expand(r#"sh -c 'viewer %f'"#, &plain).unwrap(),
+            ["sh", "-c", "viewer /h/Ünïcode-1_2+a,b:c@d=e.png"]
+        );
         // An escaped quote keeps the section open; a closed one ends it.
         assert!(expand(r#"sh -c "a \" %f""#, &hostile("/h/a b")).is_err());
-        assert_eq!(expand(r#"sh -c "a" %f"#, &hostile("/h/a b")).unwrap(), ["sh", "-c", "a", "/h/a b"]);
+        assert_eq!(
+            expand(r#"sh -c "a" %f"#, &hostile("/h/a b")).unwrap(),
+            ["sh", "-c", "a", "/h/a b"]
+        );
         // The entry's own values go in as they are.
-        assert_eq!(expand(r#"app --title "%c""#, &FIELDS).unwrap(), ["app", "--title", "Text Editor"]);
+        assert_eq!(
+            expand(r#"app --title "%c""#, &FIELDS).unwrap(),
+            ["app", "--title", "Text Editor"]
+        );
     }
 
     #[test]
     fn a_code_inside_a_word_keeps_the_word() {
         let file = with("file:///h/a%20b.png", Some("/h/a b.png"));
-        assert_eq!(expand("viewer --file=%f", &file).unwrap(), ["viewer", "--file=/h/a b.png"]);
+        assert_eq!(
+            expand("viewer --file=%f", &file).unwrap(),
+            ["viewer", "--file=/h/a b.png"]
+        );
     }
 
     #[test]
     fn a_url_list_code_gives_the_target() {
         // One target per launch (doc_launcher.md, LA5): %U and %F give it as one argument.
         let web = with("https://example.org/a b?q='x'", None);
-        assert_eq!(expand("browser %U --new", &web).unwrap(), ["browser", "https://example.org/a b?q='x'", "--new"]);
+        assert_eq!(
+            expand("browser %U --new", &web).unwrap(),
+            ["browser", "https://example.org/a b?q='x'", "--new"]
+        );
         let file = with("file:///h/a%20b", Some("/h/a b"));
-        assert_eq!(expand("viewer %F %F", &file).unwrap(), ["viewer", "/h/a b", "/h/a b"]);
+        assert_eq!(
+            expand("viewer %F %F", &file).unwrap(),
+            ["viewer", "/h/a b", "/h/a b"]
+        );
     }
 
     #[test]
     fn a_quote_in_a_value_stays_in_it() {
         let file = with("file:///h/it's.txt", Some("/h/it's.txt"));
-        assert_eq!(expand("viewer %f", &file).unwrap(), ["viewer", "/h/it's.txt"]);
-        let named = Fields { name: "Bob's \"Editor\"", ..FIELDS };
-        assert_eq!(expand("app --title=%c", &named).unwrap(), ["app", "--title=Bob's \"Editor\""]);
-        assert!(expand(r#"sh -c "echo %f""#, &file).is_err(), "a quote inside quotes is refused");
+        assert_eq!(
+            expand("viewer %f", &file).unwrap(),
+            ["viewer", "/h/it's.txt"]
+        );
+        let named = Fields {
+            name: "Bob's \"Editor\"",
+            ..FIELDS
+        };
+        assert_eq!(
+            expand("app --title=%c", &named).unwrap(),
+            ["app", "--title=Bob's \"Editor\""]
+        );
+        assert!(
+            expand(r#"sh -c "echo %f""#, &file).is_err(),
+            "a quote inside quotes is refused"
+        );
     }
 
     fn run(exec: &str) -> Result<Vec<String>, String> {
@@ -910,15 +993,25 @@ mod tests {
 
     #[test]
     fn every_opener_is_an_athanor_program() {
-        assert_eq!(Opener::Launcher.address(), ("os.athanor.Launcher1", "/os/athanor/Launcher1"));
-        assert_eq!(Opener::AppLibrary.address(), ("os.athanor.Library1", "/os/athanor/Library1"));
-        assert_eq!(Opener::Workspaces.address(), ("os.athanor.Overview1", "/os/athanor/Overview1"));
+        assert_eq!(
+            Opener::Launcher.address(),
+            ("os.athanor.Launcher1", "/os/athanor/Launcher1")
+        );
+        assert_eq!(
+            Opener::AppLibrary.address(),
+            ("os.athanor.Library1", "/os/athanor/Library1")
+        );
+        assert_eq!(
+            Opener::Workspaces.address(),
+            ("os.athanor.Overview1", "/os/athanor/Overview1")
+        );
     }
 
     /// The overview's name, path and interface are those its program serves, and its `Show`.
     #[test]
     fn the_workspaces_opener_is_the_overview() {
-        let overview = include_str!("../../../forge/specs/athanor-overview/athanor-overview-1.0.0/src/bus.rs");
+        let overview =
+            include_str!("../../../forge/specs/athanor-overview/athanor-overview-1.0.0/src/bus.rs");
         for needle in [
             format!("NAME: &str = \"{ATHANOR_OVERVIEW}\""),
             "PATH: &str = \"/os/athanor/Overview1\"".to_owned(),
@@ -932,7 +1025,8 @@ mod tests {
     /// The library's name, path and interface are those its program serves.
     #[test]
     fn the_library_opener_is_its_program() {
-        let library = include_str!("../../../forge/specs/athanor-library/athanor-library-1.0.0/src/bus.rs");
+        let library =
+            include_str!("../../../forge/specs/athanor-library/athanor-library-1.0.0/src/bus.rs");
         for needle in [
             format!("NAME: &str = \"{ATHANOR_LIBRARY}\""),
             "PATH: &str = \"/os/athanor/Library1\"".to_owned(),
@@ -950,7 +1044,10 @@ mod tests {
             "os.athanor.Launcher1 did not answer within 5000 ms"
         );
         let unknown = glib::Error::new(gio::DBusError::ServiceUnknown, "not activatable");
-        assert!(matches!(silent(unknown, ATHANOR_LAUNCHER), LaunchError::Bus(_)));
+        assert!(matches!(
+            silent(unknown, ATHANOR_LAUNCHER),
+            LaunchError::Bus(_)
+        ));
         let timed_out = glib::Error::new(gio::IOErrorEnum::TimedOut, "Timeout was reached");
         assert_eq!(
             silent(timed_out, ATHANOR_LIBRARY).to_string(),

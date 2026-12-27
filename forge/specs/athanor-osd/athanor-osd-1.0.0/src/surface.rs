@@ -939,7 +939,11 @@ impl Application for Osd {
     }
 
     fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event) {
-        if let Some((_, choices)) = self.headset_ui.as_ref().filter(|(open, _)| *open == surface) {
+        if let Some((_, choices)) = self
+            .headset_ui
+            .as_ref()
+            .filter(|(open, _)| *open == surface)
+        {
             let (apply, cancel) = (choices.apply, choices.cancel);
             self.headset_input(Instant::now());
             match event {
@@ -986,7 +990,11 @@ impl Application for Osd {
         pressed: &Key,
         _modifiers: KeyModifiers,
     ) -> bool {
-        if let Some((_, choices)) = self.headset_ui.as_ref().filter(|(open, _)| *open == surface) {
+        if let Some((_, choices)) = self
+            .headset_ui
+            .as_ref()
+            .filter(|(open, _)| *open == surface)
+        {
             let radios = [choices.headphones, choices.headset];
             let on_choice = shell
                 .ui(surface)
@@ -1096,7 +1104,10 @@ impl Application for Osd {
             .find(|(_, id)| **id == surface)
             .map(|(output, _)| output.clone())
         {
-            tracing::warn!(output, "an output's number was closed; it shows nothing there");
+            tracing::warn!(
+                output,
+                "an output's number was closed; it shows nothing there"
+            );
             self.numbers.remove(&output);
             self.refused.insert(output);
         }
@@ -1108,7 +1119,11 @@ impl Application for Osd {
             // Its output left: the prompt is answered no, so nothing pairs unseen.
             self.answer_pairing(prompt.id, false);
         }
-        if self.headset_ui.take_if(|(open, _)| *open == surface).is_some() {
+        if self
+            .headset_ui
+            .take_if(|(open, _)| *open == surface)
+            .is_some()
+        {
             // Its output left: nothing is applied unseen.
             self.headset.answer(Reply::Cancel);
         }
@@ -1234,6 +1249,8 @@ fn dialog_ui(appearance: &Appearance, view: &DialogView) -> (Ui, Buttons) {
     ui.add(island, Kind::Label(view.question.clone()));
     if let Some(countdown) = &view.countdown {
         let label = ui.add(island, Kind::Label(countdown.clone()));
+        // Its text changes each second, and the buttons beside it stay the same.
+        ui.set_key(label, "countdown");
         ui.set_text_style(
             label,
             TextStyle {
@@ -1687,6 +1704,26 @@ mod tests {
             drawn.release_key(Key::Text(" ".into())),
             Some(Event::Clicked(buttons.confirm))
         );
+    }
+
+    /// The dialog is drawn again each second, and a screen reader's click on a button it read the
+    /// second before must find it. `Ui::carry` passes the focus by the same match as the
+    /// accessible objects, which only Sal can read.
+    #[test]
+    fn a_second_less_leaves_the_buttons_of_a_dialog_the_same() {
+        let at = |seconds| {
+            let (ui, open) = dialog_ui(&Appearance::default(), &power_off(seconds, true));
+            let buttons = [Some(open.cancel), open.firmware, Some(open.confirm)];
+            (ui, buttons)
+        };
+        for (n, name) in ["Cancel", "Firmware", "Confirm"].into_iter().enumerate() {
+            let (mut before, buttons) = at(60);
+            before.set_focus(buttons[n]);
+            let (mut after, buttons) = at(59);
+            after.carry(&before);
+            assert!(buttons[n].is_some());
+            assert_eq!(after.focus(), buttons[n], "{name}");
+        }
     }
 
     #[test]

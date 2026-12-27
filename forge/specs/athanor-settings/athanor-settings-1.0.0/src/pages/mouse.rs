@@ -318,6 +318,14 @@ impl Mouse {
 }
 
 impl Page for Mouse {
+    fn leave(&mut self) {
+        self.bound.saved();
+    }
+
+    fn refusal(&mut self) -> Option<String> {
+        self.bound.refusal()
+    }
+
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
         self.bound.clear_controls();
         let title = ctx
@@ -437,8 +445,13 @@ mod tests {
             }
         }
         for factor in SCROLL_FACTORS {
-            input::set(&store, Section::Mouse, "scroll_factor", Some(Setting::Number(factor).to_toml()))
-                .expect("a factor");
+            input::set(
+                &store,
+                Section::Mouse,
+                "scroll_factor",
+                Some(Setting::Number(factor).to_toml()),
+            )
+            .expect("a factor");
         }
         std::fs::remove_dir_all(dir).expect("cleanup");
     }

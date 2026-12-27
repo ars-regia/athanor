@@ -365,7 +365,9 @@ mod tests {
             ]
         );
         assert!(handle::<String>("region", "org.gnome.system.locale", "region").is_some());
-        assert!(handle::<bool>("datetime", "org.gnome.desktop.calendar", "show-weekdate").is_some());
+        assert!(
+            handle::<bool>("datetime", "org.gnome.desktop.calendar", "show-weekdate").is_some()
+        );
     }
 
     #[test]

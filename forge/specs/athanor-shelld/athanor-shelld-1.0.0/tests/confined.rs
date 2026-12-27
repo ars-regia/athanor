@@ -127,9 +127,16 @@ fn child() {
         .expect("a write beneath the configuration directory");
     assert!(app.path(&granted).is_file());
     let config = bus.dir.join("config");
-    for elsewhere in [config.join("autostart.desktop"), config.join("athanor/other.toml")] {
+    for elsewhere in [
+        config.join("autostart.desktop"),
+        config.join("athanor/other.toml"),
+    ] {
         let error = fs::write(&elsewhere, "x").expect_err("elsewhere in ~/.config");
-        assert_eq!(error.kind(), ErrorKind::PermissionDenied, "{elsewhere:?}: {error}");
+        assert_eq!(
+            error.kind(),
+            ErrorKind::PermissionDenied,
+            "{elsewhere:?}: {error}"
+        );
     }
 
     runtime.block_on(async {

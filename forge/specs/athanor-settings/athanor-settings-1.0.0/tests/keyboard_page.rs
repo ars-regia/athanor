@@ -212,7 +212,10 @@ fn button(ui: &Ui, text: &str) -> Vec<WidgetId> {
 fn layout_removes(ui: &Ui) -> Vec<WidgetId> {
     button(ui, "Remove")
         .into_iter()
-        .filter(|&id| ui.description(id).is_some_and(|text| text.starts_with("Layout ")))
+        .filter(|&id| {
+            ui.description(id)
+                .is_some_and(|text| text.starts_with("Layout "))
+        })
         .collect()
 }
 
@@ -327,7 +330,11 @@ fn the_layouts_the_compose_key_and_the_repeat_are_written_through_the_client() {
     }
     let written = snapshot(&config);
     for field in ["rules", "model"] {
-        assert_eq!(lines(&written, field), lines(&seeded, field), "{field} keeps its bytes");
+        assert_eq!(
+            lines(&written, field),
+            lines(&seeded, field),
+            "{field} keeps its bytes"
+        );
     }
     assert!(!window.dirty.take(), "every write succeeded");
 
@@ -371,7 +378,7 @@ fn collision_is_checked_against_the_bindings_the_client_lists() {
     );
     assert_eq!(
         taken("custom", "alt+f4"),
-        Err(Refusal::Taken("Close".into()))
+        Err(Refusal::Taken("Close the window".into()))
     );
     assert_eq!(
         taken("custom", "Super+Space"),
@@ -567,8 +574,7 @@ fn a_page_drawn_anew_keeps_the_focus_on_the_control_used() {
     let used = widgets(&ui)
         .into_iter()
         .find(|&id| {
-            matches!(ui.widget(id).kind, Kind::Shortcut(_))
-                && ui.description(id) == name.as_deref()
+            matches!(ui.widget(id).kind, Kind::Shortcut(_)) && ui.description(id) == name.as_deref()
         })
         .expect("its capture");
     ui.set_focus(Some(used));
@@ -596,9 +602,69 @@ fn a_page_drawn_anew_keeps_the_focus_on_the_control_used() {
     );
 
     page.turn(&window.ctx(), &mut ui);
+    // As the window leaves a page: its column is laid out empty before the next one is drawn.
     page.leave();
+    ui.remove_children(column);
+    ui.layout();
     draw(&mut page, &mut ui);
     assert_eq!(capture(&ui), None, "a page shown again takes no focus");
+}
+
+/// The titles of the layouts are their places: the focus on a Remove stays with its layout
+/// when the places change, and a removed layout passes it to no other.
+#[test]
+fn the_focus_on_remove_follows_its_layout_and_passes_to_no_other() {
+    let (_serial, _config) = session();
+    let window = Window::new();
+    let write = |codes: &[&str]| {
+        keyboard::write(&XkbLayouts {
+            layouts: codes
+                .iter()
+                .map(|code| keyboard::Layout {
+                    layout: (*code).into(),
+                    variant: String::new(),
+                })
+                .collect(),
+            ..XkbLayouts::default()
+        })
+        .expect("the record");
+    };
+    let mut page = Keyboard::new(None);
+    let mut ui = Ui::new("Settings", window.look.theme.clone(), false);
+    let column = ui.add(Ui::ROOT, Kind::Column);
+    // As the window draws again after a turn.
+    let draw = |page: &mut Keyboard, ui: &mut Ui| {
+        page.turn(&window.ctx(), ui);
+        ui.remove_children(column);
+        page.draw(&window.ctx(), ui, column);
+        ui.layout();
+    };
+    let remove = |ui: &Ui, title: &str| {
+        layout_removes(ui)
+            .into_iter()
+            .find(|&id| ui.description(id) == Some(title))
+    };
+    write(&["us", "de", "fr"]);
+    draw(&mut page, &mut ui);
+    let german = remove(&ui, "Layout 2");
+    ui.set_focus(german);
+    assert!(german.is_some() && ui.focus() == german);
+
+    write(&["de", "fr"]);
+    draw(&mut page, &mut ui);
+    assert_eq!(
+        ui.focus(),
+        remove(&ui, "Layout 1"),
+        "it moved to the first place"
+    );
+
+    write(&["fr", "us"]);
+    draw(&mut page, &mut ui);
+    let focused = ui.focus();
+    assert!(
+        !layout_removes(&ui).iter().any(|&id| focused == Some(id)),
+        "the focus passed to the Remove of another layout"
+    );
 }
 
 #[test]
@@ -609,7 +675,9 @@ fn absent_rows_have_no_node_and_an_unreadable_file_leaves_one_note() {
     let ui = window.draw(&mut page);
     let names: Vec<String> = labels(&ui);
     assert!(
-        !names.iter().any(|text| text.to_lowercase().starts_with("input sources")),
+        !names
+            .iter()
+            .any(|text| text.to_lowercase().starts_with("input sources")),
         "no row for the input sources: {names:?}"
     );
     assert!(has_label(&ui, |text| text == "Shortcuts"));
@@ -699,9 +767,15 @@ fn fake_localed(dir: &Path) -> FakeLocaled {
                         .message()
                         .flags()
                         .contains(gio::DBusMessageFlags::ALLOW_INTERACTIVE_AUTHORIZATION);
-                    calls
-                        .borrow_mut()
-                        .push((text(0), text(1), text(2), text(3), flag(4), flag(5), asks));
+                    calls.borrow_mut().push((
+                        text(0),
+                        text(1),
+                        text(2),
+                        text(3),
+                        flag(4),
+                        flag(5),
+                        asks,
+                    ));
                     if deny.get() {
                         invocation.return_dbus_error(
                             "org.freedesktop.DBus.Error.AccessDenied",
@@ -798,7 +872,9 @@ fn localed_is_called_once_per_click_with_the_layouts_the_page_holds() {
     let waiting = window.draw(&mut page);
     assert!(has_label(&waiting, |text| text == "Waiting for the system"));
     pump(|| !fake.calls.borrow().is_empty());
-    let ui = until(&window, &mut page, |ui| has_label(ui, |text| text == "Sent to the system"));
+    let ui = until(&window, &mut page, |ui| {
+        has_label(ui, |text| text == "Sent to the system")
+    });
     assert_eq!(
         *fake.calls.borrow(),
         [(
@@ -823,11 +899,19 @@ fn localed_is_called_once_per_click_with_the_layouts_the_page_holds() {
     })
     .expect("one layout");
     let ui = window.draw(&mut page);
-    assert!(!has_label(&ui, |text| text == "Sent to the system"), "{:?}", labels(&ui));
-    assert!(has_label(&ui, |text| text == "Use these layouts and options when you sign in"));
+    assert!(
+        !has_label(&ui, |text| text == "Sent to the system"),
+        "{:?}",
+        labels(&ui)
+    );
+    assert!(has_label(&ui, |text| text
+        == "Use these layouts and options when you sign in"));
     keyboard::write(&sent).expect("the layouts sent");
     let ui = window.draw(&mut page);
-    assert!(has_label(&ui, |text| text == "Sent to the system"), "the sent keymap again");
+    assert!(
+        has_label(&ui, |text| text == "Sent to the system"),
+        "the sent keymap again"
+    );
 
     // A refusal is shown on the row and changes nothing else.
     fake.deny.set(true);
@@ -840,12 +924,59 @@ fn localed_is_called_once_per_click_with_the_layouts_the_page_holds() {
     });
     // The reason as localed gave it, without the remote error's name in front.
     assert!(
-        has_label(&ui, |text| text == "Not saved: Interactive authentication required."),
+        has_label(&ui, |text| text
+            == "Not saved: Interactive authentication required."),
+        "{:?}",
+        labels(&ui)
+    );
+    // Spoken once, and gone when the page is left.
+    assert_eq!(
+        page.refusal().as_deref(),
+        Some("Not saved: Interactive authentication required.")
+    );
+    assert_eq!(page.refusal(), None);
+    page.leave();
+    let ui = window.draw(&mut page);
+    assert!(
+        !has_label(&ui, |text| text.starts_with("Not saved: ")),
         "{:?}",
         labels(&ui)
     );
     assert_eq!(snapshot(&config), record);
     assert_eq!(fake.calls.borrow().len(), 2, "once per click");
+}
+
+#[test]
+fn a_refusal_for_layouts_no_longer_held_is_never_spoken() {
+    let (_serial, config) = session();
+    let window = Window::new();
+    let layout = |layout: &str| keyboard::Layout {
+        layout: layout.into(),
+        variant: String::new(),
+    };
+    let sent = XkbLayouts {
+        layouts: vec![layout("us"), layout("de")],
+        ..XkbLayouts::default()
+    };
+    keyboard::write(&sent).expect("the record");
+    let fake = fake_localed(&config);
+    fake.deny.set(true);
+    let mut page = Keyboard::new(Some(fake.client.clone()));
+    let mut ui = window.draw(&mut page);
+    let apply = button(&ui, "Apply");
+    page.event(&window.ctx(), &mut ui, &Event::Clicked(apply[0]));
+    window.dirty.take();
+
+    // The layouts change before localed refuses: the row no longer shows that refusal.
+    keyboard::write(&XkbLayouts {
+        layouts: vec![layout("us")],
+        ..sent.clone()
+    })
+    .expect("one layout");
+    pump(|| window.dirty.take());
+    assert_eq!(page.refusal(), None);
+    keyboard::write(&sent).expect("the layouts sent");
+    assert_eq!(page.refusal(), None, "not spoken later either");
 }
 
 #[test]
@@ -882,7 +1013,49 @@ fn a_record_that_cannot_be_read_sends_nothing_and_leaves_no_refusal_once_it_can(
         "{:?}",
         labels(&ui)
     );
-    assert!(has_label(&ui, |text| text == "Use these layouts and options when you sign in"));
+    assert!(has_label(&ui, |text| text
+        == "Use these layouts and options when you sign in"));
     while glib::MainContext::default().iteration(false) {}
     assert!(fake.calls.borrow().is_empty(), "localed is not called");
+}
+
+/// Two shortcuts may have one title: the focus on a Remove stays with its own binding.
+#[test]
+fn the_focus_on_remove_stays_on_the_second_of_two_rows_with_one_title() {
+    let (_serial, config) = session();
+    let window = Window::new();
+    seed_bindings(
+        &config,
+        &std::fs::read_to_string(FIXTURE).expect("the fixture"),
+    );
+    let mut page = Keyboard::new(None);
+    let mut ui = Ui::new("Settings", window.look.theme.clone(), false);
+    let column = ui.add(Ui::ROOT, Kind::Column);
+    let draw = |page: &mut Keyboard, ui: &mut Ui| {
+        ui.remove_children(column);
+        page.draw(&window.ctx(), ui, column);
+        ui.layout();
+    };
+    // The Removes of the first title that two of them share.
+    let twins = |ui: &Ui| {
+        let removes = button(ui, "Remove");
+        removes
+            .iter()
+            .map(|&id| {
+                removes
+                    .iter()
+                    .copied()
+                    .filter(|&other| ui.description(other) == ui.description(id))
+                    .collect::<Vec<_>>()
+            })
+            .find(|same| same.len() > 1)
+            .expect("two rows with one title")
+    };
+    draw(&mut page, &mut ui);
+    let second = twins(&ui)[1];
+    ui.set_focus(Some(second));
+    assert_eq!(ui.focus(), Some(second));
+
+    draw(&mut page, &mut ui);
+    assert_eq!(ui.focus(), Some(twins(&ui)[1]));
 }

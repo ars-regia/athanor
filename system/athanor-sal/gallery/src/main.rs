@@ -2,10 +2,13 @@
 //! what the toolkit offers and for the rig to compare with its GTK 4 twin
 //! (`forge/test/shell/gallery_gtk.py`), which shows the same pages from the same strings.
 //!
-//! `athanor-sal-gallery [--lang en|it] [--rtl] [--page <name>]`: `--lang` picks a column of
+//! `athanor-sal-gallery [--lang en|it] [--rtl] [--page <name>] [--refill]`: `--lang` picks a column of
 //! `strings.tsv`, `--rtl` mirrors the window and `--page` names the page shown at the start. The
 //! dialogs page starts with its dialog open, the focus on the dialog's button, and the menus page
-//! with its menu open, the focus on the menu's first item.
+//! with its menu open, the focus on the menu's first item. `--refill` shows, in place of the pages,
+//! a list that is drawn again each time one of its buttons acts ([`refill`]).
+
+mod refill;
 
 use athanor_sal::driver::Role;
 use athanor_sal::{
@@ -69,6 +72,7 @@ struct Options {
     lang: usize,
     rtl: bool,
     page: usize,
+    refill: bool,
 }
 
 impl Options {
@@ -77,11 +81,13 @@ impl Options {
             lang: 0,
             rtl: false,
             page: 0,
+            refill: false,
         };
         while let Some(arg) = args.next() {
             let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
             match arg.as_str() {
                 "--rtl" => options.rtl = true,
+                "--refill" => options.refill = true,
                 "--lang" => {
                     let lang = value("--lang")?;
                     options.lang = LANGUAGES
@@ -110,7 +116,10 @@ fn tr(lang: usize, key: &str) -> Result<&'static str, String> {
         .filter_map(|line| line.split_once('\t'))
         .find(|(k, _)| *k == key)
         .and_then(|(_, texts)| texts.split('\t').nth(lang))
-        .ok_or(format!("strings.tsv has no {:?} for {key:?}", LANGUAGES[lang]))
+        .ok_or(format!(
+            "strings.tsv has no {:?} for {key:?}",
+            LANGUAGES[lang]
+        ))
 }
 
 /// Fills `list` with the rows numbered from `first + 1`, which hold their name and a second line
@@ -125,7 +134,13 @@ const SWATCH: f32 = 32.0;
 /// A 16 by 9 thumbnail: a sky over a field, as the GTK twin draws.
 fn thumbnail() -> Vec<u8> {
     (0..16 * 9)
-        .flat_map(|n| if n / 16 < 5 { [0x62, 0xa0, 0xea, 255] } else { [0x26, 0xa2, 0x69, 255] })
+        .flat_map(|n| {
+            if n / 16 < 5 {
+                [0x62, 0xa0, 0xea, 255]
+            } else {
+                [0x26, 0xa2, 0x69, 255]
+            }
+        })
         .collect()
 }
 
@@ -184,7 +199,12 @@ fn page(ui: &mut Ui, group: WidgetId, name: &str, lang: usize) -> Result<Vec<Wid
             // A swatch and a thumbnail among them (doc_settings.md SL8), the second selected,
             // as GTK fills the selected tile in the accent.
             ui.grid_swatch(grid, t("swatch")?, Rgba::rgb(0x35, 0x84, 0xe4), SWATCH);
-            let red = ui.grid_swatch(grid, t("swatch.other")?, Rgba::rgb(0xe0, 0x1b, 0x24), SWATCH);
+            let red = ui.grid_swatch(
+                grid,
+                t("swatch.other")?,
+                Rgba::rgb(0xe0, 0x1b, 0x24),
+                SWATCH,
+            );
             let picture = Image::from_rgba8(16, 9, thumbnail()).map_err(|e| e.to_string())?;
             ui.grid_picture(grid, t("picture")?, picture, SWATCH);
             ui.grid_mark(grid);
@@ -222,13 +242,21 @@ fn page(ui: &mut Ui, group: WidgetId, name: &str, lang: usize) -> Result<Vec<Wid
                     t("calendar.next-year")?.into(),
                 ],
             };
-            let first = t("weekday.first")?.parse().map_err(|_| "weekday.first is no number")?;
+            let first = t("weekday.first")?
+                .parse()
+                .map_err(|_| "weekday.first is no number")?;
             let icons = IconTheme::system("Adwaita");
-            let arrow = |name| icons.image(name, 16, 2).map_err(|error| format!("{name}: {error}"));
+            let arrow = |name| {
+                icons
+                    .image(name, 16, 2)
+                    .map_err(|error| format!("{name}: {error}"))
+            };
             let arrows = [arrow("pan-start-symbolic")?, arrow("pan-end-symbolic")?];
             ui.calendar(group, &text, &arrows, first, today());
             // Two time entries (doc_settings.md SL6), on 24 hours and on 12.
-            for (key, twelve, hour, minute) in [("time.24", false, 7, 30), ("time.12", true, 19, 45)] {
+            for (key, twelve, hour, minute) in
+                [("time.24", false, 7, 30), ("time.12", true, 19, 45)]
+            {
                 let text = TimeText {
                     label: t(key)?.into(),
                     hours: t("time.hours")?.into(),
@@ -291,13 +319,19 @@ fn page(ui: &mut Ui, group: WidgetId, name: &str, lang: usize) -> Result<Vec<Wid
 /// The space-separated words of `text`, one for each entry of the array.
 fn words<const N: usize>(text: &str) -> Result<[String; N], String> {
     let words: Vec<String> = text.split(' ').map(String::from).collect();
-    words.try_into().map_err(|words: Vec<String>| format!("{N} words, not {}", words.len()))
+    words
+        .try_into()
+        .map_err(|words: Vec<String>| format!("{N} words, not {}", words.len()))
 }
 
 /// Today in UTC, from the system clock (the rig's frozen date under libfaketime).
 // ponytail: UTC, not the local zone; a time-zone database when the gallery shows one.
 fn today() -> Date {
-    civil(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()))
+    civil(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()),
+    )
 }
 
 /// The day of `secs` past 1970-01-01 in UTC: Howard Hinnant's `civil_from_days`.
@@ -313,7 +347,6 @@ fn civil(secs: u64) -> Date {
     let year = (yoe + era * 400 + i64::from(month <= 2)) as i32;
     Date { year, month, day }
 }
-
 
 /// The gallery's margins and spacings, as the GTK twin's and the GTK chooser's: 24 around, 18
 /// between the groups, 8 inside one.
@@ -519,7 +552,11 @@ impl Application for App {
         let role = Role::Window {
             app_id: "athanor-sal-gallery".into(),
         };
-        self.window.take().map(|ui| (ui, role)).into_iter().collect()
+        self.window
+            .take()
+            .map(|ui| (ui, role))
+            .into_iter()
+            .collect()
     }
 
     fn drawn(&mut self, shell: &mut Shell, surface: SurfaceId) {
@@ -537,7 +574,10 @@ impl Application for App {
         match self.open {
             // The dialog's button, Escape, its Close and the compositor's request close it.
             Some((window, Some(dialog))) if surface == dialog => {
-                if matches!(event, Event::Clicked(_) | Event::Window(WindowButton::Close)) {
+                if matches!(
+                    event,
+                    Event::Clicked(_) | Event::Window(WindowButton::Close)
+                ) {
                     shell.close(dialog);
                     self.open = Some((window, None));
                 }
@@ -559,7 +599,14 @@ impl Application for App {
 
 fn main() -> ExitCode {
     let run = || -> Result<(), String> {
-        let options = Options::parse(std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()).skip(1))?;
+        let options = Options::parse(
+            std::env::args_os()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .skip(1),
+        )?;
+        if options.refill {
+            return driver::run(refill::App::new(options)?).map_err(|error| error.to_string());
+        }
         let (ui, gallery) = build(&options)?;
         let app = App {
             options,
@@ -591,11 +638,12 @@ mod tests {
     #[test]
     fn every_page_builds_in_every_language() -> Result<(), String> {
         for lang in LANGUAGES {
-            build(&Options::parse(["--lang", lang].map(String::from).into_iter())?)?;
+            build(&Options::parse(
+                ["--lang", lang].map(String::from).into_iter(),
+            )?)?;
         }
         Ok(())
     }
-
 
     #[test]
     fn the_outputs_page_describes_each_output_and_selecting_one_keeps_the_page(
@@ -659,7 +707,9 @@ mod tests {
         let options = Options::parse(["--page", "dialogs"].map(String::from).into_iter())?;
         assert_eq!(options.page, DIALOGS);
         let (mut ui, mut gallery) = build(&options)?;
-        let event = ui.activate(gallery.open).ok_or("the button does not click")?;
+        let event = ui
+            .activate(gallery.open)
+            .ok_or("the button does not click")?;
         assert_eq!(on_event(&mut ui, &mut gallery, event), Answer::OpenDialog);
         let dialog = dialog(&options)?;
         assert_eq!(dialog.title, tr(0, "dialog.title")?);
@@ -671,7 +721,9 @@ mod tests {
         let options = Options::parse(["--page", "menus"].map(String::from).into_iter())?;
         assert_eq!(options.page, MENUS);
         let (mut ui, mut gallery) = build(&options)?;
-        let event = ui.activate(gallery.menu).ok_or("the button does not click")?;
+        let event = ui
+            .activate(gallery.menu)
+            .ok_or("the button does not click")?;
         assert_eq!(on_event(&mut ui, &mut gallery, event), Answer::OpenMenu);
         let choices = Choices {
             check: false,
@@ -692,14 +744,22 @@ mod tests {
                 Some(Mark::Radio(true))
             ]
         );
-        let entries = &menu.widget(menu.widget(check).parent.ok_or("no menu")?).children;
+        let entries = &menu
+            .widget(menu.widget(check).parent.ok_or("no menu")?)
+            .children;
         let kinds: Vec<_> = entries.iter().map(|&id| &menu.widget(id).kind).collect();
         assert_eq!(
-            kinds.iter().filter(|kind| matches!(kind, Kind::Separator)).count(),
+            kinds
+                .iter()
+                .filter(|kind| matches!(kind, Kind::Separator))
+                .count(),
             2
         );
         let off = entries[entries.len() - 2];
-        assert!(!menu.is_sensitive(off), "the last section's item takes no input");
+        assert!(
+            !menu.is_sensitive(off),
+            "the last section's item takes no input"
+        );
         assert!(matches!(
             kinds.last(),
             Some(Kind::MenuEntry {
@@ -718,7 +778,6 @@ mod tests {
         // The rig's frozen time, scene.sh's 2026-09-18 10:00.
         assert_eq!(civil(1_789_725_600), date(2026, 9, 18));
     }
-
 
     /// The name of each row of `list`, the headings left out.
     fn row_names(ui: &Ui, list: WidgetId) -> Vec<String> {

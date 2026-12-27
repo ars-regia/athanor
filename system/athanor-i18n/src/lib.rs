@@ -13,8 +13,9 @@
 //!
 //! GTK's own strings keep going through the system's gettext, untouched.
 //!
-//! One answer comes from glibc instead: [`first_weekday`], the first day of the week of the
-//! time locale, read through a locale object of its own, never through `setlocale`.
+//! Two answers come from glibc instead: [`first_weekday`], the first day of the week of the
+//! time locale, and [`decimal_point`], of the numeric locale, each read through a locale object
+//! of its own, never through `setlocale`.
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
@@ -55,6 +56,8 @@ const ORIGIN_MONDAY: u32 = 19_971_201;
 /// The first weekday when the time locale cannot be read: Sunday, the C locale's, 0 as
 /// [`first_weekday`] counts.
 pub const DEFAULT_FIRST_WEEKDAY: u8 = 0;
+/// The decimal point when the numeric locale cannot be read: the C locale's.
+pub const DEFAULT_DECIMAL_POINT: char = '.';
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -520,6 +523,53 @@ pub fn first_weekday() -> u8 {
     }
 }
 
+/// The decimal point of the numeric locale the environment names (`LC_ALL`, `LC_NUMERIC`,
+/// `LANG`). A locale glibc cannot load, or an answer that is no character, gives
+/// [`DEFAULT_DECIMAL_POINT`], with the reason on standard error.
+pub fn decimal_point() -> char {
+    match decimal_point_of(c"") {
+        Ok(point) => point,
+        Err(error) => {
+            eprintln!(
+                "athanor-i18n: cannot read the decimal point of the numeric locale ({error}); a full stop is used"
+            );
+            DEFAULT_DECIMAL_POINT
+        }
+    }
+}
+
+/// The decimal point of the numeric locale `name`, `""` for the one the environment names.
+fn decimal_point_of(name: &CStr) -> std::io::Result<char> {
+    // SAFETY: `name` is a NUL-terminated string that outlives the call, and a null base asks
+    // newlocale for a new locale object, so no other object is changed or freed. A null result
+    // returns before any other call, with errno still newlocale's. Otherwise the object stays
+    // valid until the freelocale below, the only path out once it exists: nl_langinfo_l only
+    // reads it, and the NUL-terminated string its answer points to, data of that object, is
+    // copied before the object is freed, so no pointer into it outlives it. No process-global
+    // locale is touched. One block for the object's whole life, as in `first_weekday_of`.
+    #[allow(unsafe_code, clippy::multiple_unsafe_ops_per_block)]
+    let answer = unsafe {
+        let locale = libc::newlocale(libc::LC_NUMERIC_MASK, name.as_ptr(), std::ptr::null_mut());
+        if locale.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let item = libc::nl_langinfo_l(libc::RADIXCHAR, locale);
+        let point = (!item.is_null()).then(|| CStr::from_ptr(item).to_owned());
+        libc::freelocale(locale);
+        point
+    };
+    answer
+        .as_deref()
+        .and_then(|point| point.to_str().ok())
+        .and_then(|point| point.chars().next())
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "glibc gave no decimal point",
+            )
+        })
+}
+
 /// Makes the calling thread format times in the time locale the environment names (`LC_ALL`,
 /// `LC_TIME`, `LANG`), as a GTK program's start did for its whole process with `setlocale`:
 /// GLib's `g_date_time_format` reads the names of the months and days, `%X` and `%p` through
@@ -531,8 +581,21 @@ pub fn use_time_locale() -> std::io::Result<()> {
     use_time_locale_of(c"")
 }
 
+/// [`use_time_locale`] with text also collated as the locale `name` has it, `""` for the one the
+/// environment names: GLib's collation keys follow the thread's locale, so that an accented
+/// letter sorts beside its plain one, not after Z.
+pub fn use_time_and_collation_locale(name: &CStr) -> std::io::Result<()> {
+    let categories = libc::LC_TIME_MASK | libc::LC_COLLATE_MASK | libc::LC_CTYPE_MASK;
+    use_locale_of(categories, name)
+}
+
 /// [`use_time_locale`] with the time locale `name`, `""` for the one the environment names.
 fn use_time_locale_of(name: &CStr) -> std::io::Result<()> {
+    use_locale_of(libc::LC_TIME_MASK, name)
+}
+
+/// The calling thread's locale has `categories` from the locale `name`, the others "C".
+fn use_locale_of(categories: libc::c_int, name: &CStr) -> std::io::Result<()> {
     // SAFETY: `name` is a NUL-terminated string that outlives the call, and a null base asks
     // newlocale for a new object whose other categories are "C", so no other object is changed.
     // A null result returns before any other call, with errno still newlocale's. uselocale
@@ -543,7 +606,7 @@ fn use_time_locale_of(name: &CStr) -> std::io::Result<()> {
     // `first_weekday_of`.
     #[allow(unsafe_code, clippy::multiple_unsafe_ops_per_block)]
     let used = unsafe {
-        let locale = libc::newlocale(libc::LC_TIME_MASK, name.as_ptr(), std::ptr::null_mut());
+        let locale = libc::newlocale(categories, name.as_ptr(), std::ptr::null_mut());
         if locale.is_null() {
             return Err(std::io::Error::last_os_error());
         }
@@ -580,7 +643,11 @@ fn first_weekday_of(name: &CStr) -> std::io::Result<u8> {
             return Err(std::io::Error::last_os_error());
         }
         let item = libc::nl_langinfo_l(NL_TIME_FIRST_WEEKDAY, locale);
-        let day = if item.is_null() { None } else { Some(*item as u8) };
+        let day = if item.is_null() {
+            None
+        } else {
+            Some(*item as u8)
+        };
         let origin = LangInfo {
             string: libc::nl_langinfo_l(NL_TIME_WEEK_1STDAY, locale),
         }
@@ -668,7 +735,11 @@ pub fn offered_from(locale_list: &str, shipped: &[String]) -> Vec<Offered> {
             locale: name.to_owned(),
         })
         .collect();
-    offered.sort_by(|a, b| b.complete.cmp(&a.complete).then_with(|| a.locale.cmp(&b.locale)));
+    offered.sort_by(|a, b| {
+        b.complete
+            .cmp(&a.complete)
+            .then_with(|| a.locale.cmp(&b.locale))
+    });
     offered.dedup();
     offered
 }
@@ -692,7 +763,9 @@ pub fn offered_languages() -> std::io::Result<Languages> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Vec::new(), None),
         Err(error) => (Vec::new(), Some(error)),
     };
-    let output = std::process::Command::new("/usr/bin/locale").arg("-a").output()?;
+    let output = std::process::Command::new("/usr/bin/locale")
+        .arg("-a")
+        .output()?;
     if !output.status.success() {
         return Err(std::io::Error::other("locale -a failed"));
     }
@@ -752,7 +825,9 @@ fn week_start(origin: u32, day: u8) -> std::io::Result<u8> {
     };
     match day {
         1..=7 => Ok((origin_day + day - 1) % 7),
-        other => Err(invalid(format!("glibc answered {other}, not a day from 1 to 7"))),
+        other => Err(invalid(format!(
+            "glibc answered {other}, not a day from 1 to 7"
+        ))),
     }
 }
 
@@ -807,6 +882,15 @@ mod tests {
     }
 
     #[test]
+    fn the_decimal_point_is_the_numeric_locales() {
+        assert_eq!(decimal_point_of(c"C").ok(), Some('.'));
+        assert!(decimal_point_of(c"xx_NOWHERE.UTF-8").is_err());
+        if installed(c"it_IT.UTF-8").is_some() {
+            assert_eq!(decimal_point_of(c"it_IT.UTF-8").ok(), Some(','));
+        }
+    }
+
+    #[test]
     fn a_missing_locale_is_an_error_not_sunday() {
         assert!(first_weekday_of(c"xx_NOWHERE.UTF-8").is_err());
     }
@@ -816,7 +900,10 @@ mod tests {
         // Monday 2 November 2026, 09:05:00 UTC.
         let morning = 1_793_610_300;
         assert_eq!(utc_time_text(morning, "%H:%M").as_deref(), Some("09:05"));
-        assert_eq!(utc_time_text(morning, "%A %-d %B").as_deref(), Some("Monday 2 November"));
+        assert_eq!(
+            utc_time_text(morning, "%A %-d %B").as_deref(),
+            Some("Monday 2 November")
+        );
         assert_eq!(utc_time_text(morning, ""), None, "an empty text is none");
         assert_eq!(utc_time_text(morning, "a\0b"), None, "a NUL is refused");
         if installed(c"it_IT.UTF-8").is_none() {
@@ -899,7 +986,10 @@ mod tests {
 
     #[test]
     fn language_priority_list_is_expanded_and_deduplicated() {
-        let env = env_from(&[("LANG", "en_US.UTF-8"), ("LANGUAGE", "it_IT.UTF-8:it:de_DE")]);
+        let env = env_from(&[
+            ("LANG", "en_US.UTF-8"),
+            ("LANGUAGE", "it_IT.UTF-8:it:de_DE"),
+        ]);
         assert_eq!(languages(env, None), vec!["it_IT", "it", "de_DE", "de"]);
     }
 
@@ -907,13 +997,11 @@ mod tests {
     fn language_is_ignored_when_effective_locale_is_c_posix_or_unset() {
         assert!(languages(env_from(&[("LANGUAGE", "it:de")]), None).is_empty());
         assert!(languages(env_from(&[("LC_ALL", "C"), ("LANGUAGE", "it:de")]), None).is_empty());
-        assert!(
-            languages(
-                env_from(&[("LC_MESSAGES", "POSIX"), ("LANGUAGE", "it:de")]),
-                Some("LANG=it_IT.UTF-8\n")
-            )
-            .is_empty()
-        );
+        assert!(languages(
+            env_from(&[("LC_MESSAGES", "POSIX"), ("LANGUAGE", "it:de")]),
+            Some("LANG=it_IT.UTF-8\n")
+        )
+        .is_empty());
     }
 
     #[test]
@@ -931,7 +1019,10 @@ mod tests {
             let pairs = [("LANG", "en_US.UTF-8"), ("LANGUAGE", bad)];
             // Skipped: at most LANG's own names are left (`../x` has no name before its dot).
             let found = languages(env_from(&pairs), None);
-            assert!(found.is_empty() || found == ["en_US", "en"], "LANGUAGE={bad}: {found:?}");
+            assert!(
+                found.is_empty() || found == ["en_US", "en"],
+                "LANGUAGE={bad}: {found:?}"
+            );
             let pairs = [("LC_ALL", bad)];
             let env = env_from(&pairs);
             assert!(languages(&env, None).is_empty(), "LC_ALL={bad}");

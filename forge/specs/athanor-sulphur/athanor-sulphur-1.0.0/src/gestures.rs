@@ -36,6 +36,7 @@
 //! OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 //! DEALINGS IN THE SOFTWARE.
 
+use crate::bindings::{swipe, SWIPE_FINGERS};
 use crate::state::State;
 use smithay::backend::input::{
     Event, GestureBeginEvent, GestureEndEvent, GesturePinchUpdateEvent as _,
@@ -46,7 +47,6 @@ use smithay::input::pointer::{
     GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent, GestureSwipeUpdateEvent,
 };
 use smithay::reexports::wayland_server::DisplayHandle;
-use crate::bindings::{swipe, SWIPE_FINGERS};
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 use smithay::wayland::pointer_gestures::PointerGesturesState;
 

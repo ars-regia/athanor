@@ -28,21 +28,27 @@ pub enum Provenance {
 /// user's data directory.
 pub fn provenance(path: &Path, x_flatpak: Option<&str>, data_home: &Path) -> Provenance {
     // `..` or `.` would let a path name one directory and lie in another.
-    if !path.components().all(|part| matches!(part, Component::RootDir | Component::Normal(_))) {
+    if !path
+        .components()
+        .all(|part| matches!(part, Component::RootDir | Component::Normal(_)))
+    {
         return Provenance::User;
     }
     if path.starts_with(IMAGE_APPLICATIONS) {
         return Provenance::Image;
     }
-    let exported = path
-        .parent()
-        .is_some_and(|dir| dir == Path::new(SYSTEM_FLATPAK_APPLICATIONS) || dir == data_home.join(USER_FLATPAK_APPLICATIONS));
+    let exported = path.parent().is_some_and(|dir| {
+        dir == Path::new(SYSTEM_FLATPAK_APPLICATIONS)
+            || dir == data_home.join(USER_FLATPAK_APPLICATIONS)
+    });
     let app_id = path
         .file_name()
         .and_then(|name| name.to_str()?.strip_suffix(".desktop"))
         .filter(|app_id| !app_id.is_empty());
     match app_id {
-        Some(app_id) if exported && x_flatpak.is_none_or(|claimed| claimed == app_id) => Provenance::Flatpak(app_id.to_owned()),
+        Some(app_id) if exported && x_flatpak.is_none_or(|claimed| claimed == app_id) => {
+            Provenance::Flatpak(app_id.to_owned())
+        }
         _ => Provenance::User,
     }
 }
@@ -63,7 +69,10 @@ pub fn flatpak_origin(listing: &str, app_id: &str) -> Option<Origin> {
         let mut fields = line.split('\t');
         (fields.next()? == app_id).then(|| Origin {
             remote: fields.next().unwrap_or_default().to_owned(),
-            version: fields.next().filter(|version| !version.is_empty()).map(str::to_owned),
+            version: fields
+                .next()
+                .filter(|version| !version.is_empty())
+                .map(str::to_owned),
         })
     })
 }
@@ -80,31 +89,77 @@ mod tests {
 
     #[test]
     fn an_entry_of_the_image_is_the_system_image() {
-        assert_eq!(of("/usr/share/applications/org.gnome.Nautilus.desktop", None), Provenance::Image);
+        assert_eq!(
+            of("/usr/share/applications/org.gnome.Nautilus.desktop", None),
+            Provenance::Image
+        );
         // The key does not make an image entry a Flatpak, nor a Flatpak the image.
-        assert_eq!(of("/usr/share/applications/firefox.desktop", Some("org.mozilla.firefox")), Provenance::Image);
+        assert_eq!(
+            of(
+                "/usr/share/applications/firefox.desktop",
+                Some("org.mozilla.firefox")
+            ),
+            Provenance::Image
+        );
     }
 
     #[test]
     fn an_exported_entry_is_a_flatpak_named_by_its_file() {
         let system = "/var/lib/flatpak/exports/share/applications/org.mozilla.firefox.desktop";
-        assert_eq!(of(system, Some("org.mozilla.firefox")), Provenance::Flatpak("org.mozilla.firefox".into()));
-        assert_eq!(of(system, None), Provenance::Flatpak("org.mozilla.firefox".into()), "the stem alone names it");
-        let user = format!("{HOME}/flatpak/exports/share/applications/org.gnome.Calculator.desktop");
-        assert_eq!(of(&user, Some("org.gnome.Calculator")), Provenance::Flatpak("org.gnome.Calculator".into()));
+        assert_eq!(
+            of(system, Some("org.mozilla.firefox")),
+            Provenance::Flatpak("org.mozilla.firefox".into())
+        );
+        assert_eq!(
+            of(system, None),
+            Provenance::Flatpak("org.mozilla.firefox".into()),
+            "the stem alone names it"
+        );
+        let user =
+            format!("{HOME}/flatpak/exports/share/applications/org.gnome.Calculator.desktop");
+        assert_eq!(
+            of(&user, Some("org.gnome.Calculator")),
+            Provenance::Flatpak("org.gnome.Calculator".into())
+        );
         // An export whose key names another application is not believed.
         assert_eq!(of(system, Some("org.example.Other")), Provenance::User);
-        assert_eq!(of("/var/lib/flatpak/exports/share/applications/sub/org.mozilla.firefox.desktop", None), Provenance::User);
-        assert_eq!(of("/var/lib/flatpak/exports/share/applications/.desktop", None), Provenance::User);
+        assert_eq!(
+            of(
+                "/var/lib/flatpak/exports/share/applications/sub/org.mozilla.firefox.desktop",
+                None
+            ),
+            Provenance::User
+        );
+        assert_eq!(
+            of("/var/lib/flatpak/exports/share/applications/.desktop", None),
+            Provenance::User
+        );
     }
 
     #[test]
     fn anything_else_was_installed_by_the_user() {
         // A user entry that claims to be Firefox's Flatpak.
-        assert_eq!(of(&format!("{HOME}/applications/org.mozilla.firefox.desktop"), Some("org.mozilla.firefox")), Provenance::User);
-        assert_eq!(of("/usr/local/share/applications/x.desktop", None), Provenance::User);
-        assert_eq!(of("/usr/share/../../var/home/u/x.desktop", None), Provenance::User, "no dot-dot out of the image");
-        assert_eq!(of("/usr/shared/applications/x.desktop", None), Provenance::User, "a prefix of a name is not the directory");
+        assert_eq!(
+            of(
+                &format!("{HOME}/applications/org.mozilla.firefox.desktop"),
+                Some("org.mozilla.firefox")
+            ),
+            Provenance::User
+        );
+        assert_eq!(
+            of("/usr/local/share/applications/x.desktop", None),
+            Provenance::User
+        );
+        assert_eq!(
+            of("/usr/share/../../var/home/u/x.desktop", None),
+            Provenance::User,
+            "no dot-dot out of the image"
+        );
+        assert_eq!(
+            of("/usr/shared/applications/x.desktop", None),
+            Provenance::User,
+            "a prefix of a name is not the directory"
+        );
     }
 
     const LISTING: &str = "org.mozilla.firefox\tflathub\t143.0\norg.gnome.Calculator\tfedora\t\n";
@@ -113,12 +168,22 @@ mod tests {
     fn the_remote_and_version_come_from_the_listing() {
         assert_eq!(
             flatpak_origin(LISTING, "org.mozilla.firefox"),
-            Some(Origin { remote: "flathub".into(), version: Some("143.0".into()) })
+            Some(Origin {
+                remote: "flathub".into(),
+                version: Some("143.0".into())
+            })
         );
         assert_eq!(
             flatpak_origin(LISTING, "org.gnome.Calculator"),
-            Some(Origin { remote: "fedora".into(), version: None })
+            Some(Origin {
+                remote: "fedora".into(),
+                version: None
+            })
         );
-        assert_eq!(flatpak_origin(LISTING, "org.mozilla"), None, "a prefix is not a match");
+        assert_eq!(
+            flatpak_origin(LISTING, "org.mozilla"),
+            None,
+            "a prefix is not a match"
+        );
     }
 }

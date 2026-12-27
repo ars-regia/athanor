@@ -138,11 +138,7 @@ pub(super) fn key(run: &mut Running, code: u32, key_state: KeyState) {
 }
 
 /// The plate of `name` as the output shows it at `corner`: each of its pixels in the frame.
-pub(super) fn shows_plate(
-    shown: &[u8],
-    corner: (i32, i32),
-    plate: &crate::reveal::Plate,
-) -> bool {
+pub(super) fn shows_plate(shown: &[u8], corner: (i32, i32), plate: &crate::reveal::Plate) -> bool {
     (0..plate.height).all(|y| {
         (0..plate.width).all(|x| {
             let i = usize::try_from((y * plate.width + x) * 4).expect("inside");
@@ -338,7 +334,8 @@ fn the_reveal_key_shows_the_theme_cursor_over_a_plate() {
     cursor.attach(Some(&buffer), 0, 0);
     cursor.commit();
     local.roundtrip(&mut run);
-    let client_cursor = |run: &Running| matches!(run.state.shown_cursor(), CursorImageStatus::Surface(_));
+    let client_cursor =
+        |run: &Running| matches!(run.state.shown_cursor(), CursorImageStatus::Surface(_));
     assert!(client_cursor(&run), "the client's cursor, before");
 
     hold(&mut run);
@@ -400,7 +397,11 @@ fn the_reveal_plate_stands_above_another_windows_popup() {
     local.roundtrip(&mut run);
     let shown = frame(&mut run);
     // Clear of the popup's rounded corner, and inside where the plate goes.
-    assert_eq!(at(&shown, goal.0 + 20, goal.1 + 16), WHITE, "the popup is over the corner");
+    assert_eq!(
+        at(&shown, goal.0 + 20, goal.1 + 16),
+        WHITE,
+        "the popup is over the corner"
+    );
 
     hold(&mut run);
     assert!(
@@ -425,7 +426,10 @@ fn the_lock_ends_the_reveal() {
     assert!(shows_plate(&frame(&mut run), corner, &plate), "held");
     let (mut locker, lock) = lock_session(&mut run);
     assert_eq!(run.state.reveal, None, "the lock ends it");
-    assert!(!shows_plate(&frame(&mut run), corner, &plate), "no plate while locked");
+    assert!(
+        !shows_plate(&frame(&mut run), corner, &plate),
+        "no plate while locked"
+    );
     lock.unlock_and_destroy();
     locker.roundtrip(&mut run);
     run.until("unlocked", |state| state.lock.is_none());
@@ -460,13 +464,23 @@ fn the_reveal_plate_stays_at_its_corner_under_a_shadow() {
         space.element_geometry(&window).map(|g| (g.loc.x, g.size.w)),
         Some((over.0, WIDTH - 60))
     );
-    assert_eq!(space.element_bbox(&window).map(|b| b.loc.x + b.size.w), Some(AT.0 + 60));
-    assert_eq!(space.element_geometry(&below_window).map(|g| g.loc), Some(AT.into()));
+    assert_eq!(
+        space.element_bbox(&window).map(|b| b.loc.x + b.size.w),
+        Some(AT.0 + 60)
+    );
+    assert_eq!(
+        space.element_geometry(&below_window).map(|g| g.loc),
+        Some(AT.into())
+    );
 
     hold(&mut run);
     let shown = frame(&mut run);
     assert!(
-        shows_plate(&shown, (AT.0 + INSET, AT.1 + INSET), &plate_of("org.example.Real")),
+        shows_plate(
+            &shown,
+            (AT.0 + INSET, AT.1 + INSET),
+            &plate_of("org.example.Real")
+        ),
         "the plate at its corner, over the shadow"
     );
     run.stop();
@@ -487,11 +501,19 @@ fn the_reveal_draws_every_plate_whatever_stands_above() {
     hold(&mut run);
     let shown = frame(&mut run);
     assert!(
-        shows_plate(&shown, (AT.0 + INSET, AT.1 + INSET), &plate_of("org.example.Real")),
+        shows_plate(
+            &shown,
+            (AT.0 + INSET, AT.1 + INSET),
+            &plate_of("org.example.Real")
+        ),
         "the covered window's plate"
     );
     assert!(
-        shows_plate(&shown, (over.0 + INSET, over.1 + INSET), &plate_of("org.example.Forger")),
+        shows_plate(
+            &shown,
+            (over.0 + INSET, over.1 + INSET),
+            &plate_of("org.example.Forger")
+        ),
         "the window above's own"
     );
     run.stop();

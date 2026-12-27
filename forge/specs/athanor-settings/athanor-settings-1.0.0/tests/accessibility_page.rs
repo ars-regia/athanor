@@ -349,7 +349,11 @@ fn the_page_writes_the_keys_of_ax2_and_no_others() {
     controls.push(drop_down(&ui, "Text size"));
     controls.push(drop_down(&ui, "Cursor size"));
     let all = sliders(&ui);
-    assert_eq!(all.len(), 3, "the zoom step and the delays of slow and bounce keys");
+    assert_eq!(
+        all.len(),
+        3,
+        "the zoom step and the delays of slow and bounce keys"
+    );
     controls.extend(&all);
     let (step, delays) = (all[0], &all[1..]);
     let mut order = Vec::new();
@@ -411,7 +415,9 @@ fn the_page_writes_the_keys_of_ax2_and_no_others() {
     assert!(!file.exists(), "drawing writes no magnifier file");
     // #2134: the compositor draws no zoom overlay, and no row offers one.
     assert!(
-        !shown.iter().any(|text| text.to_lowercase().contains("overlay")),
+        !shown
+            .iter()
+            .any(|text| text.to_lowercase().contains("overlay")),
         "{shown:?}"
     );
 
@@ -495,7 +501,10 @@ fn the_page_writes_the_keys_of_ax2_and_no_others() {
     // through its writer, with no overlay key.
     for (at, nick) in [(4, "tritanopia"), (1, "greyscale"), (0, "none")] {
         choose(&window, page, &mut ui, "Colour filter", at);
-        assert_eq!(read::<String>("org.athanor.desktop.a11y", "color-filter"), nick);
+        assert_eq!(
+            read::<String>("org.athanor.desktop.a11y", "color-filter"),
+            nick
+        );
     }
     if let Some(event) = ui.set_value(step, 25.0) {
         page.event(&window.ctx(), &mut ui, &event);

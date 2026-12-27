@@ -156,6 +156,9 @@ impl Page {
         ui.set_text_style(heading, title());
         let capacity = ui.add(health_section, Kind::Label(String::new()));
         let cycles = ui.add(health_section, Kind::Label(String::new()));
+        // Their texts change on their own, and the switch below stays the same.
+        ui.set_key(capacity, "capacity");
+        ui.set_key(cycles, "cycles");
         let limit = switch_row(ui, health_section, "", false);
 
         // The profiles' radio buttons in a group named as the heading above them, so a screen
@@ -169,26 +172,20 @@ impl Page {
         ui.set_text_style(heading, title());
         let profiles = battery::PROFILE_NAMES
             .iter()
-            .map(|&name| {
-                (
-                    name,
-                    ui.radio(profiles_column, &profile_label(name), false),
-                )
-            })
+            .map(|&name| (name, ui.radio(profiles_column, &profile_label(name), false)))
             .collect();
 
         let brightness_section = column(ui, page);
         let heading = ui.add(brightness_section, Kind::Label(tr("Screen brightness")));
         ui.set_text_style(heading, title());
-        let brightness = ui
-            .slider(
-                brightness_section,
-                &tr("Screen brightness"),
-                1.0,
-                100.0,
-                1.0,
-                50.0,
-            );
+        let brightness = ui.slider(
+            brightness_section,
+            &tr("Screen brightness"),
+            1.0,
+            100.0,
+            1.0,
+            50.0,
+        );
         let failure = Failure::new(ui, page, look);
         if self.noted {
             failure.restore(ui);
@@ -480,6 +477,34 @@ mod tests {
         assert!(!ui.is_visible(ids.brightness_section));
     }
 
+    /// The battery ages by itself over the switch of its limit.
+    #[test]
+    fn another_charge_cycle_leaves_the_charge_limit_the_same() {
+        crate::sal::keeps_its_controls(|aged| {
+            let (mut page, _) = page();
+            let (capacity, cycles) = if aged { (90.0, 201) } else { (91.0, 200) };
+            publish(
+                &page,
+                BatteryState {
+                    health: Some(Health {
+                        capacity: Some(capacity),
+                        cycles: Some(cycles),
+                    }),
+                    charge_limit: Some(ChargeLimit {
+                        enabled: true,
+                        start: 75,
+                        end: 80,
+                    }),
+                    ..laptop()
+                },
+            );
+            let mut ui = Ui::new("Battery", Theme::default(), false);
+            page.build(&mut ui, Ui::ROOT, &Look::plain());
+            let limit = page.ids.expect("built").limit;
+            (ui, vec![limit])
+        });
+    }
+
     #[test]
     fn the_persons_choices_go_to_the_model_and_a_refusal_shows_the_note() {
         let (mut page, mut received) = page();
@@ -505,11 +530,20 @@ mod tests {
             received.try_recv(),
             Ok(BatteryCommand::SetBrightness { device, raw: 300 }) if device == "intel_backlight"
         ));
-        assert!(!page.event(&mut ui, &Event::Clicked(Ui::ROOT)), "not the page's");
+        assert!(
+            !page.event(&mut ui, &Event::Clicked(Ui::ROOT)),
+            "not the page's"
+        );
 
         // The model refused: the state comes back with the active profile, and the note shows.
         assert!(!ui.is_visible(note));
-        publish(&page, BatteryState { refused: 1, ..laptop() });
+        publish(
+            &page,
+            BatteryState {
+                refused: 1,
+                ..laptop()
+            },
+        );
         page.turn(&mut ui);
         assert!(ui.is_visible(note));
         assert!(ui.is_active(page.ids.as_ref().map_or(saver, |ids| ids.profiles[1].1)));
@@ -562,10 +596,7 @@ mod tests {
         for &on in values {
             let event = ui.activate(limit).expect("the switch turns");
             assert!(page.event(ui, &event));
-            assert_eq!(
-                received.try_recv(),
-                Ok(BatteryCommand::SetChargeLimit(on))
-            );
+            assert_eq!(received.try_recv(), Ok(BatteryCommand::SetChargeLimit(on)));
         }
     }
 
@@ -595,7 +626,13 @@ mod tests {
         let mut ui = Ui::new("Battery", Theme::default(), false);
         let (mut page, mut received, limit) = limited_page(&mut ui, false);
         // On runs; off waits and on replaces it.
-        toggle(&mut page, &mut ui, &mut received, limit, &[true, false, true]);
+        toggle(
+            &mut page,
+            &mut ui,
+            &mut received,
+            limit,
+            &[true, false, true],
+        );
         publish(&page, answered(false, 1, 0));
         page.turn(&mut ui);
         assert!(ui.is_active(limit), "the replaced off is not the last");
@@ -608,7 +645,10 @@ mod tests {
         assert!(ui.is_active(limit));
         publish(&page, answered(false, 3, 1));
         page.turn(&mut ui);
-        assert!(!ui.is_active(limit), "every limit answered: the model shows");
+        assert!(
+            !ui.is_active(limit),
+            "every limit answered: the model shows"
+        );
     }
 
     #[test]
@@ -639,10 +679,7 @@ mod tests {
         for on in [true, false] {
             let event = ui.activate(limit).expect("the switch turns");
             assert!(page.event(&mut ui, &event));
-            assert_eq!(
-                received.try_recv(),
-                Ok(BatteryCommand::SetChargeLimit(on))
-            );
+            assert_eq!(received.try_recv(), Ok(BatteryCommand::SetChargeLimit(on)));
         }
         // On lands first, while off waits: the switch stays off.
         publish(&page, answered(true, 1, 0));
@@ -804,7 +841,13 @@ mod tests {
         page.build(&mut ui, Ui::ROOT, &Look::plain());
         publish(&page, laptop());
         page.turn(&mut ui);
-        publish(&page, BatteryState { refused: 1, ..laptop() });
+        publish(
+            &page,
+            BatteryState {
+                refused: 1,
+                ..laptop()
+            },
+        );
         page.turn(&mut ui);
 
         // The note grew the popover, which the bar builds again at its new size.

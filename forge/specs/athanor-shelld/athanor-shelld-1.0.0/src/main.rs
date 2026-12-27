@@ -34,7 +34,9 @@ fn main() -> ExitCode {
         failures,
     }) = dirs()
     else {
-        tracing::error!("no absolute XDG_STATE_HOME, XDG_CONFIG_HOME or HOME, or no absolute XDG_RUNTIME_DIR");
+        tracing::error!(
+            "no absolute XDG_STATE_HOME, XDG_CONFIG_HOME or HOME, or no absolute XDG_RUNTIME_DIR"
+        );
         return ExitCode::FAILURE;
     };
     let now = match crash_loop::boottime() {
@@ -44,7 +46,10 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if env::args_os().nth(1).is_some_and(|arg| arg == "--record-exit") {
+    if env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--record-exit")
+    {
         let result = env::var("SERVICE_RESULT").ok();
         return match crash_loop::record_exit(&failures, now, result.as_deref()) {
             Ok(()) => ExitCode::SUCCESS,

@@ -111,7 +111,10 @@ struct Pass<B, T> {
 
 /// The element that shows an output's frame through the colour pass, and the states of what
 /// the frame was drawn from.
-pub type Filtered<R> = (FilterElement<<R as RendererSuper>::TextureId>, RenderElementStates);
+pub type Filtered<R> = (
+    FilterElement<<R as RendererSuper>::TextureId>,
+    RenderElementStates,
+);
 
 /// Draws `elements` into the offscreen frame of `output`, and returns the element that shows
 /// it through `affine`, with the states of `elements`.

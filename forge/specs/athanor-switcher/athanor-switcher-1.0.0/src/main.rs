@@ -6,7 +6,10 @@
 //! toolkit's loop on the main thread, with GLib's main context in it. A call reaches the main
 //! thread over a bounded channel, which a task of GLib's context drains into the surface's
 //! queue. Without the compositor's grant the switcher keeps its name, answers every call with
-//! an error and opens nothing (failure behaviour of section 8).
+//! an error and opens nothing (failure behaviour of section 8). When the session bus closes, the
+//! switcher shows nothing, waits for it and ends with a failure, so that systemd starts it again
+//! once. systemd stops the unit, of `Type=dbus`, if it sees the name gone first; the next call
+//! starts it. SIGTERM keeps its default action, which ends it at any time.
 
 mod surface;
 
@@ -17,13 +20,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use athanor_sal::driver;
+use athanor_services::runtime::{Bus, Buses};
 use athanor_style::appearance::Watch;
 use athanor_sulphur_client::glib_loop::GlibSource;
 use athanor_sulphur_client::Client;
 use athanor_switcher::{bus, confine, i18n};
 use athanor_unit::dirs::Dirs;
 use athanor_unit::{journal, sandbox};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::{Connection, Dispatch, QueueHandle};
@@ -72,25 +76,26 @@ fn main() -> ExitCode {
         }
     };
     let (calls, mut call_rx) = mpsc::channel(bus::CALLS);
+    let ungranted = grant.is_err();
     if let Err(missing) = &grant {
         tracing::warn!(globals = %missing, "the compositor does not grant the switcher's globals; every call is refused");
-        let served = runtime.block_on(async move {
-            let _connection = bus::serve(calls, grant).await?;
-            std::future::pending::<zbus::Result<()>>().await
-        });
-        if let Err(error) = served {
-            tracing::error!(%error, "cannot serve {} on the session bus", bus::NAME);
-        }
-        return ExitCode::FAILURE;
     }
-    runtime.spawn(async move {
-        match bus::serve(calls, grant).await {
-            // Held for the life of the service: dropping it releases the name.
-            Ok(_connection) => std::future::pending::<()>().await,
-            // The sender is dropped with the interface: the main thread sees the channel close.
+    let buses = Buses::new(runtime.handle().clone());
+    let (shown, stopped) = oneshot::channel::<()>();
+    // Ends when the name cannot be served, and once the bus that closed is back.
+    let served = async move {
+        match bus::serve(calls, grant, buses.clone()).await {
+            Ok(session) => buses.hold(session, Bus::Session, shown).await,
             Err(error) => tracing::error!(%error, "cannot serve {} on the session bus", bus::NAME),
         }
-    });
+    };
+    if ungranted {
+        drop(connection);
+        runtime.block_on(served);
+        runtime.shutdown_timeout(Duration::from_secs(1));
+        return ExitCode::FAILURE;
+    }
+    let served = runtime.spawn(served);
 
     let glib = match GlibSource::new() {
         Ok(glib) => glib,
@@ -100,15 +105,21 @@ fn main() -> ExitCode {
         }
     };
     let inputs: Rc<RefCell<Vec<Input>>> = Rc::default();
+    let context = glib::MainContext::default();
     {
         let inputs = inputs.clone();
-        glib::MainContext::default().spawn_local(async move {
+        context.spawn_local(async move {
             while let Some(call) = call_rx.recv().await {
                 inputs.borrow_mut().push(Input::Call(call));
             }
-            inputs
-                .borrow_mut()
-                .push(Input::Fail(format!("{} is not served", bus::NAME)));
+        });
+    }
+    {
+        let inputs = inputs.clone();
+        context.spawn_local(async move {
+            // Its sender is only dropped.
+            stopped.await.ok();
+            inputs.borrow_mut().push(Input::Stop);
         });
     }
     // Without the workspace manager, which its line of the allow-list does not grant (OV26).
@@ -126,14 +137,18 @@ fn main() -> ExitCode {
     // The thread's appearance watch, made before any surface calls `appearance::watch`.
     let watch = Watch::new();
     let result = driver::run_with_both(Switcher::new(inputs, client), glib, watch);
-    runtime.shutdown_timeout(Duration::from_secs(1));
+    // Nothing reads the compositor any more: its events would only pile up.
+    drop(connection);
     match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            tracing::error!(%error, "the switcher stopped");
-            ExitCode::FAILURE
+        Ok(()) => {
+            if let Err(error) = runtime.block_on(served) {
+                tracing::error!(%error, "the switcher's bus task failed");
+            }
         }
+        Err(error) => tracing::error!(%error, "the switcher stopped"),
     }
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    ExitCode::FAILURE
 }
 
 /// The registry's listener: the globals are read once, from the initial roundtrip.

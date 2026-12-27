@@ -23,7 +23,10 @@ impl Group {
 
     /// Groups whose best row may become the top hit (LA3).
     pub fn competes_for_top(self) -> bool {
-        matches!(self, Group::Apps | Group::Windows | Group::Settings | Group::Files)
+        matches!(
+            self,
+            Group::Apps | Group::Windows | Group::Settings | Group::Files
+        )
     }
 }
 
@@ -31,16 +34,33 @@ impl Group {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     /// An application or a settings page, by desktop id, started through BR2.
-    Launch { desktop_id: String },
+    Launch {
+        desktop_id: String,
+    },
     /// The window at this index of the snapshot the query was run against.
-    Window { index: usize },
-    Copy { text: String },
+    Window {
+        index: usize,
+    },
+    Copy {
+        text: String,
+    },
     /// A file, by URI, opened with its default application through BR2.
-    Open { uri: String },
-    Provider { bus_name: String, object_path: String, result_id: String, terms: Vec<String> },
+    Open {
+        uri: String,
+    },
+    Provider {
+        bus_name: String,
+        object_path: String,
+        result_id: String,
+        terms: Vec<String>,
+    },
     /// A command line, run in the default terminal through BR2.
-    Command { argv: Vec<String> },
-    Web { url: String },
+    Command {
+        argv: Vec<String>,
+    },
+    Web {
+        url: String,
+    },
 }
 
 #[derive(Clone, Debug)]

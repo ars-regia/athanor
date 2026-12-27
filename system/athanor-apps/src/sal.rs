@@ -430,7 +430,9 @@ mod tests {
     fn a_reset_empties_the_cache_and_tints_the_next_images_with_the_new_ink() {
         let (old, new) = (Rgba::rgb(1, 2, 3), Rgba::rgb(4, 5, 6));
         let mut icons = Icons::new("Adwaita", old);
-        icons.images.insert(("mail-client".to_owned(), ENTRY_ICON, 1), None);
+        icons
+            .images
+            .insert(("mail-client".to_owned(), ENTRY_ICON, 1), None);
         icons.reset(new);
         assert!(icons.images.is_empty(), "the images are read again");
         assert_eq!(icons.ink, new);

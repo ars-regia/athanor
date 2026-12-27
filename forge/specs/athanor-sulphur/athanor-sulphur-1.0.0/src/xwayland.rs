@@ -12,8 +12,8 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{Interest, Mode, PostAction, RegistrationToken};
 use smithay::reexports::rustix;
 use smithay::reexports::rustix::io::Errno;
-use smithay::reexports::rustix::process::{kill_process, test_kill_process, Pid, Signal};
 use smithay::reexports::rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
+use smithay::reexports::rustix::process::{kill_process, test_kill_process, Pid, Signal};
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -83,7 +83,7 @@ impl Display {
                         socket_id,
                         listener,
                         _reserved: reserved,
-                    })
+                    });
                 }
                 Err(error) => {
                     remove(&lock);
@@ -106,10 +106,9 @@ impl Display {
 /// the display over.
 impl Drop for Display {
     fn drop(&mut self) {
-        let ours = std::fs::symlink_metadata(&self.socket)
-            .is_ok_and(|meta| {
-                meta.file_type().is_socket() && (meta.dev(), meta.ino()) == self.socket_id
-            });
+        let ours = std::fs::symlink_metadata(&self.socket).is_ok_and(|meta| {
+            meta.file_type().is_socket() && (meta.dev(), meta.ino()) == self.socket_id
+        });
         if ours {
             remove(&self.socket);
         }
@@ -674,6 +673,9 @@ mod tests {
         let waiter = std::thread::spawn(move || child.wait().expect("wait"));
         terminate(pid);
         let status = waiter.join().expect("waiter");
-        assert_eq!(std::os::unix::process::ExitStatusExt::signal(&status), Some(15));
+        assert_eq!(
+            std::os::unix::process::ExitStatusExt::signal(&status),
+            Some(15)
+        );
     }
 }

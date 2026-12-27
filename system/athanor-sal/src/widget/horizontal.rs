@@ -37,7 +37,11 @@ mod tests {
         ui.add(level, Kind::Label("72%".into()));
         ui.layout();
         let orientation = |ui: &Ui| crate::a11y::node(ui, battery, 1.0).orientation();
-        assert_eq!(orientation(&ui), Some(Orientation::Vertical), "a group by itself");
+        assert_eq!(
+            orientation(&ui),
+            Some(Orientation::Vertical),
+            "a group by itself"
+        );
         assert!(ui.set_horizontal(battery, true));
         assert!(!ui.set_horizontal(battery, true), "no change");
         assert_eq!(orientation(&ui), Some(Orientation::Horizontal));
