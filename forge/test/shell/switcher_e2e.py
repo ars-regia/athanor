@@ -20,6 +20,12 @@ cc-probe as rig-cc-probe.service. Each expectation is printed; the script exits 
 - The lock state, read from a fake logind on the rig's system bus (lock_e2e.py's address):
   before the fake owns org.freedesktop.login1 a call is refused, as a failed read counts as
   locked; with LockedHint true a call is refused and opens no card (OV24).
+- The switcher's system bus is a Relay: once it cut the connection the lock state is read on,
+  the bus still up, a call is answered again.
+- The session bus away for 30 s (without_the_bus): the switcher, granted or not, stays the same
+  process, with no card and next to no processor time, and ends once, with a failure, when the
+  bus is back; SIGTERM meanwhile ends it cleanly within a second. A card that was open is gone
+  from the screen too, not from the switcher's trace alone.
 
 Alt held through wtype's virtual keyboard does not reach the card: it closes as on a quick
 press. So the keys run nested, where Sulphur reads sway's virtual keyboard as its own physical
@@ -29,6 +35,7 @@ one (lock_e2e.py, SwayKeyboard), and Sulphur's own bindings make the calls:
   press, then activates the last of the order, cc-window-1 (OV24).
 - Alt held with Tab pressed twice, then released, activates the window two places back,
   cc-window-3.
+- A card held open by Alt closes when the session bus goes away.
 
 With `--hold <command>...`, nested, the setup above is followed by Alt held and Tab: with the
 card open on cc-window-2, the command runs (`rig.sh atspi switcher` reads the AT-SPI tree), then
@@ -41,8 +48,11 @@ Enter.
 import json
 import os
 import re
+import signal
+import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -95,12 +105,190 @@ def expect(what, holds, detail=""):
     print(("ok   " if holds else "FAIL ") + what)
     if not holds:
         failures.append(what)
-        if detail:
+        if detail not in ("", None):
             print("     " + str(detail), file=sys.stderr)
 
 
-def call(method):
-    """Calls the switcher as athanor-sulphur's binding does: its return code and stderr."""
+class Relay:
+    """A socket in front of the bus at `target`: `cut` closes the connections made through it,
+    while the bus and every other client stay up."""
+
+    def __init__(self, path, target):
+        Path(path).unlink(missing_ok=True)
+        self.address = f"unix:path={path}"
+        self.target = target
+        self.ends = []
+        self.lock = threading.Lock()
+        self.listener = socket.socket(socket.AF_UNIX)
+        self.listener.bind(path)
+        self.listener.listen()
+        threading.Thread(target=self.accept, daemon=True).start()
+
+    def accept(self):
+        while True:
+            client, _ = self.listener.accept()
+            bus = socket.socket(socket.AF_UNIX)
+            bus.connect(self.target)
+            with self.lock:
+                self.ends += [client, bus]
+            for source, sink in ((client, bus), (bus, client)):
+                threading.Thread(target=self.pump, args=(source, sink), daemon=True).start()
+
+    @staticmethod
+    def pump(source, sink):
+        try:
+            while data := source.recv(65536):
+                sink.sendall(data)
+        except OSError:
+            pass  # The other direction closed first, or `cut` did.
+        for end in (source, sink):
+            try:
+                end.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # Already closed.
+
+    def cut(self):
+        """Closes every connection: how many there were."""
+        with self.lock:
+            ends, self.ends = self.ends, []
+        for end in ends:
+            try:
+                end.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # Its client had left.
+        return len(ends) // 2
+
+
+class OwnBus:
+    """A session bus of one client, which `stop` takes away and `start` brings back."""
+
+    def __init__(self, name):
+        self.path = Path(f"/tmp/{name}.bus")
+        self.address = f"unix:path={self.path}"
+        self.start()
+
+    def start(self):
+        self.path.unlink(missing_ok=True)
+        self.daemon = subprocess.Popen(
+            ["dbus-daemon", "--session", "--nofork", f"--address={self.address}"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        until(self.path.exists, 10)
+
+    def stop(self):
+        self.daemon.terminate()
+        self.daemon.wait(timeout=10)
+
+
+def picture():
+    """The output as the compositor draws it; -strip leaves no date, so that equal pictures are
+    equal bytes."""
+    path = "/out/without-the-bus.png"
+    subprocess.run([IN_UNIT, "rig-grim.service", "/usr/bin/grim", path], check=True, timeout=10)
+    return subprocess.run(["magick", path, "-strip", "png:-"], check=True, capture_output=True,
+                          timeout=10).stdout
+
+
+class Client:
+    """A program on a session bus of its own, for without_the_bus. The compositor grants its
+    globals to the first process of a unit alone: one granted client runs at a time."""
+
+    def __init__(self, what, unit, binary, trace, ends=None):
+        self.what, self.trace, self.ends = what, trace, ends
+        # The output before a surface of this client covered it, for one that opens any.
+        self.plain = None
+        self.bus = OwnBus(trace.stem)
+        env = dict(os.environ, WAYLAND_DEBUG="1", DBUS_SESSION_BUS_ADDRESS=self.bus.address)
+        with trace.open("w", encoding="utf-8") as out:
+            self.process = subprocess.Popen([IN_UNIT, unit, binary], env=env,
+                                            stdout=subprocess.DEVNULL, stderr=out)
+
+    def granted(self):
+        return "the compositor does not grant" not in self.trace.read_text(encoding="utf-8")
+
+    def layers(self):
+        """Its layer surfaces open now, by its own trace; they alone can hold the keyboard."""
+        text = self.trace.read_text(encoding="utf-8", errors="replace")
+        made = len(re.findall(r"-> zwlr_layer_shell_v1[@#]\d+\.get_layer_surface\(", text))
+        return made - len(re.findall(r"-> zwlr_layer_surface_v1[@#]\d+\.destroy\(", text))
+
+    def runs(self):
+        return self.process.poll() is None
+
+    def cpu(self):
+        """The processor time used so far, in seconds."""
+        stat = Path(f"/proc/{self.process.pid}/stat").read_text(encoding="utf-8")
+        user, system = stat.rpartition(")")[2].split()[11:13]
+        return (int(user) + int(system)) / os.sysconf("SC_CLK_TCK")
+
+    def wait(self, seconds):
+        """Its exit code, or None when it still runs after `seconds`."""
+        try:
+            return self.process.wait(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            return None
+
+    def close(self):
+        if self.runs():
+            self.process.kill()
+        self.process.wait(timeout=10)
+        self.bus.stop()
+
+
+# The processor time a program may use while it waits for its bus: it sleeps, but for the dozen
+# attempts to open it.
+WAITING_CPU = 0.2
+
+
+def without_the_bus(clients, seconds, clean):
+    """Takes the session bus of every client away for `seconds`. One with `ends` set gets SIGTERM
+    after that many, and ends with a code of `clean`; the others end when the bus is back."""
+    for client in clients:
+        client.bus.stop()
+    lost = time.monotonic()
+    for client in clients:
+        expect(f"{client.what}: without its bus it keeps no surface open, and runs",
+               until(lambda c=client: c.layers() == 0, 3) and client.runs(),
+               (client.layers(), client.process.poll()))
+        # A request is in the trace once queued: only the compositor says that it was sent.
+        if client.plain:
+            expect(f"{client.what}: nothing of it is left on the screen",
+                   until(lambda c=client: picture() == c.plain, 3))
+    running = [client for client in clients if client.runs()]
+    used = {client: client.cpu() for client in running}
+
+    def rested(client):
+        cost = client.cpu() - used[client]
+        expect(f"{client.what}: it used at most {WAITING_CPU} s of processor time meanwhile",
+               cost <= WAITING_CPU, cost)
+        print(f"     {cost:.2f} s in {time.monotonic() - lost:.0f} s")
+
+    for client in sorted((c for c in running if c.ends), key=lambda c: c.ends):
+        time.sleep(max(0, lost + client.ends - time.monotonic()))
+        rested(client)
+        client.process.terminate()
+        code = client.wait(1)
+        expect(f"{client.what}: SIGTERM ends it cleanly within a second", code in clean, code)
+    waiting = [client for client in running if not client.ends]
+    time.sleep(max(0, lost + seconds - time.monotonic()))
+    for client in waiting:
+        expect(f"{client.what}: the same process runs after {seconds} s", client.runs(),
+               client.process.poll())
+        if client.runs():
+            rested(client)
+    for client in waiting:
+        client.bus.start()
+    for client in waiting:
+        # The longest wait between two attempts is five seconds.
+        code = client.wait(8)
+        expect(f"{client.what}: it ends with a failure once the bus is back",
+               code is not None and code > 0, code)
+    for client in clients:
+        client.close()
+
+
+def call(method, bus=None):
+    """Calls the switcher as athanor-sulphur's binding does, on the session bus or on the one at
+    `bus`: its return code and stderr."""
     run = subprocess.run(
         [
             "gdbus",
@@ -113,6 +301,7 @@ def call(method):
             "--method",
             f"{NAME}.{method}",
         ],
+        env=on(bus),
         capture_output=True,
         text=True,
         timeout=10,
@@ -120,7 +309,12 @@ def call(method):
     return run.returncode, run.stderr.strip()
 
 
-def owned():
+def on(bus):
+    """The environment, with the bus at `bus` for the session's when one is given."""
+    return dict(os.environ, DBUS_SESSION_BUS_ADDRESS=bus) if bus else None
+
+
+def owned(bus=None):
     run = subprocess.run(
         [
             "gdbus",
@@ -134,6 +328,7 @@ def owned():
             "org.freedesktop.DBus.NameHasOwner",
             NAME,
         ],
+        env=on(bus),
         capture_output=True,
         text=True,
         timeout=10,
@@ -182,7 +377,8 @@ def start():
     """The switcher, the fake logind and three windows used in the order 3, 2, 1."""
     # The switcher starts with cc-window-1 alone, so that it sees the next two open and
     # activated: its order of use is then 3, 2, 1 (OV23).
-    env = dict(os.environ, WAYLAND_DEBUG="1")
+    system = Relay("/tmp/switcher-e2e.system", "/run/dbus/system_bus_socket")
+    env = dict(os.environ, WAYLAND_DEBUG="1", DBUS_SYSTEM_BUS_ADDRESS=system.address)
     with TRACE.open("w", encoding="utf-8") as trace:
         switcher = subprocess.Popen([IN_UNIT, "athanor-switcher.service", SWITCHER], env=env,
                                     stdout=subprocess.DEVNULL, stderr=trace)
@@ -206,10 +402,10 @@ def start():
     expect("three windows, cc-window-3 activated",
            len(windows()) == 3 and active() == "cc-window-3", windows())
 
-    return switcher, logind
+    return switcher, logind, system
 
 
-def by_gdbus(switcher):
+def by_gdbus(switcher, system):
     """The calls as gdbus makes them: quick presses, 100 openings, and the lock."""
     code, error = call("Next")
     expect(
@@ -249,13 +445,40 @@ def by_gdbus(switcher):
            code != 0 and "locked" in error and layer_counts()[0] == made_before, (code, error))
     LOCKED.write_text("false", encoding="utf-8")
 
+    cut = system.cut()
+    expect("the lock state was read through the relay, which cut it", cut > 0, cut)
+    expect("a call is answered again once that connection closed",
+           until(lambda: call("Next")[0] == 0, 5), call("Next"))
+    expect("the same process runs after that", switcher.poll() is None, switcher.poll())
+    end(switcher)
+
+    def client(grant, ends=None):
+        unit = f"{'athanor' if grant == 'granted' else 'rig-ungranted'}-switcher.service"
+        client = Client(
+            f"the {grant} switcher{' that is stopped' if ends else ''}", unit, SWITCHER,
+            Path(f"/out/switcher-e2e-{grant}-{'stopped' if ends else 'waits'}.trace"), ends)
+        expect(f"{client.what} owns its name on a bus of its own",
+               until(lambda: owned(client.bus.address), 10))
+        expect(f"{client.what} is {grant}", client.granted() == (grant == "granted"))
+        return client
+
+    # systemd counts an end by SIGTERM itself as clean too (systemd.service(5)).
+    clean = (0, -signal.SIGTERM)
+    without_the_bus([client("granted"), client("ungranted"), client("ungranted", 10)], 30, clean)
+    without_the_bus([client("granted", 10)], 10, clean)
+
+
+def end(switcher):
+    switcher.terminate()
+    switcher.wait(timeout=10)
+
 
 def card_open():
     made, gone, _ = layer_counts()
     return made > gone
 
 
-def by_keys(keyboard):
+def by_keys(keyboard, switcher):
     """Sulphur's bindings, pressed on sway's keyboard."""
     keyboard.send((ALT, 1), (TAB, 1), (TAB, 0), (ALT, 0))
     expect("Alt+Tab, a quick press, activates the window used before: cc-window-2",
@@ -271,6 +494,19 @@ def by_keys(keyboard):
     expect("Tab twice with Alt held, then Alt released, activates cc-window-3",
            until(lambda: active() == "cc-window-3", 5) and until(lambda: not card_open(), 5),
            (active(), layer_counts()))
+
+    end(switcher)
+    client = Client("the switcher with its card held open", "athanor-switcher.service", SWITCHER,
+                    Path("/out/switcher-e2e-held.trace"))
+    until(lambda: owned(client.bus.address), 10)
+    client.plain = picture()
+    keyboard.send((ALT, 1))
+    code, error = call("Next", client.bus.address)
+    expect("Alt held keeps the card of a call open",
+           code == 0 and until(lambda: client.layers() == 1, 5)
+           and until(lambda: picture() != client.plain, 3), (code, error, client.layers()))
+    without_the_bus([client], 3, ())
+    keyboard.send((ALT, 0))
 
 
 def hold(keyboard, command):
@@ -317,11 +553,11 @@ def orca(keyboard, transcript):
 
 
 def main(argv):
-    switcher, logind = start()
+    switcher, logind, system = start()
     code = 0
     try:
         if not NESTED:
-            by_gdbus(switcher)
+            by_gdbus(switcher, system)
         else:
             from lock_e2e import SwayKeyboard
 
@@ -331,13 +567,12 @@ def main(argv):
                 elif argv[:1] == ["--orca"]:
                     code = orca(keyboard, argv[1])
                 else:
-                    by_keys(keyboard)
+                    by_keys(keyboard, switcher)
     finally:
         LOCKED.write_text("false", encoding="utf-8")
         logind.terminate()
         logind.wait(timeout=10)
-        switcher.terminate()
-        switcher.wait(timeout=10)
+        end(switcher)
     return code or (1 if failures else 0)
 
 

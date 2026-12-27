@@ -78,10 +78,8 @@ pub enum Thumb<W = WindowId, S = WorkspaceId> {
 pub enum Input {
     Call(Call),
     Lock(Lock),
-    /// SIGTERM: the run ends with success.
+    /// SIGTERM, or the overview's name is not served any more: the surfaces close.
     Stop,
-    /// The overview cannot run: the loop ends with this error.
-    Fail(String),
     /// The windows or the workspaces changed.
     Compositor,
     Appearance(Appearance),
@@ -264,6 +262,9 @@ struct Thumbs<W = WindowId, S = WorkspaceId> {
     fallbacks: HashMap<S, Vec<W>>,
     /// Whether `LockedHint` is watched: without the watch no thumbnail outlives an opening.
     watched: bool,
+    /// Whether the opening shown was unwatched for a while: a lock may have gone unseen, so its
+    /// thumbnails go with it even when the watch is back.
+    missed: bool,
     /// Whether the session is locked, as the watch last said: nothing opens until it unlocks,
     /// neither the hot corner nor a call queued before the lock (OV10).
     locked: bool,
@@ -277,6 +278,7 @@ impl<W: Eq + Hash, S: Eq + Hash> Thumbs<W, S> {
             openings: 0,
             fallbacks: HashMap::new(),
             watched: true,
+            missed: false,
             locked: false,
         }
     }
@@ -290,34 +292,40 @@ impl<W: Eq + Hash, S: Eq + Hash> Thumbs<W, S> {
         self.openings = self.openings.wrapping_add(1).max(1);
         self.opening.set(self.openings);
         self.fallbacks.clear();
+        self.missed |= !self.watched;
         Some(self.openings)
     }
 
-    /// The overview hid: the captures in flight stop, and without the lock's watch every
-    /// thumbnail goes.
+    /// The overview hid: the captures in flight stop, and every thumbnail goes if the lock's
+    /// watch is lost or was during the opening.
     fn close(&mut self) {
         self.opening.set(0);
-        if !self.watched {
+        if !self.watched || self.missed {
             self.state.on_locked();
         }
+        self.missed = false;
     }
 
-    /// The session unlocked: the overview may open again.
+    /// The session unlocked, as the watch says: the overview may open again.
     fn unlock(&mut self) {
+        self.watched = true;
         self.locked = false;
     }
 
-    /// The lock's watch is lost: no thumbnail outlives its opening from then on, and the
-    /// overview stops refusing on its own, since no unlock can reach it any more. The bus
+    /// The lock's watch is lost: until it is back no thumbnail outlives its opening, and the
+    /// overview stops refusing on its own, since no unlock reaches it meanwhile. The bus
     /// refuses each call while its own read of `LockedHint` says locked or fails, and the
     /// session's lock surface covers the hot corner (OV10).
     fn unwatch(&mut self) {
         self.watched = false;
+        self.missed = self.opening.get() != 0;
         self.locked = false;
     }
 
     /// The session locked: hidden, every thumbnail dropped, every capture in flight refused.
     fn lock(&mut self) {
+        self.watched = true;
+        self.missed = false;
         self.locked = true;
         self.opening.set(0);
         self.state.on_locked();
@@ -352,6 +360,8 @@ pub struct Overview {
     session: zbus::Connection,
     runtime: tokio::runtime::Handle,
     thumbs: Thumbs,
+    /// The capture task of the last opening.
+    capturing: Option<glib::JoinHandle<()>>,
     strips: Vec<Strip<WindowId, WorkspaceId>>,
     outputs: HashMap<SurfaceId, Output>,
     /// The hot corner of each output, by connector (OV14).
@@ -380,6 +390,8 @@ pub struct Overview {
     /// Said at the end of the turn.
     speech: Speech<SurfaceId>,
     epoch: Instant,
+    /// The surfaces are closed: the next turn ends the loop, whatever it is given.
+    stopping: bool,
 }
 
 /// What to say about a move sent to the compositor, once the strips show it or too late.
@@ -423,6 +435,7 @@ impl Overview {
         }
         let hot_corners = hot_corner_settings();
         if let Some(settings) = &hot_corners {
+            outlive_the_buses();
             let inputs = inputs.clone();
             settings.connect_changed(Some(HOT_CORNER_KEY), move |_, _| {
                 inputs.borrow_mut().push(Input::HotCorner);
@@ -435,6 +448,7 @@ impl Overview {
             session,
             runtime,
             thumbs: Thumbs::new(),
+            capturing: None,
             strips: Vec::new(),
             outputs: HashMap::new(),
             corners: HashMap::new(),
@@ -454,6 +468,7 @@ impl Overview {
             moving: drag::Pending::default(),
             speech: Speech(HashMap::new()),
             epoch: Instant::now(),
+            stopping: false,
             clear,
         };
         overview.strips = overview.read();
@@ -762,7 +777,7 @@ impl Overview {
         let inputs = self.inputs.clone();
         let current = self.thumbs.opening.clone();
         let jobs = self.grid_jobs.clone();
-        glib::spawn_future_local(async move {
+        self.capturing = Some(glib::spawn_future_local(async move {
             let live = || current.get() == opening;
             // One value per opening: a fallback is logged once per opening (failure behaviour
             // of section 9).
@@ -844,7 +859,7 @@ impl Overview {
                     return;
                 }
             }
-        });
+        }));
     }
 
     /// What the capture task reads: the windows of every shown grid, and the miniatures of
@@ -1619,6 +1634,9 @@ impl Application for Overview {
     }
 
     fn turn(&mut self, shell: &mut Shell) {
+        if self.stopping {
+            return shell.quit();
+        }
         let inputs = std::mem::take(&mut *self.inputs.borrow_mut());
         let mut dirty = false;
         let mut changed = false;
@@ -1633,8 +1651,23 @@ impl Application for Overview {
                         self.thumbs.state.on_locked();
                     }
                 }
-                Input::Stop => shell.quit(),
-                Input::Fail(error) => shell.fail(error.into()),
+                Input::Stop => {
+                    // It holds the client, and with it the connection to the compositor.
+                    if let Some(capturing) = self.capturing.take() {
+                        capturing.abort();
+                    }
+                    self.close_menu(shell);
+                    let surfaces = self.outputs.drain().map(|(surface, _)| surface);
+                    for surface in surfaces.chain(self.corners.drain().map(|(_, s)| s)) {
+                        shell.close(surface);
+                    }
+                    // Sal sends what a turn asked for as the next one begins, and the process
+                    // may outlive the loop: a surface not closed by then keeps the keyboard.
+                    self.stopping = true;
+                    // The next turn must come at once, not with the next event.
+                    glib::idle_add_local_once(|| {});
+                    return;
+                }
                 Input::Compositor => changed = true,
                 Input::Appearance(appearance) => {
                     self.icons.reset(ink(&appearance));
@@ -1963,6 +1996,23 @@ fn hot_corner_settings() -> Option<gio::Settings> {
         None::<&gio::SettingsBackend>,
         None,
     ))
+}
+
+/// The overview alone decides when it ends (`main.rs`), not the shared connections behind
+/// `gio::Settings`.
+fn outlive_the_buses() {
+    for bus in [gio::BusType::Session, gio::BusType::System] {
+        glib::spawn_future_local(async move {
+            match gio::bus_get_future(bus).await {
+                Ok(connection) => {
+                    connection.set_exit_on_close(false);
+                    // Once nothing held it, GDBus would make dconf another one.
+                    std::mem::forget(connection);
+                }
+                Err(error) => tracing::warn!(%error, ?bus, "no GDBus connection"),
+            }
+        });
+    }
 }
 
 /// The active workspace of each output, by connector.
@@ -2469,6 +2519,53 @@ mod tests {
             thumbs.open().is_some(),
             "a lock no watch can end does not keep the overview shut"
         );
+    }
+
+    #[test]
+    fn a_watch_that_comes_back_keeps_the_thumbnails() {
+        let image = Image::from_rgba8(1, 1, vec![0; 4]).expect("a transparent pixel");
+        // The watch comes back to a session that is unlocked, or that is locked and unlocks later.
+        for locked in [false, true] {
+            let mut thumbs = Thumbs::<u32, u32>::new();
+            thumbs.unwatch();
+            let opening = thumbs.open().expect("the bus read decides meanwhile");
+            assert!(thumbs.take(opening, Thumb::Window(1), image.clone()));
+            thumbs.close();
+            assert_eq!(thumbs.state.kept(), 0, "not kept while unwatched");
+            if locked {
+                thumbs.lock();
+                assert_eq!(thumbs.open(), None, "locked");
+            }
+            thumbs.unlock();
+            let opening = thumbs.open().expect("unlocked");
+            assert!(thumbs.take(opening, Thumb::Window(1), image.clone()));
+            thumbs.close();
+            assert_eq!(thumbs.state.kept(), 1, "kept once watched again");
+        }
+    }
+
+    #[test]
+    fn an_opening_that_missed_the_watch_leaves_no_thumbnail() {
+        let image = Image::from_rgba8(1, 1, vec![0; 4]).expect("a transparent pixel");
+        // The watch goes before the opening, or during it; it is back before the overview hides.
+        for before in [false, true] {
+            let mut thumbs = Thumbs::<u32, u32>::new();
+            if before {
+                thumbs.unwatch();
+            }
+            let opening = thumbs.open().expect("not locked");
+            assert!(thumbs.take(opening, Thumb::Window(1), image.clone()));
+            if !before {
+                thumbs.unwatch();
+            }
+            thumbs.unlock();
+            thumbs.close();
+            assert_eq!(thumbs.state.kept(), 0, "a lock may have gone unseen");
+            let opening = thumbs.open().expect("unlocked");
+            assert!(thumbs.take(opening, Thumb::Window(1), image.clone()));
+            thumbs.close();
+            assert_eq!(thumbs.state.kept(), 1, "the next opening was watched");
+        }
     }
 
     #[test]

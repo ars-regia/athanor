@@ -29,6 +29,7 @@ use zbus::fdo::DBusProxy;
 use zbus::proxy::{Builder, CacheProperties, MethodFlags};
 use zbus::Connection;
 
+use crate::client::{Client, Next};
 use crate::mirror::{self, Snapshot, Source, TIMEOUT};
 use crate::props::{self, Props};
 use crate::runtime::{Bus, Buses};
@@ -284,8 +285,8 @@ async fn resolve_art(url: &str) -> Option<Art> {
     Some(Art::Data(bytes.into()))
 }
 
-/// Starts the model on `handle`'s runtime. The receiver ends when the model does: without the
-/// session bus it publishes a settled, empty state and ends.
+/// Starts the model on `handle`'s runtime. The receiver ends when the model does. While there is
+/// no session bus the state is settled and empty, and a command is refused.
 pub fn spawn(
     handle: &Handle,
     buses: Buses,
@@ -309,15 +310,36 @@ fn spawn_with(
     let (commands, command_rx) = mpsc::unbounded_channel();
     let model = handle.clone();
     handle.spawn(async move {
-        let connection = match buses.connection(Bus::Session).await {
-            Ok(connection) => connection,
-            Err(err) => {
-                tracing::warn!(error = %err, "no session bus; the media controls are hidden");
-                state.send_modify(|state| state.settled = true);
-                return;
+        let mut client = Client::new(buses, Bus::Session, command_rx);
+        let mut refused: u32 = 0;
+        loop {
+            match client.connect().await {
+                Next::Connection(connection) => {
+                    let model = run(
+                        &model,
+                        connection,
+                        &state,
+                        &mut client,
+                        &mut refused,
+                        call_timeout,
+                    );
+                    if !model.await {
+                        return;
+                    }
+                    tracing::warn!("the session bus closed; the media controls are hidden");
+                }
+                // Choosing a player is no call.
+                Next::Refused(MediaCommand::Choose(_)) => {}
+                Next::Refused(_) => refused = refused.saturating_add(1),
+                Next::Away => {}
+                Next::Ended => return,
             }
-        };
-        run(&model, connection, state, command_rx, call_timeout).await;
+            state.send_replace(MediaState {
+                refused,
+                settled: true,
+                ..MediaState::default()
+            });
+        }
     });
     (rx, commands)
 }
@@ -388,19 +410,20 @@ async fn follow_listed(
     turned_away
 }
 
+/// The model on one connection: whether it goes on with a new one, once this one closed.
 async fn run(
     handle: &Handle,
     connection: Connection,
-    state: watch::Sender<MediaState>,
-    mut commands: mpsc::UnboundedReceiver<MediaCommand>,
+    state: &watch::Sender<MediaState>,
+    client: &mut Client<MediaCommand>,
+    refused: &mut u32,
     call_timeout: Duration,
-) {
+) -> bool {
     let dbus = match DBusProxy::new(&connection).await {
         Ok(dbus) => dbus,
         Err(err) => {
             tracing::warn!(error = %err, "no bus proxy; the media controls are hidden");
-            state.send_modify(|state| state.settled = true);
-            return;
+            return true;
         }
     };
     // Subscribe before listing, so no player falls between the two.
@@ -408,15 +431,13 @@ async fn run(
         Ok(owners) => owners,
         Err(err) => {
             tracing::warn!(error = %err, "no name owner changes; the media controls are hidden");
-            state.send_modify(|state| state.settled = true);
-            return;
+            return true;
         }
     };
     let mut followed: BTreeMap<String, Followed> = BTreeMap::new();
     let mut turned_away = follow_listed(&dbus, handle, &connection, &mut followed).await;
     let mut chosen: Option<String> = None;
-    let mut refused = 0;
-    let mut last = read_state(&mut followed, &mut chosen, refused).await;
+    let mut last = read_state(&mut followed, &mut chosen, *refused).await;
     state.send_replace(last.clone());
     // Commands wait here while one runs. A new seek replaces a waiting one, so a drag of a
     // seek bar ends on its last position and the player is not asked for every step.
@@ -427,7 +448,11 @@ async fn run(
         let mut freed = false;
         tokio::select! {
             change = owners.next() => {
-                let Some(change) = change else { return };
+                let Some(change) = change else {
+                    let lost = waiting.len().saturating_add(usize::from(running.is_some()));
+                    *refused = refused.saturating_add(u32::try_from(lost).unwrap_or(u32::MAX));
+                    return true;
+                };
                 match change.args() {
                     Ok(args) if is_player(args.name().as_str()) => {
                         if args.new_owner().is_some() {
@@ -445,8 +470,8 @@ async fn run(
                     freed = followed.remove(&name).is_some();
                 }
             }
-            command = commands.recv() => match command {
-                None => return,
+            command = client.command() => match command {
+                None => return false,
                 Some(MediaCommand::Choose(name)) => {
                     if followed.contains_key(&name) {
                         chosen = Some(name);
@@ -473,7 +498,7 @@ async fn run(
                 running = None;
                 if let Err(err) = result {
                     tracing::warn!(error = %err, "a media player refused or did not answer");
-                    refused += 1;
+                    *refused = refused.saturating_add(1);
                 }
             }
         }
@@ -489,7 +514,7 @@ async fn run(
         if !relevant {
             continue;
         }
-        let next = read_state(&mut followed, &mut chosen, refused).await;
+        let next = read_state(&mut followed, &mut chosen, *refused).await;
         last = next.clone();
         state.send_if_modified(|state| {
             let changed = *state != next;
@@ -1340,5 +1365,65 @@ mod tests {
             rig.log.lock().unwrap().calls,
             ["a PlayPause", "a Seek 3", "a Next"]
         );
+    }
+
+    /// The model on buses it can open again, with the player `a` shown.
+    async fn reopening() -> (Rig, Buses, Connection) {
+        let log = Shared::default();
+        let bus = TestBus::start();
+        let player = serve_player(&bus, "a", fake("a", &log)).await;
+        let buses = Buses::at(Handle::current(), &bus.address);
+        let (states, commands) = spawn(&Handle::current(), buses.clone());
+        let mut rig = Rig {
+            _client: buses.connection(Bus::Session).await.expect("connection"),
+            bus,
+            states,
+            commands,
+            log,
+        };
+        wait_for(&mut rig.states, |state| {
+            state.settled && state.players.len() == 1
+        })
+        .await;
+        (rig, buses, player)
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn media_shows_no_player_once_its_connection_closes_and_the_player_again_after() {
+        let (mut rig, buses, _player) = reopening().await;
+        rig.log.lock().unwrap().refuse.push("Next");
+        rig.commands.send(MediaCommand::Next).unwrap();
+        wait_for(&mut rig.states, |state| state.refused == 1).await;
+        testbus::cut(&buses, Bus::Session).await;
+        let away = wait_for(&mut rig.states, |state| state.players.is_empty()).await;
+        assert!(away.settled && away.current.is_none(), "{away:?}");
+        assert_eq!(away.refused, 1);
+        let back = wait_for(&mut rig.states, |state| {
+            state
+                .players
+                .first()
+                .is_some_and(|player| player.track.is_some())
+        })
+        .await;
+        assert_eq!(back.refused, 1, "the count never goes back");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_command_sent_without_a_bus_is_counted_and_never_sent_later() {
+        let (mut rig, buses, _player) = reopening().await;
+        testbus::cut(&buses, Bus::Session).await;
+        wait_for(&mut rig.states, |state| state.players.is_empty()).await;
+        rig.commands.send(MediaCommand::PlayPause).unwrap();
+        wait_for(&mut rig.states, |state| state.refused == 1).await;
+        wait_for(&mut rig.states, |state| {
+            state
+                .players
+                .first()
+                .is_some_and(|player| player.track.is_some())
+        })
+        .await;
+        rig.commands.send(MediaCommand::Next).unwrap();
+        until(&rig.log, |log| !log.calls.is_empty()).await;
+        assert_eq!(rig.log.lock().unwrap().calls, ["a Next"]);
     }
 }

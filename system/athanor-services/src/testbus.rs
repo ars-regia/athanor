@@ -19,6 +19,7 @@ use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
 use crate::mirror::Snapshot;
 use crate::props::Objects;
+use crate::runtime::{Bus, Buses};
 
 /// The interface of the test service's objects.
 pub const INTERFACE: &str = "os.athanor.Test1";
@@ -130,6 +131,19 @@ async fn connect(
         .await
         .unwrap_or_else(|_| panic!("the {what} did not connect in time"))
         .unwrap_or_else(|err| panic!("the {what} did not connect: {err}"))
+}
+
+/// Closes the connection `buses` hold to `bus`, as a bus that drops one client does: the bus
+/// itself stays up.
+pub async fn cut(buses: &Buses, bus: Bus) {
+    let connection = buses.connection(bus).await.expect("a connection to close");
+    tokio::time::timeout(WAIT, connection.clone().close())
+        .await
+        .expect("the connection closed in time")
+        .expect("closed");
+    tokio::time::timeout(WAIT, connection.closed())
+        .await
+        .expect("the connection is over in time");
 }
 
 struct Stalled;

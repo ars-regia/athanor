@@ -10,7 +10,9 @@
 //! with GLib's main context in it. A call, a lock and SIGTERM reach the main thread over
 //! bounded channels, which tasks of GLib's context drain into the surfaces' queue. Without the
 //! compositor's grant the overview keeps its name, answers every call with an error and opens
-//! nothing (failure behaviour of section 2). SIGTERM ends it with success.
+//! nothing (failure behaviour of section 2). SIGTERM ends it with success. When the session bus
+//! closes, it shows nothing, waits for the bus and ends with a failure, so that systemd starts it
+//! again once.
 
 mod surface;
 
@@ -22,13 +24,15 @@ use std::time::Duration;
 
 use athanor_overview::{bus, confine, i18n};
 use athanor_sal::{driver, Image};
+use athanor_services::logind;
+use athanor_services::runtime::{Bus, Buses};
 use athanor_style::appearance::Watch;
 use athanor_sulphur_client::glib_loop::GlibSource;
 use athanor_sulphur_client::Client;
 use athanor_unit::dirs::Dirs;
 use athanor_unit::{crash_loop, journal, notify, sandbox};
-use tokio::signal::unix::{signal, SignalKind};
-use tokio::sync::mpsc;
+use tokio::signal::unix::{signal, Signal, SignalKind};
+use tokio::sync::{mpsc, oneshot};
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::{Connection, Dispatch, QueueHandle};
@@ -126,39 +130,35 @@ fn main() -> ExitCode {
     }
     let (calls, mut call_rx) = mpsc::channel(bus::CALLS);
     // Taken before anything else runs, so that a second instance ends here (NameTaken).
-    let session = match runtime.block_on(bus::serve(calls, grant)) {
+    let buses = Buses::new(runtime.handle().clone());
+    let session = match runtime.block_on(bus::serve(calls, grant, buses.clone())) {
         Ok(session) => session,
         Err(error) => {
             tracing::error!(%error, "cannot serve {} on the session bus", bus::NAME);
             return ExitCode::FAILURE;
         }
     };
-    let mut terminate = match runtime.block_on(async { signal(SignalKind::terminate()) }) {
+    let terminate = match runtime.block_on(async { signal(SignalKind::terminate()) }) {
         Ok(terminate) => terminate,
         Err(error) => {
             tracing::error!(%error, "cannot listen for SIGTERM");
             return ExitCode::FAILURE;
         }
     };
+    let (shown, stopped) = oneshot::channel::<()>();
+    let served = served(session.clone(), terminate, buses.clone(), shown);
     if ungranted {
         if let Err(error) = notify::notify_ready() {
             tracing::warn!(%error, "cannot tell systemd the overview is ready");
         }
         // Keeps the name and refuses every call until systemd stops it.
-        runtime.block_on(terminate.recv());
-        drop(session);
+        drop((connection, session));
+        let code = runtime.block_on(served);
         runtime.shutdown_timeout(Duration::from_secs(1));
-        return ExitCode::SUCCESS;
+        return code;
     }
-    let (locks, mut lock_rx) = mpsc::channel(1);
-    runtime.spawn(bus::watch_lock(locks));
-    let (stop, mut stop_rx) = mpsc::channel::<()>(1);
-    runtime.spawn(async move {
-        terminate.recv().await;
-        if stop.send(()).await.is_err() {
-            tracing::debug!("SIGTERM after the surfaces stopped");
-        }
-    });
+    let served = runtime.spawn(served);
+    let mut locked = logind::follow_locked(runtime.handle(), buses);
 
     let glib = match GlibSource::new() {
         Ok(glib) => glib,
@@ -175,15 +175,13 @@ fn main() -> ExitCode {
             while let Some(call) = call_rx.recv().await {
                 inputs.borrow_mut().push(Input::Call(call));
             }
-            inputs
-                .borrow_mut()
-                .push(Input::Fail(format!("{} is not served", bus::NAME)));
         });
     }
     {
         let inputs = inputs.clone();
         context.spawn_local(async move {
-            while let Some(lock) = lock_rx.recv().await {
+            while locked.changed().await.is_ok() {
+                let lock = bus::Lock::from_hint(*locked.borrow_and_update());
                 inputs.borrow_mut().push(Input::Lock(lock));
             }
         });
@@ -191,9 +189,9 @@ fn main() -> ExitCode {
     {
         let inputs = inputs.clone();
         context.spawn_local(async move {
-            if stop_rx.recv().await.is_some() {
-                inputs.borrow_mut().push(Input::Stop);
-            }
+            // Its sender is only dropped.
+            stopped.await.ok();
+            inputs.borrow_mut().push(Input::Stop);
         });
     }
     let client = match Client::connect_wayland(&connection) {
@@ -234,13 +232,34 @@ fn main() -> ExitCode {
         clear,
     );
     let result = driver::run_with_both(overview, glib, watch);
-    runtime.shutdown_timeout(Duration::from_secs(1));
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
+    // Nothing reads the compositor any more: its events would only pile up.
+    drop(connection);
+    let code = match result {
+        Ok(()) => runtime.block_on(served).unwrap_or_else(|error| {
+            tracing::error!(%error, "the overview's bus task failed");
+            ExitCode::FAILURE
+        }),
         Err(error) => {
             tracing::error!(%error, "the overview stopped");
             ExitCode::FAILURE
         }
+    };
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    code
+}
+
+/// Holds the overview's name on `session` until SIGTERM, which ends the overview with success at
+/// any time, or until the session bus closed and is back, which ends it with a failure. In both
+/// cases the end of `shown` ends the surfaces first.
+async fn served(
+    session: zbus::Connection,
+    mut terminate: Signal,
+    buses: Buses,
+    shown: oneshot::Sender<()>,
+) -> ExitCode {
+    tokio::select! {
+        _ = terminate.recv() => ExitCode::SUCCESS,
+        () = buses.hold(session, Bus::Session, shown) => ExitCode::FAILURE,
     }
 }
 
