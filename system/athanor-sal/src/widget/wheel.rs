@@ -60,7 +60,11 @@ mod tests {
     #[test]
     fn the_wheel_steps_come_from_value120_or_the_discrete_count() {
         assert_eq!(super::steps(120, 1), 120);
-        assert_eq!(super::steps(-60, -1), -60, "a high resolution wheel's half step");
+        assert_eq!(
+            super::steps(-60, -1),
+            -60,
+            "a high resolution wheel's half step"
+        );
         assert_eq!(super::steps(0, -2), -240);
         assert_eq!(super::steps(0, 0), 0, "a touchpad");
     }
@@ -81,10 +85,18 @@ mod tests {
         };
         assert_eq!(wheel, Some(up));
         assert_eq!(ui.pointer_wheel(x, y, 0, 0), None);
-        assert_eq!(ui.pointer_wheel(-50.0, -50.0, 0, 120), None, "nothing under it");
+        assert_eq!(
+            ui.pointer_wheel(-50.0, -50.0, 0, 120),
+            None,
+            "nothing under it"
+        );
         let middle = ui.pointer_press(x, y, PointerButton::Middle);
         assert_eq!(middle, Some(Event::MiddleClick(button)));
-        assert_eq!(ui.focus(), None, "the middle button does not focus a button");
+        assert_eq!(
+            ui.focus(),
+            None,
+            "the middle button does not focus a button"
+        );
         let f = ui.widget(field).rect;
         let pasted = ui.pointer_press(f.x + 1.0, f.y + 1.0, PointerButton::Middle);
         assert_eq!(pasted, None, "a field pastes the primary selection instead");
@@ -101,19 +113,37 @@ mod tests {
         ui.layout();
         let at = |ui: &Ui, id| (ui.widget(id).rect.x + 1.0, ui.widget(id).rect.y + 1.0);
         let (x, y) = at(&ui, item);
-        let step = |dx, dy| Some(Event::Wheel { widget: item, dx, dy });
+        let step = |dx, dy| {
+            Some(Event::Wheel {
+                widget: item,
+                dx,
+                dy,
+            })
+        };
         for _ in 0..3 {
             assert_eq!(ui.pointer_wheel(x, y, 0, 30), None, "a quarter of a notch");
         }
-        assert_eq!(ui.pointer_wheel(x, y, 0, 30), step(0, 1), "one notch, one step");
+        assert_eq!(
+            ui.pointer_wheel(x, y, 0, 30),
+            step(0, 1),
+            "one notch, one step"
+        );
         assert_eq!(ui.pointer_wheel(x, y, 90, 0), None);
-        assert_eq!(ui.pointer_wheel(x, y, 270, -30), step(3, 0), "each axis keeps its own");
+        assert_eq!(
+            ui.pointer_wheel(x, y, 270, -30),
+            step(3, 0),
+            "each axis keeps its own"
+        );
         assert_eq!(ui.pointer_wheel(x, y, 0, -90), step(0, -1));
         ui.pointer_wheel(x, y, 0, 90);
         let (ox, oy) = at(&ui, other);
         ui.pointer_motion(ox, oy);
         ui.pointer_motion(x, y);
-        assert_eq!(ui.pointer_wheel(x, y, 0, 30), None, "the rest went with the pointer");
+        assert_eq!(
+            ui.pointer_wheel(x, y, 0, 30),
+            None,
+            "the rest went with the pointer"
+        );
         ui.pointer_wheel(x, y, 0, 60);
         ui.pointer_leave();
         assert_eq!(ui.pointer_wheel(x, y, 0, 30), None, "and with the surface");

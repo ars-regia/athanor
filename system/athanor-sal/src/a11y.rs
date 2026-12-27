@@ -2,7 +2,7 @@
 //! the same paths as the keyboard and the pointer.
 
 use crate::focus::list_stop;
-use crate::widget::{Event, Kind, Mark, Priority, RootRole, Ui, WidgetId};
+use crate::widget::{Event, Kind, Mark, Priority, RootRole, Ui, WidgetId, WindowButton};
 use accesskit::{
     Action, ActionData, ActionRequest, HasPopup, Live, Node, NodeId, Orientation, Rect, Role,
     TextPosition, TextSelection, Toggled, TreeId, TreeInfo, TreeUpdate,
@@ -10,45 +10,36 @@ use accesskit::{
 use std::ops::Range;
 use std::sync::Mutex;
 
-/// The bits of a node id below which its widget's slot lies.
-const SLOT_BITS: u32 = 24;
-/// The bits of a node id below which its widget's slot and generation lie: the line of a text
-/// run lies above, and the announcement's bit 63 above that.
+/// The bits of a node id below which its widget's number lies: the line of a text run lies above,
+/// and the announcement's bit 63 above that.
 const WIDGET_BITS: u32 = 40;
 
-/// The AccessKit node id of a widget: its slot, and the low 16 bits of its generation above,
-/// so that a node an assistive technology cached for a widget since removed names no widget,
-/// also once another widget takes the slot: the slot is retired before those bits come back
-/// (`Widgets::free`).
-pub fn node_id(id: WidgetId) -> NodeId {
-    NodeId(u64::from(id.0) | u64::from(id.1 & 0xffff) << SLOT_BITS)
+/// The AccessKit node id of a widget: a number no other widget of the program had before it, but
+/// the one of the same item before its view was drawn again ([`Ui::set_key`]). So the item keeps
+/// its node wherever it moves, and a node an assistive technology cached for one since removed
+/// names no widget. The root's is always 0.
+pub fn node_id(ui: &Ui, id: WidgetId) -> NodeId {
+    ui.widget(id).node
 }
 
 /// The node of line `line` of a field's text, beside the widgets' ids: a single-line field has
 /// one line, a text area one per line as it is seen.
 // ponytail: 23 bits of line, past 8 million lines a run would reach the announcement's bit.
-pub fn text_run_id(id: WidgetId, line: usize) -> NodeId {
-    NodeId(node_id(id).0 | (line as u64 + 1) << WIDGET_BITS)
+pub fn text_run_id(ui: &Ui, id: WidgetId, line: usize) -> NodeId {
+    NodeId(node_id(ui, id).0 | (line as u64 + 1) << WIDGET_BITS)
 }
 
-/// The widget `node` names, while it is the one the node was published for: `None` for a node
-/// of a text run or of the announcement, past the arena, or once the widget was removed,
-/// whatever took its slot since.
-fn widget_of(ui: &Ui, node: NodeId) -> Option<WidgetId> {
-    if node.0 >> WIDGET_BITS != 0 {
-        return None;
-    }
-    let index = (node.0 & ((1 << SLOT_BITS) - 1)) as u32;
-    let generation = ui.widgets.generation(index as usize)?;
-    let id = WidgetId(index, generation);
-    (node_id(id) == node).then_some(id)
+/// The widget `node` names, which stands for what the node was published for: `None` for a node
+/// of a text run or of the announcement, an unknown one, or once that item was removed.
+pub(crate) fn widget_of(ui: &Ui, node: NodeId) -> Option<WidgetId> {
+    ui.ids().find(|&id| node_id(ui, id) == node)
 }
 
 /// The node of a list row's label, beside the widgets' ids: a row is neither a label nor a field
 /// and has no text runs, so it takes the id of a first one.
 #[cfg(test)]
-pub fn row_label_id(id: WidgetId) -> NodeId {
-    text_run_id(id, 0)
+pub fn row_label_id(ui: &Ui, id: WidgetId) -> NodeId {
+    text_run_id(ui, id, 0)
 }
 
 /// The node of the root's announcement ([`Ui::announce`]), beside the widgets' ids and their
@@ -79,9 +70,7 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
         | Kind::Island { .. }
         | Kind::Inline { .. }
         | Kind::CenterBox
-        | Kind::Fixed { .. } => {
-            Node::new(Role::GenericContainer)
-        }
+        | Kind::Fixed { .. } => Node::new(Role::GenericContainer),
         // GTK's calendar reaches AT-SPI as an unnamed panel, which AccessKit's Group is; a
         // GenericContainer would leave no node at all (accesskit_consumer, filters.rs).
         Kind::Calendar(_) => Node::new(Role::Group),
@@ -152,7 +141,13 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
         }
         Kind::WindowButton(button) => {
             let mut node = Node::new(Role::Button);
-            node.set_label(button.name());
+            let names = &ui.control_names;
+            let (name, does) = match button {
+                WindowButton::Minimize => (&names.minimize, &names.minimize_description),
+                WindowButton::Close => (&names.close, &names.close_description),
+            };
+            node.set_label(name.as_str());
+            node.set_description(does.as_str());
             node.add_action(Action::Click);
             node
         }
@@ -428,7 +423,7 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
     // The selected row of a list stands for the widget while it has the focus: a field that
     // moves the selection of the list under it, as a combo box's entry.
     if let Some(row) = ui.active_descendant(id) {
-        node.set_active_descendant(node_id(row));
+        node.set_active_descendant(node_id(ui, row));
     }
     let sensitive = ui.is_sensitive(id);
     // A list is focusable as GTK's ListBox is, while it has a row to take the focus.
@@ -454,19 +449,19 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
     }
     node.set_bounds(bounds(ui, id, scale));
     let shown = widget.children.iter().filter(|&&c| ui.shown(c));
-    let mut children: Vec<NodeId> = shown.map(|&c| node_id(c)).collect();
-    children.extend((0..shown_labels(ui, id).len()).map(|n| text_run_id(id, n)));
+    let mut children: Vec<NodeId> = shown.map(|&c| node_id(ui, c)).collect();
+    children.extend((0..shown_labels(ui, id).len()).map(|n| text_run_id(ui, id, n)));
     if let Kind::Label(_) | Kind::TimeField(_) = &widget.kind {
-        children.push(text_run_id(id, 0));
+        children.push(text_run_id(ui, id, 0));
     }
     if let Kind::Field(field) | Kind::TextArea(field) = &widget.kind {
         let lines = field.line_ranges();
-        children.extend((0..lines.len()).map(|n| text_run_id(id, n)));
-        children.extend((0..ui.field_aids(id).len()).map(|n| aid_id(id, n)));
+        children.extend((0..lines.len()).map(|n| text_run_id(ui, id, n)));
+        children.extend((0..ui.field_aids(id).len()).map(|n| aid_id(ui, id, n)));
         // The caret, which AT-SPI's caret offset gives and Orca reads the line of.
         if let Some((anchor, focus)) = field.selection() {
             let text = field.text();
-            let at = |index| text_position(id, &text, &lines, index);
+            let at = |index| text_position(ui, id, &text, &lines, index);
             node.set_text_selection(TextSelection {
                 anchor: at(anchor),
                 focus: at(focus),
@@ -492,7 +487,7 @@ fn text_runs(ui: &Ui, id: WidgetId, scale: f64) -> Vec<(NodeId, Node)> {
         // ponytail: every run has its widget's bounds; the line's own, when a screen reader
         // asks where a character is.
         run.set_bounds(bounds(ui, id, scale));
-        (text_run_id(id, n), run)
+        (text_run_id(ui, id, n), run)
     };
     match &ui.widget(id).kind {
         Kind::Label(text) => vec![run(0, text.as_str())],
@@ -514,14 +509,14 @@ const AID_LINES: usize = 1 << 22;
 
 /// The node of aid `n` of trusted password field `id` (`Ui::field_aids`): 0 is its eye, 1 its
 /// Caps Lock warning.
-pub fn aid_id(id: WidgetId, n: usize) -> NodeId {
-    text_run_id(id, AID_LINES.saturating_add(n))
+pub fn aid_id(ui: &Ui, id: WidgetId, n: usize) -> NodeId {
+    text_run_id(ui, id, AID_LINES.saturating_add(n))
 }
 
 /// The trusted password field whose eye `node` is ([`aid_id`]), while it shows it.
 fn eye_of(ui: &Ui, node: NodeId) -> Option<WidgetId> {
     let field = widget_of(ui, NodeId(node.0 & ((1 << WIDGET_BITS) - 1)))?;
-    (aid_id(field, 0) == node && ui.is_trusted_field(field)).then_some(field)
+    (aid_id(ui, field, 0) == node && ui.is_trusted_field(field)).then_some(field)
 }
 
 /// The aids of trusted password field `id` inside it, where GTK's PasswordEntry holds its peek
@@ -553,7 +548,7 @@ fn aids(ui: &Ui, id: WidgetId, scale: f64) -> Vec<(NodeId, Node)> {
             x1: f64::from(r.x + r.w) * scale,
             y1: f64::from(r.y + r.h) * scale,
         });
-        (aid_id(id, n), image)
+        (aid_id(ui, id, n), image)
     })
     .collect()
 }
@@ -594,7 +589,7 @@ fn row_labels(ui: &Ui, id: WidgetId, scale: f64) -> Vec<(NodeId, Node)> {
             let mut label = Node::new(Role::Label);
             label.set_value(text);
             label.set_bounds(bounds(ui, id, scale));
-            (text_run_id(id, n), label)
+            (text_run_id(ui, id, n), label)
         })
         .collect()
 }
@@ -612,12 +607,18 @@ fn has_row_label(ui: &Ui, id: WidgetId) -> bool {
 
 /// Byte `index` of field `id`'s `text`, split in `lines` as its runs, as a run and a character
 /// in it: the line that holds the index, or the last line for the end of the text.
-fn text_position(id: WidgetId, text: &str, lines: &[Range<usize>], index: usize) -> TextPosition {
+fn text_position(
+    ui: &Ui,
+    id: WidgetId,
+    text: &str,
+    lines: &[Range<usize>],
+    index: usize,
+) -> TextPosition {
     let line = lines.iter().position(|r| r.contains(&index));
     let line = line.unwrap_or(lines.len().saturating_sub(1));
     let start = lines.get(line).map_or(0, |r| r.start);
     TextPosition {
-        node: text_run_id(id, line),
+        node: text_run_id(ui, id, line),
         character_index: text.get(start..index).map_or(0, |s| s.chars().count()),
     }
 }
@@ -657,7 +658,7 @@ pub fn tree_updates(ui: &mut Ui, scale: f64, hears: bool) -> Vec<TreeUpdate> {
     let mut updates = Vec::with_capacity(2);
     if let Some(live) = announcement(ui, scale).filter(|_| hears) {
         let mut update = tree_update(ui, scale);
-        let root = node_id(Ui::ROOT);
+        let root = node_id(ui, Ui::ROOT);
         for (_, node) in update.nodes.iter_mut().filter(|(id, _)| *id == root) {
             node.push_child(ANNOUNCEMENT);
         }
@@ -675,7 +676,7 @@ pub fn tree_updates(ui: &mut Ui, scale: f64, hears: bool) -> Vec<TreeUpdate> {
 /// `node_updated`). Dropping the adapter alone unregisters none of them.
 pub fn withdrawn(ui: &Ui, scale: f64) -> TreeUpdate {
     let mut update = tree_update(ui, scale);
-    let root = node_id(Ui::ROOT);
+    let root = node_id(ui, Ui::ROOT);
     for (_, node) in update.nodes.iter_mut().filter(|(id, _)| *id == root) {
         node.set_hidden();
     }
@@ -741,20 +742,20 @@ pub fn rejoining(ui: &mut Ui, scale: f64) -> TreeUpdate {
 /// update adds it (`accesskit_atspi_common`, `adapter.rs`, `add_node`), so one pending as a
 /// surface opens is heard at its first publication.
 pub fn tree_update(ui: &Ui, scale: f64) -> TreeUpdate {
-    let mut tree = TreeInfo::new(node_id(Ui::ROOT));
+    let mut tree = TreeInfo::new(node_id(ui, Ui::ROOT));
     tree.toolkit_name = Some("athanor-sal".into());
     tree.toolkit_version = Some(env!("CARGO_PKG_VERSION").into());
     let shown = || ui.ids().filter(|&id| ui.is_visible(id));
     TreeUpdate {
         nodes: shown()
-            .map(|id| (node_id(id), node(ui, id, scale)))
+            .map(|id| (node_id(ui, id), node(ui, id, scale)))
             .chain(shown().flat_map(|id| text_runs(ui, id, scale)))
             .chain(shown().flat_map(|id| row_labels(ui, id, scale)))
             .chain(shown().flat_map(|id| aids(ui, id, scale)))
             .collect(),
         tree: Some(tree),
         tree_id: TreeId::ROOT,
-        focus: node_id(ui.focus().unwrap_or(Ui::ROOT)),
+        focus: node_id(ui, ui.focus().unwrap_or(Ui::ROOT)),
     }
 }
 
@@ -765,7 +766,7 @@ pub fn missing(ui: &Ui, update: &TreeUpdate) -> Vec<WidgetId> {
     ui.ids()
         .filter(|&id| ui.is_visible(id))
         .filter(|&id| {
-            let Some((_, node)) = update.nodes.iter().find(|(n, _)| *n == node_id(id)) else {
+            let Some((_, node)) = update.nodes.iter().find(|(n, _)| *n == node_id(ui, id)) else {
                 return true;
             };
             node.role() == Role::Unknown
@@ -778,7 +779,7 @@ pub fn missing(ui: &Ui, update: &TreeUpdate) -> Vec<WidgetId> {
 impl Ui {
     /// Carries out an assistive technology's request on the widget it names, unless it is
     /// hidden or insensitive. A request for a node of a widget since removed is refused, and
-    /// logged: it never reaches the widget that took the slot ([`node_id`]).
+    /// logged: it never reaches another item ([`node_id`]).
     pub(crate) fn do_action(&mut self, request: &ActionRequest) -> Option<Event> {
         if let Some(field) = eye_of(self, request.target_node) {
             if request.action == Action::Click && self.is_visible(field) && self.is_sensitive(field)
@@ -789,10 +790,11 @@ impl Ui {
             return None;
         }
         let Some(id) = widget_of(self, request.target_node) else {
-            let slot = request.target_node.0 & ((1 << SLOT_BITS) - 1);
-            if request.target_node.0 >> WIDGET_BITS == 0 && (slot as usize) < self.len() {
-                self.widgets
-                    .warn(format_args!("no action on slot {slot}: its widget was removed"));
+            let node = request.target_node.0;
+            if node >> WIDGET_BITS == 0 {
+                self.widgets.warn(format_args!(
+                    "no action on node {node}: its widget was removed"
+                ));
             }
             return None;
         };
@@ -852,16 +854,24 @@ mod tests {
         let label = |id: &&WidgetId| matches!(ui.widget(**id).kind, Kind::Label(_));
         let labels = visible.iter().filter(label).count();
         assert_eq!(update.nodes.len(), visible.len() + 1 + labels);
-        assert!(update.nodes.iter().all(|(n, _)| *n != node_id(hidden)));
+        assert!(update.nodes.iter().all(|(n, _)| *n != node_id(&ui, hidden)));
         assert_eq!(missing(&ui, &update), Vec::<WidgetId>::new());
 
         // The check notices a widget whose node is gone or nameless.
-        update.nodes.retain(|(n, _)| *n != node_id(row));
-        if let Some((_, node)) = update.nodes.iter_mut().find(|(n, _)| *n == node_id(field)) {
+        update.nodes.retain(|(n, _)| *n != node_id(&ui, row));
+        if let Some((_, node)) = update
+            .nodes
+            .iter_mut()
+            .find(|(n, _)| *n == node_id(&ui, field))
+        {
             node.clear_label();
         }
         assert_eq!(missing(&ui, &update), vec![row, field]);
-        if let Some((_, node)) = update.nodes.iter_mut().find(|(n, _)| *n == node_id(field)) {
+        if let Some((_, node)) = update
+            .nodes
+            .iter_mut()
+            .find(|(n, _)| *n == node_id(&ui, field))
+        {
             node.set_label(" ");
         }
         assert_eq!(missing(&ui, &update), vec![row, field]);
@@ -875,7 +885,10 @@ mod tests {
         let named = ui.picture(Ui::ROOT, pixel()?, "Hearth");
         ui.layout();
         let (decorates, named) = (node(&ui, decorates, 1.0), node(&ui, named, 1.0));
-        assert_eq!((decorates.role(), decorates.is_hidden()), (Role::Image, true));
+        assert_eq!(
+            (decorates.role(), decorates.is_hidden()),
+            (Role::Image, true)
+        );
         assert_eq!((named.role(), named.is_hidden()), (Role::Image, false));
         assert_eq!(named.label(), Some("Hearth"));
         Ok(())
@@ -899,7 +912,7 @@ mod tests {
 
         assert_eq!(
             update.tree.as_ref().map(|t| t.root),
-            Some(node_id(Ui::ROOT))
+            Some(node_id(ui, Ui::ROOT))
         );
         assert_eq!(node(Ui::ROOT).role(), Role::Window);
         assert_eq!(node(Ui::ROOT).label(), Some("Layout"));
@@ -963,13 +976,19 @@ mod tests {
             )
         };
         let (checked, off) = (Some(Toggled::True), Some(Toggled::False));
-        assert_eq!(read(check), (Role::CheckBox, Some("Check".into()), checked, true));
-        assert_eq!(read(switch), (Role::Switch, Some("Switch".into()), off, true));
+        assert_eq!(
+            read(check),
+            (Role::CheckBox, Some("Check".into()), checked, true)
+        );
+        assert_eq!(
+            read(switch),
+            (Role::Switch, Some("Switch".into()), off, true)
+        );
         assert_eq!(missing(&ui, &update), Vec::<WidgetId>::new());
         let click = ActionRequest {
             action: Action::Click,
             target_tree: TreeId::ROOT,
-            target_node: node_id(switch),
+            target_node: node_id(&ui, switch),
             data: None,
         };
         assert_eq!(ui.do_action(&click), Some(Event::Toggled(switch)));
@@ -987,7 +1006,7 @@ mod tests {
         ui.layout();
         let update = tree_update(&ui, 1.0);
         let node = |id| {
-            let found = update.nodes.iter().find(|(n, _)| *n == node_id(id));
+            let found = update.nodes.iter().find(|(n, _)| *n == node_id(&ui, id));
             found
                 .map(|(_, n)| n.clone())
                 .expect("a node for each widget shown")
@@ -1035,25 +1054,25 @@ mod tests {
                 .count()
         };
         assert_eq!(named("Wi-Fi"), 1);
-        let of = |update: &TreeUpdate, id| {
-            let found = update.nodes.iter().find(|(n, _)| *n == node_id(id));
+        let of = |ui: &Ui, update: &TreeUpdate, id| {
+            let found = update.nodes.iter().find(|(n, _)| *n == node_id(ui, id));
             found
                 .map(|(_, n)| n.clone())
                 .expect("a node for each widget shown")
         };
         let line = ui.widget(row).children[0];
-        let label = of(&update, line);
+        let label = of(&ui, &update, line);
         assert_eq!(
             (label.role(), label.value()),
             (Role::Label, Some("Connect to known networks"))
         );
-        assert!(switch.children().contains(&node_id(line)));
+        assert!(switch.children().contains(&node_id(&ui, line)));
         assert!(!label.supports_action(Action::Click) && !label.supports_action(Action::Focus));
         // The second line hidden, the switch is a plain one again: no description.
         ui.set_visible(line, false);
         ui.layout();
         let update = tree_update(&ui, 1.0);
-        assert_eq!(of(&update, row).description(), Some("Other"));
+        assert_eq!(of(&ui, &update, row).description(), Some("Other"));
         assert_eq!(missing(&ui, &update), Vec::<WidgetId>::new());
     }
 
@@ -1063,8 +1082,11 @@ mod tests {
         let column = ui.add(Ui::ROOT, Kind::Column);
         let old = ui.add(column, Kind::Button("Old".into()));
         ui.layout();
-        let cached = node_id(old);
-        assert!(tree_update(&ui, 1.0).nodes.iter().any(|(n, _)| *n == cached));
+        let cached = node_id(&ui, old);
+        assert!(tree_update(&ui, 1.0)
+            .nodes
+            .iter()
+            .any(|(n, _)| *n == cached));
         let click = |node| ActionRequest {
             action: Action::Click,
             target_tree: TreeId::ROOT,
@@ -1078,14 +1100,17 @@ mod tests {
         ui.layout();
         let published = tree_update(&ui, 1.0);
         assert_eq!(new.index(), old.index(), "the slot is reused");
-        assert_ne!(node_id(new), cached, "under another node");
+        assert_ne!(node_id(&ui, new), cached, "under another node");
         assert!(!published.nodes.iter().any(|(n, _)| *n == cached));
         assert_eq!(ui.do_action(&click(cached)), None);
         assert_ne!(ui.focus(), Some(new));
         // A request on the node published for the new button acts on it.
-        assert_eq!(ui.do_action(&click(node_id(new))), Some(Event::Clicked(new)));
+        assert_eq!(
+            ui.do_action(&click(node_id(&ui, new))),
+            Some(Event::Clicked(new))
+        );
         // A text run's node names no widget, whatever its slot.
-        assert_eq!(ui.do_action(&click(text_run_id(new, 0))), None);
+        assert_eq!(ui.do_action(&click(text_run_id(&ui, new, 0))), None);
     }
 
     #[test]
@@ -1093,7 +1118,7 @@ mod tests {
         let mut ui = Ui::new("Requests", Theme::default(), false);
         let column = ui.add(Ui::ROOT, Kind::Column);
         let first = ui.add(column, Kind::Button("First".into()));
-        let cached = node_id(first);
+        let cached = node_id(&ui, first);
         // 65,535 removals bring the slot's generation to the last whose low 16 bits are its own.
         let mut last = first;
         for _ in 0..u16::MAX {
@@ -1105,7 +1130,11 @@ mod tests {
         // The next removal would bring them back to the first widget's: the slot is retired.
         ui.remove_children(column);
         let next = ui.add(column, Kind::Button("Next".into()));
-        assert_ne!(next.index(), first.index(), "a retired slot holds no widget again");
+        assert_ne!(
+            next.index(),
+            first.index(),
+            "a retired slot holds no widget again"
+        );
         assert_eq!(widget_of(&ui, cached), None);
         ui.layout();
         let click = ActionRequest {
@@ -1115,7 +1144,7 @@ mod tests {
             data: None,
         };
         assert_eq!(ui.do_action(&click), None);
-        assert_eq!(widget_of(&ui, node_id(next)), Some(next));
+        assert_eq!(widget_of(&ui, node_id(&ui, next)), Some(next));
     }
 
     #[test]
@@ -1125,27 +1154,26 @@ mod tests {
         let button = ui.add(Ui::ROOT, Kind::Button("Button".into()));
         let field = ui.field(Ui::ROOT, "Field", "");
         ui.layout();
-        let request = |target: WidgetId, action, data| ActionRequest {
+        let request = |target_node, action, data| ActionRequest {
             action,
             target_tree: TreeId::ROOT,
-            target_node: node_id(target),
+            target_node,
             data,
         };
 
         // A widget that takes no focus, or a node that does not exist, leaves the focus alone.
         ui.set_focus(Some(button));
-        assert_eq!(ui.do_action(&request(label, Action::Click, None)), None);
-        assert_eq!(ui.do_action(&request(label, Action::Focus, None)), None);
-        assert_eq!(
-            ui.do_action(&request(WidgetId(ui.len() as u32, 0), Action::Click, None)),
-            None
-        );
+        let text = node_id(&ui, label);
+        assert_eq!(ui.do_action(&request(text, Action::Click, None)), None);
+        assert_eq!(ui.do_action(&request(text, Action::Focus, None)), None);
+        let none = NodeId((1 << WIDGET_BITS) - 1);
+        assert_eq!(ui.do_action(&request(none, Action::Click, None)), None);
         assert_eq!(ui.focus(), Some(button));
 
         // A value set from outside loses its control characters and its excess length.
         let value = format!("a\nb\u{7}\u{202E}{}", "x".repeat(2 * Ui::FIELD_MAX_CHARS));
         let set = request(
-            field,
+            node_id(&ui, field),
             Action::SetValue,
             Some(ActionData::Value(value.into())),
         );
@@ -1167,7 +1195,7 @@ mod tests {
             .widget(bar)
             .children
             .iter()
-            .filter_map(|&id| update.nodes.iter().find(|(n, _)| *n == node_id(id)))
+            .filter_map(|&id| update.nodes.iter().find(|(n, _)| *n == node_id(&ui, id)))
             .map(|(_, node)| node)
             .collect();
         let read: Vec<_> = parts
@@ -1189,6 +1217,28 @@ mod tests {
             described,
             [Some("Minimize the window"), Some("Close the window")]
         );
+
+        // In the application's language, set before the title bar is added or after.
+        ui.set_control_names(crate::ControlNames {
+            minimize: "Minimizza".into(),
+            minimize_description: "Minimizza la finestra".into(),
+            close: "Chiudi".into(),
+            close_description: "Chiudi la finestra".into(),
+            ..Default::default()
+        });
+        let update = tree_update(&ui, 1.0);
+        let read: Vec<_> = ui.widget(bar).children[1..]
+            .iter()
+            .filter_map(|&id| update.nodes.iter().find(|(n, _)| *n == node_id(&ui, id)))
+            .map(|(_, node)| (node.label(), node.description()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (Some("Minimizza"), Some("Minimizza la finestra")),
+                (Some("Chiudi"), Some("Chiudi la finestra")),
+            ]
+        );
     }
 
     #[test]
@@ -1205,7 +1255,7 @@ mod tests {
                     .find(|(n, _)| *n == id)
                     .and_then(|(_, node)| node.value().map(str::to_owned))
             };
-            (value(node_id(field)), value(text_run_id(field, 0)))
+            (value(node_id(ui, field)), value(text_run_id(ui, field, 0)))
         };
 
         // A preedit is not text yet; the commit is.
@@ -1217,7 +1267,7 @@ mod tests {
         let lengths = update
             .nodes
             .iter()
-            .find(|(n, _)| *n == text_run_id(field, 0))
+            .find(|(n, _)| *n == text_run_id(&ui, field, 0))
             .map(|(_, node)| node.character_lengths().to_vec());
         assert_eq!(lengths, Some(vec![3]));
     }
@@ -1233,22 +1283,43 @@ mod tests {
         ui.layout();
         let read = |ui: &Ui, id: WidgetId| {
             let n = node(ui, id, 1.0);
-            (n.role(), n.label().map(str::to_owned), n.toggled(), n.is_expanded())
+            (
+                n.role(),
+                n.label().map(str::to_owned),
+                n.toggled(),
+                n.is_expanded(),
+            )
         };
         assert_eq!(
             read(&ui, check),
-            (Role::MenuItemCheckBox, Some("Mute".into()), Some(Toggled::True), None)
+            (
+                Role::MenuItemCheckBox,
+                Some("Mute".into()),
+                Some(Toggled::True),
+                None
+            )
         );
         assert_eq!(
             read(&ui, radio),
-            (Role::MenuItemRadio, Some("Low".into()), Some(Toggled::False), None)
+            (
+                Role::MenuItemRadio,
+                Some("Low".into()),
+                Some(Toggled::False),
+                None
+            )
         );
-        assert_eq!(read(&ui, item), (Role::MenuItem, Some("More".into()), None, Some(false)));
+        assert_eq!(
+            read(&ui, item),
+            (Role::MenuItem, Some("More".into()), None, Some(false))
+        );
         assert_eq!(node(&ui, item, 1.0).has_popup(), Some(HasPopup::Menu));
         assert_eq!(ui.activate(item), None);
         let title = ui.widget(page).children[0];
         assert_eq!(read(&ui, item).3, Some(true));
-        assert_eq!(read(&ui, title), (Role::MenuItem, Some("More".into()), None, Some(true)));
+        assert_eq!(
+            read(&ui, title),
+            (Role::MenuItem, Some("More".into()), None, Some(true))
+        );
     }
 
     #[test]
@@ -1324,10 +1395,11 @@ mod tests {
         }
         assert_eq!(missing(&ui, &update), Vec::<WidgetId>::new());
 
+        let target_node = node_id(&ui, id);
         let request = |action, data| ActionRequest {
             action,
             target_tree: TreeId::ROOT,
-            target_node: node_id(id),
+            target_node,
             data,
         };
         let changed = Some(Event::Changed(id));
@@ -1423,43 +1495,95 @@ mod tests {
             node.text(0, -1).expect("the Text interface")
         };
         let mut ui = Ui::new("Schedule", Theme::default(), false);
-        let id = ui.time_entry(Ui::ROOT, &text, true, crate::Time { hour: 19, minute: 59 });
+        let id = ui.time_entry(
+            Ui::ROOT,
+            &text,
+            true,
+            crate::Time {
+                hour: 19,
+                minute: 59,
+            },
+        );
         ui.layout();
         assert_eq!(read(&ui, "Start"), (AtspiRole::Panel, None));
-        assert_eq!(read(&ui, "Hours"), (AtspiRole::SpinButton, Some((7.0, 1.0, 12.0))));
-        assert_eq!(read(&ui, "Minutes"), (AtspiRole::SpinButton, Some((59.0, 0.0, 59.0))));
+        assert_eq!(
+            read(&ui, "Hours"),
+            (AtspiRole::SpinButton, Some((7.0, 1.0, 12.0)))
+        );
+        assert_eq!(
+            read(&ui, "Minutes"),
+            (AtspiRole::SpinButton, Some((59.0, 0.0, 59.0)))
+        );
         assert_eq!(read(&ui, "PM").0, AtspiRole::Button);
         assert_eq!(shown(&ui, "Hours"), "7");
         assert_eq!(missing(&ui, &tree_update(&ui, 1.0)), Vec::<WidgetId>::new());
         ui.set_twelve_hour(id, false);
         ui.set_time(id, crate::Time { hour: 7, minute: 5 });
         ui.layout();
-        assert_eq!(read(&ui, "Hours"), (AtspiRole::SpinButton, Some((7.0, 0.0, 23.0))));
-        assert_eq!((shown(&ui, "Hours"), shown(&ui, "Minutes")), ("07".into(), "05".into()));
-        ui.set_time(id, crate::Time { hour: 19, minute: 59 });
+        assert_eq!(
+            read(&ui, "Hours"),
+            (AtspiRole::SpinButton, Some((7.0, 0.0, 23.0)))
+        );
+        assert_eq!(
+            (shown(&ui, "Hours"), shown(&ui, "Minutes")),
+            ("07".into(), "05".into())
+        );
+        ui.set_time(
+            id,
+            crate::Time {
+                hour: 19,
+                minute: 59,
+            },
+        );
         ui.layout();
 
         // The hours, the colon, the minutes, then AM/PM.
         let minutes = ui.widget(id).children[2];
         assert!(matches!(ui.widget(minutes).kind, Kind::TimeField(_)));
+        let target_node = node_id(&ui, minutes);
         let request = |action, data| ActionRequest {
             action,
             target_tree: TreeId::ROOT,
-            target_node: node_id(minutes),
+            target_node,
             data,
         };
         let changed = Some(Event::Changed(id));
         assert_eq!(ui.do_action(&request(Action::Increment, None)), changed);
-        assert_eq!(ui.time(id), Some(crate::Time { hour: 19, minute: 0 }), "wraps, no carry");
+        assert_eq!(
+            ui.time(id),
+            Some(crate::Time {
+                hour: 19,
+                minute: 0
+            }),
+            "wraps, no carry"
+        );
         assert_eq!(ui.do_action(&request(Action::Decrement, None)), changed);
-        assert_eq!(ui.time(id), Some(crate::Time { hour: 19, minute: 59 }));
+        assert_eq!(
+            ui.time(id),
+            Some(crate::Time {
+                hour: 19,
+                minute: 59
+            })
+        );
         let set = |v| request(Action::SetValue, Some(ActionData::NumericValue(v)));
         assert_eq!(ui.do_action(&set(30.0)), changed);
-        assert_eq!(ui.time(id), Some(crate::Time { hour: 19, minute: 30 }));
+        assert_eq!(
+            ui.time(id),
+            Some(crate::Time {
+                hour: 19,
+                minute: 30
+            })
+        );
         for refused in [60.0, -1.0, 2.5, f64::NAN] {
             assert_eq!(ui.do_action(&set(refused)), None, "{refused}");
         }
-        assert_eq!(ui.time(id), Some(crate::Time { hour: 19, minute: 30 }));
+        assert_eq!(
+            ui.time(id),
+            Some(crate::Time {
+                hour: 19,
+                minute: 30
+            })
+        );
     }
 
     #[test]
@@ -1491,7 +1615,7 @@ mod tests {
             let request = ActionRequest {
                 action,
                 target_tree: TreeId::ROOT,
-                target_node: node_id(id),
+                target_node: node_id(&ui, id),
                 data: Some(ActionData::NumericValue(10.0)),
             };
             assert_eq!(ui.do_action(&request), None, "{action:?}");
@@ -1535,14 +1659,14 @@ mod tests {
         assert!(n(list).supports_action(Action::Focus), "as GTK's");
         assert_eq!(
             n(list).children(),
-            rows.iter().map(|&r| node_id(r)).collect::<Vec<_>>()
+            rows.iter().map(|&r| node_id(&ui, r)).collect::<Vec<_>>()
         );
         // Each row holds its text as a label, as GTK's rows hold a GtkLabel.
-        assert_eq!(n(rows[0]).children(), [row_label_id(rows[0])]);
+        assert_eq!(n(rows[0]).children(), [row_label_id(&ui, rows[0])]);
         let label = update
             .nodes
             .iter()
-            .find(|(id, _)| *id == row_label_id(rows[0]))
+            .find(|(id, _)| *id == row_label_id(&ui, rows[0]))
             .map(|(_, node)| (node.role(), node.value()));
         assert_eq!(label, Some((Role::Label, Some("Apple"))));
         let read = |id: WidgetId| (n(id).role(), n(id).label(), n(id).is_selected());
@@ -1559,7 +1683,7 @@ mod tests {
         );
         assert_eq!(
             update.focus,
-            node_id(rows[5]),
+            node_id(&ui, rows[5]),
             "the focus is the selected row"
         );
 
@@ -1567,7 +1691,10 @@ mod tests {
         let content: f32 = rows.iter().map(|&r| ui.widget(r).rect.h).sum();
         let offset = f64::from(content - 100.0);
         assert_eq!(n(scroll).role(), Role::ScrollView);
-        assert!(n(scroll).clips_children(), "a hit test finds no row out of view");
+        assert!(
+            n(scroll).clips_children(),
+            "a hit test finds no row out of view"
+        );
         let scrolled = (
             n(scroll).scroll_y(),
             n(scroll).scroll_y_min(),
@@ -1575,28 +1702,31 @@ mod tests {
         );
         assert_eq!(scrolled, (Some(offset), Some(0.0), Some(offset)));
         assert!(ui.widget(rows[0]).rect.bottom() < ui.widget(scroll).rect.y);
-        assert!(update.nodes.iter().any(|(id, _)| *id == node_id(rows[0])));
+        assert!(update
+            .nodes
+            .iter()
+            .any(|(id, _)| *id == node_id(&ui, rows[0])));
         assert_eq!(missing(&ui, &update), Vec::<WidgetId>::new());
 
-        let request = |target: WidgetId, action| ActionRequest {
+        let request = |ui: &Ui, target: WidgetId, action| ActionRequest {
             action,
             target_tree: TreeId::ROOT,
-            target_node: node_id(target),
+            target_node: node_id(ui, target),
             data: None,
         };
         assert_eq!(
-            ui.do_action(&request(rows[0], Action::Click)),
+            ui.do_action(&request(&ui, rows[0], Action::Click)),
             Some(Event::Selected(rows[0]))
         );
         assert_eq!(ui.selected(list), Some(rows[0]));
-        assert_eq!(ui.do_action(&request(rows[3], Action::Focus)), None);
+        assert_eq!(ui.do_action(&request(&ui, rows[3], Action::Focus)), None);
         assert_eq!(
             (ui.focus(), ui.selected(list)),
             (Some(rows[3]), Some(rows[0]))
         );
         // The list's focus goes to its stop, the selected row once the focus has left it.
         ui.set_focus(None);
-        assert_eq!(ui.do_action(&request(list, Action::Focus)), None);
+        assert_eq!(ui.do_action(&request(&ui, list, Action::Focus)), None);
         assert_eq!(ui.focus(), Some(rows[0]));
     }
 
@@ -1613,18 +1743,18 @@ mod tests {
             found.map(|(_, node)| (node.role(), node.label(), node.value()))
         }
         assert_eq!(
-            label(&update, node_id(row)),
+            label(&update, node_id(&ui, row)),
             Some((Role::ListBoxOption, Some("Ada Lovelace, ada"), None))
         );
         // The text it shows stays the label inside it, as GTK's row keeps its GtkLabel.
         assert_eq!(
-            label(&update, row_label_id(row)),
+            label(&update, row_label_id(&ui, row)),
             Some((Role::Label, None, Some("Ada Lovelace")))
         );
         ui.set_accessible_name(row, None);
         let update = tree_update(&ui, 1.0);
         assert_eq!(
-            label(&update, node_id(row)),
+            label(&update, node_id(&ui, row)),
             Some((Role::ListBoxOption, Some("Ada Lovelace"), None))
         );
     }
@@ -1666,7 +1796,7 @@ mod tests {
         let update = tree_update(&ui, 1.0);
         let find = |id: NodeId| update.nodes.iter().find(|(n, _)| *n == id).map(|(_, n)| n);
 
-        let node = find(node_id(area));
+        let node = find(node_id(&ui, area));
         assert_eq!(node.map(Node::role), Some(Role::MultilineTextInput));
         assert_eq!(node.and_then(Node::label), Some("Notes"));
         let value = format!("first\n{long}");
@@ -1674,21 +1804,30 @@ mod tests {
 
         // One run per line as it is seen, in order, their text the whole value.
         let runs: Vec<&Node> = (0..)
-            .map_while(|n| find(text_run_id(area, n)))
+            .map_while(|n| find(text_run_id(&ui, area, n)))
             .collect();
         assert!(runs.len() > 2, "{} runs: the long line wraps", runs.len());
         assert_eq!(runs[0].value(), Some("first\n"));
         let joined: String = runs.iter().filter_map(|r| r.value()).collect();
         assert_eq!(joined, value);
         assert!(runs.iter().all(|r| r.role() == Role::TextRun));
-        let children: Vec<NodeId> = (0..runs.len()).map(|n| text_run_id(area, n)).collect();
+        let children: Vec<NodeId> = (0..runs.len()).map(|n| text_run_id(&ui, area, n)).collect();
         assert_eq!(node.map(|n| n.children().to_vec()), Some(children));
-        assert_eq!(text_run_id(area, 2), NodeId(node_id(area).0 | 3 << 40));
+        assert_eq!(
+            text_run_id(&ui, area, 2),
+            NodeId(node_id(&ui, area).0 | 3 << 40)
+        );
 
         // A single-line field keeps its one run at `id | 1 << 40`.
-        assert_eq!(text_run_id(field, 0), NodeId(node_id(field).0 | 1 << 40));
-        assert_eq!(find(text_run_id(field, 0)).and_then(Node::value), Some("one"));
-        assert!(find(text_run_id(field, 1)).is_none());
+        assert_eq!(
+            text_run_id(&ui, field, 0),
+            NodeId(node_id(&ui, field).0 | 1 << 40)
+        );
+        assert_eq!(
+            find(text_run_id(&ui, field, 0)).and_then(Node::value),
+            Some("one")
+        );
+        assert!(find(text_run_id(&ui, field, 1)).is_none());
     }
 
     #[test]
@@ -1701,7 +1840,7 @@ mod tests {
         ui.layout();
         let update = tree_update(&ui, 1.0);
         let selection = |id| {
-            let node = update.nodes.iter().find(|(n, _)| *n == node_id(id));
+            let node = update.nodes.iter().find(|(n, _)| *n == node_id(&ui, id));
             node.and_then(|(_, n)| n.text_selection()).copied()
         };
         let at = |node, character_index| accesskit::TextPosition {
@@ -1712,8 +1851,14 @@ mod tests {
             anchor: position,
             focus: position,
         };
-        assert_eq!(selection(area), Some(caret(at(text_run_id(area, 1), 2))));
-        assert_eq!(selection(field), Some(caret(at(text_run_id(field, 0), 0))));
+        assert_eq!(
+            selection(area),
+            Some(caret(at(text_run_id(&ui, area, 1), 2)))
+        );
+        assert_eq!(
+            selection(field),
+            Some(caret(at(text_run_id(&ui, field, 0), 0)))
+        );
 
         // On a line's start after a newline, the caret is on that line, not at the end of the
         // line before.
@@ -1722,18 +1867,23 @@ mod tests {
         ui.key(crate::Key::Left);
         ui.layout();
         let update = tree_update(&ui, 1.0);
-        let node = update.nodes.iter().find(|(n, _)| *n == node_id(area));
+        let node = update.nodes.iter().find(|(n, _)| *n == node_id(&ui, area));
         let selection = node.and_then(|(_, n)| n.text_selection()).copied();
-        assert_eq!(selection, Some(caret(at(text_run_id(area, 1), 0))));
+        assert_eq!(selection, Some(caret(at(text_run_id(&ui, area, 1), 0))));
 
         // After a final newline the caret is on the empty last line, which has a run of its own.
         ui.set_field_text(area, "ab\n");
         ui.layout();
         let update = tree_update(&ui, 1.0);
         let find = |id| update.nodes.iter().find(|(n, _)| *n == id).map(|(_, n)| n);
-        let selection = find(node_id(area)).and_then(|n| n.text_selection()).copied();
-        assert_eq!(selection, Some(caret(at(text_run_id(area, 1), 0))));
-        assert_eq!(find(text_run_id(area, 1)).and_then(Node::value), Some(""));
+        let selection = find(node_id(&ui, area))
+            .and_then(|n| n.text_selection())
+            .copied();
+        assert_eq!(selection, Some(caret(at(text_run_id(&ui, area, 1), 0))));
+        assert_eq!(
+            find(text_run_id(&ui, area, 1)).and_then(Node::value),
+            Some("")
+        );
     }
 
     #[test]
@@ -1763,7 +1913,7 @@ mod tests {
         let click = ActionRequest {
             action: Action::Click,
             target_tree: accesskit::TreeId::ROOT,
-            target_node: node_id(items[0].0),
+            target_node: node_id(&ui, items[0].0),
             data: None,
         };
         assert_eq!(menu.do_action(&click), None);
@@ -1780,15 +1930,18 @@ mod tests {
         ui.set_field_text(field, "pin");
         assert!(!node(&ui, field, 1.0).supports_action(Action::SetValue));
         assert!(node(&ui, plain, 1.0).supports_action(Action::SetValue));
-        let set = |target| ActionRequest {
+        let set = |ui: &Ui, target| ActionRequest {
             action: Action::SetValue,
             target_tree: accesskit::TreeId::ROOT,
-            target_node: node_id(target),
+            target_node: node_id(ui, target),
             data: Some(ActionData::Value("guess".into())),
         };
-        assert_eq!(ui.do_action(&set(field)), None);
+        assert_eq!(ui.do_action(&set(&ui, field)), None);
         assert_eq!(ui.password_text(field), Some("pin"));
-        assert_eq!(ui.do_action(&set(plain)), Some(crate::Event::Edited(plain)));
+        assert_eq!(
+            ui.do_action(&set(&ui, plain)),
+            Some(crate::Event::Edited(plain))
+        );
         assert_eq!(ui.password_text(plain), Some("guess"));
         // The application still clears it.
         ui.set_field_text(field, "");
@@ -1809,15 +1962,18 @@ mod tests {
         assert!(!node(&ui, field, 1.0).supports_action(Action::SetValue));
         assert!(node(&ui, plain, 1.0).supports_action(Action::SetValue));
         assert_eq!(node(&ui, field, 1.0).role(), Role::TextInput);
-        let set = |target| ActionRequest {
+        let set = |ui: &Ui, target| ActionRequest {
             action: Action::SetValue,
             target_tree: accesskit::TreeId::ROOT,
-            target_node: node_id(target),
+            target_node: node_id(ui, target),
             data: Some(ActionData::Value("guess".into())),
         };
-        assert_eq!(ui.do_action(&set(field)), None);
+        assert_eq!(ui.do_action(&set(&ui, field)), None);
         assert_eq!(ui.field_text(field).as_deref(), Some("123"));
-        assert_eq!(ui.do_action(&set(plain)), Some(crate::Event::Edited(plain)));
+        assert_eq!(
+            ui.do_action(&set(&ui, plain)),
+            Some(crate::Event::Edited(plain))
+        );
         assert_eq!(ui.field_text(plain).as_deref(), Some("guess"));
     }
 
@@ -1838,22 +1994,37 @@ mod tests {
                 .map(|(id, n)| (id, n.role(), n.label().map(str::to_owned)))
                 .collect()
         };
-        let eye = (aid_id(field, 0), Role::Button, Some("Show Text".to_owned()));
+        let eye = (
+            aid_id(&ui, field, 0),
+            Role::Button,
+            Some("Show Text".to_owned()),
+        );
         assert_eq!(named(&ui), [eye]);
         let n = node(&ui, field, 1.0);
-        assert!(n.children().contains(&aid_id(field, 0)));
+        assert!(n.children().contains(&aid_id(&ui, field, 0)));
         assert_eq!(n.placeholder(), Some("Password"));
-        assert!(tree_update(&ui, 1.0).nodes.iter().any(|(id, _)| *id == aid_id(field, 0)));
+        assert!(tree_update(&ui, 1.0)
+            .nodes
+            .iter()
+            .any(|(id, _)| *id == aid_id(&ui, field, 0)));
         let toggled = |ui: &Ui| aids(ui, field, 1.0)[0].1.toggled();
         assert_eq!(toggled(&ui), Some(Toggled::False));
         ui.set_peek(field, true);
         assert_eq!(named(&ui)[0].2.as_deref(), Some("Hide Text"));
         assert_eq!(toggled(&ui), Some(Toggled::True));
-        assert_eq!(node(&ui, field, 1.0).value(), Some("\u{25CF}".repeat(3).as_str()));
+        assert_eq!(
+            node(&ui, field, 1.0).value(),
+            Some("\u{25CF}".repeat(3).as_str())
+        );
         ui.set_caps_lock(true, true);
         let names: Vec<_> = named(&ui).into_iter().map(|(_, _, name)| name).collect();
-        assert_eq!(names, [Some("Hide Text".into()), Some("Caps Lock is on".into())]);
-        assert!(node(&ui, field, 1.0).children().contains(&aid_id(field, 1)));
+        assert_eq!(
+            names,
+            [Some("Hide Text".into()), Some("Caps Lock is on".into())]
+        );
+        assert!(node(&ui, field, 1.0)
+            .children()
+            .contains(&aid_id(&ui, field, 1)));
         // A plain field has none.
         let plain = ui.password(Ui::ROOT, "Other");
         ui.layout();
@@ -1878,7 +2049,10 @@ mod tests {
             aids.map(|(_, n)| n.label().map(str::to_owned)).collect()
         };
         let name = |text: &str| Some(text.to_owned());
-        assert_eq!(names(&ui), [name("Mostra il testo"), name("Bloc Maiusc attivo")]);
+        assert_eq!(
+            names(&ui),
+            [name("Mostra il testo"), name("Bloc Maiusc attivo")]
+        );
         ui.key(crate::Key::Text("pin".into()));
         ui.set_peek(field, true);
         assert_eq!(names(&ui)[0], name("Nascondi il testo"));
@@ -1899,20 +2073,26 @@ mod tests {
         };
         let eye = &aids(&ui, field, 1.0)[0].1;
         assert!(eye.supports_action(Action::Click));
-        assert!(!eye.supports_action(Action::Focus), "no stop of the Tab key, as GTK's");
-        assert_eq!(ui.do_action(&click(aid_id(field, 0))), None);
+        assert!(
+            !eye.supports_action(Action::Focus),
+            "no stop of the Tab key, as GTK's"
+        );
+        assert_eq!(ui.do_action(&click(aid_id(&ui, field, 0))), None);
         assert!(ui.is_peeking(field), "the click showed the characters");
-        ui.do_action(&click(aid_id(field, 0)));
+        ui.do_action(&click(aid_id(&ui, field, 0)));
         assert!(!ui.is_peeking(field), "a second hid them");
         // Not the Caps Lock warning, nor another action.
         ui.set_caps_lock(true, true);
-        ui.do_action(&click(aid_id(field, 1)));
-        let focus = ActionRequest { action: Action::Focus, ..click(aid_id(field, 0)) };
+        ui.do_action(&click(aid_id(&ui, field, 1)));
+        let focus = ActionRequest {
+            action: Action::Focus,
+            ..click(aid_id(&ui, field, 0))
+        };
         ui.do_action(&focus);
         assert!(!ui.is_peeking(field));
         // Nor the eye of a field that is not sensitive.
         ui.set_sensitive(field, false);
-        ui.do_action(&click(aid_id(field, 0)));
+        ui.do_action(&click(aid_id(&ui, field, 0)));
         assert!(!ui.is_peeking(field));
     }
 
@@ -1932,21 +2112,32 @@ mod tests {
             assert!(n.is_disabled(), "{id:?} reads as unavailable");
             assert!(!n.supports_action(Action::Focus), "{id:?} offers no focus");
         }
-        let request = |action, target, data| ActionRequest {
+        let [button_node, field_node, slider_node] =
+            [button, field, slider].map(|id| node_id(&ui, id));
+        let request = |action, target_node, data| ActionRequest {
             action,
             target_tree: accesskit::TreeId::ROOT,
-            target_node: node_id(target),
+            target_node,
             data,
         };
-        assert_eq!(ui.do_action(&request(Action::Click, button, None)), None);
-        assert_eq!(ui.do_action(&request(Action::Focus, button, None)), None);
+        assert_eq!(
+            ui.do_action(&request(Action::Click, button_node, None)),
+            None
+        );
+        assert_eq!(
+            ui.do_action(&request(Action::Focus, button_node, None)),
+            None
+        );
         assert_eq!(ui.focus(), None);
         assert_eq!(
-            ui.do_action(&request(Action::Increment, slider, None)),
+            ui.do_action(&request(Action::Increment, slider_node, None)),
             None
         );
         let text = Some(ActionData::Value("b".into()));
-        assert_eq!(ui.do_action(&request(Action::SetValue, field, text)), None);
+        assert_eq!(
+            ui.do_action(&request(Action::SetValue, field_node, text)),
+            None
+        );
         assert_eq!(
             (ui.value(slider), ui.field_text(field).as_deref()),
             (Some(5.0), Some("a"))
@@ -1955,7 +2146,7 @@ mod tests {
         ui.set_sensitive(group, true);
         assert!(!node(&ui, button, 1.0).is_disabled());
         assert!(node(&ui, button, 1.0).supports_action(Action::Focus));
-        let click = request(Action::Click, button, None);
+        let click = request(Action::Click, button_node, None);
         assert_eq!(ui.do_action(&click), Some(Event::Clicked(button)));
     }
 
@@ -1972,7 +2163,7 @@ mod tests {
             let at = |p: TextPosition| (p.node, p.character_index);
             Some((at(s.anchor), at(s.focus)))
         };
-        let run = text_run_id(field, 0);
+        let run = text_run_id(&ui, field, 0);
         assert_eq!(selection(&mut ui), Some(((run, 3), (run, 3))));
         ui.key(crate::Key::SelectLeft);
         ui.key(crate::Key::SelectLeft);
@@ -2051,11 +2242,16 @@ mod tests {
         let mut strings = Vec::new();
         for granularity in [Granularity::Char, Granularity::Word, Granularity::Line] {
             for offset in 0..5 {
-                let (said, ..) = node.string_at_offset(offset, granularity).expect("a string");
+                let (said, ..) = node
+                    .string_at_offset(offset, granularity)
+                    .expect("a string");
                 strings.push(said);
             }
         }
-        assert!(strings.iter().any(|said| said == "●"), "a character is a mask");
+        assert!(
+            strings.iter().any(|said| said == "●"),
+            "a character is a mask"
+        );
         let labels: Vec<String> = tree_update(&ui, 1.0)
             .nodes
             .iter()
@@ -2188,9 +2384,7 @@ mod tests {
                     Event::Object {
                         event: ObjectEvent::Announcement(text, politeness),
                         ..
-                    } => heard
-                        .announcements
-                        .push((text, format!("{politeness:?}"))),
+                    } => heard.announcements.push((text, format!("{politeness:?}"))),
                     Event::Window {
                         name,
                         event: WindowEvent::Deactivated,
@@ -2249,7 +2443,10 @@ mod tests {
         ui.layout();
         assert_eq!(root(&ui), (AtspiRole::Frame, "Volume 45 percent".into()));
         ui.root_role = RootRole::Status;
-        assert_eq!(root(&ui), (AtspiRole::StatusBar, "Volume 45 percent".into()));
+        assert_eq!(
+            root(&ui),
+            (AtspiRole::StatusBar, "Volume 45 percent".into())
+        );
         ui.root_role = RootRole::AlertDialog;
         ui.title = "Shut down now?".into();
         assert_eq!(root(&ui), (AtspiRole::Alert, "Shut down now?".into()));
@@ -2303,17 +2500,26 @@ mod tests {
                 .expect("the node reaches AT-SPI");
             let state = node.state();
             let states = [State::Checkable, State::Checked, State::Pressed];
-            (node.role().expect("a role"), states.map(|s| state.contains(s)))
+            (
+                node.role().expect("a role"),
+                states.map(|s| state.contains(s)),
+            )
         };
         let radio = AtspiRole::RadioButton;
         assert_eq!(read(&ui, "Headphones"), (radio, [true, true, false]));
-        assert_eq!(read(&ui, "Headset with microphone"), (radio, [true, false, false]));
+        assert_eq!(
+            read(&ui, "Headset with microphone"),
+            (radio, [true, false, false])
+        );
         let toggle = (AtspiRole::ToggleButton, [false, false, true]);
         assert_eq!(read(&ui, "Island"), toggle);
         assert_eq!(ui.activate(headset), Some(Event::Selected(headset)));
         assert!(!ui.is_active(headphones));
         assert_eq!(read(&ui, "Headphones"), (radio, [true, false, false]));
-        assert_eq!(read(&ui, "Headset with microphone"), (radio, [true, true, false]));
+        assert_eq!(
+            read(&ui, "Headset with microphone"),
+            (radio, [true, true, false])
+        );
     }
 
     /// A drop-down reaches AT-SPI as GTK's DropDown with the name and the tooltip the panels set:
@@ -2422,6 +2628,57 @@ mod tests {
         assert_eq!(heard.announcements, expected);
     }
 
+    /// A refused sign-in, as the greeter draws it: the fields wait insensitive, then they go and
+    /// others come, with the error announced and the focus set in the new field. A screen reader
+    /// hears the error, then the field it is in, empty, though the field has the node of the one
+    /// that went.
+    #[test]
+    fn a_refused_sign_in_is_heard_with_its_empty_field() {
+        let fill = |ui: &mut Ui, row| {
+            let field = ui.trusted_password(row, "Password");
+            ui.add(row, Kind::Button("Sign in".into()));
+            field
+        };
+        let mut ui = Ui::new("Sign in", Theme::default(), false);
+        let row = ui.add(Ui::ROOT, Kind::Row);
+        ui.add(Ui::ROOT, Kind::Button("Restart".into()));
+        let field = fill(&mut ui, row);
+        ui.set_focus(Some(field));
+        ui.commit("hunter2");
+        ui.layout();
+        let (mut adapter, heard) = at_spi_focused(&ui, true);
+        let publish = |ui: &mut Ui, adapter: &mut accesskit_atspi_common::Adapter| {
+            for update in tree_updates(ui, 1.0, true) {
+                adapter.update(update);
+            }
+        };
+        let was = node_id(&ui, field);
+        ui.set_field_text(field, "");
+        for id in ui.widget(row).children.clone() {
+            ui.set_sensitive(id, false);
+        }
+        ui.layout();
+        publish(&mut ui, &mut adapter);
+        heard.lock().expect("not poisoned").activation.clear();
+
+        ui.remove_children(row);
+        let field = fill(&mut ui, row);
+        ui.layout();
+        ui.set_focus(Some(field));
+        ui.layout();
+        ui.announce("Wrong password.", Priority::Assertive);
+        publish(&mut ui, &mut adapter);
+        assert_eq!(node_id(&ui, field), was);
+        let heard = heard.lock().expect("not poisoned");
+        let error = ("Wrong password.".to_owned(), "Assertive".to_owned());
+        assert_eq!(heard.announcements, [error]);
+        assert_eq!(heard.activation, ["focused"]);
+        let update = tree_update(&ui, 1.0);
+        let node = |id| update.nodes.iter().find(|(node, _)| *node == id);
+        let (_, field) = node(update.focus).expect("the focus");
+        assert_eq!(field.value().unwrap_or_default(), "");
+    }
+
     /// An announcement pending when a surface opens is heard once, at the first publication: the
     /// tree the adapter activates with, the driver's first tree of the surface, does not hold
     /// it, since the bridge registers a live region it starts with without speaking it, and
@@ -2439,7 +2696,10 @@ mod tests {
             }
         }
         let heard = heard.lock().expect("not poisoned");
-        let expected = [("The action did not complete.".to_owned(), "Polite".to_owned())];
+        let expected = [(
+            "The action did not complete.".to_owned(),
+            "Polite".to_owned(),
+        )];
         assert_eq!(heard.announcements, expected);
     }
 
@@ -2463,7 +2723,10 @@ mod tests {
             }
         }
         let heard = heard.lock().expect("not poisoned");
-        let expected = [("The action did not complete.".to_owned(), "Polite".to_owned())];
+        let expected = [(
+            "The action did not complete.".to_owned(),
+            "Polite".to_owned(),
+        )];
         assert_eq!(heard.announcements, expected);
     }
 
@@ -2493,7 +2756,11 @@ mod tests {
         let root = adapter.platform_node(adapter.root_id());
         let line = find(&root, "A second line").expect("the label reaches AT-SPI");
         assert_eq!(line.supports_text().ok(), Some(true));
-        assert_eq!(line.child_count().ok(), Some(0), "its run is not a node of AT-SPI");
+        assert_eq!(
+            line.child_count().ok(),
+            Some(0),
+            "its run is not a node of AT-SPI"
+        );
     }
 
     /// A list's heading reads as a heading named by its text, which Orca's heading navigation
@@ -2575,7 +2842,10 @@ mod tests {
         let (adapter, _) = at_spi(&ui);
         let root = adapter.platform_node(adapter.root_id());
         let child = |node: &accesskit_atspi_common::PlatformNode| {
-            node.child_at_index(0).ok().flatten().map(|c| node.relative(c))
+            node.child_at_index(0)
+                .ok()
+                .flatten()
+                .map(|c| node.relative(c))
         };
         let pane = child(&root).expect("the scroll reaches AT-SPI");
         assert_eq!(pane.role().expect("a role"), AtspiRole::ScrollPane);
@@ -2613,7 +2883,11 @@ mod tests {
                 adapter.update(update);
             }
         }
-        assert_eq!(heard.lock().expect("not poisoned").expanded, [false], "once");
+        assert_eq!(
+            heard.lock().expect("not poisoned").expanded,
+            [false],
+            "once"
+        );
     }
 
     /// An announcement asked for before a surface leaves the accessibility tree and not yet
@@ -2626,7 +2900,10 @@ mod tests {
         let (mut adapter, heard) = at_spi(&ui);
         ui.announce("Volume 45 percent", Priority::Polite);
         leave(&mut adapter, &Mutex::new(None), &mut ui, 1.0, false);
-        assert!(ui.announcement.is_none(), "the next adapter would announce it");
+        assert!(
+            ui.announcement.is_none(),
+            "the next adapter would announce it"
+        );
         ui.announce("Volume 50 percent", Priority::Polite);
         let tree = rejoining(&mut ui, 1.0);
         assert!(tree.nodes.iter().all(|(id, _)| *id != ANNOUNCEMENT));
@@ -2659,7 +2936,10 @@ mod tests {
         assert_eq!(heard.deactivated, ["What did you plug in?"]);
         assert!(heard.registered.is_empty(), "{:?}", heard.registered);
         let initial = initial.lock().expect("not poisoned");
-        assert!(initial.is_none(), "an adapter not active yet would register the whole tree");
+        assert!(
+            initial.is_none(),
+            "an adapter not active yet would register the whole tree"
+        );
     }
 
     #[test]

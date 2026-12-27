@@ -36,6 +36,9 @@ pub fn row_frame(
         let secondary = ui.add(text, Kind::Label(note.to_owned()));
         look.note(ui, secondary);
         ui.set_wrap(secondary, Some(Wrap::default()));
+        // A note may change, as one that says why a choice was not saved: the title is what
+        // tells the row's control from another's.
+        ui.set_key(secondary, format!("note of {title}"));
     }
     row
 }
@@ -154,6 +157,26 @@ mod tests {
 
         let fld = field(&mut ui, Ui::ROOT, &look, "Name", None, "athanor");
         assert_eq!(ui.field_text(fld).as_deref(), Some("athanor"));
+    }
+
+    /// Two rows whose buttons read the same are told apart by their titles, whatever their notes
+    /// come to say. The focus passes by the same match as the accessible objects.
+    #[test]
+    fn a_note_that_changes_leaves_the_control_of_its_row_the_same() {
+        let (mut ui, look) = test_ui();
+        let page = column(&mut ui, Ui::ROOT);
+        let fill = |ui: &mut Ui, note: &str| {
+            ui.remove_children(page);
+            let first = button(ui, page, &look, "Alpha", Some(note), "Change");
+            button(ui, page, &look, "Beta", Some("Not in use"), "Change");
+            ui.layout();
+            first
+        };
+        let first = fill(&mut ui, "Not in use");
+        ui.set_focus(Some(first));
+        assert_eq!(ui.focus(), Some(first));
+        let first = fill(&mut ui, "In use");
+        assert_eq!(ui.focus(), Some(first));
     }
 
     #[test]

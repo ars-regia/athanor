@@ -85,10 +85,22 @@ impl Layouts {
     pub(crate) fn latin(&self, raw_code: u32) -> Option<char> {
         let keymap = self.keymap.as_ref()?;
         let key = xkb::Keycode::new(raw_code.saturating_add(8));
-        (0..keymap.num_layouts()).find_map(|group| match keymap.key_get_syms_by_level(key, group, 0) {
-            [one] => one.key_char().filter(char::is_ascii_graphic),
-            _ => None,
+        (0..keymap.num_layouts()).find_map(|group| {
+            match keymap.key_get_syms_by_level(key, group, 0) {
+                [one] => one.key_char().filter(char::is_ascii_graphic),
+                _ => None,
+            }
         })
+    }
+
+    /// The keysym that names the key `raw_code` with Ctrl held, which gave `keysym`: under a layout
+    /// that types no Latin letters it is the key's [`Layouts::latin`] one, so that Ctrl+C copies
+    /// with a Russian layout too, as in GTK. A key no layout gives a Latin character keeps its own.
+    pub(crate) fn command(&self, raw_code: u32, keysym: xkb::Keysym) -> xkb::Keysym {
+        if keysym.key_char().is_none_or(|c| c.is_ascii()) {
+            return keysym;
+        }
+        self.latin(raw_code).map_or(keysym, xkb::Keysym::from_char)
     }
 
     /// The masks of a `wl_keyboard.modifiers` event, `[depressed, latched, locked]`, read through
@@ -213,7 +225,10 @@ mod tests {
         };
         assert!(super::super::navigates(&held(&[37, 133])), "Ctrl and Meta");
         assert!(!super::super::navigates(&held(&[133])), "Meta alone");
-        assert!(!super::super::navigates(&held(&[37, 134])), "Ctrl and Super");
+        assert!(
+            !super::super::navigates(&held(&[37, 134])),
+            "Ctrl and Super"
+        );
     }
 
     /// #1504: a shortcut names its key by the first layout that gives it a Latin character,
@@ -232,6 +247,34 @@ mod tests {
         assert_eq!(groups(&["Cyrillic_ef", "Greek_alpha"]).latin(30), None);
         assert_eq!(Layouts::default().latin(30), None, "no keymap");
         assert_eq!(us_ru.latin(31), None, "a key the keymap lacks");
+    }
+
+    /// With Ctrl, a key that types no Latin letter in the active layout is named by the first
+    /// layout that gives it one: Ctrl+A selects all with Russian, Greek, Arabic or Hebrew active
+    /// too. A Latin layout names its own keys, whatever another one makes of them: Ctrl with the
+    /// key that types `q` in French is Ctrl+Q.
+    #[test]
+    fn with_ctrl_a_key_is_named_by_a_latin_layout_if_the_active_one_types_no_latin() {
+        use xkb::Keysym;
+        let other = [
+            ("Cyrillic_ef", Keysym::Cyrillic_ef),
+            ("Greek_alpha", Keysym::Greek_alpha),
+            ("Arabic_sheen", Keysym::Arabic_sheen),
+            ("hebrew_shin", Keysym::hebrew_shin),
+        ];
+        for (name, typed) in other {
+            for layout in [["a", name], [name, "a"]] {
+                assert_eq!(groups(&layout).command(30, typed), Keysym::a, "{name}");
+            }
+        }
+        let french = groups(&["a", "q"]);
+        assert_eq!(french.command(30, Keysym::q), Keysym::q);
+        for named in [Keysym::Left, Keysym::Return, Keysym::BackSpace, Keysym::F10] {
+            assert_eq!(groups(&["a", "Cyrillic_ef"]).command(30, named), named);
+        }
+        // No layout names it: it stays what it is.
+        let none = groups(&["Cyrillic_ef"]);
+        assert_eq!(none.command(30, Keysym::Cyrillic_ef), Keysym::Cyrillic_ef);
     }
 
     /// A keymap of two layouts whose keys give another symbol with Shift, as a compositor sends
@@ -338,7 +381,10 @@ mod tests {
         assert_eq!(state.locked, held(true, false, false, false, true));
         // Caps Lock counts only as a lock: pressed or latched, it is not reported.
         assert!(!shifted().split([lock, lock, 0]).depressed.caps_lock);
-        assert_eq!(Layouts::default().split([alt, alt, alt]), ModifierState::default());
+        assert_eq!(
+            Layouts::default().split([alt, alt, alt]),
+            ModifierState::default()
+        );
     }
 
     fn us_it() -> Layouts {
@@ -372,7 +418,10 @@ mod tests {
     fn modifiers_without_a_group_change_change_nothing() {
         let mut layouts = us_it();
         assert!(!layouts.group(0));
-        assert!(!layouts.keymap(&keymap("English (US)", "German")), "the active one kept its name");
+        assert!(
+            !layouts.keymap(&keymap("English (US)", "German")),
+            "the active one kept its name"
+        );
     }
 
     #[test]
@@ -391,6 +440,10 @@ mod tests {
         assert_eq!(layouts.active(), None);
         assert!(!layouts.clear(), "nothing was named the second time");
         assert!(layouts.keymap(&keymap("English (US)", "Italian")));
-        assert_eq!(layouts.active(), Some((0, "English (US)".to_owned())), "a new keyboard starts at group 0");
+        assert_eq!(
+            layouts.active(),
+            Some((0, "English (US)".to_owned())),
+            "a new keyboard starts at group 0"
+        );
     }
 }

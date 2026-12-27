@@ -295,6 +295,8 @@ impl Page for Wallpaper {
         if let Some(error) = self.bound.error(Pick(0)) {
             let note = ui.add(body, Kind::Label(not_saved(error)));
             ctx.look.note(ui, note);
+            // It comes and goes, and the switch beside it stays the same.
+            ui.set_key(note, "not saved");
         }
     }
 
@@ -607,6 +609,21 @@ mod tests {
             changed.iter().all(|line| line.starts_with("per-output")),
             "{changed:?}"
         );
+    }
+
+    #[test]
+    fn a_refusal_leaves_the_switch_beside_it_the_same() {
+        let (mut page, _root, _private) = per_output_page("wallpaper-same-switch");
+        let mut harness = Harness::new();
+        harness.draw(&mut page);
+        let focus = Some(harness.switch("Same picture on every display"));
+        harness.ui.set_focus(focus);
+        assert_eq!(harness.ui.focus(), focus);
+        page.bound.refuse(Pick(0), "locked".to_owned());
+        harness.draw(&mut page);
+        assert!(harness.labels().contains(&not_saved("locked")));
+        let now = harness.switch("Same picture on every display");
+        assert_eq!(harness.ui.focus(), Some(now));
     }
 
     #[test]

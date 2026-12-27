@@ -27,7 +27,6 @@ use smithay_client_toolkit::reexports::protocols::wp::primary_selection::zv1::cl
 use std::cell::Cell;
 use std::io::{self, Read, Write};
 use std::rc::Rc;
-use zeroize::{Zeroize, Zeroizing};
 use std::time::Duration;
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::{
@@ -35,6 +34,7 @@ use wayland_client::protocol::{
     wl_seat::WlSeat, wl_surface::WlSurface,
 };
 use wayland_client::{Connection, QueueHandle};
+use zeroize::{Zeroize, Zeroizing};
 
 /// The types of text offered and read, best first: UTF-8 text by its MIME name and by the name
 /// X11 clients know it by, then plain text.
@@ -478,13 +478,16 @@ impl App {
             }
             None => return,
         };
+        if let Some(surface) = self.shell.get_mut(id) {
+            surface.paste = Some(surface.ui.hold(widget));
+        }
         let read = read_paste(
             &self.loop_handle,
             &mut self.clipboards.pending,
             id,
             pipe,
             PASTE_TIMEOUT,
-            move |app, text| app.pasted(id, widget, text),
+            move |app, text| app.pasted(id, text),
         );
         if let Err(error) = read {
             eprintln!("athanor-sal: nothing pasted: {error}");
@@ -496,16 +499,19 @@ impl App {
         drop_paste_into(&self.loop_handle, &mut self.clipboards.pending, id);
     }
 
-    /// Puts the text read from a clipboard into `widget` of `id`, unless the widget was removed
-    /// while the text was read: its id is then stale, and the field in its slot takes nothing.
-    fn pasted(&mut self, id: SurfaceId, widget: WidgetId, text: &str) {
+    /// Puts the text read from a clipboard into the field of `id` it was asked for, or into the
+    /// same one of the view drawn again meanwhile ([`super::Shell::replace_ui`]). Nothing is
+    /// pasted when the field was removed, or the application put other widgets in place
+    /// ([`super::Shell::ui_mut`]): the field in its slot, or one of its name, may be another.
+    pub(super) fn pasted(&mut self, id: SurfaceId, text: &str) {
         let Some(surface) = self.shell.get_mut(id) else {
             return;
         };
-        if !surface.ui.contains(widget) {
+        let into = surface.paste.take();
+        let Some(widget) = into.and_then(|field| surface.ui.own(field)) else {
             eprintln!("athanor-sal: nothing pasted: its field was removed");
             return;
-        }
+        };
         if let Some(event) = surface.ui.paste(widget, text) {
             self.changed(id, Some(event));
         }

@@ -280,6 +280,9 @@ impl Settings {
     /// page that aborts while it draws is not reopened at every restart.
     fn navigate(&mut self, ui: &mut Ui, target: Target) {
         self.on_page(|page, _| page.leave());
+        // Laid out empty, or the next page would take the scrolled place and the focus of this one.
+        ui.remove_children(self.page);
+        ui.layout();
         self.current = target;
         self.draw_page(ui);
         if let Some(dir) = &self.state_dir {
@@ -399,6 +402,8 @@ impl Settings {
         if !line.is_empty() {
             let note = ui.add(device, Kind::Label(line.join(" \u{b7} ")));
             self.look.note(ui, note);
+            // The model arrives late, and the button beside it stays the same.
+            ui.set_key(note, "device");
         }
         drop(info);
 
@@ -860,6 +865,67 @@ mod tests {
             before,
             "the landing page's groups are drawn again"
         );
+    }
+
+    /// A page longer than its view, with the same controls wherever it stands.
+    struct Long;
+
+    impl pages::Page for Long {
+        fn draw(&mut self, _: &Ctx, ui: &mut Ui, column: WidgetId) {
+            let view = ui.scroll(column, 100.0);
+            for n in 0..30 {
+                ui.add(view, Kind::Button(format!("Button {n}")));
+            }
+        }
+    }
+
+    #[test]
+    fn a_page_keeps_its_place_when_drawn_anew_and_gives_it_to_no_other() {
+        let mut settings = settings(Target::Landing);
+        for (id, page) in &mut settings.pages {
+            if ["keyboard", "mouse"].contains(id) {
+                *page = Box::new(Long);
+            }
+        }
+        let mut ui = settings.ui.take().expect("not started");
+        let place = |settings: &Settings, ui: &Ui| {
+            let view = ui.widget(settings.page).children[0];
+            match ui.widget(view).kind {
+                Kind::Scroll { offset, .. } => (offset, ui.focus().is_some()),
+                _ => panic!("the page draws its view first"),
+            }
+        };
+        settings.navigate(&mut ui, Target::Page("keyboard"));
+        let view = ui.widget(settings.page).children[0];
+        let last = ui.widget(view).children.last().copied();
+        ui.set_focus(last);
+        let left = place(&settings, &ui);
+        assert!(left.0 > 0.0 && left.1, "{left:?}");
+
+        settings.draw_page(&mut ui);
+        assert_eq!(place(&settings, &ui), left, "the same page, drawn anew");
+        settings.navigate(&mut ui, Target::Page("mouse"));
+        assert_eq!(place(&settings, &ui), (0.0, false), "another page");
+    }
+
+    /// The model comes from a service that answers after the window is drawn.
+    #[test]
+    fn the_model_that_arrives_leaves_the_button_of_the_device_the_same() {
+        let mut settings = settings(Target::Landing);
+        let mut ui = settings.ui.take().expect("not started");
+        let device = |settings: &Settings| {
+            let mut links = settings.page_links.iter();
+            links
+                .find(|(_, to)| *to == Target::Page("about"))
+                .map(|(id, _)| *id)
+        };
+        settings.draw_page(&mut ui);
+        let focus = device(&settings);
+        ui.set_focus(focus);
+        assert!(focus.is_some() && ui.focus() == focus);
+        settings.info.borrow_mut().model = Some("XPS 13".to_owned());
+        settings.draw_page(&mut ui);
+        assert_eq!(ui.focus(), device(&settings));
     }
 
     #[test]

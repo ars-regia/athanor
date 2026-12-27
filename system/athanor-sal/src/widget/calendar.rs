@@ -671,7 +671,7 @@ mod tests {
     }
 
     #[test]
-    fn the_days_are_one_stop_of_the_focus_and_the_ctrl_arrows_elsewhere_are_arrows() {
+    fn the_days_are_one_stop_of_the_focus_and_the_ctrl_arrows_elsewhere_are_not_theirs() {
         let (mut ui, id) = calendar(false, 0, date(2026, 9, 18));
         let field = ui.field(Ui::ROOT, "Name", "ab");
         ui.layout();
@@ -686,14 +686,14 @@ mod tests {
             "the buttons, then the selected day"
         );
         ui.set_focus(Some(field));
-        // A new field's caret is at its start: to its end, then one back.
+        // A new field's caret is at its start: to its end, then a word back.
         ui.key(Key::Right);
         ui.key(Key::Right);
         ui.key(Key::ControlLeft);
         assert_eq!(ui.key(Key::Text("x".into())), Some(Event::Edited(field)));
         assert_eq!(
             ui.field_text(field).as_deref(),
-            Some("axb"),
+            Some("xab"),
             "Ctrl+Left moved the caret"
         );
     }
@@ -733,7 +733,10 @@ mod tests {
             panic!("a calendar");
         };
         // GTK's calendar is an unnamed panel over AT-SPI; a GenericContainer would leave no node.
-        assert_eq!(crate::a11y::node(&ui, id, 1.0).role(), accesskit::Role::Group);
+        assert_eq!(
+            crate::a11y::node(&ui, id, 1.0).role(),
+            accesskit::Role::Group
+        );
         let day = crate::a11y::node(&ui, c.days[19], 1.0);
         assert_eq!(day.role(), accesskit::Role::Label);
         assert_eq!(day.value(), Some("18"));
