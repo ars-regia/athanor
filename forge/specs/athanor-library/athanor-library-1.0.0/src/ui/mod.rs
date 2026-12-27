@@ -30,7 +30,7 @@ use athanor_sulphur_client::Client;
 use gio::prelude::*;
 
 use crate::bus::{self, Call};
-use crate::i18n::{is_rtl, tr, tr_with};
+use crate::i18n::{control_names, is_rtl, tr, tr_with};
 use icons::Icons;
 use look::Look;
 
@@ -260,6 +260,7 @@ fn skeleton(look: &Look, rtl: bool, size: (f32, f32), scroll: f32) -> (Ui, Panel
     let side = ((size.0 - w) / 2.0).max(0.0);
     let top = ((size.1 - h) / 2.0).max(0.0);
     let island = ui.island(Ui::ROOT, true, [top, side, top, side]);
+    ui.set_control_names(control_names());
     let field = ui.field(island, &tr("Search applications"), "");
     let note = ui.add(island, Kind::Label(String::new()));
     ui.set_wrap(note, Some(Wrap::default()));

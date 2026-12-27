@@ -38,7 +38,7 @@ use gio::glib;
 use gio::prelude::*;
 
 use crate::bus;
-use crate::i18n::{is_rtl, tr, tr_with};
+use crate::i18n::{control_names, is_rtl, tr, tr_with};
 use look::Look;
 use preview::Icons;
 
@@ -236,6 +236,7 @@ fn skeleton(look: &Look, rtl: bool, size: (f32, f32), height: f32, scroll: f32) 
     let top = place::TOP_MARGIN as f32;
     let bottom = (size.1 - top - height).max(0.0);
     let island = ui.island(Ui::ROOT, true, [top, side, bottom, side]);
+    ui.set_control_names(control_names());
     let field = ui.field(island, &tr("Search"), "");
     let body = ui.add(island, Kind::Row);
     let viewport = ui.scroll(body, scroll);

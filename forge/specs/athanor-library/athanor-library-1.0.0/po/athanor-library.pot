@@ -16,145 +16,181 @@ msgstr ""
 "Content-Type: text/plain; charset=CHARSET\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/ui/actions.rs:167
+#: src/i18n.rs:46
+msgid "Minimize"
+msgstr ""
+
+#: src/i18n.rs:47
+msgid "Minimize the window"
+msgstr ""
+
+#: src/i18n.rs:48
+msgid "Close"
+msgstr ""
+
+#: src/i18n.rs:49
+msgid "Close the window"
+msgstr ""
+
+#: src/i18n.rs:50
+msgid "Cut"
+msgstr ""
+
+#: src/i18n.rs:51
+msgid "Copy"
+msgstr ""
+
+#: src/i18n.rs:52
+msgid "Paste"
+msgstr ""
+
+#: src/i18n.rs:53
+msgid "Delete"
+msgstr ""
+
+#: src/i18n.rs:54
+msgid "Select All"
+msgstr ""
+
+#: src/ui/actions.rs:169
 msgid "New group"
 msgstr ""
 
-#: src/ui/actions.rs:191
+#: src/ui/actions.rs:193
 msgid "The application could not be added to the group"
 msgstr ""
 
-#: src/ui/actions.rs:271
+#: src/ui/actions.rs:277
 msgid "The name is empty or another group's"
 msgstr ""
 
-#: src/ui/actions.rs:300
+#: src/ui/actions.rs:306
 msgid "The groups could not be saved"
 msgstr ""
 
-#: src/ui/actions.rs:309
+#: src/ui/actions.rs:332
 msgid "The application could not be added to the dock favourites"
 msgstr ""
 
-#: src/ui/actions.rs:323
+#: src/ui/actions.rs:347
 msgid "Group name"
 msgstr ""
 
-#: src/ui/actions.rs:326
+#: src/ui/actions.rs:352
 msgid "Rename"
 msgstr ""
 
-#: src/ui/actions.rs:398
+#: src/ui/actions.rs:424
 #, rust-format
 msgid "{name} could not start"
 msgstr ""
 
-#: src/ui/actions.rs:399
+#: src/ui/actions.rs:425
 msgid "The reason is in the system journal."
 msgstr ""
 
-#: src/ui/actions.rs:424
+#: src/ui/actions.rs:450
 msgid "Open"
 msgstr ""
 
-#: src/ui/actions.rs:425
+#: src/ui/actions.rs:451
 msgid "New window"
 msgstr ""
 
-#: src/ui/actions.rs:432
+#: src/ui/actions.rs:458
 msgid "Add to dock favourites"
 msgstr ""
 
-#: src/ui/actions.rs:433
+#: src/ui/actions.rs:459
 #, rust-format
 msgid "Add to group {group}"
 msgstr ""
 
-#: src/ui/actions.rs:434
+#: src/ui/actions.rs:460
 msgid "Add to a new group"
 msgstr ""
 
-#: src/ui/mod.rs:181
+#: src/ui/mod.rs:184
 msgid "Flatpak"
 msgstr ""
 
-#: src/ui/mod.rs:182
+#: src/ui/mod.rs:185
 msgid "Installed by you"
 msgstr ""
 
-#: src/ui/mod.rs:232
+#: src/ui/mod.rs:235
 msgid "All"
 msgstr ""
 
-#: src/ui/mod.rs:233
+#: src/ui/mod.rs:236
 msgid "Frequent"
 msgstr ""
 
-#: src/ui/mod.rs:236
+#: src/ui/mod.rs:239
 msgid "Sound and Video"
 msgstr ""
 
-#: src/ui/mod.rs:237
+#: src/ui/mod.rs:240
 msgid "Development"
 msgstr ""
 
-#: src/ui/mod.rs:238
+#: src/ui/mod.rs:241
 msgid "Education"
 msgstr ""
 
-#: src/ui/mod.rs:239
+#: src/ui/mod.rs:242
 msgid "Games"
 msgstr ""
 
-#: src/ui/mod.rs:240
+#: src/ui/mod.rs:243
 msgid "Graphics"
 msgstr ""
 
-#: src/ui/mod.rs:241
+#: src/ui/mod.rs:244
 msgid "Internet"
 msgstr ""
 
-#: src/ui/mod.rs:242
+#: src/ui/mod.rs:245
 msgid "Office"
 msgstr ""
 
-#: src/ui/mod.rs:243
+#: src/ui/mod.rs:246
 msgid "Science"
 msgstr ""
 
-#: src/ui/mod.rs:244
+#: src/ui/mod.rs:247
 msgid "Settings"
 msgstr ""
 
-#: src/ui/mod.rs:245
+#: src/ui/mod.rs:248
 msgid "System"
 msgstr ""
 
-#: src/ui/mod.rs:246
+#: src/ui/mod.rs:249
 msgid "Utilities"
 msgstr ""
 
-#: src/ui/mod.rs:260
+#: src/ui/mod.rs:264
 msgid "Search applications"
 msgstr ""
 
-#: src/ui/mod.rs:266
+#: src/ui/mod.rs:270
 msgid "Views"
 msgstr ""
 
-#: src/ui/mod.rs:269
+#: src/ui/mod.rs:273
 msgid "Applications"
 msgstr ""
 
-#: src/ui/mod.rs:284
+#: src/ui/mod.rs:288
 msgid "Your groups could not be read; the file is left as it is"
 msgstr ""
 
-#: src/ui/mod.rs:285 src/ui/mod.rs:551
+#: src/ui/mod.rs:289 src/ui/mod.rs:300
 msgid "No applications found"
 msgstr ""
 
-#: src/ui/mod.rs:555
+#: src/ui/mod.rs:304
 #, rust-format
 msgid "Applications: {count}"
 msgstr ""
