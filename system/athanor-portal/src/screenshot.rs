@@ -258,7 +258,12 @@ pub fn compose(shots: &[Shot]) -> Result<Image, String> {
     }
     let (width, height) = (width as u32, height as u32);
     // Bounded by MAX_BYTES above.
-    let mut rgba = vec![0u8; (width as usize).saturating_mul(height as usize).saturating_mul(4)];
+    let mut rgba = vec![
+        0u8;
+        (width as usize)
+            .saturating_mul(height as usize)
+            .saturating_mul(4)
+    ];
     for shot in shots {
         let (upright_width, upright_height) = shot.upright();
         let place = |from: i32, to: i64, origin: i64, limit: u32| {
@@ -391,7 +396,10 @@ fn in_flight(dir: &Path) -> Vec<(PathBuf, u64, SystemTime)> {
             continue;
         }
         let path = entry.path();
-        match entry.metadata().and_then(|meta| Ok((meta.file_type(), meta.len(), meta.modified()?))) {
+        match entry
+            .metadata()
+            .and_then(|meta| Ok((meta.file_type(), meta.len(), meta.modified()?)))
+        {
             Ok((kind, len, modified)) if kind.is_file() => files.push((path, len, modified)),
             Ok(_) => {}
             Err(error) => {
@@ -431,7 +439,9 @@ pub fn cap(dir: &Path, files: usize, bytes: u64, kept: Option<&Path>) -> usize {
     let mut found = in_flight(dir);
     found.sort_by(|a, b| (a.2, &a.0).cmp(&(b.2, &b.0)));
     let mut count = found.len();
-    let mut total = found.iter().fold(0u64, |sum, file| sum.saturating_add(file.1));
+    let mut total = found
+        .iter()
+        .fold(0u64, |sum, file| sum.saturating_add(file.1));
     let mut removed = 0usize;
     for (path, len, _) in found {
         if count <= files && total <= bytes {
@@ -585,13 +595,9 @@ impl<H: Host> Screenshot<H> {
         }
         let kept = match taken {
             None => return Ok(answer(1)),
-            Some(Err(_)) => Err(format!(
-                "the outputs were not captured within {deadline:?}"
-            )),
+            Some(Err(_)) => Err(format!("the outputs were not captured within {deadline:?}")),
             Some(Ok(Err(error))) => Err(format!("the capture's task ended: {error}")),
-            Some(Ok(Ok((Err(why), _turn)))) => {
-                Err(format!("the outputs were not captured: {why}"))
-            }
+            Some(Ok(Ok((Err(why), _turn)))) => Err(format!("the outputs were not captured: {why}")),
             Some(Ok(Ok((Ok(shots), turn)))) => {
                 let kept = self.keep(shots).await;
                 drop(turn);

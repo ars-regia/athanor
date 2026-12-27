@@ -183,10 +183,7 @@ fn fill(table: &mut Table, appearance: &Appearance) {
 /// The caller checked that.
 /// `active_hint` is a width the outline always had; the user's own is not imported (ADR-0150
 /// point 6, question 6).
-pub(crate) fn write_imported(
-    locked: &Locked<'_>,
-    appearance: &Appearance,
-) -> Result<(), Error> {
+pub(crate) fn write_imported(locked: &Locked<'_>, appearance: &Appearance) -> Result<(), Error> {
     locked.update(FILE, |_, table| {
         fill(table, appearance);
         Ok(())
@@ -204,10 +201,7 @@ pub fn refresh(choice: impl FnOnce() -> Appearance) -> Result<bool, Error> {
 /// the choice before it takes the lock, so a choice read here is never older than the file.
 /// An absent file is left to the import and the factory; a file the store refuses is left as
 /// it is and its error returned.
-pub fn refresh_store(
-    store: &Store,
-    choice: impl FnOnce() -> Appearance,
-) -> Result<bool, Error> {
+pub fn refresh_store(store: &Store, choice: impl FnOnce() -> Appearance) -> Result<bool, Error> {
     let held = store.lock()?;
     let Some(current) = held.read(FILE)? else {
         return Ok(false);
@@ -286,7 +280,10 @@ pub(crate) fn cosmic_keys_in(dirs: &[PathBuf]) -> io::Result<Option<CosmicKeys>>
         // has no theme of their own; an accent without a mode is not one of ours.
         for component in [DARK, LIGHT] {
             if cosmic_config::key_at(dirs, component, THEME_VERSION, "accent")?.is_some() {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "an accent and no mode"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "an accent and no mode",
+                ));
             }
         }
         return Ok(None);
@@ -297,15 +294,24 @@ pub(crate) fn cosmic_keys_in(dirs: &[PathBuf]) -> io::Result<Option<CosmicKeys>>
         "false" => false,
         other => return Err(invalid(format!("is_dark is {other:?}"))),
     };
-    let (component, name) = if dark { (DARK, "dark") } else { (LIGHT, "light") };
+    let (component, name) = if dark {
+        (DARK, "dark")
+    } else {
+        (LIGHT, "light")
+    };
     let Some(theme) = cosmic_config::key_at(dirs, component, THEME_VERSION, "accent")? else {
         return Err(invalid(format!("no {name} theme")));
     };
-    let high_contrast = match cosmic_config::key_at(dirs, component, THEME_VERSION, "is_high_contrast")? {
-        Some(text) if text.trim() == "true" => true,
-        Some(text) if text.trim() == "false" => false,
-        other => return Err(invalid(format!("is_high_contrast of the {name} theme is {other:?}"))),
-    };
+    let high_contrast =
+        match cosmic_config::key_at(dirs, component, THEME_VERSION, "is_high_contrast")? {
+            Some(text) if text.trim() == "true" => true,
+            Some(text) if text.trim() == "false" => false,
+            other => {
+                return Err(invalid(format!(
+                    "is_high_contrast of the {name} theme is {other:?}"
+                )))
+            }
+        };
     Ok(Some(CosmicKeys {
         dark,
         high_contrast,
@@ -323,7 +329,12 @@ impl CosmicKeys {
         let contrast = if self.high_contrast { "high" } else { "normal" };
         let variants: Variants = serde_json::from_str(variants)
             .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
-        for (accent, keys) in variants.get(name).and_then(|modes| modes.get(contrast)).into_iter().flatten() {
+        for (accent, keys) in variants
+            .get(name)
+            .and_then(|modes| modes.get(contrast))
+            .into_iter()
+            .flatten()
+        {
             if keys.get("accent") == Some(&self.accent) {
                 let accent = Accent::from_name(accent)
                     .ok_or_else(|| invalid(format!("{accent} is not an accent")))?;
@@ -335,7 +346,9 @@ impl CosmicKeys {
                 });
             }
         }
-        Err(invalid(format!("the {name} theme is none that Athanor ships")))
+        Err(invalid(format!(
+            "the {name} theme is none that Athanor ships"
+        )))
     }
 }
 
@@ -473,7 +486,9 @@ mod tests {
     fn cosmic_state_reads_back_as_the_choice_that_wrote_it() {
         let dir = cosmic_dir("read-back");
         let dirs = [dir.clone()];
-        assert!(read_cosmic_in(&dirs, &variants()).expect("nothing").is_none());
+        assert!(read_cosmic_in(&dirs, &variants())
+            .expect("nothing")
+            .is_none());
         for dark in [false, true] {
             for high_contrast in [false, true] {
                 for accent in [Accent::Purple, Accent::Teal] {
@@ -550,7 +565,12 @@ mod tests {
                         ..Appearance::default()
                     };
                     write_store(&store, &choice).expect("write");
-                    let file = store.lock().expect("lock").read(FILE).expect("read").expect("a file");
+                    let file = store
+                        .lock()
+                        .expect("lock")
+                        .read(FILE)
+                        .expect("read")
+                        .expect("a file");
                     let mode = if dark { "dark" } else { "light" };
                     let contrast = if high_contrast { "high" } else { "normal" };
                     let theme = &variants[mode][contrast][accent.name()];
@@ -602,7 +622,12 @@ mod tests {
         let dir = cosmic_dir("store-golden");
         let store = Store::at(dir.clone());
         write_store(&store, &dark).expect("write");
-        let file = store.lock().expect("lock").read(FILE).expect("read").expect("a file");
+        let file = store
+            .lock()
+            .expect("lock")
+            .read(FILE)
+            .expect("read")
+            .expect("a file");
         assert_eq!(file, written.parse::<toml::Table>().expect("toml"));
         fs::remove_dir_all(dir).expect("cleanup");
     }
@@ -619,13 +644,23 @@ mod tests {
         let store = Store::at(dir.clone());
         let normal = Appearance::default();
         write_store(&store, &normal).expect("write");
-        let before = store.lock().expect("lock").read(FILE).expect("read").expect("a file");
+        let before = store
+            .lock()
+            .expect("lock")
+            .read(FILE)
+            .expect("read")
+            .expect("a file");
         let high = Appearance {
             high_contrast: true,
             ..normal
         };
         write_store(&store, &high).expect("write");
-        let after = store.lock().expect("lock").read(FILE).expect("read").expect("a file");
+        let after = store
+            .lock()
+            .expect("lock")
+            .read(FILE)
+            .expect("read")
+            .expect("a file");
         assert_ne!(before["divider"], after["divider"]);
         assert_eq!(after["extra"].as_integer(), Some(5));
         assert_eq!(after["more"]["key"].as_bool(), Some(true));
@@ -655,8 +690,16 @@ mod tests {
         )
         .expect("seed");
         let store = Store::at(dir.clone());
-        assert!(refresh_store(&store, dark_high).expect("refresh"), "a rewrite");
-        let after = store.lock().expect("lock").read(FILE).expect("read").expect("a file");
+        assert!(
+            refresh_store(&store, dark_high).expect("refresh"),
+            "a rewrite"
+        );
+        let after = store
+            .lock()
+            .expect("lock")
+            .read(FILE)
+            .expect("read")
+            .expect("a file");
         let mut expected = after.clone();
         fill(&mut expected, &dark_high());
         assert_eq!(after, expected, "what this image derives");
@@ -675,7 +718,10 @@ mod tests {
         let store = Store::at(dir.clone());
         write_store(&store, &dark_high()).expect("write");
         let before = fs::metadata(dir.join(FILE)).expect("metadata");
-        assert!(!refresh_store(&store, dark_high).expect("refresh"), "no rewrite");
+        assert!(
+            !refresh_store(&store, dark_high).expect("refresh"),
+            "no rewrite"
+        );
         let after = fs::metadata(dir.join(FILE)).expect("metadata");
         assert_eq!(before.ino(), after.ino());
         assert_eq!(before.mtime_nsec(), after.mtime_nsec());
@@ -693,7 +739,10 @@ mod tests {
             refresh_store(&store, dark_high),
             Err(Error::Newer { .. })
         ));
-        assert_eq!(fs::read_to_string(dir.join(FILE)).expect("read"), "schema = 2\n");
+        assert_eq!(
+            fs::read_to_string(dir.join(FILE)).expect("read"),
+            "schema = 2\n"
+        );
         fs::remove_file(dir.join(FILE)).expect("rm");
         fs::write(dir.join("target.toml"), "schema = 1\n").expect("target");
         std::os::unix::fs::symlink("target.toml", dir.join(FILE)).expect("link");
@@ -701,10 +750,18 @@ mod tests {
             refresh_store(&store, dark_high),
             Err(Error::Link { .. })
         ));
-        assert!(fs::symlink_metadata(dir.join(FILE)).expect("link").is_symlink());
+        assert!(fs::symlink_metadata(dir.join(FILE))
+            .expect("link")
+            .is_symlink());
         fs::remove_file(dir.join(FILE)).expect("rm");
-        assert!(!refresh_store(&store, dark_high).expect("refresh"), "nothing to refresh");
-        assert!(!dir.join(FILE).exists(), "the import and the factory own an absent file");
+        assert!(
+            !refresh_store(&store, dark_high).expect("refresh"),
+            "nothing to refresh"
+        );
+        assert!(
+            !dir.join(FILE).exists(),
+            "the import and the factory own an absent file"
+        );
         fs::remove_dir_all(dir).expect("cleanup");
     }
 
@@ -746,7 +803,12 @@ mod tests {
         let dir = cosmic_dir("store-readme");
         let store = Store::at(dir.clone());
         write_store(&store, &Appearance::default()).expect("write");
-        let file = store.lock().expect("lock").read(FILE).expect("read").expect("a file");
+        let file = store
+            .lock()
+            .expect("lock")
+            .read(FILE)
+            .expect("read")
+            .expect("a file");
         let mut written: std::collections::BTreeSet<String> = file.keys().cloned().collect();
         written.insert("window_hint".to_owned());
         assert_eq!(written, listed);

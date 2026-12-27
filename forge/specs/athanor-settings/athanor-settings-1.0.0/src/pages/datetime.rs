@@ -204,15 +204,22 @@ impl DateTime {
             };
             for name in ["NTP", "Timezone"] {
                 let (state, notify) = (state.clone(), notify.clone());
-                sysbus::property(&bus, TIMEDATED, TIMEDATED_PATH, TIMEDATED, name, move |value| {
-                    let mut state = state.borrow_mut();
-                    match value {
-                        Ok(value) if name == "NTP" => state.ntp = value.get::<bool>(),
-                        Ok(value) => state.timezone = value.str().map(str::to_owned),
-                        Err(error) => state.unread = Some(error),
-                    }
-                    notify.notify();
-                });
+                sysbus::property(
+                    &bus,
+                    TIMEDATED,
+                    TIMEDATED_PATH,
+                    TIMEDATED,
+                    name,
+                    move |value| {
+                        let mut state = state.borrow_mut();
+                        match value {
+                            Ok(value) if name == "NTP" => state.ntp = value.get::<bool>(),
+                            Ok(value) => state.timezone = value.str().map(str::to_owned),
+                            Err(error) => state.unread = Some(error),
+                        }
+                        notify.notify();
+                    },
+                );
             }
             let (state, notify) = (state.clone(), notify.clone());
             sysbus::call(
@@ -481,7 +488,10 @@ impl Page for DateTime {
         }
         if let Some(current) = timezone.filter(|_| !zones.is_empty()) {
             let items: Vec<&str> = zones.iter().map(String::as_str).collect();
-            let selected = zones.iter().position(|zone| *zone == current).unwrap_or_default();
+            let selected = zones
+                .iter()
+                .position(|zone| *zone == current)
+                .unwrap_or_default();
             let spec = RowSpec {
                 control: Control::Timezone,
                 title: &tr("Time zone"),
@@ -502,7 +512,10 @@ impl Page for DateTime {
                 title: &tr("Clock format"),
                 note: String::new(),
             };
-            let selected = FORMATS.iter().position(|each| *each == format).unwrap_or_default();
+            let selected = FORMATS
+                .iter()
+                .position(|each| *each == format)
+                .unwrap_or_default();
             self.bound.drop_down(
                 ui,
                 group,
@@ -534,10 +547,16 @@ impl Page for DateTime {
         match control {
             Control::Ntp => {
                 let on = ui.is_active(id);
-                self.ask(ctx, control, "SetNTP", (on, true).to_variant(), move |state| {
-                    state.ntp = Some(on);
-                    state.chosen = (None, None);
-                });
+                self.ask(
+                    ctx,
+                    control,
+                    "SetNTP",
+                    (on, true).to_variant(),
+                    move |state| {
+                        state.ntp = Some(on);
+                        state.chosen = (None, None);
+                    },
+                );
             }
             Control::Date => self.state.borrow_mut().chosen.0 = ui.date(id),
             Control::Time => self.state.borrow_mut().chosen.1 = ui.time(id),
@@ -546,9 +565,15 @@ impl Page for DateTime {
                 let zones = self.state.borrow().zones.clone();
                 if let Some(zone) = ui.chosen(id).and_then(|at| zones.get(at)).cloned() {
                     let kept = zone.clone();
-                    self.ask(ctx, control, "SetTimezone", (zone, true).to_variant(), move |state| {
-                        state.timezone = Some(kept);
-                    });
+                    self.ask(
+                        ctx,
+                        control,
+                        "SetTimezone",
+                        (zone, true).to_variant(),
+                        move |state| {
+                            state.timezone = Some(kept);
+                        },
+                    );
                 }
             }
             Control::ClockFormat => {
@@ -669,7 +694,10 @@ mod tests {
         month: 7,
         day: 15,
     };
-    const TIME: Time = Time { hour: 7, minute: 30 };
+    const TIME: Time = Time {
+        hour: 7,
+        minute: 30,
+    };
 
     fn turn_ntp_off(page: &mut DateTime, fake: &Fake, harness: &mut Harness) {
         harness.toggle(page, "Set the time automatically", false);
@@ -755,7 +783,11 @@ mod tests {
     fn what_was_not_chosen_is_the_clock_s_own_when_it_is_sent() {
         let now = rome(20, 8, 20, 42.0);
         assert_eq!(to_send(&now, (None, None)), Some((0, true)));
-        let date = Date { year: 2027, month: 10, day: 22 };
+        let date = Date {
+            year: 2027,
+            month: 10,
+            day: 22,
+        };
         let two_days = 2 * 86_400_000_000;
         assert_eq!(to_send(&now, (Some(date), None)), Some((two_days, true)));
         let time = Time { hour: 7, minute: 5 };
@@ -767,7 +799,11 @@ mod tests {
     fn a_skipped_time_is_refused_and_a_repeated_one_keeps_the_offset_of_now() {
         let at = |hour, minute| Some(Time { hour, minute });
         // Europe/Rome skips 02:00 to 03:00 on 28 March 2027.
-        let spring = Some(Date { year: 2027, month: 3, day: 28 });
+        let spring = Some(Date {
+            year: 2027,
+            month: 3,
+            day: 28,
+        });
         assert_eq!(to_send(&rome(20, 8, 0, 0.0), (spring, at(2, 30))), None);
         assert!(to_send(&rome(20, 8, 0, 0.0), (spring, at(3, 0))).is_some());
         // It has 02:30 twice on 31 October 2027: at 00:30 and at 01:30 UTC.
@@ -788,7 +824,10 @@ mod tests {
         pump(|| state.borrow().refused.is_some());
         harness.draw(&mut page);
         assert!(page.bound.error(Control::SetTime).is_some());
-        assert!(harness.labels().iter().any(|text| text.starts_with("Not saved: ")));
+        assert!(harness
+            .labels()
+            .iter()
+            .any(|text| text.starts_with("Not saved: ")));
         assert_eq!(page.shown(&harness.ui), Some((DATE, TIME)));
     }
 

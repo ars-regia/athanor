@@ -439,7 +439,11 @@ pub fn state_from_objects(objects: &Objects, available: bool, refused: u32) -> U
         }
     }
 
-    drives.sort_by(|a, b| a.sort_key.cmp(&b.sort_key).then_with(|| a.path.cmp(&b.path)));
+    drives.sort_by(|a, b| {
+        a.sort_key
+            .cmp(&b.sort_key)
+            .then_with(|| a.path.cmp(&b.path))
+    });
     blocks.sort_by(|a, b| a.path.cmp(&b.path));
     jobs.sort_by(|a, b| a.path.cmp(&b.path));
 
@@ -579,7 +583,12 @@ fn removal_refusal(state: &UdisksState, drive_path: &str, plan: &TeardownPlan) -
         return Some(format!("{name}: not a drive udisks lists"));
     }
     let owned = |block: &&Block| block.drive.as_deref() == Some(drive_path);
-    if state.blocks.iter().filter(owned).any(|block| block.hint_system) {
+    if state
+        .blocks
+        .iter()
+        .filter(owned)
+        .any(|block| block.hint_system)
+    {
         return Some(format!("{name}: not a removable drive"));
     }
     state
@@ -592,7 +601,12 @@ fn removal_refusal(state: &UdisksState, drive_path: &str, plan: &TeardownPlan) -
                 .iter()
                 .any(|root| mount.starts_with(root) || mount.as_str() == root.trim_end_matches('/'))
         })
-        .map(|mount| format!("{name}: mounted at {}, which holds the system", line(mount, NAME_CHARS)))
+        .map(|mount| {
+            format!(
+                "{name}: mounted at {}, which holds the system",
+                line(mount, NAME_CHARS)
+            )
+        })
 }
 
 /// Where udisks and the user mount removable media (doc_disks.md DK5, system devices).
@@ -658,7 +672,11 @@ fn teardown_plan(state: &UdisksState, drive_path: &str) -> TeardownPlan {
     }
 
     // Deepest crypto layer and deepest mount path first.
-    filesystems.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)).then_with(|| a.2.cmp(&b.2)));
+    filesystems.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
     encrypted.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
 
     let drive = state.drives.iter().find(|d| d.path == drive_path);
@@ -742,11 +760,7 @@ fn refuse_command(cmd: UdisksCommand) {
     }
 }
 
-async fn execute_command(
-    connection: &Connection,
-    objects: &Objects,
-    cmd: UdisksCommand,
-) -> bool {
+async fn execute_command(connection: &Connection, objects: &Objects, cmd: UdisksCommand) -> bool {
     match cmd {
         UdisksCommand::Mount {
             path,
@@ -903,7 +917,10 @@ mod tests {
     use crate::props::Interfaces;
     use crate::testbus::{TestBus, WAIT};
 
-    async fn wait_state(rx: &mut watch::Receiver<UdisksState>, pred: impl Fn(&UdisksState) -> bool) {
+    async fn wait_state(
+        rx: &mut watch::Receiver<UdisksState>,
+        pred: impl Fn(&UdisksState) -> bool,
+    ) {
         timeout(WAIT, async {
             while !pred(&rx.borrow()) {
                 rx.changed().await.expect("state channel closed");
@@ -949,7 +966,10 @@ mod tests {
     #[zbus::interface(name = "org.freedesktop.UDisks2.Filesystem")]
     impl FakeFilesystem {
         fn mount(&self, options: HashMap<String, OwnedVariant>) -> String {
-            let ro = options.get("options").and_then(|v| v.downcast_ref::<&str>().ok()) == Some("ro");
+            let ro = options
+                .get("options")
+                .and_then(|v| v.downcast_ref::<&str>().ok())
+                == Some("ro");
             self.calls
                 .lock()
                 .unwrap()

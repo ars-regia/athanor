@@ -99,7 +99,10 @@ fn serve(
         let outputs = screenshot::Outputs::new(frontend.clone(), dir.clone());
         let conn = zbus::connection::Builder::session()
             .serve_at(PATH, settings::Portal::new(store, frontend))
-            .serve_at(PATH, athanor_portal::screenshot::Screenshot::new(outputs, dir))
+            .serve_at(
+                PATH,
+                athanor_portal::screenshot::Screenshot::new(outputs, dir),
+            )
             .name(BUS_NAME)
             .build()
             .await?;

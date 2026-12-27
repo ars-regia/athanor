@@ -649,14 +649,18 @@ mod tests {
         fs::create_dir(real.join("d")).expect("mkdir");
         std::os::unix::fs::symlink(&real, &link).expect("symlink");
         if nix::unistd::geteuid().is_root() {
-            let nobody = (nix::unistd::Uid::from_raw(65534), nix::unistd::Gid::from_raw(65534));
+            let nobody = (
+                nix::unistd::Uid::from_raw(65534),
+                nix::unistd::Gid::from_raw(65534),
+            );
             // Not checkable where nobody is not mapped (a user namespace that maps root alone).
             if nix::unistd::chown(&runtime, Some(nobody.0), Some(nobody.1)).is_err() {
                 eprintln!("skipped: cannot hand the holder to nobody here");
                 return;
             }
         }
-        let error = owned_dir(&link.join("d")).expect_err("a link in a directory root does not own");
+        let error =
+            owned_dir(&link.join("d")).expect_err("a link in a directory root does not own");
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
         // The link rule refused it, not a search permission the walk lacked.
         assert!(error.to_string().contains("passes through"), "{error}");
@@ -768,7 +772,10 @@ mod tests {
         let shared = std::env::temp_dir();
         let holder = fs::metadata(&shared).expect("temporary directory");
         if holder.uid() != 0 || holder.mode() & 0o7777 != 0o1777 {
-            eprintln!("skipped: {} is not root's with mode 1777 here", shared.display());
+            eprintln!(
+                "skipped: {} is not root's with mode 1777 here",
+                shared.display()
+            );
             return;
         }
         let runtime = runtime("writable-holder");

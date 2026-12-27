@@ -230,10 +230,7 @@ fn drive_dnd(
     tokio::spawn(async move {
         let (_, _, wake) = notifications::evaluate_dnd(&state);
         // Its own task, so that a system bus that never answers cannot keep the alarm unarmed.
-        let _heard = AbortOnDrop(tokio::spawn(hear_system(
-            system_address,
-            Arc::clone(&wake),
-        )));
+        let _heard = AbortOnDrop(tokio::spawn(hear_system(system_address, Arc::clone(&wake))));
         // An alarm that cannot be read is dropped for good, so that a broken one never spins.
         let mut alarm = Some(alarm);
         loop {

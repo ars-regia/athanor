@@ -16,15 +16,24 @@ const ERROR_PREFIX: &str = "os.athanor.Update1.Error.";
 /// # Errors
 /// The text to print: the service refused, or could not be reached.
 pub async fn run(conn: &Connection) -> Result<String, String> {
-    match conn.call_method(Some(BUS_NAME), OBJECT_PATH, Some(BUS_NAME), "GoBack", &()).await {
+    match conn
+        .call_method(Some(BUS_NAME), OBJECT_PATH, Some(BUS_NAME), "GoBack", &())
+        .await
+    {
         Ok(_) => Ok("The previous version boots next. The machine restarts now.".into()),
-        Err(zbus::Error::MethodError(name, detail, _)) => Err(describe(name.as_str(), detail.as_deref())),
-        Err(zbus::Error::FDO(err)) => Err(describe(zbus::DBusError::name(&*err).as_str(), zbus::DBusError::description(&*err))),
+        Err(zbus::Error::MethodError(name, detail, _)) => {
+            Err(describe(name.as_str(), detail.as_deref()))
+        }
+        Err(zbus::Error::FDO(err)) => Err(describe(
+            zbus::DBusError::name(&*err).as_str(),
+            zbus::DBusError::description(&*err),
+        )),
         Err(err) => Err(format!("cannot reach {BUS_NAME}: {err}")),
     }
 }
 
-const NOT_AUTHORIZED: &str = "not authorized: go back as an administrator, with `sudo athanor-update go-back`";
+const NOT_AUTHORIZED: &str =
+    "not authorized: go back as an administrator, with `sudo athanor-update go-back`";
 
 /// What an error means to the person who asked. The service words its own refusals, and
 /// those are used. A refusal to authorise, from the service or from the bus, says what to
@@ -36,8 +45,13 @@ fn describe(name: &str, detail: Option<&str>) -> String {
         Some(_) => detail.map_or_else(|| name.to_owned(), str::to_owned),
         None => match name {
             "org.freedesktop.DBus.Error.AccessDenied" => NOT_AUTHORIZED.into(),
-            "org.freedesktop.DBus.Error.ServiceUnknown" | "org.freedesktop.DBus.Error.NameHasNoOwner" | "org.freedesktop.DBus.Error.NoReply" => {
-                format!("cannot reach {BUS_NAME}: {}; is athanor-update installed?", detail.unwrap_or(name))
+            "org.freedesktop.DBus.Error.ServiceUnknown"
+            | "org.freedesktop.DBus.Error.NameHasNoOwner"
+            | "org.freedesktop.DBus.Error.NoReply" => {
+                format!(
+                    "cannot reach {BUS_NAME}: {}; is athanor-update installed?",
+                    detail.unwrap_or(name)
+                )
             }
             _ => format!("{name}: {}", detail.unwrap_or("no detail")),
         },
@@ -88,7 +102,9 @@ pub(crate) mod tests {
                 ),
             )
             .expect("bus.conf");
-            let spawning = SPAWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let spawning = SPAWN
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut daemon = Command::new("dbus-daemon")
                 .args(["--nofork", "--nopidfile", "--print-address"])
                 .arg(format!("--config-file={}", config.display()))
@@ -101,7 +117,11 @@ pub(crate) mod tests {
                 .read_line(&mut address)
                 .expect("address");
             assert!(!address.trim().is_empty(), "dbus-daemon printed no address");
-            Bus { daemon, address: address.trim().to_owned(), dir }
+            Bus {
+                daemon,
+                address: address.trim().to_owned(),
+                dir,
+            }
         }
 
         pub(crate) fn builder(&self) -> Builder<'static> {
@@ -136,7 +156,13 @@ pub(crate) mod tests {
 
     async fn ask(name: &str, service: Fake) -> Result<String, String> {
         let bus = Bus::start(name);
-        let _service = bus.builder().name(BUS_NAME).serve_at(OBJECT_PATH, service).build().await.expect("service");
+        let _service = bus
+            .builder()
+            .name(BUS_NAME)
+            .serve_at(OBJECT_PATH, service)
+            .build()
+            .await
+            .expect("service");
         let client = bus.builder().build().await.expect("client");
         run(&client).await
     }
@@ -149,15 +175,32 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_refusal_of_authorisation_says_to_use_sudo() {
-        let text = ask("denied", Fake::Refuses(|| Error::NotAuthorized("not authorized".into()))).await.expect_err("refused");
+        let text = ask(
+            "denied",
+            Fake::Refuses(|| Error::NotAuthorized("not authorized".into())),
+        )
+        .await
+        .expect_err("refused");
         assert!(text.contains("sudo athanor-update go-back"), "{text}");
     }
 
     #[tokio::test]
     async fn the_other_refusals_use_the_words_of_the_service() {
-        let text = ask("noprev", Fake::Refuses(|| Error::NoPreviousVersion("there is no previous version to go back to".into()))).await.expect_err("refused");
+        let text = ask(
+            "noprev",
+            Fake::Refuses(|| {
+                Error::NoPreviousVersion("there is no previous version to go back to".into())
+            }),
+        )
+        .await
+        .expect_err("refused");
         assert_eq!(text, "there is no previous version to go back to");
-        let text = ask("blocked", Fake::Refuses(|| Error::Blocked("a restart is blocked by an inhibitor".into()))).await.expect_err("refused");
+        let text = ask(
+            "blocked",
+            Fake::Refuses(|| Error::Blocked("a restart is blocked by an inhibitor".into())),
+        )
+        .await
+        .expect_err("refused");
         assert_eq!(text, "a restart is blocked by an inhibitor");
     }
 
@@ -166,20 +209,35 @@ pub(crate) mod tests {
         let bus = Bus::start("absent");
         let client = bus.builder().build().await.expect("client");
         let text = run(&client).await.expect_err("nobody answers");
-        assert!(text.starts_with("cannot reach os.athanor.Update1"), "{text}");
+        assert!(
+            text.starts_with("cannot reach os.athanor.Update1"),
+            "{text}"
+        );
         assert!(text.ends_with("is athanor-update installed?"), "{text}");
     }
 
     #[test]
     fn an_access_denied_from_the_bus_says_to_use_sudo() {
-        assert_eq!(describe("org.freedesktop.DBus.Error.AccessDenied", Some("rejected")), NOT_AUTHORIZED);
+        assert_eq!(
+            describe("org.freedesktop.DBus.Error.AccessDenied", Some("rejected")),
+            NOT_AUTHORIZED
+        );
     }
 
     #[test]
     fn an_error_of_another_kind_is_named() {
-        assert_eq!(describe("org.freedesktop.DBus.Error.InvalidArgs", Some("no")), "org.freedesktop.DBus.Error.InvalidArgs: no");
-        assert_eq!(describe("org.freedesktop.DBus.Error.InvalidArgs", None), "org.freedesktop.DBus.Error.InvalidArgs: no detail");
+        assert_eq!(
+            describe("org.freedesktop.DBus.Error.InvalidArgs", Some("no")),
+            "org.freedesktop.DBus.Error.InvalidArgs: no"
+        );
+        assert_eq!(
+            describe("org.freedesktop.DBus.Error.InvalidArgs", None),
+            "org.freedesktop.DBus.Error.InvalidArgs: no detail"
+        );
         // A refusal of the service with no text still names what it was.
-        assert_eq!(describe("os.athanor.Update1.Error.Busy", None), "os.athanor.Update1.Error.Busy");
+        assert_eq!(
+            describe("os.athanor.Update1.Error.Busy", None),
+            "os.athanor.Update1.Error.Busy"
+        );
     }
 }

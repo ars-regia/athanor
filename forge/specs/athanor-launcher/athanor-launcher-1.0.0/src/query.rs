@@ -31,10 +31,17 @@ mod tests {
         let at = Instant::now();
         let mut memory = Memory::default();
         memory.hidden("firefox", at);
-        assert_eq!(memory.shown(at + Duration::from_secs(29)).as_deref(), Some("firefox"));
+        assert_eq!(
+            memory.shown(at + Duration::from_secs(29)).as_deref(),
+            Some("firefox")
+        );
         assert_eq!(memory.shown(at + Duration::from_secs(29)), None, "taken");
         memory.hidden("firefox", at);
-        assert_eq!(memory.shown(at + KEEP + Duration::from_millis(1)), None, "too late");
+        assert_eq!(
+            memory.shown(at + KEEP + Duration::from_millis(1)),
+            None,
+            "too late"
+        );
         memory.hidden("   ", at);
         assert_eq!(memory.shown(at), None, "nothing to keep");
     }

@@ -31,7 +31,10 @@ async fn a_start_refused_the_watcher_name_releases_the_notifications_name() {
         },
     )
     .await;
-    assert!(started.is_err(), "the start took a name another process owns");
+    assert!(
+        started.is_err(),
+        "the start took a name another process owns"
+    );
 
     let observer = DBusProxy::new(&bus.client().await).await.expect("proxy");
     let name = BusName::try_from(NOTIFICATIONS_NAME).expect("name");

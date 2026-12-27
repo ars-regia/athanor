@@ -40,6 +40,10 @@ fn the_direction_is_the_one_of_the_catalog_the_program_loads() {
     std::env::remove_var("LC_MESSAGES");
     std::env::set_var("LANG", "he_IL.UTF-8");
     let none = "athanor-i18n-test-no-catalog";
-    assert_eq!(is_rtl(none), Ok(false), "Hebrew with no Hebrew catalog is English");
+    assert_eq!(
+        is_rtl(none),
+        Ok(false),
+        "Hebrew with no Hebrew catalog is English"
+    );
     assert!(!bar(none));
 }

@@ -135,9 +135,16 @@ fn ready_is_sent_once_after_the_session_and_the_inhibitor_and_never_without_the_
         // The session alone is not enough: the screen asked for the inhibitor and, on a locked
         // session or during a sleep, for the lock.
         let records: Vec<Record> = (0..1 + usize::from(locks)).map(|_| fake.record()).collect();
-        assert!(records.iter().any(|record| matches!(record, Record::Inhibit(_))), "{records:?}");
+        assert!(
+            records
+                .iter()
+                .any(|record| matches!(record, Record::Inhibit(_))),
+            "{records:?}"
+        );
         assert_eq!(
-            records.iter().any(|record| matches!(record, Record::SetLockedHint(true))),
+            records
+                .iter()
+                .any(|record| matches!(record, Record::SetLockedHint(true))),
             locks,
             "{records:?}"
         );
@@ -148,7 +155,11 @@ fn ready_is_sent_once_after_the_session_and_the_inhibitor_and_never_without_the_
         assert_eq!(held, inhibited);
         screen.report(&mut shell, held);
         let expected = offered.then(|| b"READY=1".to_vec());
-        assert_eq!(sent(&socket), expected, "offered: {offered}, locked: {locked_hint}");
+        assert_eq!(
+            sent(&socket),
+            expected,
+            "offered: {offered}, locked: {locked_hint}"
+        );
         assert_eq!(screen.readiness(), Some(offered));
 
         // The inhibitor taken again, as after each sleep, sends nothing more.

@@ -328,12 +328,18 @@ mod tests {
         assert_eq!(key_from_keysym(Keysym::Up), Some(AcceleratorKey::Up));
         assert_eq!(key_from_keysym(Keysym::Left), Some(AcceleratorKey::Left));
         assert_eq!(key_from_keysym(Keysym::Right), Some(AcceleratorKey::Right));
-        assert_eq!(key_from_keysym(Keysym::F6), Some(AcceleratorKey::Function(6)));
+        assert_eq!(
+            key_from_keysym(Keysym::F6),
+            Some(AcceleratorKey::Function(6))
+        );
         assert_eq!(
             key_from_keysym(Keysym::F12),
             Some(AcceleratorKey::Function(12))
         );
-        assert_eq!(key_from_keysym(Keysym::ISO_Left_Tab), Some(AcceleratorKey::Tab));
+        assert_eq!(
+            key_from_keysym(Keysym::ISO_Left_Tab),
+            Some(AcceleratorKey::Tab)
+        );
         assert_eq!(key_from_keysym(Keysym::Shift_L), None);
     }
 }

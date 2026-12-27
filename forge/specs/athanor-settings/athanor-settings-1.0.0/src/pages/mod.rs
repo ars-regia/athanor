@@ -515,7 +515,9 @@ pub(crate) mod test_harness {
             let id = self
                 .widgets()
                 .into_iter()
-                .find(|&id| matches!(&self.ui.widget(id).kind, Kind::ListRow(text) if text == label))
+                .find(
+                    |&id| matches!(&self.ui.widget(id).kind, Kind::ListRow(text) if text == label),
+                )
                 .unwrap_or_else(|| panic!("no tile {label:?}"));
             // A click on the selected tile raises the event as well.
             let event = self.ui.select_row(id).unwrap_or(Event::Selected(id));
@@ -580,7 +582,10 @@ mod tests {
                 page.id
             );
             assert!(
-                !PAGES.iter().skip(index + 1).any(|other| other.id == page.id),
+                !PAGES
+                    .iter()
+                    .skip(index + 1)
+                    .any(|other| other.id == page.id),
                 "{} is built twice",
                 page.id
             );

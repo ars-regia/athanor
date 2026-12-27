@@ -34,10 +34,17 @@ async fn send(session: &Connection, notice: &Notice) -> zbus::Result<(u32, Strin
         Notice::Security { until: None, .. } | Notice::SecurityApplies { .. } => {
             (text::security_title(), text::security_body())
         }
-        Notice::Security { until: Some(until), .. } => {
-            (text::security_title(), text::postponed_until(&text::format_time(*until)))
-        }
-        Notice::Running { version, build_time, .. } => {
+        Notice::Security {
+            until: Some(until), ..
+        } => (
+            text::security_title(),
+            text::postponed_until(&text::format_time(*until)),
+        ),
+        Notice::Running {
+            version,
+            build_time,
+            ..
+        } => {
             let date = jiff::Timestamp::from_second(*build_time)
                 .map(|time| time.strftime("%Y-%m-%d").to_string())
                 .unwrap_or_default();
@@ -47,10 +54,32 @@ async fn send(session: &Connection, notice: &Notice) -> zbus::Result<(u32, Strin
         }
     };
     // The owner is read before the call, so the id returned is tied to the server asked.
-    let owner = zbus::fdo::DBusProxy::new(session).await?.get_name_owner(zbus::names::BusName::try_from(SERVER)?).await?.to_string();
-    let hints: HashMap<&str, Variant<'_>> = HashMap::from([("urgency", Variant::U8(1)), ("resident", Variant::Bool(true))]);
+    let owner = zbus::fdo::DBusProxy::new(session)
+        .await?
+        .get_name_owner(zbus::names::BusName::try_from(SERVER)?)
+        .await?
+        .to_string();
+    let hints: HashMap<&str, Variant<'_>> = HashMap::from([
+        ("urgency", Variant::U8(1)),
+        ("resident", Variant::Bool(true)),
+    ]);
     let reply = session
-        .call_method(Some(SERVER), SERVER_PATH, Some(SERVER), "Notify", &("Athanor", 0u32, "software-update-available-symbolic", summary.as_str(), body.as_str(), actions, hints, 0i32))
+        .call_method(
+            Some(SERVER),
+            SERVER_PATH,
+            Some(SERVER),
+            "Notify",
+            &(
+                "Athanor",
+                0u32,
+                "software-update-available-symbolic",
+                summary.as_str(),
+                body.as_str(),
+                actions,
+                hints,
+                0i32,
+            ),
+        )
         .await?;
     Ok((reply.body().deserialize::<u32>()?, owner))
 }
@@ -58,9 +87,16 @@ async fn send(session: &Connection, notice: &Notice) -> zbus::Result<(u32, Strin
 /// Whether `send` failed because no notification server owns its name, before or during the call.
 fn server_absent(err: &zbus::Error) -> bool {
     match err {
-        zbus::Error::FDO(err) => matches!(**err, zbus::fdo::Error::NameHasNoOwner(_) | zbus::fdo::Error::ServiceUnknown(_)),
+        zbus::Error::FDO(err) => matches!(
+            **err,
+            zbus::fdo::Error::NameHasNoOwner(_) | zbus::fdo::Error::ServiceUnknown(_)
+        ),
         zbus::Error::MethodError(name, _, _) => {
-            matches!(name.as_str(), "org.freedesktop.DBus.Error.NameHasNoOwner" | "org.freedesktop.DBus.Error.ServiceUnknown")
+            matches!(
+                name.as_str(),
+                "org.freedesktop.DBus.Error.NameHasNoOwner"
+                    | "org.freedesktop.DBus.Error.ServiceUnknown"
+            )
         }
         _ => false,
     }
@@ -74,14 +110,22 @@ async fn request(system: &Connection, request: Request) {
         Request::GoBack => "GoBack",
         Request::Postpone => "Postpone",
     };
-    if let Err(err) = system.call_method(Some(UPDATE), UPDATE_PATH, Some(UPDATE), method, &()).await {
+    if let Err(err) = system
+        .call_method(Some(UPDATE), UPDATE_PATH, Some(UPDATE), method, &())
+        .await
+    {
         tracing::warn!(%err, method, "the request was refused");
     }
 }
 
 async fn run(state_dir: &Path) -> zbus::Result<()> {
     let (session, system) = (Connection::session().await?, Connection::system().await?);
-    let rule = MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(SERVER).member("ActionInvoked").path(SERVER_PATH).build()?;
+    let rule = MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .interface(SERVER)
+        .member("ActionInvoked")
+        .path(SERVER_PATH)
+        .build()?;
     let mut invoked = MessageStream::for_match_rule(rule, &session, None).await?;
     let mut notices = Notices::new(notices::announced(state_dir));
     let mut poll = tokio::time::interval(POLL);
@@ -162,7 +206,10 @@ fn main() -> ExitCode {
     let confined = sandbox::state_dir().and_then(|dir| {
         let grant = athanor_unit::dirs::owned_dir(&dir)?;
         athanor_unit::sandbox::ensure_single_threaded()?;
-        athanor_unit::sandbox::restrict(&[Path::new("/usr"), Path::new("/run/athanor-update")], &[grant])?;
+        athanor_unit::sandbox::restrict(
+            &[Path::new("/usr"), Path::new("/run/athanor-update")],
+            &[grant],
+        )?;
         Ok(dir)
     });
     let state_dir = match confined {
@@ -172,7 +219,10 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
         Ok(runtime) => runtime,
         Err(err) => {
             tracing::error!(%err, "cannot start the runtime");
@@ -195,9 +245,17 @@ mod tests {
     #[test]
     fn only_a_missing_server_is_absent() {
         // `GetNameOwner` fails through `fdo::Error`, which `?` turns into `zbus::Error::FDO`.
-        assert!(server_absent(&zbus::fdo::Error::NameHasNoOwner("no owner".into()).into()));
-        assert!(server_absent(&zbus::fdo::Error::ServiceUnknown("gone".into()).into()));
-        assert!(!server_absent(&zbus::fdo::Error::Failed("the server refused".into()).into()));
-        assert!(!server_absent(&zbus::Error::InputOutput(std::io::Error::other("timed out").into())));
+        assert!(server_absent(
+            &zbus::fdo::Error::NameHasNoOwner("no owner".into()).into()
+        ));
+        assert!(server_absent(
+            &zbus::fdo::Error::ServiceUnknown("gone".into()).into()
+        ));
+        assert!(!server_absent(
+            &zbus::fdo::Error::Failed("the server refused".into()).into()
+        ));
+        assert!(!server_absent(&zbus::Error::InputOutput(
+            std::io::Error::other("timed out").into()
+        )));
     }
 }

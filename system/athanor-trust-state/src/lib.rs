@@ -84,7 +84,10 @@ pub struct Verified {
 
 impl From<Reason> for Verified {
     fn from(reason: Reason) -> Self {
-        Self { value: reason == Reason::Signature, reason }
+        Self {
+            value: reason == Reason::Signature,
+            reason,
+        }
     }
 }
 
@@ -166,7 +169,8 @@ impl Postpone {
     /// a first notice from a clock at or after the epoch whose expiry is a representable time.
     #[must_use]
     pub fn consistent(&self) -> bool {
-        self.boots_remaining <= POSTPONE_BOOTS && (0..=i64::MAX - POSTPONE_SECS).contains(&self.first_notice_at)
+        self.boots_remaining <= POSTPONE_BOOTS
+            && (0..=i64::MAX - POSTPONE_SECS).contains(&self.first_notice_at)
     }
 }
 
@@ -223,7 +227,8 @@ pub fn parse(text: &str) -> Result<State, ReadError> {
         return Err(ReadError::Untrusted);
     }
     let state: State = serde_json::from_str(text).map_err(|_| ReadError::Malformed)?;
-    let consistent = state.verified.value == (state.verified.reason == Reason::Signature) && state.postpone.as_ref().is_none_or(Postpone::consistent);
+    let consistent = state.verified.value == (state.verified.reason == Reason::Signature)
+        && state.postpone.as_ref().is_none_or(Postpone::consistent);
     if state.schema != SCHEMA || !consistent {
         return Err(ReadError::Malformed);
     }
@@ -255,11 +260,18 @@ pub fn read_owned_by(path: &Path, owner: u32) -> Result<State, ReadError> {
         })?;
     // The checks are made on the open descriptor, so they describe the bytes read below.
     let meta = file.metadata().map_err(|err| ReadError::Io(err.kind()))?;
-    if !meta.is_file() || meta.uid() != owner || meta.mode() & 0o022 != 0 || meta.len() > MAX_STATE_BYTES {
+    if !meta.is_file()
+        || meta.uid() != owner
+        || meta.mode() & 0o022 != 0
+        || meta.len() > MAX_STATE_BYTES
+    {
         return Err(ReadError::Untrusted);
     }
     let mut text = String::new();
-    file.by_ref().take(MAX_STATE_BYTES).read_to_string(&mut text).map_err(|_| ReadError::Malformed)?;
+    file.by_ref()
+        .take(MAX_STATE_BYTES)
+        .read_to_string(&mut text)
+        .map_err(|_| ReadError::Malformed)?;
     parse(&text)
 }
 
@@ -302,7 +314,11 @@ pub fn state_reply(
 /// only once the lineage's postpone is used.
 #[must_use]
 pub fn postponed_until(state: &State) -> Option<i64> {
-    state.postpone.as_ref().filter(|postpone| postpone.postponed).map(|postpone| postpone.first_notice_at.saturating_add(POSTPONE_SECS))
+    state
+        .postpone
+        .as_ref()
+        .filter(|postpone| postpone.postponed)
+        .map(|postpone| postpone.first_notice_at.saturating_add(POSTPONE_SECS))
 }
 
 /// The three badges of SH12.
@@ -327,7 +343,9 @@ pub fn badge(state: &State, now: i64) -> Badge {
         return Badge::Cross;
     }
     let newest = state.booted.build_time >= state.newest_booted_build_time;
-    let fresh = state.last_successful_check.is_some_and(|at| now.saturating_sub(at) <= STALE_AFTER_SECS);
+    let fresh = state
+        .last_successful_check
+        .is_some_and(|at| now.saturating_sub(at) <= STALE_AFTER_SECS);
     if state.verified.value && newest && fresh {
         Badge::Check
     } else {
@@ -370,8 +388,17 @@ mod tests {
             previous: Some(deployment(900)),
             verified: Reason::Signature.into(),
             update: UpdateState::None,
-            policy: Policy { path: "/etc/containers/policy.json".into(), sha256: "ab".repeat(32), shipped: true },
-            secure_boot: SecureBoot { secure_boot: Some(1), setup_mode: Some(0), mok_sb_state: None, lockdown: Some("integrity".into()) },
+            policy: Policy {
+                path: "/etc/containers/policy.json".into(),
+                sha256: "ab".repeat(32),
+                shipped: true,
+            },
+            secure_boot: SecureBoot {
+                secure_boot: Some(1),
+                setup_mode: Some(0),
+                mok_sb_state: None,
+                lockdown: Some("integrity".into()),
+            },
             newest_booted_build_time: 1000,
             last_successful_check: Some(NOW - DAY),
             last_error: ErrorCode::None,
@@ -382,8 +409,17 @@ mod tests {
     }
 
     fn postponed_state() -> State {
-        let postpone = Postpone { anchor: Some(format!("sha256:{}", "c".repeat(64))), first_notice_at: NOW, boots_remaining: 5, postponed: true };
-        State { automatic_security_updates: false, postpone: Some(postpone), ..verified_state() }
+        let postpone = Postpone {
+            anchor: Some(format!("sha256:{}", "c".repeat(64))),
+            first_notice_at: NOW,
+            boots_remaining: 5,
+            postponed: true,
+        };
+        State {
+            automatic_security_updates: false,
+            postpone: Some(postpone),
+            ..verified_state()
+        }
     }
 
     #[test]
@@ -393,43 +429,101 @@ mod tests {
 
     #[test]
     fn every_reason_but_signature_is_attention() {
-        for reason in [Reason::Media, Reason::NoSignature, Reason::KeyNotInPolicy, Reason::PolicyNotInForce, Reason::ReferenceOutOfScope, Reason::LocalChanges, Reason::ChannelAbsent, Reason::OriginNotEnforcing, Reason::PinnedBuild] {
-            let state = State { verified: reason.into(), ..verified_state() };
+        for reason in [
+            Reason::Media,
+            Reason::NoSignature,
+            Reason::KeyNotInPolicy,
+            Reason::PolicyNotInForce,
+            Reason::ReferenceOutOfScope,
+            Reason::LocalChanges,
+            Reason::ChannelAbsent,
+            Reason::OriginNotEnforcing,
+            Reason::PinnedBuild,
+        ] {
+            let state = State {
+                verified: reason.into(),
+                ..verified_state()
+            };
             assert_eq!(badge(&state, NOW), Badge::Attention, "{reason:?}");
         }
     }
 
     #[test]
     fn fourteen_days_is_the_last_fresh_day() {
-        let at_limit = State { last_successful_check: Some(NOW - STALE_AFTER_SECS), ..verified_state() };
+        let at_limit = State {
+            last_successful_check: Some(NOW - STALE_AFTER_SECS),
+            ..verified_state()
+        };
         assert_eq!(badge(&at_limit, NOW), Badge::Check);
-        let past = State { last_successful_check: Some(NOW - STALE_AFTER_SECS - 1), ..verified_state() };
+        let past = State {
+            last_successful_check: Some(NOW - STALE_AFTER_SECS - 1),
+            ..verified_state()
+        };
         assert_eq!(badge(&past, NOW), Badge::Attention);
-        let never = State { last_successful_check: None, ..verified_state() };
+        let never = State {
+            last_successful_check: None,
+            ..verified_state()
+        };
         assert_eq!(badge(&never, NOW), Badge::Attention);
     }
 
     #[test]
     fn a_machine_that_went_back_is_attention_and_never_a_cross() {
         for update in [UpdateState::Held, UpdateState::OlderThanBooted] {
-            let state = State { update, newest_booted_build_time: 2000, ..verified_state() };
+            let state = State {
+                update,
+                newest_booted_build_time: 2000,
+                ..verified_state()
+            };
             assert_eq!(badge(&state, NOW), Badge::Attention);
             // The update state alone does not move the badge.
-            assert_eq!(badge(&State { update, ..verified_state() }, NOW), Badge::Check);
+            assert_eq!(
+                badge(
+                    &State {
+                        update,
+                        ..verified_state()
+                    },
+                    NOW
+                ),
+                Badge::Check
+            );
         }
     }
 
     #[test]
     fn a_refusal_is_the_cross_whatever_else_holds() {
-        assert_eq!(badge(&State { update: UpdateState::Refused, ..verified_state() }, NOW), Badge::Cross);
+        assert_eq!(
+            badge(
+                &State {
+                    update: UpdateState::Refused,
+                    ..verified_state()
+                },
+                NOW
+            ),
+            Badge::Cross
+        );
     }
 
     #[test]
     fn secure_boot_never_moves_the_badge() {
-        let off = SecureBoot { secure_boot: Some(0), setup_mode: Some(1), mok_sb_state: Some(1), lockdown: Some("none".into()) };
+        let off = SecureBoot {
+            secure_boot: Some(0),
+            setup_mode: Some(1),
+            mok_sb_state: Some(1),
+            lockdown: Some("none".into()),
+        };
         assert!(!off.on());
         assert!(verified_state().secure_boot.on());
-        assert_eq!(badge(&State { secure_boot: off, ..verified_state() }, NOW), Badge::Check);
+        assert_eq!(
+            badge(
+                &State {
+                    secure_boot: off,
+                    ..verified_state()
+                },
+                NOW
+            ),
+            Badge::Check
+        );
     }
 
     #[test]
@@ -440,22 +534,37 @@ mod tests {
         for (from, to) in [
             (r#""reason":"signature""#, r#""reason":"trusted""#),
             (r#""update":"none""#, r#""update":"ready""#),
-            (r#""last_error":"none""#, r#""last_error":"dns: lookup registry.example""#),
+            (
+                r#""last_error":"none""#,
+                r#""last_error":"dns: lookup registry.example""#,
+            ),
             (r#""schema":2"#, r#""schema":3"#),
             (r#""schema":2"#, r#""schema":2,"extra":true"#),
             // The two halves of `verified` disagree.
             (r#""reason":"signature""#, r#""reason":"media""#),
         ] {
-            assert_eq!(parse(&good.replace(from, to)), Err(ReadError::Malformed), "{to}");
+            assert_eq!(
+                parse(&good.replace(from, to)),
+                Err(ReadError::Malformed),
+                "{to}"
+            );
         }
     }
 
     #[test]
     fn schema_1_is_malformed() {
         let good = serde_json::to_string(&verified_state()).expect("serialize");
-        assert_eq!(parse(&good.replace(r#""schema":2"#, r#""schema":1"#)), Err(ReadError::Malformed));
-        let schema_1 = good.replace(r#""schema":2"#, r#""schema":1"#).replace(r#","automatic_security_updates":true,"postpone":null"#, "");
-        assert!(!schema_1.contains("postpone"), "the schema 1 document lacks both fields");
+        assert_eq!(
+            parse(&good.replace(r#""schema":2"#, r#""schema":1"#)),
+            Err(ReadError::Malformed)
+        );
+        let schema_1 = good
+            .replace(r#""schema":2"#, r#""schema":1"#)
+            .replace(r#","automatic_security_updates":true,"postpone":null"#, "");
+        assert!(
+            !schema_1.contains("postpone"),
+            "the schema 1 document lacks both fields"
+        );
         assert_eq!(parse(&schema_1), Err(ReadError::Malformed));
     }
 
@@ -466,18 +575,40 @@ mod tests {
             assert_eq!(parse(&text), Ok(state));
         }
         let text = serde_json::to_string(&postponed_state()).expect("serialize");
-        assert!(text.contains(r#""automatic_security_updates":false"#) && text.contains(r#""postpone":{"anchor":"sha256:"#), "{text}");
-        let unanchored = State { postpone: Some(Postpone { anchor: None, ..postponed_state().postpone.expect("postpone") }), ..postponed_state() };
-        assert!(serde_json::to_string(&unanchored).expect("serialize").contains(r#""anchor":null"#));
-        assert_eq!(parse(&serde_json::to_string(&unanchored).expect("serialize")), Ok(unanchored));
+        assert!(
+            text.contains(r#""automatic_security_updates":false"#)
+                && text.contains(r#""postpone":{"anchor":"sha256:"#),
+            "{text}"
+        );
+        let unanchored = State {
+            postpone: Some(Postpone {
+                anchor: None,
+                ..postponed_state().postpone.expect("postpone")
+            }),
+            ..postponed_state()
+        };
+        assert!(serde_json::to_string(&unanchored)
+            .expect("serialize")
+            .contains(r#""anchor":null"#));
+        assert_eq!(
+            parse(&serde_json::to_string(&unanchored).expect("serialize")),
+            Ok(unanchored)
+        );
     }
 
     #[test]
     fn the_two_fields_of_schema_2_are_required() {
         let good = serde_json::to_string(&verified_state()).expect("serialize");
-        for field in [r#","automatic_security_updates":true"#, r#","postpone":null"#] {
+        for field in [
+            r#","automatic_security_updates":true"#,
+            r#","postpone":null"#,
+        ] {
             assert!(good.contains(field), "{field}");
-            assert_eq!(parse(&good.replace(field, "")), Err(ReadError::Malformed), "without {field}");
+            assert_eq!(
+                parse(&good.replace(field, "")),
+                Err(ReadError::Malformed),
+                "without {field}"
+            );
         }
     }
 
@@ -487,8 +618,17 @@ mod tests {
         assert!(good.contains(r#""boots_remaining":5"#));
         assert!(parse(&good.replace(r#""boots_remaining":5"#, r#""boots_remaining":7"#)).is_ok());
         assert!(parse(&good.replace(r#""boots_remaining":5"#, r#""boots_remaining":0"#)).is_ok());
-        for bad in [r#""boots_remaining":8"#, r#""boots_remaining":-1"#, r#""boots_remaining":null"#, r#""boots_remaining":4294967296"#] {
-            assert_eq!(parse(&good.replace(r#""boots_remaining":5"#, bad)), Err(ReadError::Malformed), "{bad}");
+        for bad in [
+            r#""boots_remaining":8"#,
+            r#""boots_remaining":-1"#,
+            r#""boots_remaining":null"#,
+            r#""boots_remaining":4294967296"#,
+        ] {
+            assert_eq!(
+                parse(&good.replace(r#""boots_remaining":5"#, bad)),
+                Err(ReadError::Malformed),
+                "{bad}"
+            );
         }
     }
 
@@ -497,9 +637,21 @@ mod tests {
         let good = serde_json::to_string(&postponed_state()).expect("serialize");
         let at = format!(r#""first_notice_at":{NOW}"#);
         assert!(good.contains(&at));
-        assert!(parse(&good.replace(&at, r#""first_notice_at":0"#)).is_ok(), "a clock reset to 1970 is a real reading");
-        for bad in [r#""first_notice_at":-1"#.to_owned(), format!(r#""first_notice_at":{}"#, i64::MAX), r#""first_notice_at":null"#.to_owned(), r#""first_notice_at":1e30"#.to_owned()] {
-            assert_eq!(parse(&good.replace(&at, &bad)), Err(ReadError::Malformed), "{bad}");
+        assert!(
+            parse(&good.replace(&at, r#""first_notice_at":0"#)).is_ok(),
+            "a clock reset to 1970 is a real reading"
+        );
+        for bad in [
+            r#""first_notice_at":-1"#.to_owned(),
+            format!(r#""first_notice_at":{}"#, i64::MAX),
+            r#""first_notice_at":null"#.to_owned(),
+            r#""first_notice_at":1e30"#.to_owned(),
+        ] {
+            assert_eq!(
+                parse(&good.replace(&at, &bad)),
+                Err(ReadError::Malformed),
+                "{bad}"
+            );
         }
     }
 
@@ -507,14 +659,27 @@ mod tests {
     fn a_duplicate_key_is_malformed() {
         let state = postponed_state();
         let good = serde_json::to_string(&state).expect("serialize");
-        let automatic = format!(r#""automatic_security_updates":{}"#, state.automatic_security_updates);
+        let automatic = format!(
+            r#""automatic_security_updates":{}"#,
+            state.automatic_security_updates
+        );
         for (from, to) in [
-            (r#""postponed":true"#.to_owned(), r#""postponed":true,"postponed":false"#.to_owned()),
+            (
+                r#""postponed":true"#.to_owned(),
+                r#""postponed":true,"postponed":false"#.to_owned(),
+            ),
             (automatic.clone(), format!("{automatic},{automatic}")),
-            (r#""schema":2"#.to_owned(), r#""schema":2,"schema":2"#.to_owned()),
+            (
+                r#""schema":2"#.to_owned(),
+                r#""schema":2,"schema":2"#.to_owned(),
+            ),
         ] {
             assert!(good.contains(&from), "{from}");
-            assert_eq!(parse(&good.replace(&from, &to)), Err(ReadError::Malformed), "{to}");
+            assert_eq!(
+                parse(&good.replace(&from, &to)),
+                Err(ReadError::Malformed),
+                "{to}"
+            );
         }
     }
 
@@ -524,20 +689,41 @@ mod tests {
         for (from, to) in [
             (r#""postponed":true"#, r#""postponed":true,"until":1"#),
             (r#""postponed":true"#, r#""postponed":"yes""#),
-            (r#""automatic_security_updates":false"#, r#""automatic_security_updates":"off""#),
+            (
+                r#""automatic_security_updates":false"#,
+                r#""automatic_security_updates":"off""#,
+            ),
             (r#""postpone":{"#, r#""postpone":[{"#),
         ] {
             assert!(good.contains(from), "{from}");
-            assert_eq!(parse(&good.replace(from, to)), Err(ReadError::Malformed), "{to}");
+            assert_eq!(
+                parse(&good.replace(from, to)),
+                Err(ReadError::Malformed),
+                "{to}"
+            );
         }
     }
 
     #[test]
     fn postponed_until_is_first_notice_plus_seven_days() {
-        let postpone = Postpone { anchor: None, first_notice_at: 1_790_000_000, boots_remaining: POSTPONE_BOOTS, postponed: true };
-        let state = State { postpone: Some(postpone.clone()), ..verified_state() };
+        let postpone = Postpone {
+            anchor: None,
+            first_notice_at: 1_790_000_000,
+            boots_remaining: POSTPONE_BOOTS,
+            postponed: true,
+        };
+        let state = State {
+            postpone: Some(postpone.clone()),
+            ..verified_state()
+        };
         assert_eq!(postponed_until(&state), Some(1_790_604_800));
-        let open = State { postpone: Some(Postpone { postponed: false, ..postpone }), ..verified_state() };
+        let open = State {
+            postpone: Some(Postpone {
+                postponed: false,
+                ..postpone
+            }),
+            ..verified_state()
+        };
         assert_eq!(postponed_until(&open), None);
         assert_eq!(postponed_until(&verified_state()), None);
         assert_eq!(POSTPONE_SECS, 604_800);
@@ -548,7 +734,11 @@ mod tests {
         let good = serde_json::to_string(&verified_state()).expect("serialize");
         let cap = usize::try_from(MAX_STATE_BYTES).expect("64 KiB");
         let padded = |len: usize| good.clone() + &" ".repeat(len - good.len());
-        assert_eq!(parse(&padded(cap + 1)), Err(ReadError::Untrusted), "a reply over D-Bus is capped as the file is");
+        assert_eq!(
+            parse(&padded(cap + 1)),
+            Err(ReadError::Untrusted),
+            "a reply over D-Bus is capped as the file is"
+        );
         assert_eq!(parse(&padded(cap)), Ok(verified_state()));
     }
 
@@ -556,25 +746,50 @@ mod tests {
     fn will_apply_at_next_shutdown_is_spelled_as_the_spec_spells_it() {
         let text = serde_json::to_string(&UpdateState::WillApplyAtNextShutdown).expect("serialize");
         assert_eq!(text, r#""will-apply-at-next-shutdown""#);
-        assert_eq!(serde_json::to_string(&UpdateState::OlderThanBooted).expect("serialize"), r#""older-than-booted""#);
-        assert_eq!(serde_json::to_string(&UpdateState::NoRecentPromotion).expect("serialize"), r#""no-recent-promotion""#);
-        assert_eq!(serde_json::to_string(&Reason::ReferenceOutOfScope).expect("serialize"), r#""reference-out-of-scope""#);
-        assert_eq!(serde_json::to_string(&Reason::LocalChanges).expect("serialize"), r#""local-changes""#);
-        assert_eq!(serde_json::to_string(&Reason::ChannelAbsent).expect("serialize"), r#""channel-absent""#);
-        assert_eq!(serde_json::to_string(&Reason::OriginNotEnforcing).expect("serialize"), r#""origin-not-enforcing""#);
-        assert_eq!(serde_json::to_string(&Reason::PinnedBuild).expect("serialize"), r#""pinned-build""#);
+        assert_eq!(
+            serde_json::to_string(&UpdateState::OlderThanBooted).expect("serialize"),
+            r#""older-than-booted""#
+        );
+        assert_eq!(
+            serde_json::to_string(&UpdateState::NoRecentPromotion).expect("serialize"),
+            r#""no-recent-promotion""#
+        );
+        assert_eq!(
+            serde_json::to_string(&Reason::ReferenceOutOfScope).expect("serialize"),
+            r#""reference-out-of-scope""#
+        );
+        assert_eq!(
+            serde_json::to_string(&Reason::LocalChanges).expect("serialize"),
+            r#""local-changes""#
+        );
+        assert_eq!(
+            serde_json::to_string(&Reason::ChannelAbsent).expect("serialize"),
+            r#""channel-absent""#
+        );
+        assert_eq!(
+            serde_json::to_string(&Reason::OriginNotEnforcing).expect("serialize"),
+            r#""origin-not-enforcing""#
+        );
+        assert_eq!(
+            serde_json::to_string(&Reason::PinnedBuild).expect("serialize"),
+            r#""pinned-build""#
+        );
     }
 
     #[test]
     fn no_recent_promotion_is_a_notice_and_keeps_the_check_badge() {
-        let state = State { update: UpdateState::NoRecentPromotion, ..verified_state() };
+        let state = State {
+            update: UpdateState::NoRecentPromotion,
+            ..verified_state()
+        };
         assert_eq!(badge(&state, NOW), Badge::Check);
         let json = serde_json::to_string(&state).expect("serialize");
         assert_eq!(parse(&json), Ok(state));
     }
 
     fn scratch(test: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("athanor-trust-state-{}-{test}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("athanor-trust-state-{}-{test}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("scratch directory");
         dir
     }
@@ -584,12 +799,19 @@ mod tests {
         let dir = scratch("reader");
         let me = std::fs::metadata(&dir).expect("metadata").uid();
         let file = dir.join("state.json");
-        std::fs::write(&file, serde_json::to_string(&verified_state()).expect("serialize")).expect("write");
+        std::fs::write(
+            &file,
+            serde_json::to_string(&verified_state()).expect("serialize"),
+        )
+        .expect("write");
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).expect("chmod");
 
         assert_eq!(read_owned_by(&file, me), Ok(verified_state()));
         assert_eq!(read_owned_by(&file, me + 1), Err(ReadError::Untrusted));
-        assert_eq!(read_owned_by(&dir.join("absent.json"), me), Err(ReadError::Missing));
+        assert_eq!(
+            read_owned_by(&dir.join("absent.json"), me),
+            Err(ReadError::Missing)
+        );
 
         let link = dir.join("link.json");
         std::os::unix::fs::symlink(&file, &link).expect("symlink");
@@ -605,28 +827,53 @@ mod tests {
         let json = serde_json::to_string(&verified_state()).expect("serialisable");
         let json = json.as_str();
         assert_eq!(state_reply(Ok(json), Some(0)), Ok(verified_state()));
-        assert_eq!(state_reply(Ok(json), Some(1000)), Err(ReadError::Untrusted), "another user owns the name");
+        assert_eq!(
+            state_reply(Ok(json), Some(1000)),
+            Err(ReadError::Untrusted),
+            "another user owns the name"
+        );
         assert_eq!(
             state_reply(Ok(json), None),
             Err(ReadError::Io(std::io::ErrorKind::NotConnected)),
             "the bus could not say who answered: not trusted, and asked again"
         );
         assert_eq!(state_reply(Ok("{}"), Some(0)), Err(ReadError::Malformed));
-        assert_eq!(state_reply(Ok(""), Some(0)), Err(ReadError::Malformed), "a reply that is not one string");
+        assert_eq!(
+            state_reply(Ok(""), Some(0)),
+            Err(ReadError::Malformed),
+            "a reply that is not one string"
+        );
     }
 
     #[test]
     fn every_state_error_has_its_row() {
         for (name, read) in [
             ("os.athanor.Update1.Error.NoState", Err(ReadError::Missing)),
-            ("os.athanor.Update1.Error.Untrusted", Err(ReadError::Untrusted)),
-            ("os.athanor.Update1.Error.Unreadable", Err(ReadError::Malformed)),
-            ("os.athanor.Update1.Error.SomethingNew", Err(ReadError::Malformed)),
+            (
+                "os.athanor.Update1.Error.Untrusted",
+                Err(ReadError::Untrusted),
+            ),
+            (
+                "os.athanor.Update1.Error.Unreadable",
+                Err(ReadError::Malformed),
+            ),
+            (
+                "os.athanor.Update1.Error.SomethingNew",
+                Err(ReadError::Malformed),
+            ),
         ] {
             assert_eq!(state_reply(Err(Some(name)), Some(0)), read, "{name}");
-            assert_eq!(state_reply(Err(Some(name)), Some(1000)), Err(ReadError::Untrusted), "{name} from another user");
+            assert_eq!(
+                state_reply(Err(Some(name)), Some(1000)),
+                Err(ReadError::Untrusted),
+                "{name} from another user"
+            );
         }
-        for name in [Some("org.freedesktop.DBus.Error.ServiceUnknown"), Some("org.freedesktop.DBus.Error.NoReply"), None] {
+        for name in [
+            Some("org.freedesktop.DBus.Error.ServiceUnknown"),
+            Some("org.freedesktop.DBus.Error.NoReply"),
+            None,
+        ] {
             assert!(
                 matches!(state_reply(Err(name), None), Err(ReadError::Io(_))),
                 "{name:?}: the service did not answer"

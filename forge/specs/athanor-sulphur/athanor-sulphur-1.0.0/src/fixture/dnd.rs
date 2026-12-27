@@ -680,10 +680,16 @@ fn the_reveal_plate_stands_above_a_drag_icon() {
     from.paint(&mut run, &icon, 32);
     let corner = location_of(&run, &from.id);
     let corner = (corner.x + INSET, corner.y + INSET);
-    run.state
-        .pointer_to((f64::from(corner.0 + 2), f64::from(corner.1 + 2)).into(), InputTime::now());
+    run.state.pointer_to(
+        (f64::from(corner.0 + 2), f64::from(corner.1 + 2)).into(),
+        InputTime::now(),
+    );
     // Clear of the icon's rounded corner, and inside where the plate goes.
-    assert_eq!(at(&frame(&mut run), corner.0 + 20, corner.1 + 16), RED, "the icon on the corner");
+    assert_eq!(
+        at(&frame(&mut run), corner.0 + 20, corner.1 + 16),
+        RED,
+        "the icon on the corner"
+    );
     hold(&mut run);
     assert!(
         shows_plate(&frame(&mut run), corner, &plate_of("org.example.Forger")),

@@ -643,7 +643,11 @@ fn first_weekday_of(name: &CStr) -> std::io::Result<u8> {
             return Err(std::io::Error::last_os_error());
         }
         let item = libc::nl_langinfo_l(NL_TIME_FIRST_WEEKDAY, locale);
-        let day = if item.is_null() { None } else { Some(*item as u8) };
+        let day = if item.is_null() {
+            None
+        } else {
+            Some(*item as u8)
+        };
         let origin = LangInfo {
             string: libc::nl_langinfo_l(NL_TIME_WEEK_1STDAY, locale),
         }
@@ -731,7 +735,11 @@ pub fn offered_from(locale_list: &str, shipped: &[String]) -> Vec<Offered> {
             locale: name.to_owned(),
         })
         .collect();
-    offered.sort_by(|a, b| b.complete.cmp(&a.complete).then_with(|| a.locale.cmp(&b.locale)));
+    offered.sort_by(|a, b| {
+        b.complete
+            .cmp(&a.complete)
+            .then_with(|| a.locale.cmp(&b.locale))
+    });
     offered.dedup();
     offered
 }
@@ -755,7 +763,9 @@ pub fn offered_languages() -> std::io::Result<Languages> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Vec::new(), None),
         Err(error) => (Vec::new(), Some(error)),
     };
-    let output = std::process::Command::new("/usr/bin/locale").arg("-a").output()?;
+    let output = std::process::Command::new("/usr/bin/locale")
+        .arg("-a")
+        .output()?;
     if !output.status.success() {
         return Err(std::io::Error::other("locale -a failed"));
     }
@@ -815,7 +825,9 @@ fn week_start(origin: u32, day: u8) -> std::io::Result<u8> {
     };
     match day {
         1..=7 => Ok((origin_day + day - 1) % 7),
-        other => Err(invalid(format!("glibc answered {other}, not a day from 1 to 7"))),
+        other => Err(invalid(format!(
+            "glibc answered {other}, not a day from 1 to 7"
+        ))),
     }
 }
 
@@ -888,7 +900,10 @@ mod tests {
         // Monday 2 November 2026, 09:05:00 UTC.
         let morning = 1_793_610_300;
         assert_eq!(utc_time_text(morning, "%H:%M").as_deref(), Some("09:05"));
-        assert_eq!(utc_time_text(morning, "%A %-d %B").as_deref(), Some("Monday 2 November"));
+        assert_eq!(
+            utc_time_text(morning, "%A %-d %B").as_deref(),
+            Some("Monday 2 November")
+        );
         assert_eq!(utc_time_text(morning, ""), None, "an empty text is none");
         assert_eq!(utc_time_text(morning, "a\0b"), None, "a NUL is refused");
         if installed(c"it_IT.UTF-8").is_none() {
@@ -971,7 +986,10 @@ mod tests {
 
     #[test]
     fn language_priority_list_is_expanded_and_deduplicated() {
-        let env = env_from(&[("LANG", "en_US.UTF-8"), ("LANGUAGE", "it_IT.UTF-8:it:de_DE")]);
+        let env = env_from(&[
+            ("LANG", "en_US.UTF-8"),
+            ("LANGUAGE", "it_IT.UTF-8:it:de_DE"),
+        ]);
         assert_eq!(languages(env, None), vec!["it_IT", "it", "de_DE", "de"]);
     }
 
@@ -979,13 +997,11 @@ mod tests {
     fn language_is_ignored_when_effective_locale_is_c_posix_or_unset() {
         assert!(languages(env_from(&[("LANGUAGE", "it:de")]), None).is_empty());
         assert!(languages(env_from(&[("LC_ALL", "C"), ("LANGUAGE", "it:de")]), None).is_empty());
-        assert!(
-            languages(
-                env_from(&[("LC_MESSAGES", "POSIX"), ("LANGUAGE", "it:de")]),
-                Some("LANG=it_IT.UTF-8\n")
-            )
-            .is_empty()
-        );
+        assert!(languages(
+            env_from(&[("LC_MESSAGES", "POSIX"), ("LANGUAGE", "it:de")]),
+            Some("LANG=it_IT.UTF-8\n")
+        )
+        .is_empty());
     }
 
     #[test]
@@ -1003,7 +1019,10 @@ mod tests {
             let pairs = [("LANG", "en_US.UTF-8"), ("LANGUAGE", bad)];
             // Skipped: at most LANG's own names are left (`../x` has no name before its dot).
             let found = languages(env_from(&pairs), None);
-            assert!(found.is_empty() || found == ["en_US", "en"], "LANGUAGE={bad}: {found:?}");
+            assert!(
+                found.is_empty() || found == ["en_US", "en"],
+                "LANGUAGE={bad}: {found:?}"
+            );
             let pairs = [("LC_ALL", bad)];
             let env = env_from(&pairs);
             assert!(languages(&env, None).is_empty(), "LC_ALL={bad}");

@@ -70,7 +70,10 @@ mod tests {
         let plain = |key| command(key, false, false, false);
         assert_eq!(plain(Key::Escape), Command::Hide);
         assert_eq!(plain(Key::Enter), Command::Run(Choice::Open));
-        assert_eq!(command(Key::Enter, true, false, false), Command::Run(Choice::ShowInFolder));
+        assert_eq!(
+            command(Key::Enter, true, false, false),
+            Command::Run(Choice::ShowInFolder)
+        );
         assert_eq!(plain(Key::Tab), Command::Menu);
         assert_eq!(plain(Key::Down), Command::Move(1));
         assert_eq!(plain(Key::Up), Command::Move(-1));
@@ -87,15 +90,34 @@ mod tests {
         assert_eq!(open(Key::Enter), Command::MenuRun);
         assert_eq!(open(Key::Down), Command::MenuMove(1));
         assert_eq!(open(Key::Up), Command::MenuMove(-1));
-        assert_eq!(open(Key::PageDown), Command::Move(PAGE), "the other keys keep their meaning");
+        assert_eq!(
+            open(Key::PageDown),
+            Command::Move(PAGE),
+            "the other keys keep their meaning"
+        );
         assert_eq!(open(Key::Other), Command::Pass);
-        assert_eq!(command(Key::Escape, false, false, false), Command::Hide, "a closed menu leaves Escape to the launcher");
+        assert_eq!(
+            command(Key::Escape, false, false, false),
+            Command::Hide,
+            "a closed menu leaves Escape to the launcher"
+        );
     }
 
     #[test]
     fn ctrl_c_copies_the_result_unless_the_query_has_a_selection() {
-        assert_eq!(command(Key::C, true, false, false), Command::Run(Choice::Copy));
-        assert_eq!(command(Key::C, true, true, false), Command::Pass, "the entry copies its own selection");
-        assert_eq!(command(Key::C, false, false, false), Command::Pass, "a plain c is typed");
+        assert_eq!(
+            command(Key::C, true, false, false),
+            Command::Run(Choice::Copy)
+        );
+        assert_eq!(
+            command(Key::C, true, true, false),
+            Command::Pass,
+            "the entry copies its own selection"
+        );
+        assert_eq!(
+            command(Key::C, false, false, false),
+            Command::Pass,
+            "a plain c is typed"
+        );
     }
 }

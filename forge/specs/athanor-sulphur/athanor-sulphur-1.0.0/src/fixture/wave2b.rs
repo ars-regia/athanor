@@ -7,25 +7,25 @@
 //! object for a surface is the protocol's error, and each condition of decision 33 refuses the
 //! tear on its own, read from the frame as the DRM backend reads it.
 
+use super::marks::{at, clear_the_fixture, confined, frame, lock_the_session, paint, popup};
 use super::*;
+use crate::tearing::Conditions;
+use crate::workspace::slide::{advance, DURATION};
 use smithay::backend::allocator::gbm::{GbmBufferFlags, GbmDevice};
 use smithay::backend::allocator::Buffer;
+use smithay::backend::renderer::pixman::PixmanRenderer;
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer as ServerBuffer;
+use smithay::utils::Physical;
 use smithay::wayland::dmabuf::get_dmabuf;
 use std::os::unix::fs::MetadataExt;
 use wayland_protocols::wp::linux_dmabuf::zv1::client::{
     zwp_linux_dmabuf_feedback_v1, zwp_linux_dmabuf_v1,
 };
-use wl_drm_client::wl_drm;
-use super::marks::{at, clear_the_fixture, confined, frame, lock_the_session, paint, popup};
-use crate::tearing::Conditions;
-use crate::workspace::slide::{DURATION, advance};
-use smithay::backend::renderer::pixman::PixmanRenderer;
-use smithay::utils::Physical;
 use wayland_protocols::wp::tearing_control::v1::client::{
     wp_tearing_control_manager_v1::WpTearingControlManagerV1,
     wp_tearing_control_v1::{PresentationHint, WpTearingControlV1},
 };
+use wl_drm_client::wl_drm;
 
 /// The client side of Mesa's wayland-drm.xml, which the compositor serves.
 #[allow(
@@ -253,7 +253,11 @@ pub(super) fn layer(run: &mut Running, layer: zwlr_layer_shell_v1::Layer) -> Loc
 
 /// A window of a client, confined or not, alone on the first output: the fixture's window goes
 /// to the second. With `full_screen`, it takes the output.
-fn alone(run: &mut Running, confine: bool, full_screen: bool) -> (Local, xdg_toplevel::XdgToplevel) {
+fn alone(
+    run: &mut Running,
+    confine: bool,
+    full_screen: bool,
+) -> (Local, xdg_toplevel::XdgToplevel) {
     let fixture = clear_the_fixture(run);
     let (mut local, toplevel) = if confine {
         confined(run)
@@ -262,7 +266,13 @@ fn alone(run: &mut Running, confine: bool, full_screen: bool) -> (Local, xdg_top
         let toplevel = local.toplevel(run);
         (local, toplevel)
     };
-    let second = run.state.space.outputs().nth(1).expect("a second output").clone();
+    let second = run
+        .state
+        .space
+        .outputs()
+        .nth(1)
+        .expect("a second output")
+        .clone();
     let area = run.state.space.output_geometry(&second).expect("placed");
     run.state.space.map_element(fixture, area.loc, false);
     if full_screen {
@@ -316,10 +326,16 @@ fn a_presentation_hint_is_applied_with_the_commit() {
 
     control.destroy();
     local.roundtrip(&mut run);
-    assert!(conditions(&mut run, None).asked, "destroyed, before the commit");
+    assert!(
+        conditions(&mut run, None).asked,
+        "destroyed, before the commit"
+    );
     surface.commit();
     local.roundtrip(&mut run);
-    assert!(!conditions(&mut run, None).asked, "destroyed, after the commit");
+    assert!(
+        !conditions(&mut run, None).asked,
+        "destroyed, after the commit"
+    );
     // A destroyed object leaves room for a new one.
     let again = manager.get_tearing_control(&surface, &local.queue.handle(), ());
     again.set_presentation_hint(PresentationHint::Vsync);
@@ -387,7 +403,13 @@ fn vsync_refuses_the_tear() {
     let mut run = Running::start(None);
     alone(&mut run, true, true);
     let refused = conditions(&mut run, None);
-    assert_eq!(refused, Conditions { asked: false, ..MET });
+    assert_eq!(
+        refused,
+        Conditions {
+            asked: false,
+            ..MET
+        }
+    );
     assert!(!crate::tearing::tears(refused));
     run.stop();
 }
@@ -415,7 +437,13 @@ fn another_window_on_the_output_refuses_the_tear() {
     let window = window_of(&run, other.id.as_ref().expect("an id"));
     run.state.space.map_element(window, (40, 40), false);
     let refused = conditions(&mut run, None);
-    assert_eq!(refused, Conditions { alone: false, ..MET });
+    assert_eq!(
+        refused,
+        Conditions {
+            alone: false,
+            ..MET
+        }
+    );
     assert!(!crate::tearing::tears(refused));
     run.stop();
 }
@@ -455,7 +483,13 @@ fn an_overlay_layer_surface_refuses_the_tear() {
     let _control = ask(&mut run, &mut local);
     let _overlay = layer(&mut run, zwlr_layer_shell_v1::Layer::Overlay);
     let refused = conditions(&mut run, None);
-    assert_eq!(refused, Conditions { layered: true, ..MET });
+    assert_eq!(
+        refused,
+        Conditions {
+            layered: true,
+            ..MET
+        }
+    );
     assert!(!crate::tearing::tears(refused));
     run.stop();
 }
@@ -474,10 +508,23 @@ fn the_top_layer_refuses_the_tear_only_above_the_window() {
     assert!(crate::tearing::tears(met));
 
     let window = window_of(&run, local.id.as_ref().expect("an id"));
-    let elsewhere = run.state.space.elements().find(|other| **other != window).cloned();
-    run.state.focus(&elsewhere.expect("the fixture's window, on the second output"));
+    let elsewhere = run
+        .state
+        .space
+        .elements()
+        .find(|other| **other != window)
+        .cloned();
+    run.state
+        .focus(&elsewhere.expect("the fixture's window, on the second output"));
     let refused = conditions(&mut run, None);
-    assert_eq!(refused, Conditions { layered: true, ..MET }, "below the bar");
+    assert_eq!(
+        refused,
+        Conditions {
+            layered: true,
+            ..MET
+        },
+        "below the bar"
+    );
     assert!(!crate::tearing::tears(refused));
     run.stop();
 }
@@ -506,13 +553,19 @@ fn the_frame_after_the_lock_or_an_overlay_is_vsync() {
     let _control = ask(&mut run, &mut local);
     assert!(crate::tearing::tears(conditions(&mut run, None)), "before");
     let _overlay = layer(&mut run, zwlr_layer_shell_v1::Layer::Overlay);
-    assert!(!crate::tearing::tears(conditions(&mut run, None)), "with the overlay");
+    assert!(
+        !crate::tearing::tears(conditions(&mut run, None)),
+        "with the overlay"
+    );
     run.stop();
 
     let mut run = Running::start(None);
     let (mut local, _toplevel) = alone(&mut run, true, true);
     let _control = ask(&mut run, &mut local);
-    assert!(crate::tearing::tears(conditions(&mut run, None)), "before the lock");
+    assert!(
+        crate::tearing::tears(conditions(&mut run, None)),
+        "before the lock"
+    );
     // `lock_the_session` returns once the compositor has confirmed the lock.
     let _locker = lock_the_session(&mut run);
     assert!(!crate::tearing::tears(conditions(&mut run, None)), "locked");
@@ -527,7 +580,13 @@ fn the_lock_refuses_the_tear() {
     let _control = ask(&mut run, &mut local);
     let _locker = lock_the_session(&mut run);
     let refused = conditions(&mut run, None);
-    assert_eq!(refused, Conditions { locked: true, ..MET });
+    assert_eq!(
+        refused,
+        Conditions {
+            locked: true,
+            ..MET
+        }
+    );
     assert!(!crate::tearing::tears(refused));
     run.stop();
 }
@@ -541,7 +600,13 @@ fn a_confined_window_without_its_border_is_not_torn() {
     let _control = ask(&mut run, &mut local);
     let middle = Point::from((OUTPUTS[0].width / 2, OUTPUTS[0].height / 2));
     let refused = conditions(&mut run, Some((middle, 2.0)));
-    assert_eq!(refused, Conditions { bordered: false, ..MET });
+    assert_eq!(
+        refused,
+        Conditions {
+            bordered: false,
+            ..MET
+        }
+    );
     assert!(!crate::tearing::tears(refused));
 
     let output = run.state.space.outputs().next().expect("an output").clone();
@@ -555,7 +620,13 @@ fn a_confined_window_without_its_border_is_not_torn() {
     let lock = run.state.lock.as_ref();
     let refused =
         crate::tearing::conditions(&run.state.space, &output, lock, &[], &marks, &unlined);
-    assert_eq!(refused, Conditions { bordered: false, ..MET });
+    assert_eq!(
+        refused,
+        Conditions {
+            bordered: false,
+            ..MET
+        }
+    );
     run.stop();
 }
 /// An xdg popup of the full-screen window is drawn above it, so the window is not alone.
@@ -666,7 +737,9 @@ fn every_line_of_the_border_is_needed_on_the_output() {
     let read = |elements: &[Stacked<PixmanRenderer>]| {
         crate::tearing::conditions(space, &output, lock, &[], &marks, elements)
     };
-    let whole = smithay::utils::Rectangle::<i32, Physical>::from_size((OUTPUTS[0].width, OUTPUTS[0].height).into());
+    let whole = smithay::utils::Rectangle::<i32, Physical>::from_size(
+        (OUTPUTS[0].width, OUTPUTS[0].height).into(),
+    );
     let lines: Vec<usize> = crate::marks::stack(&mut renderer, space, &output, &marks)
         .iter()
         .enumerate()

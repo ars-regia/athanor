@@ -8,8 +8,8 @@
 //! the languages already stored after it, with full reordering in #2126; the page makes no call
 //! of its own to end the session.
 
-use std::collections::HashMap;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use athanor_bus_api::osd1;
@@ -288,23 +288,30 @@ impl Region {
         });
         let (state, notify) = (self.state.clone(), dirty.clone());
         sysbus::system(&self.system_bus, move |bus| match bus {
-            Ok(bus) => sysbus::property(&bus, LOCALED, LOCALED_PATH, LOCALED, "Locale", move |locale| {
-                let mut state = state.borrow_mut();
-                match locale {
-                    Ok(list) => {
-                        state.system = strings(&list, "Locale")
-                            .unwrap_or_else(|error| {
-                                tracing::error!(%error, "localed's locale is not readable");
-                                Vec::new()
-                            })
-                            .iter()
-                            .find_map(|entry| entry.strip_prefix("LANG=").map(str::to_owned))
-                            .or_else(|| Some(String::new()));
+            Ok(bus) => sysbus::property(
+                &bus,
+                LOCALED,
+                LOCALED_PATH,
+                LOCALED,
+                "Locale",
+                move |locale| {
+                    let mut state = state.borrow_mut();
+                    match locale {
+                        Ok(list) => {
+                            state.system = strings(&list, "Locale")
+                                .unwrap_or_else(|error| {
+                                    tracing::error!(%error, "localed's locale is not readable");
+                                    Vec::new()
+                                })
+                                .iter()
+                                .find_map(|entry| entry.strip_prefix("LANG=").map(str::to_owned))
+                                .or_else(|| Some(String::new()));
+                        }
+                        Err(error) => state.unread = Some(error),
                     }
-                    Err(error) => state.unread = Some(error),
-                }
-                notify.notify();
-            }),
+                    notify.notify();
+                },
+            ),
             Err(error) => {
                 state.borrow_mut().unread = Some(error);
                 notify.notify();
@@ -332,7 +339,11 @@ impl Region {
                 .collect(),
             _ => Vec::new(),
         };
-        if !current.is_empty() && !locales.iter().any(|(locale, _)| same_locale(locale, current)) {
+        if !current.is_empty()
+            && !locales
+                .iter()
+                .any(|(locale, _)| same_locale(locale, current))
+        {
             locales.insert(0, (current.to_owned(), mark(false)));
         }
         let labels: Vec<String> = locales
@@ -352,8 +363,10 @@ impl Region {
         };
         self.bound
             .drop_down(ui, parent, ctx.look, spec, &items, selected);
-        self.choices
-            .push((control, locales.into_iter().map(|(locale, _)| locale).collect()));
+        self.choices.push((
+            control,
+            locales.into_iter().map(|(locale, _)| locale).collect(),
+        ));
     }
 
     fn group(ctx: &Ctx, ui: &mut Ui, parent: WidgetId, name: &str) -> WidgetId {
@@ -433,42 +446,57 @@ impl Region {
         sysbus::system(&self.system_bus, move |bus| match bus {
             Ok(bus) => {
                 let sender = bus.clone();
-                sysbus::property(&bus, LOCALED, LOCALED_PATH, LOCALED, "Locale", move |held| {
-                    // A value that does not decode is no empty set: SetLocale would wipe it.
-                    let held = match held.and_then(|held| strings(&held, "Locale")) {
-                        Ok(held) => held,
-                        Err(error) => {
-                            Self::answered(&state, &dirty, Control::SystemLanguage, Err(error), |_| {});
-                            return;
-                        }
-                    };
-                    let mut entries: Vec<String> = held
-                        .into_iter()
-                        .filter(|entry| !entry.starts_with("LANG="))
-                        .collect();
-                    entries.insert(0, format!("LANG={choice}"));
-                    let language = choice.clone();
-                    sysbus::call(
-                        &sender,
-                        LOCALED,
-                        LOCALED_PATH,
-                        LOCALED,
-                        "SetLocale",
-                        Some((entries, true).to_variant()),
-                        true,
-                        move |reply| {
-                            Self::answered(
-                                &state,
-                                &dirty,
-                                Control::SystemLanguage,
-                                reply.map(|_| ()),
-                                |state| state.system = Some(language),
-                            );
-                        },
-                    );
-                });
+                sysbus::property(
+                    &bus,
+                    LOCALED,
+                    LOCALED_PATH,
+                    LOCALED,
+                    "Locale",
+                    move |held| {
+                        // A value that does not decode is no empty set: SetLocale would wipe it.
+                        let held = match held.and_then(|held| strings(&held, "Locale")) {
+                            Ok(held) => held,
+                            Err(error) => {
+                                Self::answered(
+                                    &state,
+                                    &dirty,
+                                    Control::SystemLanguage,
+                                    Err(error),
+                                    |_| {},
+                                );
+                                return;
+                            }
+                        };
+                        let mut entries: Vec<String> = held
+                            .into_iter()
+                            .filter(|entry| !entry.starts_with("LANG="))
+                            .collect();
+                        entries.insert(0, format!("LANG={choice}"));
+                        let language = choice.clone();
+                        sysbus::call(
+                            &sender,
+                            LOCALED,
+                            LOCALED_PATH,
+                            LOCALED,
+                            "SetLocale",
+                            Some((entries, true).to_variant()),
+                            true,
+                            move |reply| {
+                                Self::answered(
+                                    &state,
+                                    &dirty,
+                                    Control::SystemLanguage,
+                                    reply.map(|_| ()),
+                                    |state| state.system = Some(language),
+                                );
+                            },
+                        );
+                    },
+                );
             }
-            Err(error) => Self::answered(&state, &dirty, Control::SystemLanguage, Err(error), |_| {}),
+            Err(error) => {
+                Self::answered(&state, &dirty, Control::SystemLanguage, Err(error), |_| {})
+            }
         });
     }
 
@@ -580,8 +608,16 @@ fn normalised(locale: &str) -> String {
     match locale.split_once('.') {
         Some((name, codeset)) => {
             let (codeset, modifier) = codeset.split_once('@').unwrap_or((codeset, ""));
-            let at = if modifier.is_empty() { String::new() } else { format!("@{modifier}") };
-            format!("{}.{}{at}", name.to_lowercase(), codeset.replace('-', "").to_lowercase())
+            let at = if modifier.is_empty() {
+                String::new()
+            } else {
+                format!("@{modifier}")
+            };
+            format!(
+                "{}.{}{at}",
+                name.to_lowercase(),
+                codeset.replace('-', "").to_lowercase()
+            )
         }
         None => locale.to_lowercase(),
     }
@@ -817,18 +853,26 @@ mod tests {
 </schema></schemalist>"#;
 
     fn offered() -> Vec<Offered> {
-        [("en_US.utf8", true), ("it_IT.utf8", true), ("de_DE.utf8", false)]
-            .into_iter()
-            .map(|(locale, complete)| Offered {
-                locale: locale.to_owned(),
-                complete,
-            })
-            .collect()
+        [
+            ("en_US.utf8", true),
+            ("it_IT.utf8", true),
+            ("de_DE.utf8", false),
+        ]
+        .into_iter()
+        .map(|(locale, complete)| Offered {
+            locale: locale.to_owned(),
+            complete,
+        })
+        .collect()
     }
 
     /// A page on the fake services and a private keyfile, drawn once the services answered.
     fn ready(name: &str) -> (Region, Fake, Harness, testing::Private) {
-        let private = testing::private(name, &[("org.gnome.system.locale.gschema.xml", SCHEMA)], "/");
+        let private = testing::private(
+            name,
+            &[("org.gnome.system.locale.gschema.xml", SCHEMA)],
+            "/",
+        );
         let fake = start(name);
         let mut page = Region::new(
             Some(fake.client.clone()),
@@ -867,7 +911,10 @@ mod tests {
         let state = page.state.clone();
         pump(|| state.borrow().changed);
         harness.draw(&mut page);
-        assert!(page.bound.widget(Control::LogOut).is_some(), "Log Out is offered");
+        assert!(
+            page.bound.widget(Control::LogOut).is_some(),
+            "Log Out is offered"
+        );
     }
 
     #[test]
@@ -955,7 +1002,10 @@ mod tests {
             .find(|(control, _)| *control == Control::UserLanguage)
             .expect("the language row");
         assert_eq!(
-            locales.iter().filter(|each| same_locale(each, "en_US.utf8")).count(),
+            locales
+                .iter()
+                .filter(|each| same_locale(each, "en_US.utf8"))
+                .count(),
             1,
             "no duplicate entry for the stored spelling"
         );
@@ -983,7 +1033,10 @@ mod tests {
         harness.draw(&mut page);
         assert!(page.bound.error(Control::LogOut).is_some());
         assert!(
-            harness.labels().iter().any(|label| label.starts_with("Cannot log out: ")),
+            harness
+                .labels()
+                .iter()
+                .any(|label| label.starts_with("Cannot log out: ")),
             "the row says it is the log-out that failed"
         );
     }
@@ -1007,7 +1060,9 @@ mod tests {
     fn a_region_in_another_spelling_is_not_listed_twice() {
         let (mut page, _fake, mut harness, private) = ready("region-formats");
         let key = handle::<String>(PAGE, LOCALE_SCHEMA, "region").expect("the key");
-        page.store.write(&key, "it_IT.UTF-8".to_owned()).expect("written");
+        page.store
+            .write(&key, "it_IT.UTF-8".to_owned())
+            .expect("written");
         harness.draw(&mut page);
         let (_, locales) = page
             .choices
@@ -1015,7 +1070,10 @@ mod tests {
             .find(|(control, _)| *control == Control::Format)
             .expect("the formats row");
         assert_eq!(
-            locales.iter().filter(|each| same_locale(each, "it_IT.utf8")).count(),
+            locales
+                .iter()
+                .filter(|each| same_locale(each, "it_IT.utf8"))
+                .count(),
             1
         );
         drop(private);
@@ -1029,7 +1087,10 @@ mod tests {
         let state = page.state.clone();
         pump(|| state.borrow().refused.is_some());
         harness.draw(&mut page);
-        assert!(calls(&fake, "SetLocale").is_empty(), "no SetLocale with an empty set");
+        assert!(
+            calls(&fake, "SetLocale").is_empty(),
+            "no SetLocale with an empty set"
+        );
         assert!(page.bound.error(Control::SystemLanguage).is_some());
         assert!(harness
             .labels()

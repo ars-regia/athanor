@@ -136,7 +136,10 @@ impl Media {
         ui.set_text(ids.play, &label);
         let names: Vec<&str> = state.players.iter().map(|p| p.identity.as_str()).collect();
         // Without a current player the choice stays where it is, as GTK's does.
-        let current = state.current.or_else(|| ui.chosen(ids.chooser)).unwrap_or(0);
+        let current = state
+            .current
+            .or_else(|| ui.chosen(ids.chooser))
+            .unwrap_or(0);
         ui.set_drop_down(ids.chooser, &names, current);
         ui.set_visible(ids.chooser, names.len() > 1);
         self.buses = state.players.iter().map(|p| p.bus_name.clone()).collect();

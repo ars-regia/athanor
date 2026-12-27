@@ -6,17 +6,17 @@
 //! client's request or commit, input, an output or the lock), at most once a refresh, and not
 //! at all while idle.
 
-use crate::capture::{Pointer, Target};
 use crate::a11y::Look;
-use crate::cursor::{pointer_on, Cursor, PointerElement};
-use crate::look::FilterElement;
 use crate::background_effect::Blurred;
-use crate::marks::{surface_elements, Marks, Stacked, SurfaceElement};
+use crate::capture::{Pointer, Target};
+use crate::cursor::{pointer_on, Cursor, PointerElement};
+use crate::drm_lease::{Ended, Held, Lease};
 use crate::headless::{gles, report_frame_times};
 use crate::input_settings;
+use crate::look::FilterElement;
+use crate::marks::{surface_elements, Marks, Stacked, SurfaceElement};
 use crate::output_management::{set_can_sync, Step};
 use crate::state::{Backend, State, BACKGROUND, FRAME_THROTTLE};
-use crate::drm_lease::{Ended, Held, Lease};
 use crate::Error;
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
@@ -60,6 +60,7 @@ use smithay::reexports::drm::control::{
     connector, crtc, from_u32, plane, property, AtomicCommitFlags, Device as ControlDevice,
     ModeTypeFlags, ResourceHandle,
 };
+use smithay::reexports::drm::node::node_path;
 use smithay::reexports::drm::Device as _;
 use smithay::reexports::input::event::gesture::{
     GestureHoldEvent, GesturePinchEvent, GestureSwipeEvent,
@@ -82,7 +83,6 @@ use smithay::wayland::drm_lease::{
 use smithay::wayland::drm_syncobj::{supports_syncobj_eventfd, DrmSyncobjState};
 use smithay::wayland::presentation::Refresh;
 use smithay_drm_extras::drm_scanner::{DrmScanEvent, DrmScanner};
-use smithay::reexports::drm::node::node_path;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -650,7 +650,8 @@ pub fn start(
     if let Backend::Drm(drm) = &state.backend {
         // A display offered for lease is no monitor of the session.
         let plugged = drm.scanner.connectors().values().any(|info| {
-            info.state() == connector::State::Connected && !drm.leasable.contains_key(&info.handle())
+            info.state() == connector::State::Connected
+                && !drm.leasable.contains_key(&info.handle())
         });
         if drm.outputs.is_empty() && plugged {
             return Err("no monitor plugged in could be set up".into());
@@ -1048,11 +1049,17 @@ impl State {
             return;
         };
         let shown = drm.outputs.values().map(|head| &head.output);
-        let outputs: Vec<Output> = shown.chain(&self.output_management.disabled).cloned().collect();
+        let outputs: Vec<Output> = shown
+            .chain(&self.output_management.disabled)
+            .cloned()
+            .collect();
         let mut replaced = Vec::new();
         for (info, crtc) in drm.scanner.crtcs() {
             let handle = info.handle();
-            let Some(output) = outputs.iter().find(|output| connector_of(output) == Some(handle)) else {
+            let Some(output) = outputs
+                .iter()
+                .find(|output| connector_of(output) == Some(handle))
+            else {
                 continue;
             };
             if info.state() != connector::State::Connected {
@@ -1142,7 +1149,11 @@ impl State {
         let mut driven = HashMap::new();
         for &crtc in drm.outputs.keys() {
             let planes = output_planes(device, crtc, drm.nvidia)?;
-            let used = planes.primary.iter().chain(&planes.cursor).chain(&planes.overlay);
+            let used = planes
+                .primary
+                .iter()
+                .chain(&planes.cursor)
+                .chain(&planes.overlay);
             driven.insert(crtc, used.map(|info| info.handle).collect());
         }
         let left = leftover(&lit, &driven, &bound, &attached);
@@ -1218,7 +1229,10 @@ impl State {
         // A refused test makes Smithay commit a frame with the new mode, which lights the CRTC
         // of an output the power client turned off.
         if !head.powered {
-            if let Err(error) = head.drm_output.with_compositor(|compositor| compositor.clear()) {
+            if let Err(error) = head
+                .drm_output
+                .with_compositor(|compositor| compositor.clear())
+            {
                 tracing::warn!(%error, output = head.output.name(), "the output could not be kept off");
             }
         }
@@ -1305,7 +1319,8 @@ impl State {
                 // the compositor ends if no monitor could be set up (`start`).
                 tracing::error!(%error, output = name, "a monitor could not be set up");
                 if let Backend::Drm(drm) = &mut self.backend {
-                    drm.failed.insert(connector.handle(), (failed_with, refused));
+                    drm.failed
+                        .insert(connector.handle(), (failed_with, refused));
                 }
             }
         }
@@ -1742,7 +1757,11 @@ impl State {
     /// backends confirm from their frames alone: they draw every output each frame.
     pub(crate) fn confirm_lock(&mut self) {
         if let Backend::Drm(drm) = &self.backend {
-            if lock_shown(drm.outputs.values().map(|head| (head.powered, &head.frames.lock))) {
+            if lock_shown(
+                drm.outputs
+                    .values()
+                    .map(|head| (head.powered, &head.frames.lock)),
+            ) {
                 self.locked_drawn();
             }
         }
@@ -1853,9 +1872,7 @@ impl State {
             let mut redraw = false;
             if let Backend::Drm(drm) = &mut self.backend {
                 if let Some(head) = drm.outputs.get_mut(&crtc) {
-                    if let Some(next) =
-                        after_nothing_new(head.not_before, period, Instant::now())
-                    {
+                    if let Some(next) = after_nothing_new(head.not_before, period, Instant::now()) {
                         head.not_before = Some(next);
                     }
                     head.failing.recovered(&head.output);
@@ -2031,7 +2048,15 @@ fn output_planes(device: &DrmDevice, crtc: crtc::Handle, nvidia: bool) -> Result
 /// The timings of a mode, which the kernel compares to tell whether a commit sets a new mode:
 /// the clock, the size, the horizontal and vertical sync and totals, the skew, the scan and the
 /// flags; not the name or the type.
-type Timing = (u32, (u16, u16), (u16, u16, u16), (u16, u16, u16), u16, u16, u32);
+type Timing = (
+    u32,
+    (u16, u16),
+    (u16, u16, u16),
+    (u16, u16, u16),
+    u16,
+    u16,
+    u32,
+);
 
 fn timing(mode: &smithay::reexports::drm::control::Mode) -> Timing {
     (
@@ -2069,7 +2094,12 @@ fn lit_in(
         let shown = device.get_crtc(crtc)?.mode();
         let (_, active) = property_of(device, crtc, c"ACTIVE")?;
         let bound = bound_crtc(device, connector)? == Some(crtc);
-        Ok(stays_lit(shown.as_ref().map(timing), active == 1, bound, timing(mode)))
+        Ok(stays_lit(
+            shown.as_ref().map(timing),
+            active == 1,
+            bound,
+            timing(mode),
+        ))
     };
     match read() {
         Ok(lit) => Some(lit),
@@ -2099,7 +2129,10 @@ fn property_of<T: ResourceHandle>(
         }
     }
     Err(unreadable.unwrap_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::NotFound, format!("no property {name:?}"))
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("no property {name:?}"),
+        )
     }))
 }
 
@@ -2112,7 +2145,10 @@ fn bound_crtc(
 ) -> std::io::Result<Option<crtc::Handle>> {
     let (_, raw) = property_of(device, connector, c"CRTC_ID")?;
     let raw = u32::try_from(raw).map_err(|_| {
-        std::io::Error::new(std::io::ErrorKind::InvalidData, "a CRTC_ID beyond an object id")
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "a CRTC_ID beyond an object id",
+        )
     })?;
     Ok(from_u32(raw))
 }
@@ -2328,7 +2364,11 @@ fn pacing(
 /// would slide later by each draw's time and its timer's lateness, until a frame drawn late in a
 /// period missed its flip. Half a period keeps the output drawing at most once a refresh. With no
 /// phase yet, a period after `now`; nothing when the instant cannot be counted.
-fn after_nothing_new(not_before: Option<Instant>, period: Duration, now: Instant) -> Option<Instant> {
+fn after_nothing_new(
+    not_before: Option<Instant>,
+    period: Duration,
+    now: Instant,
+) -> Option<Instant> {
     let Some(phase) = not_before else {
         return now.checked_add(period);
     };
@@ -2338,7 +2378,9 @@ fn after_nothing_new(not_before: Option<Instant>, period: Duration, now: Instant
     }
     let step = period.as_nanos().max(1);
     let behind = floor.duration_since(phase).as_nanos();
-    let periods = behind.checked_add(step.saturating_sub(1))?.checked_div(step)?;
+    let periods = behind
+        .checked_add(step.saturating_sub(1))?
+        .checked_div(step)?;
     let ahead = u64::try_from(periods.checked_mul(step)?).ok()?;
     phase.checked_add(Duration::from_nanos(ahead))
 }
@@ -2417,12 +2459,7 @@ fn render(
     // Read for each frame: a flip in flight when the lock or a layer above arrives completes,
     // and the next frame follows the new state.
     let tears = crate::tearing::tears(crate::tearing::conditions(
-        space,
-        output,
-        lock,
-        popups,
-        marks,
-        &zoomed,
+        space, output, lock, popups, marks, &zoomed,
     ));
     if tears != head.tears {
         head.tears = tears;
@@ -2654,7 +2691,10 @@ impl State {
                 connector.interface().as_str(),
                 connector.interface_id()
             );
-            tracing::info!(connector = name, "a non-desktop display is offered for lease");
+            tracing::info!(
+                connector = name,
+                "a non-desktop display is offered for lease"
+            );
             entry.insert(Offer { crtc, name });
             drm.offer_again(handle);
         }
@@ -2698,7 +2738,9 @@ impl State {
         let withdrawn: Vec<connector::Handle> = drm
             .leasable
             .keys()
-            .filter(|handle| !plugged(handle) || !Role::of(&non_desktop(device, **handle)).offered())
+            .filter(|handle| {
+                !plugged(handle) || !Role::of(&non_desktop(device, **handle)).offered()
+            })
             .copied()
             .collect();
         let disabled = &self.output_management.disabled;
@@ -2878,14 +2920,15 @@ impl DrmLeaseHandler for State {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{
-        first_fault, render_path, identity_of, is_another_monitor, kept_mode, kernel_refused, leftover, lock_shown,
-        output_of, pacing, reset_may_fix, stays_lit, after_nothing_new, EdidFault, FailureLog, Frames, Leftover,
-        LockFrames, NotSetUp, Role, Timing, Wake, CONNECTOR_OFF, CRTC_OFF, PLANE_OFF,
+        after_nothing_new, first_fault, identity_of, is_another_monitor, kept_mode, kernel_refused,
+        leftover, lock_shown, output_of, pacing, render_path, reset_may_fix, stays_lit, EdidFault,
+        FailureLog, Frames, Leftover, LockFrames, NotSetUp, Role, Timing, Wake, CONNECTOR_OFF,
+        CRTC_OFF, PLANE_OFF,
     };
-    use smithay::reexports::drm::control::property::Value;
     use smithay::backend::drm::compositor::{FrameError, RenderFrameError};
     use smithay::backend::drm::output::DrmOutputManagerError;
     use smithay::backend::drm::DrmError;
+    use smithay::reexports::drm::control::property::Value;
     use smithay::reexports::drm::control::{connector, crtc, from_u32, plane, RawResourceHandle};
     use std::collections::{HashMap, HashSet};
     use std::time::{Duration, Instant};
@@ -2946,7 +2989,11 @@ pub(crate) mod tests {
         let output = output_of(Some(&edid), "DP-1", handle(), &mut Default::default(), mode);
         let physical = output.physical_properties();
         assert_eq!(
-            (physical.make.as_str(), physical.model.as_str(), physical.serial_number.as_str()),
+            (
+                physical.make.as_str(),
+                physical.model.as_str(),
+                physical.serial_number.as_str()
+            ),
             ("DEL", "U2412M", "1")
         );
         assert_eq!(output.current_mode(), Some(mode));
@@ -2966,7 +3013,11 @@ pub(crate) mod tests {
             let output = output_of(edid, "DP-1", handle(), &mut Default::default(), mode);
             let physical = output.physical_properties();
             assert_eq!(
-                (physical.make.as_str(), physical.model.as_str(), physical.serial_number.as_str()),
+                (
+                    physical.make.as_str(),
+                    physical.model.as_str(),
+                    physical.serial_number.as_str()
+                ),
                 ("Athanor", "DRM", "")
             );
             assert_eq!(
@@ -2974,7 +3025,13 @@ pub(crate) mod tests {
                 crate::output_state::Identity::Connector("DP-1".into())
             );
         }
-        let output = output_of(Some(&dell()), "DP-1", handle(), &mut Default::default(), mode);
+        let output = output_of(
+            Some(&dell()),
+            "DP-1",
+            handle(),
+            &mut Default::default(),
+            mode,
+        );
         assert!(matches!(
             crate::output_state::Identity::of(&output),
             crate::output_state::Identity::Edid { .. }
@@ -2990,18 +3047,28 @@ pub(crate) mod tests {
             refresh: 60_000,
         };
         let read = |edid: &[u8]| identity_of(Some(edid), "DP-1", handle(), &mut Default::default());
-        let shown = |edid: Option<&[u8]>| output_of(edid, "DP-1", handle(), &mut Default::default(), mode);
+        let shown =
+            |edid: Option<&[u8]>| output_of(edid, "DP-1", handle(), &mut Default::default(), mode);
         let mut twin = dell();
         twin[12] = 2;
         twin[127] = twin[127].wrapping_sub(1);
         let output = shown(Some(&dell()));
-        assert!(!is_another_monitor(&output, read(&dell())), "the same monitor");
+        assert!(
+            !is_another_monitor(&output, read(&dell())),
+            "the same monitor"
+        );
         assert!(is_another_monitor(&output, read(&twin)), "another serial");
         assert!(!is_another_monitor(&output, None), "no EDID this time");
-        assert!(!is_another_monitor(&output, read(&[0; 128])), "a bad EDID this time");
+        assert!(
+            !is_another_monitor(&output, read(&[0; 128])),
+            "a bad EDID this time"
+        );
         let placeholder = shown(None);
         assert!(!is_another_monitor(&placeholder, None), "still no EDID");
-        assert!(!is_another_monitor(&placeholder, read(&dell())), "its EDID came later");
+        assert!(
+            !is_another_monitor(&placeholder, read(&dell())),
+            "its EDID came later"
+        );
     }
 
     #[test]
@@ -3060,8 +3127,14 @@ pub(crate) mod tests {
                 0,
                 "whole periods after the VBlank's phase"
             );
-            assert!(next >= drawn + period / 2, "at least half a period after the draw");
-            assert!(next <= drawn + period * 3 / 2, "at most a period and a half after it");
+            assert!(
+                next >= drawn + period / 2,
+                "at least half a period after the draw"
+            );
+            assert!(
+                next <= drawn + period * 3 / 2,
+                "at most a period and a half after it"
+            );
         };
         let mut not_before = first;
         for _ in 0..20 {
@@ -3089,7 +3162,10 @@ pub(crate) mod tests {
     #[test]
     fn the_lock_is_confirmed_only_by_locked_frames_on_every_screen() {
         let (mut first, mut second) = (LockFrames::default(), LockFrames::default());
-        assert!(!lock_shown([(true, &first), (true, &second)]), "unlocked frames on screen");
+        assert!(
+            !lock_shown([(true, &first), (true, &second)]),
+            "unlocked frames on screen"
+        );
         first.queued(true);
         second.queued(true);
         second.presented();
@@ -3101,16 +3177,25 @@ pub(crate) mod tests {
         );
         first.queued(true);
         first.presented();
-        assert!(lock_shown([(true, &first), (true, &second)]), "both screens show the lock");
+        assert!(
+            lock_shown([(true, &first), (true, &second)]),
+            "both screens show the lock"
+        );
         second.queued(false);
         assert!(
             !lock_shown([(true, &first), (true, &second)]),
             "an unlocked frame on its way: a lock asked for now is not shown by the old frame"
         );
         second.queued(true);
-        assert!(!lock_shown([(true, &first), (true, &second)]), "a locked frame only queued");
+        assert!(
+            !lock_shown([(true, &first), (true, &second)]),
+            "a locked frame only queued"
+        );
         second.presented();
-        assert!(lock_shown([(true, &first), (true, &second)]), "locked again on both");
+        assert!(
+            lock_shown([(true, &first), (true, &second)]),
+            "locked again on both"
+        );
         // A lock taken forgets what an earlier one showed.
         first = LockFrames::default();
         assert!(!lock_shown([(true, &first), (true, &second)]));
@@ -3237,19 +3322,44 @@ pub(crate) mod tests {
     }
 
     /// A 1920x1080 mode at 60 Hz, and the same size at 48 Hz, which only the clock tells apart.
-    const PANEL: Timing = (138_700, (1920, 1080), (1968, 2000, 2080), (1083, 1088, 1111), 0, 0, 10);
-    const PANEL_48: Timing = (110_960, (1920, 1080), (1968, 2000, 2080), (1083, 1088, 1111), 0, 0, 10);
+    const PANEL: Timing = (
+        138_700,
+        (1920, 1080),
+        (1968, 2000, 2080),
+        (1083, 1088, 1111),
+        0,
+        0,
+        10,
+    );
+    const PANEL_48: Timing = (
+        110_960,
+        (1920, 1080),
+        (1968, 2000, 2080),
+        (1083, 1088, 1111),
+        0,
+        0,
+        10,
+    );
 
     /// A panel the greeter left lit in the mode the monitor is set up in stays lit; another
     /// mode, a CRTC turned off by the greeter's blanking, no mode, or a CRTC the monitor is not
     /// bound to has the first commit set the mode.
     #[test]
     fn a_panel_stays_lit_only_in_the_mode_it_shows() {
-        assert!(stays_lit(Some(PANEL), true, true, PANEL), "lit in that mode");
-        assert!(!stays_lit(Some(PANEL_48), true, true, PANEL), "lit in another mode");
+        assert!(
+            stays_lit(Some(PANEL), true, true, PANEL),
+            "lit in that mode"
+        );
+        assert!(
+            !stays_lit(Some(PANEL_48), true, true, PANEL),
+            "lit in another mode"
+        );
         assert!(!stays_lit(Some(PANEL), false, true, PANEL), "blanked");
         assert!(!stays_lit(None, false, true, PANEL), "no mode");
-        assert!(!stays_lit(Some(PANEL), true, false, PANEL), "bound to another CRTC");
+        assert!(
+            !stays_lit(Some(PANEL), true, false, PANEL),
+            "bound to another CRTC"
+        );
     }
 
     fn object<T: From<RawResourceHandle>>(raw: u32) -> T {
@@ -3311,7 +3421,12 @@ pub(crate) mod tests {
         let (driven_crtc, dark_crtc): (crtc::Handle, crtc::Handle) = (object(1), object(2));
         let shared: plane::Handle = object(10);
         let driven = HashMap::from([(driven_crtc, HashSet::from([shared]))]);
-        let left = leftover(&[driven_crtc, dark_crtc], &driven, &[], &[(shared, dark_crtc)]);
+        let left = leftover(
+            &[driven_crtc, dark_crtc],
+            &driven,
+            &[],
+            &[(shared, dark_crtc)],
+        );
         assert_eq!(
             left,
             Leftover {
@@ -3343,12 +3458,18 @@ pub(crate) mod tests {
     fn a_leftover_is_turned_off_as_smithay_resets_it() {
         assert_eq!(
             CRTC_OFF,
-            [(c"ACTIVE", Value::Boolean(false)), (c"MODE_ID", Value::Unknown(0))]
+            [
+                (c"ACTIVE", Value::Boolean(false)),
+                (c"MODE_ID", Value::Unknown(0))
+            ]
         );
         assert_eq!(CONNECTOR_OFF, [(c"CRTC_ID", Value::CRTC(None))]);
         assert_eq!(
             PLANE_OFF,
-            [(c"CRTC_ID", Value::CRTC(None)), (c"FB_ID", Value::Framebuffer(None))]
+            [
+                (c"CRTC_ID", Value::CRTC(None)),
+                (c"FB_ID", Value::Framebuffer(None))
+            ]
         );
     }
 
@@ -3362,18 +3483,25 @@ pub(crate) mod tests {
         let crtc: crtc::Handle = object(1);
         let tested = || DrmError::TestFailed(crtc);
         assert!(reset_may_fix(&Failure::Drm(tested())), "an atomic test");
-        assert!(reset_may_fix(&Failure::Frame(FrameError::DrmError(tested()))));
+        assert!(reset_may_fix(&Failure::Frame(FrameError::DrmError(
+            tested()
+        ))));
         assert!(reset_may_fix(&Failure::RenderFrame(
             RenderFrameError::PrepareFrame(FrameError::DrmError(tested()))
         )));
-        assert!(kernel_refused(&std::io::ErrorKind::InvalidInput.into()), "a refused commit");
+        assert!(
+            kernel_refused(&std::io::ErrorKind::InvalidInput.into()),
+            "a refused commit"
+        );
         assert!(
             !kernel_refused(&std::io::ErrorKind::PermissionDenied.into()),
             "a paused session"
         );
         assert!(!reset_may_fix(&Failure::Drm(DrmError::DeviceInactive)));
         assert!(!reset_may_fix(&Failure::DuplicateCrtc(crtc)));
-        assert!(!reset_may_fix(&Failure::Frame(FrameError::NoSupportedPlaneFormat)));
+        assert!(!reset_may_fix(&Failure::Frame(
+            FrameError::NoSupportedPlaneFormat
+        )));
         assert!(!NotSetUp::from("the monitor has no mode").refused);
     }
 
@@ -3417,14 +3545,24 @@ pub(crate) mod tests {
         // Listed in sysfs and missing from /dev/dri: an error naming both paths.
         let hidden = render_path(sysfs, names(&["card0", "renderD128"]), missing());
         let hidden = hidden.err().unwrap_or_default();
-        assert!(hidden.contains("/sys/dev/char/226:0/device/drm"), "{hidden}");
+        assert!(
+            hidden.contains("/sys/dev/char/226:0/device/drm"),
+            "{hidden}"
+        );
         assert!(hidden.contains("/dev/dri/renderD128"), "{hidden}");
         // A sysfs directory that cannot be read, and any other failure of the lookup.
         let unreadable = Err(Error::new(ErrorKind::PermissionDenied, "denied"));
         assert!(render_path(sysfs, unreadable, missing()).is_err());
-        for kind in [ErrorKind::PermissionDenied, ErrorKind::Other, ErrorKind::Interrupted] {
+        for kind in [
+            ErrorKind::PermissionDenied,
+            ErrorKind::Other,
+            ErrorKind::Interrupted,
+        ] {
             let failed = Err(Error::new(kind, "lookup"));
-            assert!(render_path(sysfs, names(&["card0"]), failed).is_err(), "{kind:?}");
+            assert!(
+                render_path(sysfs, names(&["card0"]), failed).is_err(),
+                "{kind:?}"
+            );
         }
     }
 }

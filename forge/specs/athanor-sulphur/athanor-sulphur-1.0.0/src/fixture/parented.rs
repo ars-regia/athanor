@@ -130,16 +130,28 @@ fn a_reparent_stacks_a_placed_dialog_and_never_gives_it_the_keyboard() {
     let created = dialog.create(&mut run);
     let window = dialog.map(&mut run, &created);
     assert!(!keyboard_on(&run, &window), "no parent, no keyboard");
-    assert!(level(&run, &window) < level(&run, &parent), "beneath the parent");
+    assert!(
+        level(&run, &window) < level(&run, &parent),
+        "beneath the parent"
+    );
     for round in 0..3 {
         let imported = dialog.import_parent(&mut run, handle.clone(), &created.surface);
-        assert!(keyboard_on(&run, &parent), "the parent keeps the keyboard, round {round}");
-        assert!(level(&run, &window) > level(&run, &parent), "above the parent");
+        assert!(
+            keyboard_on(&run, &parent),
+            "the parent keeps the keyboard, round {round}"
+        );
+        assert!(
+            level(&run, &window) > level(&run, &parent),
+            "above the parent"
+        );
         // The user clicks the parent again; the client takes the parent off and sets it anew.
         run.state.focus(&parent);
         imported.destroy();
         dialog.roundtrip(&mut run);
-        assert!(keyboard_on(&run, &parent), "still the parent's, round {round}");
+        assert!(
+            keyboard_on(&run, &parent),
+            "still the parent's, round {round}"
+        );
     }
     run.stop();
 }
@@ -235,8 +247,14 @@ fn a_dialog_does_not_take_the_keyboard_from_another_window_of_the_parents_client
     let created = dialog.create(&mut run);
     let _imported = dialog.import_parent(&mut run, handle, &created.surface);
     let window = dialog.map(&mut run, &created);
-    assert!(keyboard_on(&run, &prompt), "the keyboard stays on the prompt");
-    assert!(level(&run, &window) > level(&run, &parent), "above its parent");
+    assert!(
+        keyboard_on(&run, &prompt),
+        "the keyboard stays on the prompt"
+    );
+    assert!(
+        level(&run, &window) > level(&run, &parent),
+        "above its parent"
+    );
     run.stop();
 }
 
@@ -254,9 +272,15 @@ fn a_window_with_a_parent_and_no_size_is_not_placed() {
     dialog.roundtrip(&mut run);
     let window = dialog.server_window(&run, &created.surface);
     assert!(keyboard_on(&run, &parent), "the parent keeps the keyboard");
-    assert!(!keyboard_on(&run, &window), "no size, not placed, no keyboard");
+    assert!(
+        !keyboard_on(&run, &window),
+        "no size, not placed, no keyboard"
+    );
     let window = dialog.map(&mut run, &created);
-    assert!(keyboard_on(&run, &window), "placed at its first sized commit");
+    assert!(
+        keyboard_on(&run, &window),
+        "placed at its first sized commit"
+    );
     run.stop();
 }
 
@@ -276,12 +300,24 @@ fn a_long_chain_of_dialogs_is_stacked_in_order() {
         parents.push(created.toplevel);
     }
     let levels: Vec<usize> = chain.iter().map(|window| level(&run, window)).collect();
-    assert!(levels.windows(2).all(|pair| pair[0] < pair[1]), "in order above the parent");
-    assert!(level(&run, &chain[40]) < level(&run, &typed), "under the window typed into");
+    assert!(
+        levels.windows(2).all(|pair| pair[0] < pair[1]),
+        "in order above the parent"
+    );
+    assert!(
+        level(&run, &chain[40]) < level(&run, &typed),
+        "under the window typed into"
+    );
     run.state.focus(&parent);
     let levels: Vec<usize> = chain.iter().map(|window| level(&run, window)).collect();
-    assert!(levels.windows(2).all(|pair| pair[0] < pair[1]), "still in order");
-    assert!(level(&run, &typed) < levels[0], "all above the window typed into");
+    assert!(
+        levels.windows(2).all(|pair| pair[0] < pair[1]),
+        "still in order"
+    );
+    assert!(
+        level(&run, &typed) < levels[0],
+        "all above the window typed into"
+    );
     run.stop();
 }
 
@@ -317,7 +353,10 @@ fn raising_a_window_keeps_its_dialogs_above_it() {
     let created = dialog.create(&mut run);
     let _imported = dialog.import_parent(&mut run, handle, &created.surface);
     let window = dialog.map(&mut run, &created);
-    assert!(level(&run, &window) < level(&run, &typed), "under the window typed into");
+    assert!(
+        level(&run, &window) < level(&run, &typed),
+        "under the window typed into"
+    );
     run.state.focus(&parent);
     assert!(
         level(&run, &typed) < level(&run, &parent) && level(&run, &parent) < level(&run, &window),
@@ -335,7 +374,10 @@ fn a_native_child_takes_the_keyboard_of_its_parent() {
     created.toplevel.set_parent(Some(&toplevel));
     let window = owner.map(&mut run, &created);
     assert!(keyboard_on(&run, &window), "the child has the keyboard");
-    assert!(level(&run, &window) > level(&run, &parent), "above the parent");
+    assert!(
+        level(&run, &window) > level(&run, &parent),
+        "above the parent"
+    );
     run.stop();
 }
 
@@ -346,12 +388,19 @@ fn a_dialog_follows_a_parent_on_an_inactive_workspace() {
     let (mut owner, _toplevel, surface, parent, mut dialog) = scene(&mut run);
     let handle = owner.export(&mut run, &surface);
     let list = workspaces_of(&run, 0);
-    assert!(run.state.move_window_to(&parent, list[1]), "the parent leaves");
+    assert!(
+        run.state.move_window_to(&parent, list[1]),
+        "the parent leaves"
+    );
     assert!(run.state.is_parked(&parent), "hidden");
     let created = dialog.create(&mut run);
     let _imported = dialog.import_parent(&mut run, handle, &created.surface);
     let window = dialog.map(&mut run, &created);
-    assert_eq!(run.state.workspace_of(&window), Some(list[1]), "on the parent's workspace");
+    assert_eq!(
+        run.state.workspace_of(&window),
+        Some(list[1]),
+        "on the parent's workspace"
+    );
     assert!(run.state.is_parked(&window), "hidden with it");
     assert!(!keyboard_on(&run, &window), "no keyboard");
     run.stop();
@@ -368,7 +417,11 @@ fn a_dialog_follows_a_parent_on_another_output() {
     let created = dialog.create(&mut run);
     let _imported = dialog.import_parent(&mut run, handle, &created.surface);
     let window = dialog.map(&mut run, &created);
-    assert_eq!(run.state.workspace_of(&window), Some(there), "on the parent's workspace");
+    assert_eq!(
+        run.state.workspace_of(&window),
+        Some(there),
+        "on the parent's workspace"
+    );
     assert_eq!(
         run.state.output_of_workspace(there),
         Some(output_at(&run, 1)),
@@ -384,14 +437,20 @@ fn a_revoked_handle_sets_no_parent() {
     let (mut owner, _toplevel, surface, parent, mut dialog) = scene(&mut run);
     let exporter: zxdg_exporter_v2::ZxdgExporterV2 = owner.bind(1);
     let exported = exporter.export_toplevel(&surface, &owner.queue.handle(), ());
-    owner.pump(&mut run, "a handle", |client, _| client.devices.handle.is_some());
+    owner.pump(&mut run, "a handle", |client, _| {
+        client.devices.handle.is_some()
+    });
     let handle = owner.client.devices.handle.clone().expect("a handle");
     exported.destroy();
     owner.roundtrip(&mut run);
     let created = dialog.create(&mut run);
     let _imported = dialog.import_parent(&mut run, handle, &created.surface);
     let window = dialog.map(&mut run, &created);
-    assert_eq!(window.toplevel().and_then(|t| t.parent()), None, "no parent");
+    assert_eq!(
+        window.toplevel().and_then(|t| t.parent()),
+        None,
+        "no parent"
+    );
     assert!(keyboard_on(&run, &parent), "the parent keeps the keyboard");
     assert!(level(&run, &window) < level(&run, &parent), "beneath it");
     run.stop();
@@ -403,7 +462,11 @@ fn dialog_of(
     owner: &mut Local,
     parent: &xdg_toplevel::XdgToplevel,
     modal: bool,
-) -> (Created, xdg_dialog_v1::XdgDialogV1, smithay::desktop::Window) {
+) -> (
+    Created,
+    xdg_dialog_v1::XdgDialogV1,
+    smithay::desktop::Window,
+) {
     let dialogs: xdg_wm_dialog_v1::XdgWmDialogV1 = owner.bind(1);
     let created = owner.create(run);
     created.toplevel.set_parent(Some(parent));
@@ -454,7 +517,10 @@ fn a_click_on_the_parent_gives_the_keyboard_to_its_modal_dialog() {
     );
     run.state.focus(&typed);
     run.state.focus(&parent);
-    assert!(level(&run, &parent) < level(&run, &window), "still above the parent");
+    assert!(
+        level(&run, &parent) < level(&run, &window),
+        "still above the parent"
+    );
     run.stop();
 }
 
@@ -470,7 +536,10 @@ fn a_click_on_the_parent_of_a_dialog_that_is_not_modal_keeps_the_keyboard() {
     press(&mut run, at);
     release(&mut run);
     assert!(keyboard_on(&run, &parent), "the parent has the keyboard");
-    assert!(level(&run, &parent) < level(&run, &window), "the dialog above it");
+    assert!(
+        level(&run, &parent) < level(&run, &window),
+        "the dialog above it"
+    );
     run.stop();
 }
 

@@ -76,7 +76,8 @@ impl Module for Bluetooth {
     }
 
     fn open(&mut self, cx: &mut Cx) -> Option<Ui> {
-        let (mut ui, frame) = look::popover(&tr("Bluetooth"), controls::rows(cx.theme), cx.rtl, cx.top);
+        let (mut ui, frame) =
+            look::popover(&tr("Bluetooth"), controls::rows(cx.theme), cx.rtl, cx.top);
         let mut drawn_with = controls::look(cx.icons, cx.scale, cx.rtl, cx.secondary);
         self.page.build(&mut ui, frame, &mut drawn_with);
         Some(ui)

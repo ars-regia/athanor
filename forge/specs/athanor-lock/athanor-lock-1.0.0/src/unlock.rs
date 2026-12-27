@@ -440,7 +440,10 @@ mod tests {
         let ended = attempt.step(|_| {});
         drop(attempt);
         assert_eq!(read_all(helper), b"athanor-lock\n");
-        assert_eq!(ended.expect("the attempt ended").outcome, Outcome::EndOfStream);
+        assert_eq!(
+            ended.expect("the attempt ended").outcome,
+            Outcome::EndOfStream
+        );
     }
 
     #[test]
@@ -549,7 +552,11 @@ mod tests {
         watch.release(first.attempt());
         assert_eq!(wakes(&mut event_loop), 1, "the hand-over's ping");
         helper.write_all(PROMPT).expect("prompt");
-        assert_eq!(wakes(&mut event_loop), 1, "the second attempt's socket is watched");
+        assert_eq!(
+            wakes(&mut event_loop),
+            1,
+            "the second attempt's socket is watched"
+        );
     }
 
     /// A loop around the source, counting its wake-ups.
@@ -613,7 +620,10 @@ mod tests {
         for _ in 0..3 {
             woken += wakes(&mut event_loop);
         }
-        assert!((1..=2).contains(&woken), "the ping and the deadline, perhaps together: {woken}");
+        assert!(
+            (1..=2).contains(&woken),
+            "the ping and the deadline, perhaps together: {woken}"
+        );
     }
 
     #[test]
@@ -660,11 +670,17 @@ mod tests {
         let mut fired = false;
         while Instant::now() < floor + Duration::from_millis(300) {
             if wakes(&mut event_loop) > 0 {
-                assert!(Instant::now() >= floor, "the timer fired before its deadline");
+                assert!(
+                    Instant::now() >= floor,
+                    "the timer fired before its deadline"
+                );
                 fired = true;
             }
         }
-        assert!(fired, "the timer stayed armed and woke the loop at the floor");
+        assert!(
+            fired,
+            "the timer stayed armed and woke the loop at the floor"
+        );
     }
 
     #[test]
@@ -678,7 +694,11 @@ mod tests {
         assert_eq!(wakes(&mut event_loop), 1, "the ping");
         watch.wake_at(Some(Instant::now() + Duration::from_millis(20)));
         assert_eq!(wakes(&mut event_loop), 1, "the ping");
-        assert_eq!(wakes(&mut event_loop), 1, "the nearer deadline replaced the far one");
+        assert_eq!(
+            wakes(&mut event_loop),
+            1,
+            "the nearer deadline replaced the far one"
+        );
         assert_eq!(wakes(&mut event_loop), 0);
     }
 }

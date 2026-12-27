@@ -435,8 +435,14 @@ impl<S: Copy + Eq> Screen<S> {
 
     /// The active layout changed (`Application::layout_changed`): the chip names it, and a
     /// layout that replaces another is announced politely, the chip's switch or Super+Space's.
-    pub fn layout_changed<C: Compositor<Surface = S>>(&mut self, shell: &mut C, name: Option<String>) {
-        let announced = name.clone().filter(|_| self.layout.is_some() && self.layout != name);
+    pub fn layout_changed<C: Compositor<Surface = S>>(
+        &mut self,
+        shell: &mut C,
+        name: Option<String>,
+    ) {
+        let announced = name
+            .clone()
+            .filter(|_| self.layout.is_some() && self.layout != name);
         self.layout = name;
         if let Some((surface, _)) = self.card() {
             self.resized(shell, surface);
@@ -531,7 +537,12 @@ impl<S: Copy + Eq> Screen<S> {
 
     /// A switch of the accessibility menu (`Event::Toggled`): its key is written, and high
     /// contrast restyles the lock at once. A key that cannot be written puts the switch back.
-    pub fn toggled<C: Compositor<Surface = S>>(&mut self, shell: &mut C, surface: S, widget: WidgetId) {
+    pub fn toggled<C: Compositor<Surface = S>>(
+        &mut self,
+        shell: &mut C,
+        surface: S,
+        widget: WidgetId,
+    ) {
         let Some((at, card)) = self.card().filter(|(at, _)| *at == surface) else {
             return;
         };
@@ -555,7 +566,12 @@ impl<S: Copy + Eq> Screen<S> {
 
     /// A button of the card (`Event::Clicked`): Suspend acts, Restart and Power Off ask first,
     /// and only while the lock holds.
-    pub fn clicked<C: Compositor<Surface = S>>(&mut self, shell: &mut C, surface: S, widget: WidgetId) {
+    pub fn clicked<C: Compositor<Surface = S>>(
+        &mut self,
+        shell: &mut C,
+        surface: S,
+        widget: WidgetId,
+    ) {
         let Some((at, card)) = self.card().filter(|(at, _)| *at == surface) else {
             return;
         };
@@ -851,7 +867,11 @@ impl<S: Copy + Eq> Screen<S> {
     /// the compositor (`layout_changed`).
     fn next_group<C: Compositor<Surface = S>>(&mut self, shell: &mut C) {
         if let (true, Some(group), Some(groups)) = (self.switchable, self.group, self.groups) {
-            if let Some(next) = group.wrapping_add(1).checked_rem(groups).filter(|_| groups > 1) {
+            if let Some(next) = group
+                .wrapping_add(1)
+                .checked_rem(groups)
+                .filter(|_| groups > 1)
+            {
                 shell.set_group(next);
             }
         }
@@ -1464,10 +1484,16 @@ mod tests {
         assert_eq!(refused, Err(ErrorKind::WouldBlock), "no connection");
         let (surface, field) = rig.field();
         let ui = rig.shell.ui(surface).expect("ui");
-        assert!(ui.is_sensitive(field) && ui.focus() == Some(field), "as it was");
+        assert!(
+            ui.is_sensitive(field) && ui.focus() == Some(field),
+            "as it was"
+        );
         // The same Enter with a character in the field.
         rig.type_and_submit("h");
-        assert_eq!(sent_after_the_prompt(&mut rig, &listener), "athanor-lock\nh\n");
+        assert_eq!(
+            sent_after_the_prompt(&mut rig, &listener),
+            "athanor-lock\nh\n"
+        );
     }
 
     #[test]
@@ -1527,7 +1553,10 @@ mod tests {
         rig.report(Report::Event(Event::PrepareForSleep(false)));
         assert_eq!(text(&rig).as_deref(), Some(""), "typed during the sleep");
         rig.type_and_submit("h");
-        assert_eq!(sent_after_the_prompt(&mut rig, &listener), "athanor-lock\nh\n");
+        assert_eq!(
+            sent_after_the_prompt(&mut rig, &listener),
+            "athanor-lock\nh\n"
+        );
     }
 
     #[test]
@@ -1608,7 +1637,11 @@ mod tests {
         assert_eq!(rig.shell.locks, 1);
         assert_eq!(
             rig.calls(),
-            [Call::TakeInhibitor, Call::SetLockedHint(true), Call::AskSeal]
+            [
+                Call::TakeInhibitor,
+                Call::SetLockedHint(true),
+                Call::AskSeal
+            ]
         );
     }
 
@@ -1674,7 +1707,10 @@ mod tests {
         rig.type_and_submit("hunter3");
         assert!(rig.screen.attempt.is_none(), "no attempt while held");
         assert_eq!(rig.notice(), refused, "no attempt while held");
-        assert_eq!(rig.screen.machine.as_ref().map(Machine::state), Some(State::Locked));
+        assert_eq!(
+            rig.screen.machine.as_ref().map(Machine::state),
+            Some(State::Locked)
+        );
         rig.after_floor();
         let (surface, field) = rig.field();
         assert!(rig.shell.ui(surface).expect("ui").is_sensitive(field));
@@ -1862,7 +1898,12 @@ mod tests {
             let ui = rig.shell.ui(to).expect("ui");
             assert!(ui.is_sensitive(field), "it takes input");
             assert_eq!(ui.focus(), Some(field), "with no click");
-            let left = rig.screen.shown.iter().find(|s| s.surface != to).expect("left");
+            let left = rig
+                .screen
+                .shown
+                .iter()
+                .find(|s| s.surface != to)
+                .expect("left");
             let ui = rig.shell.ui(left.surface).expect("ui");
             assert_eq!((ui.min_width, ui.min_height), (1920.0, 1080.0), "its size");
             let Kind::Label(time) = &ui.widget(left.widgets.time).kind else {
@@ -1870,7 +1911,12 @@ mod tests {
             };
             assert!(!time.is_empty(), "the time stays on the surface left");
             let card = rig.shell.ui(to).expect("ui");
-            let card_time = rig.screen.shown.iter().find(|s| s.surface == to).expect("shown");
+            let card_time = rig
+                .screen
+                .shown
+                .iter()
+                .find(|s| s.surface == to)
+                .expect("shown");
             assert_eq!(
                 ui.widget(left.widgets.time).rect,
                 card.widget(card_time.widgets.time).rect,
@@ -1901,10 +1947,16 @@ mod tests {
     fn the_card_stays_while_its_field_holds_text_and_the_text_is_in_no_other() {
         let mut rig = Rig::locked(unreachable());
         let (_, field) = rig.field();
-        rig.shell.ui_mut(1).expect("ui").set_field_text(field, "hunt");
+        rig.shell
+            .ui_mut(1)
+            .expect("ui")
+            .set_field_text(field, "hunt");
         point(&mut rig, 2);
         assert_eq!(card_on(&rig), 1);
-        assert_eq!(rig.shell.ui(1).expect("ui").password_text(field), Some("hunt"));
+        assert_eq!(
+            rig.shell.ui(1).expect("ui").password_text(field),
+            Some("hunt")
+        );
         rig.shell.ui_mut(1).expect("ui").set_field_text(field, "");
         assert_eq!(card_on(&rig), 1, "a move held back is not made up for");
         point(&mut rig, 1);
@@ -1920,7 +1972,9 @@ mod tests {
         let mut rig = Rig::locked(socket);
         rig.type_and_submit("hunter2");
         let (mut helper, _) = listener.accept().expect("an attempt");
-        helper.write_all(b"PAM_PROMPT_ECHO_OFF Password: \n").expect("prompt");
+        helper
+            .write_all(b"PAM_PROMPT_ECHO_OFF Password: \n")
+            .expect("prompt");
         rig.screen.turn(&mut rig.shell, Instant::now());
         assert!(rig.screen.attempt.is_some(), "a check under way");
         let (surface, field) = rig.field();
@@ -1970,14 +2024,21 @@ mod tests {
         rig.open(3);
         assert_eq!(card_on(&rig), 1, "a new surface does not take it");
         let (_, field) = rig.field();
-        rig.shell.ui_mut(1).expect("ui").set_field_text(field, "hunt");
+        rig.shell
+            .ui_mut(1)
+            .expect("ui")
+            .set_field_text(field, "hunt");
         point(&mut rig, 3);
         assert_eq!(card_on(&rig), 1, "held by the text");
         rig.shell.uis.retain(|(surface, _)| *surface != 1);
         rig.screen.closed(&mut rig.shell, 1);
         assert_eq!(card_on(&rig), 3, "the pointer's, not the first one left");
         let (_, field) = rig.field();
-        assert_eq!(rig.shell.ui(3).expect("ui").password_text(field), Some(""), "dropped");
+        assert_eq!(
+            rig.shell.ui(3).expect("ui").password_text(field),
+            Some(""),
+            "dropped"
+        );
         // Another output leaves, the one the compositor gives the keyboard to as well.
         rig.shell.uis.retain(|(surface, _)| *surface != 2);
         rig.screen.closed(&mut rig.shell, 2);
@@ -2125,13 +2186,19 @@ mod tests {
         assert_eq!(rig.calls(), [Call::Power(Power::Suspend)]);
 
         for (pick, power) in [
-            ((|c: &Card| c.restart) as fn(&Card) -> WidgetId, Power::Restart),
+            (
+                (|c: &Card| c.restart) as fn(&Card) -> WidgetId,
+                Power::Restart,
+            ),
             (|c: &Card| c.power_off, Power::PowerOff),
         ] {
             click(&mut rig, pick);
             assert_eq!(rig.calls(), Vec::<Call>::new(), "{power:?} asks first");
             assert!(shown(&rig, |c| c.question) && shown(&rig, |c| c.confirm));
-            assert!(!shown(&rig, |c| c.restart), "the actions give way to the question");
+            assert!(
+                !shown(&rig, |c| c.restart),
+                "the actions give way to the question"
+            );
             click(&mut rig, |c| c.cancel);
             assert_eq!(rig.calls(), Vec::<Call>::new(), "Cancel does nothing");
             assert!(shown(&rig, |c| c.restart) && !shown(&rig, |c| c.question));
@@ -2139,7 +2206,10 @@ mod tests {
             click(&mut rig, pick);
             click(&mut rig, |c| c.confirm);
             assert_eq!(rig.calls(), [Call::Power(power)]);
-            assert!(!shown(&rig, |c| c.question), "the question goes once answered");
+            assert!(
+                !shown(&rig, |c| c.question),
+                "the question goes once answered"
+            );
         }
     }
 
@@ -2151,7 +2221,11 @@ mod tests {
         rig.open(1);
         rig.calls();
         click(&mut rig, |c| c.suspend);
-        assert_eq!(rig.calls(), Vec::<Call>::new(), "not before the compositor's locked");
+        assert_eq!(
+            rig.calls(),
+            Vec::<Call>::new(),
+            "not before the compositor's locked"
+        );
     }
 
     #[test]
@@ -2161,7 +2235,10 @@ mod tests {
         assert_eq!(rig.notice(), "Restart was refused");
         assert_eq!(rig.shell.unlocks, 0);
         assert_eq!(rig.shell.failed, None);
-        assert_eq!(rig.screen.machine().map(Machine::state), Some(State::Locked));
+        assert_eq!(
+            rig.screen.machine().map(Machine::state),
+            Some(State::Locked)
+        );
     }
 
     #[test]
@@ -2173,12 +2250,22 @@ mod tests {
         rig.open(1);
         let words = |rig: &Rig| {
             let (surface, card) = rig.screen.card().expect("a card");
-            match &rig.shell.ui(surface).expect("ui").widget(card.seal_words).kind {
+            match &rig
+                .shell
+                .ui(surface)
+                .expect("ui")
+                .widget(card.seal_words)
+                .kind
+            {
                 Kind::Label(text) => text.clone(),
                 _ => panic!("the seal's words are no label"),
             }
         };
-        assert_eq!(words(&rig), "Not verified yet", "nothing backed before the answer");
+        assert_eq!(
+            words(&rig),
+            "Not verified yet",
+            "nothing backed before the answer"
+        );
         rig.report(Report::Seal(Badge::Check));
         assert_eq!(words(&rig), "System image verified");
         rig.report(Report::Seal(Badge::Cross));
@@ -2193,11 +2280,20 @@ mod tests {
         rig.report(Report::Event(Event::Lock));
         rig.open(2);
         let (surface, card) = rig.screen.card().expect("a card");
-        let words = match &rig.shell.ui(surface).expect("ui").widget(card.seal_words).kind {
+        let words = match &rig
+            .shell
+            .ui(surface)
+            .expect("ui")
+            .widget(card.seal_words)
+            .kind
+        {
             Kind::Label(text) => text.clone(),
             _ => panic!("the seal's words are no label"),
         };
-        assert_eq!(words, "Not verified yet", "the last lock's Check is not shown");
+        assert_eq!(
+            words, "Not verified yet",
+            "the last lock's Check is not shown"
+        );
     }
 
     #[test]
@@ -2234,7 +2330,10 @@ mod tests {
     fn the_first_surface_fits_640_by_480_with_the_longest_notice() {
         let (mut ui, widgets) = lock_ui(
             &face(),
-            Some(shows(Badge::Cross, Some("English (US, intl., with dead keys)"))),
+            Some(shows(
+                Badge::Cross,
+                Some("English (US, intl., with dead keys)"),
+            )),
             Some(&("12:00".into(), "Wednesday 30 September".into())),
         );
         let card = widgets.card.expect("a card");
@@ -2246,7 +2345,10 @@ mod tests {
             for text in ["W".repeat(4096), "Wide ".repeat(819), REFUSAL_TEXT.into()] {
                 ui.set_text(notice, &bounded(&text));
                 let (width, height) = ui.layout();
-                assert!(width <= 640.0 && height <= 480.0, "menu {menu}: {width}x{height}");
+                assert!(
+                    width <= 640.0 && height <= 480.0,
+                    "menu {menu}: {width}x{height}"
+                );
             }
         }
         card::show_menu(&mut ui, &card, false);
@@ -2254,7 +2356,10 @@ mod tests {
         // translation is not measured here.
         card::show_power(&mut ui, &card, Some(Power::PowerOff));
         let (width, height) = ui.layout();
-        assert!(width <= 640.0 && height <= 480.0, "asking: {width}x{height}");
+        assert!(
+            width <= 640.0 && height <= 480.0,
+            "asking: {width}x{height}"
+        );
     }
 
     /// The text of label or button `id`.
@@ -2274,12 +2379,21 @@ mod tests {
         (ui.min_width, ui.min_height) = (1920.0, 1080.0);
         card::show_layout(&mut ui, &card, Some("English (US)"));
         assert_eq!(label(&ui, card.chip), "English (US)");
-        assert_eq!((ui.min_width, ui.min_height), (1920.0, 1080.0), "the output's size kept");
+        assert_eq!(
+            (ui.min_width, ui.min_height),
+            (1920.0, 1080.0),
+            "the output's size kept"
+        );
         // The card moved to a surface already configured, when its output goes.
         let (mut ui, widgets) = lock_ui(&face(), None, Some(&texts));
         (ui.min_width, ui.min_height) = (1920.0, 1080.0);
         let tops = (widgets.top_start, widgets.top_end);
-        let card = card::add_card(&mut ui, tops, &face(), &shows(Badge::Check, Some("English (US)")));
+        let card = card::add_card(
+            &mut ui,
+            tops,
+            &face(),
+            &shows(Badge::Check, Some("English (US)")),
+        );
         assert_eq!(label(&ui, card.name.expect("a name")), "Ada Lovelace");
         assert_eq!(label(&ui, card.chip), "English (US)");
     }
@@ -2324,7 +2438,10 @@ mod tests {
             }
         }
         ui.set_text(card.menu_button, &longest("Accessibility"));
-        ui.set_text(card.battery, &longest("Battery {level}%").replace("{level}", "100"));
+        ui.set_text(
+            card.battery,
+            &longest("Battery {level}%").replace("{level}", "100"),
+        );
         ui.set_text(card.network, &longest("Limited connection"));
     }
 
@@ -2335,7 +2452,15 @@ mod tests {
         // With the status row, and apart with the accessibility menu open; in English, and with
         // the longest catalogued texts laid out right to left.
         let rows: Vec<_> = crate::aids::AIDS.iter().map(|aid| (*aid, true)).collect();
-        let wides = ["W", "\u{4E2D}", "\u{1F600}", "\u{FDFD}", "\u{01C4}", "\u{0F00}", "\u{2E3B}"];
+        let wides = [
+            "W",
+            "\u{4E2D}",
+            "\u{1F600}",
+            "\u{FDFD}",
+            "\u{01C4}",
+            "\u{0F00}",
+            "\u{2E3B}",
+        ];
         for (wide, menu, longest) in wides
             .into_iter()
             .flat_map(|wide| [false, true].map(|menu| (wide, menu)))
@@ -2835,7 +2960,11 @@ mod tests {
             let (ui, card) = card_ui(&rig);
             assert!(ui.is_visible(card.menu), "from surface {surface}");
             let initial = card.initial.and_then(|initial| ui.widget(initial).parent);
-            assert_eq!(initial.map(|line| ui.is_visible(line)), Some(false), "no initial");
+            assert_eq!(
+                initial.map(|line| ui.is_visible(line)),
+                Some(false),
+                "no initial"
+            );
             assert_eq!(ui.password_text(card.field), Some(""), "nothing typed");
         }
     }
@@ -2864,7 +2993,11 @@ mod tests {
             .with_thread_default(|| {
                 let mut rig = with_aids(&[]);
                 let (_, card) = card_ui(&rig);
-                assert_eq!(card_ui(&rig).0.focus(), Some(card.field), "the field at lock");
+                assert_eq!(
+                    card_ui(&rig).0.focus(),
+                    Some(card.field),
+                    "the field at lock"
+                );
                 assert!(super_alt_a(&mut rig, 2));
                 assert_eq!(card_ui(&rig).0.focus(), card.rows[0], "the first row");
                 assert!(press(&mut rig, 1, escape()));
@@ -2881,7 +3014,10 @@ mod tests {
                 assert!(card_ui(&rig).0.is_visible(card.menu));
                 assert!(press(&mut rig, 1, escape()));
                 assert_eq!(card_ui(&rig).0.focus(), Some(card.menu_button));
-                assert!(!press(&mut rig, 1, escape()), "a closed menu takes no Escape");
+                assert!(
+                    !press(&mut rig, 1, escape()),
+                    "a closed menu takes no Escape"
+                );
             })
             .expect("the context");
     }
@@ -2993,7 +3129,12 @@ mod tests {
     fn the_menu_never_takes_the_accent() {
         use athanor_style::variant::Variant;
         let rows: Vec<_> = crate::aids::AIDS.iter().map(|aid| (*aid, true)).collect();
-        for variant in [Variant::Light, Variant::Dark, Variant::LightHc, Variant::DarkHc] {
+        for variant in [
+            Variant::Light,
+            Variant::Dark,
+            Variant::LightHc,
+            Variant::DarkHc,
+        ] {
             let face = Face::new(variant, None);
             let shown = Shows {
                 aids: &rows,
@@ -3043,7 +3184,10 @@ mod tests {
         let theme = look::theme(variant);
         assert!(!rig.shell.uis.is_empty(), "a surface");
         for (surface, ui) in &rig.shell.uis {
-            assert_eq!(ui.theme.background, theme.background, "{surface}: {variant:?}");
+            assert_eq!(
+                ui.theme.background, theme.background,
+                "{surface}: {variant:?}"
+            );
             assert_eq!(ui.theme.text, theme.text, "{surface}: {variant:?}");
             assert_eq!(ui.theme.backdrop, theme.backdrop, "{surface}: {variant:?}");
         }
@@ -3053,7 +3197,10 @@ mod tests {
     /// logind's `Unlock`: the lock and its surfaces end.
     fn unlocked(rig: &mut Rig) {
         rig.report(Report::Event(Event::Unlock));
-        assert_eq!(rig.screen.machine().map(Machine::state), Some(State::Unlocked));
+        assert_eq!(
+            rig.screen.machine().map(Machine::state),
+            Some(State::Unlocked)
+        );
     }
 
     /// LP14, amended 2026-12-12: each lock reads the variant after its request, and the first
@@ -3093,7 +3240,10 @@ mod tests {
         assert_eq!(rig.calls(), [Call::SetLockedHint(true), Call::AskSeal]);
         rig.open(3);
         rig.screen.locked(&mut rig.shell);
-        assert_eq!(rig.screen.machine().map(Machine::state), Some(State::Locked));
+        assert_eq!(
+            rig.screen.machine().map(Machine::state),
+            Some(State::Locked)
+        );
         drawn_in(&rig, Variant::DarkHc);
     }
 
@@ -3116,7 +3266,11 @@ mod tests {
         let keys = Keys::new(Some(Variant::Dark));
         let mut rig = keys.rig();
         rig.report(ready(true));
-        assert_eq!((rig.shell.locks, keys.reads.get()), (1, 1), "a start with the hint");
+        assert_eq!(
+            (rig.shell.locks, keys.reads.get()),
+            (1, 1),
+            "a start with the hint"
+        );
 
         // The retry: the refused request reads nothing, the one that holds reads.
         let keys = Keys::new(Some(Variant::Dark));
@@ -3148,9 +3302,16 @@ mod tests {
         rig.report(Report::Event(Event::Unlock));
         keys.held.set(Some(Variant::LightHc));
         rig.report(Report::Event(Event::Lock));
-        assert_eq!((rig.shell.locks, keys.reads.get()), (1, 1), "nothing asked, nothing read");
+        assert_eq!(
+            (rig.shell.locks, keys.reads.get()),
+            (1, 1),
+            "nothing asked, nothing read"
+        );
         rig.screen.locked(&mut rig.shell);
-        assert_eq!(rig.screen.machine().map(Machine::state), Some(State::Locked));
+        assert_eq!(
+            rig.screen.machine().map(Machine::state),
+            Some(State::Locked)
+        );
         drawn_in(&rig, Variant::Dark);
     }
 
@@ -3194,7 +3355,9 @@ mod tests {
     fn real_dconf() -> (std::path::PathBuf, bool, Option<std::time::SystemTime>) {
         let dir = athanor_style::dconf::user_dir().expect("HOME or XDG_CONFIG_HOME is set");
         let user = dir.join("user");
-        let time = std::fs::metadata(&user).and_then(|meta| meta.modified()).ok();
+        let time = std::fs::metadata(&user)
+            .and_then(|meta| meta.modified())
+            .ok();
         (user, dir.is_dir(), time)
     }
 
@@ -3312,7 +3475,11 @@ mod tests {
         let stdout = std::fs::read_to_string(&out).unwrap_or_default();
         let stderr = std::fs::read_to_string(&err).unwrap_or_default();
         // Before the test's own result: a write that leaked is reported whatever else failed.
-        assert_eq!(real_dconf(), real, "the real user's dconf is untouched\n{stdout}\n{stderr}");
+        assert_eq!(
+            real_dconf(),
+            real,
+            "the real user's dconf is untouched\n{stdout}\n{stderr}"
+        );
         assert!(
             status.is_some_and(|status| status.success())
                 && stdout.contains("test result: ok. 1 passed"),
@@ -3398,7 +3565,11 @@ mod tests {
         assert_eq!(label_text(ui, card.battery).as_deref(), Some("Battery 72%"));
         assert_eq!(label_text(ui, card.network).as_deref(), Some("Connected"));
         let top_start = rig.screen.shown[0].widgets.top_start;
-        assert_eq!(ui.widget(top_start).children, [card.battery, card.network], "nothing more");
+        assert_eq!(
+            ui.widget(top_start).children,
+            [card.battery, card.network],
+            "nothing more"
+        );
     }
 
     #[test]
@@ -3410,7 +3581,10 @@ mod tests {
         }));
         let (ui, card) = card_ui(&rig);
         assert_eq!(label_text(ui, card.battery), None);
-        assert_eq!(label_text(ui, card.network).as_deref(), Some("Not connected"));
+        assert_eq!(
+            label_text(ui, card.network).as_deref(),
+            Some("Not connected")
+        );
     }
 
     /// Maintainer decision, 2026-12-11: "Connected" at full connectivity alone; the local and
@@ -3423,7 +3597,10 @@ mod tests {
             network: Some(Reach::Limited),
         }));
         let (ui, card) = card_ui(&rig);
-        assert_eq!(label_text(ui, card.network).as_deref(), Some("Limited connection"));
+        assert_eq!(
+            label_text(ui, card.network).as_deref(),
+            Some("Limited connection")
+        );
     }
 
     #[test]
@@ -3447,7 +3624,10 @@ mod tests {
         assert_eq!(rig.screen.card().map(|(surface, _)| surface), Some(1));
         let other = &rig.screen.shown[1].widgets;
         let ui = rig.shell.ui(2).expect("ui");
-        assert!(ui.widget(other.top_start).children.is_empty(), "no status on output 2");
+        assert!(
+            ui.widget(other.top_start).children.is_empty(),
+            "no status on output 2"
+        );
         // The card that moves with its output takes the status with it.
         rig.screen.closed(&mut rig.shell, 1);
         let (ui, card) = card_ui(&rig);
@@ -3460,7 +3640,13 @@ mod tests {
         let (surface, card) = rig.screen.card().expect("a card");
         let ui = rig.shell.ui_mut(surface).expect("ui");
         assert_eq!(ui.focus(), Some(card.field), "the field at lock");
-        let forward = [card.chip, card.menu_button, card.suspend, card.restart, card.power_off];
+        let forward = [
+            card.chip,
+            card.menu_button,
+            card.suspend,
+            card.restart,
+            card.power_off,
+        ];
         for expected in forward {
             ui.key(Key::Tab);
             assert_eq!(ui.focus(), Some(expected));

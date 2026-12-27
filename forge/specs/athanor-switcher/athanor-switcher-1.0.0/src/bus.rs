@@ -74,7 +74,11 @@ impl Switcher {
     }
 
     /// Hands `call` over in its turn, once `locked` is read.
-    async fn ordered(&self, call: Call, locked: impl std::future::Future<Output = bool>) -> fdo::Result<()> {
+    async fn ordered(
+        &self,
+        call: Call,
+        locked: impl std::future::Future<Output = bool>,
+    ) -> fdo::Result<()> {
         let _turn = self.turn.lock().await;
         let locked = locked.await;
         self.call(call, locked)
@@ -158,7 +162,10 @@ mod tests {
     fn a_call_reaches_the_surfaces_and_a_full_queue_drops_it() {
         let (s, mut rx) = switcher(1, Ok(()));
         assert!(s.call(Call::Next, false).is_ok());
-        assert!(s.call(Call::Previous, false).is_ok(), "dropped, not refused");
+        assert!(
+            s.call(Call::Previous, false).is_ok(),
+            "dropped, not refused"
+        );
         assert!(s.full.load(Ordering::Relaxed));
         assert_eq!(rx.try_recv(), Ok(Call::Next));
         assert!(rx.try_recv().is_err());

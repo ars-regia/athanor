@@ -184,10 +184,11 @@ mod tests {
             uis: [(); 2].map(|()| Ui::new("Bar", Theme::default(), false)),
             reached: Vec::new(),
         };
-        let buttons = outputs
-            .uis
-            .each_mut()
-            .map(|ui| clock.button(&mut cx, ui, Ui::ROOT).expect("the clock shows"));
+        let buttons = outputs.uis.each_mut().map(|ui| {
+            clock
+                .button(&mut cx, ui, Ui::ROOT)
+                .expect("the clock shows")
+        });
         let surface = |id: usize, button| Surface {
             id,
             scale: 1,
@@ -200,11 +201,23 @@ mod tests {
             outputs.uis.get_mut(id)
         };
 
-        assert!(set_buttons(&mut clock, &mut cx, &surfaces, &mut outputs, reach));
+        assert!(set_buttons(
+            &mut clock,
+            &mut cx,
+            &surfaces,
+            &mut outputs,
+            reach
+        ));
         assert!(outputs.reached.is_empty(), "nothing is stale at rest");
 
         clock.current = Some(texts(41));
-        assert!(set_buttons(&mut clock, &mut cx, &surfaces, &mut outputs, reach));
+        assert!(set_buttons(
+            &mut clock,
+            &mut cx,
+            &surfaces,
+            &mut outputs,
+            reach
+        ));
         assert_eq!(outputs.reached, [0_usize, 1]);
         for (ui, button) in outputs.uis.iter().zip(buttons) {
             assert_eq!(ui.tooltip(button), Some("Thursday 10:41"));
@@ -213,14 +226,26 @@ mod tests {
         outputs.reached.clear();
         clock.current = Some(texts(42));
         let hidden = [surface(0, None), surface(1, Some(buttons[1]))];
-        assert!(!set_buttons(&mut clock, &mut cx, &hidden, &mut outputs, reach));
+        assert!(!set_buttons(
+            &mut clock,
+            &mut cx,
+            &hidden,
+            &mut outputs,
+            reach
+        ));
         assert_eq!(outputs.uis[1].tooltip(buttons[1]), Some("Thursday 10:42"));
     }
 
     #[test]
     fn the_arrows_point_to_their_edges_in_both_directions() {
-        assert_eq!(arrow_icons(false), ["pan-start-symbolic", "pan-end-symbolic"]);
-        assert_eq!(arrow_icons(true), ["pan-end-symbolic", "pan-start-symbolic"]);
+        assert_eq!(
+            arrow_icons(false),
+            ["pan-start-symbolic", "pan-end-symbolic"]
+        );
+        assert_eq!(
+            arrow_icons(true),
+            ["pan-end-symbolic", "pan-start-symbolic"]
+        );
     }
 
     #[test]

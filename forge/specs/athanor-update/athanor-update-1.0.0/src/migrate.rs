@@ -29,7 +29,10 @@ pub enum Outcome {
 /// # Errors
 /// bootc, the registry or the disk failed: the unit fails and systemd starts it again.
 pub fn run<T: Tools>(ctx: &Context<'_, T>) -> Result<Outcome, Failure> {
-    let storage = |_| Failure { code: athanor_trust_state::ErrorCode::Storage, host: None };
+    let storage = |_| Failure {
+        code: athanor_trust_state::ErrorCode::Storage,
+        host: None,
+    };
     // The stamp ends the migration: bootc is not asked, so a persistent `bootc status` failure
     // does not fail the unit at every run of its timer.
     if ctx.store.migrated() {
@@ -61,7 +64,11 @@ pub fn run<T: Tools>(ctx: &Context<'_, T>) -> Result<Outcome, Failure> {
     // The switch of an earlier run is staged and boots at the next restart. A deployment that
     // did not boot, or was removed, is no longer staged, and the machine switches again, within
     // the bound below.
-    if status.staged.as_ref().is_some_and(|staged| staged.enforcing && staged.image == target) {
+    if status
+        .staged
+        .as_ref()
+        .is_some_and(|staged| staged.enforcing && staged.image == target)
+    {
         return Ok(Outcome::Waiting("restart-pending"));
     }
     // Read before the registry is asked: a file that stays unreadable must not cost a query at
@@ -69,11 +76,17 @@ pub fn run<T: Tools>(ctx: &Context<'_, T>) -> Result<Outcome, Failure> {
     // names is decided once the candidate is known.
     let held = ctx.store.held().map_err(|err| {
         tracing::error!(%err, "cannot read the held digest; nothing is staged");
-        Failure { code: athanor_trust_state::ErrorCode::Storage, host: None }
+        Failure {
+            code: athanor_trust_state::ErrorCode::Storage,
+            host: None,
+        }
     })?;
     ctx.store.move_record(&target).map_err(|err| {
         tracing::error!(%err, "cannot read the move record; nothing is staged");
-        Failure { code: athanor_trust_state::ErrorCode::Storage, host: None }
+        Failure {
+            code: athanor_trust_state::ErrorCode::Storage,
+            host: None,
+        }
     })?;
     // The build-time rule of UT5 holds here too: the migration never moves a machine back.
     let Some(candidate) = ctx.tools.candidate(&target)? else {
@@ -88,7 +101,10 @@ pub fn run<T: Tools>(ctx: &Context<'_, T>) -> Result<Outcome, Failure> {
     // for the check timer to say "verified" (doc_shell.md section 7, item 8).
     ctx.store.set_last_success(ctx.now).map_err(|err| {
         tracing::error!(%err, "cannot record the successful check; nothing is staged");
-        Failure { code: athanor_trust_state::ErrorCode::Storage, host: None }
+        Failure {
+            code: athanor_trust_state::ErrorCode::Storage,
+            host: None,
+        }
     })?;
     ctx.store.set_channel_absent(false).map_err(storage)?;
     let mut record = record_of(ctx, &status, &candidate.digest)?;
@@ -111,9 +127,17 @@ pub fn run<T: Tools>(ctx: &Context<'_, T>) -> Result<Outcome, Failure> {
     ctx.tools.switch(&target)?;
     // What bootc staged is what counts: a switch that staged nothing, or not the target with
     // the policy enforced, failed, and the unit tries again.
-    let Some(staged) = ctx.tools.status()?.staged.filter(|staged| staged.enforcing && staged.image == target) else {
+    let Some(staged) = ctx
+        .tools
+        .status()?
+        .staged
+        .filter(|staged| staged.enforcing && staged.image == target)
+    else {
         tracing::error!(%target, "bootc switch returned without staging the target with the policy enforced");
-        return Err(Failure { code: athanor_trust_state::ErrorCode::Internal, host: None });
+        return Err(Failure {
+            code: athanor_trust_state::ErrorCode::Internal,
+            host: None,
+        });
     };
     // Unnamed, the staging is not followed: a deployment that does not boot is still left by
     // greenboot, whose queued return holds the digest (check.rs), and a held digest is never
@@ -139,10 +163,17 @@ pub fn run<T: Tools>(ctx: &Context<'_, T>) -> Result<Outcome, Failure> {
 ///
 /// # Errors
 /// The record cannot be written.
-pub(crate) fn record_of<T: Tools>(ctx: &Context<'_, T>, status: &Status, digest: &str) -> Result<MoveRecord, Failure> {
+pub(crate) fn record_of<T: Tools>(
+    ctx: &Context<'_, T>,
+    status: &Status,
+    digest: &str,
+) -> Result<MoveRecord, Failure> {
     let mut record = ctx.store.move_record(digest).map_err(|err| {
         tracing::error!(%err, "cannot read the move record");
-        Failure { code: athanor_trust_state::ErrorCode::Storage, host: None }
+        Failure {
+            code: athanor_trust_state::ErrorCode::Storage,
+            host: None,
+        }
     })?;
     if let Some(staged) = record.staged.take() {
         // Deployed and left, the staging is the rollback deployment now: it did not boot for
@@ -150,12 +181,17 @@ pub(crate) fn record_of<T: Tools>(ctx: &Context<'_, T>, status: &Status, digest:
         // before it was finalized, which says nothing about the digest (spike U1, section 4).
         // Only the deployment's name tells the two apart once an earlier deployment of the
         // digest is the rollback.
-        let left = status.rollback.as_ref().is_some_and(|rollback| rollback.digest == digest && rollback.deployment.as_deref() == Some(staged.as_str()));
+        let left = status.rollback.as_ref().is_some_and(|rollback| {
+            rollback.digest == digest && rollback.deployment.as_deref() == Some(staged.as_str())
+        });
         if left {
             record.failed_boots += 1;
             tracing::warn!(%digest, failed_boots = record.failed_boots, "the staged deployment did not boot");
         }
-        ctx.store.set_move_record(&record).map_err(|_| Failure { code: athanor_trust_state::ErrorCode::Storage, host: None })?;
+        ctx.store.set_move_record(&record).map_err(|_| Failure {
+            code: athanor_trust_state::ErrorCode::Storage,
+            host: None,
+        })?;
     }
     Ok(record)
 }
@@ -167,7 +203,11 @@ mod tests {
     use crate::tools::Deployed;
 
     fn on_media(digest: &str, build_time: i64) -> Deployed {
-        Deployed { enforcing: false, image: format!("{REPO}:35355843782"), ..deployed(digest, build_time) }
+        Deployed {
+            enforcing: false,
+            image: format!("{REPO}:35355843782"),
+            ..deployed(digest, build_time)
+        }
     }
 
     fn from_media(build_time: i64) -> Deployed {
@@ -181,7 +221,12 @@ mod tests {
     }
 
     fn switches(tools: &Fake) -> usize {
-        tools.calls.borrow().iter().filter(|call| call.starts_with("switch")).count()
+        tools
+            .calls
+            .borrow()
+            .iter()
+            .filter(|call| call.starts_with("switch"))
+            .count()
     }
 
     #[test]
@@ -191,9 +236,20 @@ mod tests {
         assert_eq!(run(&machine.ctx(&tools, 5000)), Ok(Outcome::Switched));
         assert!(tools.called(&format!("switch {REPO}:stable")));
         assert!(!tools.called("relock"), "the same build is not an update");
-        assert!(machine.store.signature_dir(SIGNED).expect("dir").join("manifest.json").exists());
-        assert!(!machine.store.migrated(), "the stamp waits for the boot of the signed reference");
-        assert_eq!(run(&machine.ctx(&tools, 5000)), Ok(Outcome::Waiting("restart-pending")));
+        assert!(machine
+            .store
+            .signature_dir(SIGNED)
+            .expect("dir")
+            .join("manifest.json")
+            .exists());
+        assert!(
+            !machine.store.migrated(),
+            "the stamp waits for the boot of the signed reference"
+        );
+        assert_eq!(
+            run(&machine.ctx(&tools, 5000)),
+            Ok(Outcome::Waiting("restart-pending"))
+        );
         restart(&tools);
         assert_eq!(run(&machine.ctx(&tools, 5000)), Ok(Outcome::Done));
         assert!(machine.store.migrated());
@@ -201,7 +257,10 @@ mod tests {
         // The registry was reached before the restart: the signed copy boots verified.
         let state = crate::check::run(&machine.ctx(&tools, 5600), true).expect("offline");
         assert_eq!(state.last_successful_check, Some(5000));
-        assert_eq!(athanor_trust_state::badge(&state, 5600), athanor_trust_state::Badge::Check);
+        assert_eq!(
+            athanor_trust_state::badge(&state, 5600),
+            athanor_trust_state::Badge::Check
+        );
     }
 
     #[test]
@@ -209,7 +268,10 @@ mod tests {
         let machine = Machine::new("migrate-stages-nothing", &["real/k1.pub"]);
         let mut tools = Fake::booted(from_media(1000)).offering(SIGNED, 1000);
         tools.stages = false;
-        assert_eq!(run(&machine.ctx(&tools, 5000)).map_err(|failure| failure.code), Err(athanor_trust_state::ErrorCode::Internal));
+        assert_eq!(
+            run(&machine.ctx(&tools, 5000)).map_err(|failure| failure.code),
+            Err(athanor_trust_state::ErrorCode::Internal)
+        );
         assert!(!machine.store.migrated() && !tools.called("fetch_signature"));
     }
 
@@ -230,7 +292,10 @@ mod tests {
     fn a_switched_deployment_that_does_not_boot_is_switched_once_more_and_then_left() {
         // The same build finalizes on its own at shutdown; a newer one is locked and applied
         // by the user. Either way the deployment then fails to boot, twice.
-        let cases = [(from_media(1000), 1000, false), (on_media(&digest(1), 1000), 2000, true)];
+        let cases = [
+            (from_media(1000), 1000, false),
+            (on_media(&digest(1), 1000), 2000, true),
+        ];
         for (n, (booted, build_time, locked)) in cases.into_iter().enumerate() {
             let machine = Machine::new(&format!("migrate-no-boot-{n}"), &["real/k1.pub"]);
             // The digest the person went back from earlier stays held, whatever the move does.
@@ -246,13 +311,22 @@ mod tests {
             }
             // Two failed boots of the digest: no third switch, at this run or any later one.
             for now in [7000, 8000] {
-                assert_eq!(run(&machine.ctx(&tools, now)), Ok(Outcome::Waiting("boot-failed")), "{n}");
+                assert_eq!(
+                    run(&machine.ctx(&tools, now)),
+                    Ok(Outcome::Waiting("boot-failed")),
+                    "{n}"
+                );
             }
             assert_eq!(switches(&tools), 2);
-            assert_eq!(machine.store.held().expect("read"), Some(digest(7)), "the held digest of GoBack() is not released");
+            assert_eq!(
+                machine.store.held().expect("read"),
+                Some(digest(7)),
+                "the held digest of GoBack() is not released"
+            );
             assert!(!machine.store.migrated());
             // A newer build under the tag has not failed: the move resumes, locked for the user.
-            let newer = Fake::booted(tools.status.borrow().booted.clone()).offering(&digest(4), 3000);
+            let newer =
+                Fake::booted(tools.status.borrow().booted.clone()).offering(&digest(4), 3000);
             assert_eq!(run(&machine.ctx(&newer, 9000)), Ok(Outcome::Switched));
             assert!(newer.called("relock"));
         }
@@ -268,10 +342,21 @@ mod tests {
         tools.apply_downloaded().expect("Apply()");
         failed_boot(&tools);
         for now in [6000, 7000, 8000, 9000] {
-            assert_eq!(run(&machine.ctx(&tools, now)), Ok(Outcome::Switched), "{now}");
+            assert_eq!(
+                run(&machine.ctx(&tools, now)),
+                Ok(Outcome::Switched),
+                "{now}"
+            );
             power_off(&tools);
         }
-        assert_eq!(machine.store.move_record(SIGNED).expect("read").failed_boots, 0);
+        assert_eq!(
+            machine
+                .store
+                .move_record(SIGNED)
+                .expect("read")
+                .failed_boots,
+            0
+        );
         // A real failure: greenboot queues the return and the check of that boot holds the digest.
         let machine = Machine::new("migrate-unnamed-greenboot", &["real/k1.pub"]);
         let mut tools = Fake::booted(on_media(&digest(1), 1000)).offering(SIGNED, 2000);
@@ -294,13 +379,20 @@ mod tests {
         failed_boot(&tools);
         // The failed deployment stays the rollback while the next stagings are powered off.
         for now in [6000, 7000, 8000] {
-            assert_eq!(run(&machine.ctx(&tools, now)), Ok(Outcome::Switched), "{now}");
+            assert_eq!(
+                run(&machine.ctx(&tools, now)),
+                Ok(Outcome::Switched),
+                "{now}"
+            );
             power_off(&tools);
         }
         assert_eq!(run(&machine.ctx(&tools, 9000)), Ok(Outcome::Switched));
         tools.apply_downloaded().expect("Apply()");
         failed_boot(&tools);
-        assert_eq!(run(&machine.ctx(&tools, 10000)), Ok(Outcome::Waiting("boot-failed")));
+        assert_eq!(
+            run(&machine.ctx(&tools, 10000)),
+            Ok(Outcome::Waiting("boot-failed"))
+        );
         assert_eq!(switches(&tools), 5);
     }
 
@@ -308,12 +400,20 @@ mod tests {
     fn a_staged_move_that_is_powered_off_is_staged_again_and_never_left() {
         // A newer build is locked and waits for Apply(); the same build waits for a clean
         // shutdown. A power cycle discards either, which says nothing about the digest.
-        for (n, (booted, build_time)) in [(on_media(&digest(1), 1000), 2000), (from_media(1000), 1000)].into_iter().enumerate() {
+        for (n, (booted, build_time)) in
+            [(on_media(&digest(1), 1000), 2000), (from_media(1000), 1000)]
+                .into_iter()
+                .enumerate()
+        {
             let machine = Machine::new(&format!("migrate-power-off-{n}"), &["real/k1.pub"]);
             machine.store.set_held(&digest(7)).expect("GoBack()");
             let tools = Fake::booted(booted).offering(SIGNED, build_time);
             for now in [5000, 6000, 7000, 8000] {
-                assert_eq!(run(&machine.ctx(&tools, now)), Ok(Outcome::Switched), "{n} at {now}");
+                assert_eq!(
+                    run(&machine.ctx(&tools, now)),
+                    Ok(Outcome::Switched),
+                    "{n} at {now}"
+                );
                 power_off(&tools);
             }
             assert_eq!(switches(&tools), 4);
@@ -325,7 +425,10 @@ mod tests {
     /// rollback.
     fn back_on_media(tools: &Fake) {
         let mut status = tools.status.borrow_mut();
-        status.rollback = Some(std::mem::replace(&mut status.booted, on_media(&digest(1), 1000)));
+        status.rollback = Some(std::mem::replace(
+            &mut status.booted,
+            on_media(&digest(1), 1000),
+        ));
         status.rollback_queued = false;
     }
 
@@ -344,9 +447,15 @@ mod tests {
             // A directory in place of the file fails with EISDIR, whoever runs the test.
             std::fs::create_dir(machine.store.var.join(name)).expect("mkdir");
             let tools = Fake::booted(from_media(1000)).offering(SIGNED, 2000);
-            let storage = Failure { code: athanor_trust_state::ErrorCode::Storage, host: None };
+            let storage = Failure {
+                code: athanor_trust_state::ErrorCode::Storage,
+                host: None,
+            };
             assert_eq!(run(&machine.ctx(&tools, 5000)), Err(storage), "{name}");
-            assert!(!tools.called("candidate") && !tools.called("switch"), "{name}");
+            assert!(
+                !tools.called("candidate") && !tools.called("switch"),
+                "{name}"
+            );
         }
     }
 
@@ -368,7 +477,10 @@ mod tests {
 
         let machine = Machine::new("migrate-older", &["real/k1.pub"]);
         let older = Fake::booted(from_media(1000)).offering(SIGNED, 500);
-        assert_eq!(run(&machine.ctx(&older, 5000)), Ok(Outcome::Waiting("channel-older-than-booted")));
+        assert_eq!(
+            run(&machine.ctx(&older, 5000)),
+            Ok(Outcome::Waiting("channel-older-than-booted"))
+        );
         assert!(!older.called("switch") && !machine.store.migrated());
     }
 
@@ -377,7 +489,10 @@ mod tests {
         let machine = Machine::new("migrate-policy", &["real/k1.pub"]);
         std::fs::remove_file(&machine.policy.etc_registries).expect("unlink");
         let tools = Fake::booted(from_media(1000)).offering(SIGNED, 1000);
-        assert_eq!(run(&machine.ctx(&tools, 5000)), Ok(Outcome::Waiting("policy-not-in-force")));
+        assert_eq!(
+            run(&machine.ctx(&tools, 5000)),
+            Ok(Outcome::Waiting("policy-not-in-force"))
+        );
         assert!(tools.calls.borrow().is_empty() && !machine.store.migrated());
     }
 
@@ -386,15 +501,25 @@ mod tests {
         let machine = Machine::new("migrate-rollback-queued", &["real/k1.pub"]);
         let tools = Fake::booted(from_media(1000)).offering(SIGNED, 1000);
         tools.status.borrow_mut().rollback_queued = true;
-        assert_eq!(run(&machine.ctx(&tools, 5000)), Ok(Outcome::Waiting("rollback-queued")));
+        assert_eq!(
+            run(&machine.ctx(&tools, 5000)),
+            Ok(Outcome::Waiting("rollback-queued"))
+        );
         assert!(tools.calls.borrow().is_empty() && !machine.store.migrated());
     }
 
     #[test]
     fn a_machine_with_local_changes_waits() {
         let machine = Machine::new("migrate-local", &["real/k1.pub"]);
-        let tools = Fake::booted(Deployed { local_changes: true, ..from_media(1000) }).offering(SIGNED, 1000);
-        assert_eq!(run(&machine.ctx(&tools, 5000)), Ok(Outcome::Waiting("local-changes")));
+        let tools = Fake::booted(Deployed {
+            local_changes: true,
+            ..from_media(1000)
+        })
+        .offering(SIGNED, 1000);
+        assert_eq!(
+            run(&machine.ctx(&tools, 5000)),
+            Ok(Outcome::Waiting("local-changes"))
+        );
         assert!(tools.calls.borrow().is_empty() && !machine.store.migrated());
     }
 
@@ -403,12 +528,22 @@ mod tests {
         let machine = Machine::new("migrate-absent", &["real/k1.pub"]);
         let mut tools = Fake::booted(from_media(1000)).offering(SIGNED, 1000);
         tools.candidate = Ok(None);
-        assert_eq!(run(&machine.ctx(&tools, 5000)), Ok(Outcome::Waiting("channel-absent")));
+        assert_eq!(
+            run(&machine.ctx(&tools, 5000)),
+            Ok(Outcome::Waiting("channel-absent"))
+        );
         assert!(!tools.called("switch") && !machine.store.migrated());
-        assert_eq!(machine.store.last_success().expect("read"), None, "a missing channel is not a successful check");
+        assert_eq!(
+            machine.store.last_success().expect("read"),
+            None,
+            "a missing channel is not a successful check"
+        );
         // The later checks keep saying why, until the channel appears.
         let state = crate::check::run(&machine.ctx(&tools, 5000), true).expect("offline");
-        assert_eq!(state.verified.reason, athanor_trust_state::Reason::ChannelAbsent);
+        assert_eq!(
+            state.verified.reason,
+            athanor_trust_state::Reason::ChannelAbsent
+        );
 
         let published = Fake::booted(from_media(1000)).offering(SIGNED, 1000);
         assert_eq!(run(&machine.ctx(&published, 6000)), Ok(Outcome::Switched));
@@ -420,7 +555,10 @@ mod tests {
     fn the_stamp_clears_a_stale_channel_absent() {
         let machine = Machine::new("migrate-stamp-clears", &["real/k1.pub"]);
         machine.store.set_channel_absent(true).expect("flag");
-        let tools = Fake::booted(Deployed { enforcing: true, ..from_media(1000) });
+        let tools = Fake::booted(Deployed {
+            enforcing: true,
+            ..from_media(1000)
+        });
         assert_eq!(run(&machine.ctx(&tools, 5000)), Ok(Outcome::Done));
         assert!(machine.store.migrated() && !machine.store.channel_absent());
     }
@@ -429,9 +567,15 @@ mod tests {
     fn any_other_registry_failure_still_fails() {
         let machine = Machine::new("migrate-registry", &["real/k1.pub"]);
         let mut tools = Fake::booted(from_media(1000));
-        for code in [athanor_trust_state::ErrorCode::Registry, athanor_trust_state::ErrorCode::Network] {
+        for code in [
+            athanor_trust_state::ErrorCode::Registry,
+            athanor_trust_state::ErrorCode::Network,
+        ] {
             tools.candidate = Err(Failure { code, host: None });
-            assert_eq!(run(&machine.ctx(&tools, 5000)).map_err(|failure| failure.code), Err(code));
+            assert_eq!(
+                run(&machine.ctx(&tools, 5000)).map_err(|failure| failure.code),
+                Err(code)
+            );
         }
         assert!(!machine.store.channel_absent() && !machine.store.migrated());
     }
@@ -441,26 +585,54 @@ mod tests {
         let machine = Machine::new("migrate-pinned", &["real/k1.pub"]);
         machine.store_signature(SIGNED, "real");
         for suffix in [":37691917204".to_owned(), format!("@{SIGNED}")] {
-            let tools = Fake::booted(Deployed { image: format!("{REPO}{suffix}"), ..deployed(SIGNED, 1000) }).offering(SIGNED, 1000);
+            let tools = Fake::booted(Deployed {
+                image: format!("{REPO}{suffix}"),
+                ..deployed(SIGNED, 1000)
+            })
+            .offering(SIGNED, 1000);
             assert_eq!(run(&machine.ctx(&tools, 5000)), Ok(Outcome::Done));
             assert!(!tools.called("switch"), "{suffix}");
             let state = crate::check::run(&machine.ctx(&tools, 5000), true).expect("offline");
-            assert_eq!(state.verified.reason, athanor_trust_state::Reason::PinnedBuild, "{suffix}");
+            assert_eq!(
+                state.verified.reason,
+                athanor_trust_state::Reason::PinnedBuild,
+                "{suffix}"
+            );
         }
         // A channel, no tag, and the moving tag of a derived image all follow newer builds.
         for suffix in [":latest", "", ":prod", ":2026-10"] {
-            let tools = Fake::booted(Deployed { image: format!("{REPO}{suffix}"), ..deployed(SIGNED, 1000) });
+            let tools = Fake::booted(Deployed {
+                image: format!("{REPO}{suffix}"),
+                ..deployed(SIGNED, 1000)
+            });
             let state = crate::check::run(&machine.ctx(&tools, 5000), true).expect("offline");
-            assert_eq!(state.verified.reason, athanor_trust_state::Reason::Signature, "{suffix}");
+            assert_eq!(
+                state.verified.reason,
+                athanor_trust_state::Reason::Signature,
+                "{suffix}"
+            );
         }
     }
 
     #[test]
     fn another_registry_or_image_name_is_left_out_of_scope() {
         let machine = Machine::new("migrate-owner-foreign", &["real/k1.pub"]);
-        for image in ["registry.example/previous/athanor-system:latest", "localhost:5000/previous/something-else:latest", "localhost:5000/fork/athanor-system:latest"] {
-            let tools = Fake::booted(Deployed { enforcing: false, image: image.into(), ..deployed(SIGNED, 1000) }).offering(SIGNED, 1000);
-            assert_eq!(run(&machine.ctx(&tools, 5000)), Ok(Outcome::Waiting("reference-out-of-scope")), "{image}");
+        for image in [
+            "registry.example/previous/athanor-system:latest",
+            "localhost:5000/previous/something-else:latest",
+            "localhost:5000/fork/athanor-system:latest",
+        ] {
+            let tools = Fake::booted(Deployed {
+                enforcing: false,
+                image: image.into(),
+                ..deployed(SIGNED, 1000)
+            })
+            .offering(SIGNED, 1000);
+            assert_eq!(
+                run(&machine.ctx(&tools, 5000)),
+                Ok(Outcome::Waiting("reference-out-of-scope")),
+                "{image}"
+            );
             assert!(tools.calls.borrow().is_empty());
         }
     }
@@ -469,8 +641,14 @@ mod tests {
     fn a_failed_switch_leaves_no_stamp() {
         let machine = Machine::new("migrate-fail", &["real/k1.pub"]);
         let mut tools = Fake::booted(from_media(1000)).offering(SIGNED, 1000);
-        tools.download = Err(Failure { code: athanor_trust_state::ErrorCode::Policy, host: None });
-        assert_eq!(run(&machine.ctx(&tools, 5000)).map_err(|failure| failure.code), Err(athanor_trust_state::ErrorCode::Policy));
+        tools.download = Err(Failure {
+            code: athanor_trust_state::ErrorCode::Policy,
+            host: None,
+        });
+        assert_eq!(
+            run(&machine.ctx(&tools, 5000)).map_err(|failure| failure.code),
+            Err(athanor_trust_state::ErrorCode::Policy)
+        );
         assert!(!machine.store.migrated());
     }
 }

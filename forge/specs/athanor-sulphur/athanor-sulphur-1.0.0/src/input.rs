@@ -10,9 +10,9 @@ use crate::keyboard_monitor::Taken;
 use crate::layer::identity_behind;
 use crate::state::{State, Under};
 use smithay::backend::input::{
-    AbsolutePositionEvent, Axis, AxisRelativeDirection, AxisSource, ButtonState, Device, Event, InputBackend,
-    InputEvent, InputTime, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
-    PointerMotionEvent,
+    AbsolutePositionEvent, Axis, AxisRelativeDirection, AxisSource, ButtonState, Device, Event,
+    InputBackend, InputEvent, InputTime, KeyState, KeyboardKeyEvent, PointerAxisEvent,
+    PointerButtonEvent, PointerMotionEvent,
 };
 use smithay::input::keyboard::{
     FilterResult, KeyboardHandle, KeyboardSource, Keycode, KeymapFile, Xkb, XkbConfig,
@@ -135,7 +135,7 @@ impl State {
                         state.lock.is_some(),
                         state.user_bindings.table(),
                     )
-                        .filter(|action| !action.tiling() || state.keyed_tiled()),
+                    .filter(|action| !action.tiling() || state.keyed_tiled()),
                     KeyState::Released => None,
                 };
                 // The keyboard aids of AX11 came before (`aids.rs`): Orca is sent the keys they
@@ -514,7 +514,11 @@ impl State {
     /// pressed with; what a virtual keyboard uploads never reads a hardware key. A virtual
     /// keyboard with no keymap of its own types under the seat's, and its modifiers apply to its
     /// own keys only, the seat's coming back after each.
-    pub(crate) fn with_keymap_of(&mut self, device: &VirtualKeyboardDevice, input: impl FnOnce(&mut Self)) {
+    pub(crate) fn with_keymap_of(
+        &mut self,
+        device: &VirtualKeyboardDevice,
+        input: impl FnOnce(&mut Self),
+    ) {
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };
@@ -562,7 +566,9 @@ impl State {
             return true;
         };
         let current = self.virtual_keymap.as_ref();
-        if current.is_some_and(|current| current.device == *device && current.keymap.id() == keymap.id()) {
+        if current
+            .is_some_and(|current| current.device == *device && current.keymap.id() == keymap.id())
+        {
             return true;
         }
         let (seat_keymap, seat_layouts, seat_modifiers) = match current {

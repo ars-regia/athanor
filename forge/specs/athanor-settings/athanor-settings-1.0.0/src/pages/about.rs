@@ -49,7 +49,10 @@ impl Page for About {
                 tr("System"),
                 vec![
                     (tr("System"), ctx.system.map(str::to_owned)),
-                    (tr("System integrity"), Some(trust_text(info.trust.as_ref(), now()))),
+                    (
+                        tr("System integrity"),
+                        Some(trust_text(info.trust.as_ref(), now())),
+                    ),
                 ],
             ),
         ];
@@ -128,7 +131,9 @@ fn trust_text(read: Option<&Result<State, ReadError>>, now: i64) -> String {
 fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX))
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
+        })
 }
 
 #[cfg(test)]
@@ -223,6 +228,9 @@ mod tests {
     #[test]
     fn a_state_that_is_not_verified_gives_its_reason() {
         let read = Ok(state(Reason::Media.into()));
-        assert_eq!(trust_text(Some(&read), NOW), tr("Not verified: installed from media"));
+        assert_eq!(
+            trust_text(Some(&read), NOW),
+            tr("Not verified: installed from media")
+        );
     }
 }

@@ -320,7 +320,8 @@ impl<T: PartialEq + Clone> Tree<T> {
         }
         self.insert(window, area);
         if let Some(window) = self.focused.pop() {
-            self.focused.insert(self.focused.len().saturating_sub(1), window);
+            self.focused
+                .insert(self.focused.len().saturating_sub(1), window);
         }
     }
 
@@ -386,10 +387,34 @@ impl<T: PartialEq + Clone> Tree<T> {
         let (top, bottom) = within(to.loc.y, to.size.h, area.loc.y, area.size.h);
         let half = GAP / 2;
         let sides = [
-            (Along::Width, false, tile.loc.x, left, left.saturating_sub(half)),
-            (Along::Width, true, tile.loc.x + tile.size.w, right, right.saturating_add(half)),
-            (Along::Height, false, tile.loc.y, top, top.saturating_sub(half)),
-            (Along::Height, true, tile.loc.y + tile.size.h, bottom, bottom.saturating_add(half)),
+            (
+                Along::Width,
+                false,
+                tile.loc.x,
+                left,
+                left.saturating_sub(half),
+            ),
+            (
+                Along::Width,
+                true,
+                tile.loc.x + tile.size.w,
+                right,
+                right.saturating_add(half),
+            ),
+            (
+                Along::Height,
+                false,
+                tile.loc.y,
+                top,
+                top.saturating_sub(half),
+            ),
+            (
+                Along::Height,
+                true,
+                tile.loc.y + tile.size.h,
+                bottom,
+                bottom.saturating_add(half),
+            ),
         ];
         for (side, end, was, now, at) in sides {
             if was != now {
@@ -440,7 +465,12 @@ impl<T: PartialEq + Clone> Tree<T> {
     /// The tile next to that of `window` in `area` toward `to`: of the tiles that lie wholly that
     /// way and share part of its other side, the nearest, and of those the one focused last.
     /// None at an edge, or when the tree does not hold `window`.
-    pub fn neighbour(&self, window: &T, to: Direction, area: Rectangle<i32, Logical>) -> Option<&T> {
+    pub fn neighbour(
+        &self,
+        window: &T,
+        to: Direction,
+        area: Rectangle<i32, Logical>,
+    ) -> Option<&T> {
         let tiles = self.layout(area);
         let tile = tiles.iter().find(|(kept, _)| *kept == window)?.1;
         let end = |at: i32, size: i32| at.saturating_add(size);
@@ -533,15 +563,25 @@ mod tests {
             tree.insert(3, whole);
             let before = tiles(&tree, whole);
             let at = |shown: &[(u8, Rectangle<i32, Logical>)]| {
-                shown.iter().find(|(tile, _)| *tile == middle).map(|(_, at)| *at)
+                shown
+                    .iter()
+                    .find(|(tile, _)| *tile == middle)
+                    .map(|(_, at)| *at)
             };
             let tile = at(&before).expect("the middle tile");
-            assert!(tile.loc.x > 8 && tile.loc.x + tile.size.w < 2992, "{before:?}");
+            assert!(
+                tile.loc.x > 8 && tile.loc.x + tile.size.w < 2992,
+                "{before:?}"
+            );
 
             tree.grow(&middle, STEP, whole);
 
             let grown = at(&tiles(&tree, whole)).expect("the middle tile");
-            assert_eq!(grown.loc.x, tile.loc.x - STEP, "middle {middle}: the left side");
+            assert_eq!(
+                grown.loc.x,
+                tile.loc.x - STEP,
+                "middle {middle}: the left side"
+            );
             assert_eq!(
                 grown.loc.x + grown.size.w,
                 tile.loc.x + tile.size.w + STEP,

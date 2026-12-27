@@ -2,11 +2,11 @@
 //! filters, switched through athanor-a11y-v1 and the keys, drawn on the outputs and not on
 //! captures, the filter kept in memory as the last client set it.
 
+use super::marks::{belled, hidden, outlined, ring, settled, widened};
 use super::*;
+use crate::a11y::ScreenFilter;
 use crate::bindings::Action;
 use crate::look::holds_pass;
-use super::marks::{belled, hidden, outlined, ring, settled, widened};
-use crate::a11y::ScreenFilter;
 use crate::magnifier_settings::Movement;
 use athanor_a11y::athanor_a11y_manager_v1::{self, ActiveState, AthanorA11yManagerV1, Filter};
 use smithay::backend::renderer::gles::GlesRenderer;
@@ -272,7 +272,10 @@ fn super_scroll_zooms() {
     assert_eq!(run.state.a11y.level, 1.0, "without Super");
     key(&mut run.state, KEY_LEFTMETA, true);
     notch(&mut bar, &mut run, true);
-    assert!((run.state.a11y.level - 1.05).abs() < 1e-9, "a notch up with Super");
+    assert!(
+        (run.state.a11y.level - 1.05).abs() < 1e-9,
+        "a notch up with Super"
+    );
     notch(&mut bar, &mut run, true);
     assert!((run.state.a11y.level - 1.1025).abs() < 1e-9, "and another");
     notch(&mut bar, &mut run, false);
@@ -333,7 +336,11 @@ fn the_magnifier_follows_the_keyboard_focus() {
     run.state.zoom_step(true);
     run.state.zoom_step(true);
     let frame = run.state.capture(0).expect("frame of output 0");
-    assert_ne!(pixel(&frame, w, above.0, above.1), RED, "the corner is magnified");
+    assert_ne!(
+        pixel(&frame, w, above.0, above.1),
+        RED,
+        "the corner is magnified"
+    );
 
     let (window, _) = fixture_window(&run);
     run.state.set_keyboard_focus(None);
@@ -343,13 +350,25 @@ fn the_magnifier_follows_the_keyboard_focus() {
         .dispatch(Some(Duration::ZERO), &mut run.state)
         .expect("dispatch");
     let frame = run.state.capture(0).expect("frame of output 0");
-    assert_eq!(pixel(&frame, w, above.0, above.1), RED, "above, the focus magnified");
-    assert_eq!(pixel(&frame, w, below.0, below.1), BLUE, "below, the focus magnified");
+    assert_eq!(
+        pixel(&frame, w, above.0, above.1),
+        RED,
+        "above, the focus magnified"
+    );
+    assert_eq!(
+        pixel(&frame, w, below.0, below.1),
+        BLUE,
+        "below, the focus magnified"
+    );
 
     run.state
         .pointer_to(Point::from((2.0, 2.0)), InputTime::now());
     let frame = run.state.capture(0).expect("frame of output 0");
-    assert_ne!(pixel(&frame, w, above.0, above.1), RED, "the pointer followed again");
+    assert_ne!(
+        pixel(&frame, w, above.0, above.1),
+        RED,
+        "the pointer followed again"
+    );
     run.stop();
 }
 
@@ -366,7 +385,11 @@ fn the_magnifier_follows_the_focus_keys() {
     run.event_loop
         .dispatch(Some(Duration::ZERO), &mut run.state)
         .expect("dispatch");
-    assert_eq!(keyboard_focus(&run), Some(bar_surface), "the keyboard moved");
+    assert_eq!(
+        keyboard_focus(&run),
+        Some(bar_surface),
+        "the keyboard moved"
+    );
     assert!(run.state.a11y.focus.is_some(), "the view follows it");
     run.stop();
 }
@@ -418,7 +441,10 @@ fn a_click_does_not_move_the_magnified_view() {
         .dispatch(Some(Duration::ZERO), &mut run.state)
         .expect("dispatch");
     let focused = keyboard_focus(&run).expect("the click focuses the window");
-    assert_eq!(&focused, window.toplevel().expect("a toplevel").wl_surface());
+    assert_eq!(
+        &focused,
+        window.toplevel().expect("a toplevel").wl_surface()
+    );
     assert_eq!(run.state.a11y.focus, None, "the focus is not followed");
     let after = run.state.capture(0).expect("frame of output 0");
     assert!(before == after, "the view stayed");
@@ -627,7 +653,10 @@ fn an_absolute_motion_after_a_followed_focus_points_through_the_view() {
         (a.x - b.x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6
     };
     let shown = view + (at.to_f64() - view).downscale(level);
-    assert!(close(pointer.current_location(), shown), "the point shown under the device");
+    assert!(
+        close(pointer.current_location(), shown),
+        "the point shown under the device"
+    );
     run.state.capture(0).expect("frame of output 0");
     let stayed = run.state.a11y.focal.clone().expect("the view").1;
     assert!(close(stayed, view), "the view stayed");
@@ -696,7 +725,10 @@ fn the_filters_on_a_render_node() {
     let middle = window_middle(&run);
     let w = OUTPUTS[0].width;
     let quarter = HEIGHT / 4;
-    let (above, below) = ((middle.x, middle.y - quarter), (middle.x, middle.y + quarter));
+    let (above, below) = (
+        (middle.x, middle.y - quarter),
+        (middle.x, middle.y + quarter),
+    );
     run.state.pointer_to(middle.to_f64(), InputTime::now());
     let shown = |run: &mut Running, what: &str| {
         let frame = run.state.capture(0).expect("frame of output 0");
@@ -731,11 +763,17 @@ fn the_filters_on_a_render_node() {
         let mut outputs = run.state.space.outputs();
         outputs.any(holds_pass::<GlesRenderer>)
     };
-    assert!(held(&run), "the offscreen frame is kept while the filter is on");
+    assert!(
+        held(&run),
+        "the offscreen frame is kept while the filter is on"
+    );
 
     manager.set_screen_filter(ActiveState::Disabled, Filter::None);
     bar.roundtrip(&mut run);
-    assert!(!held(&run), "the offscreen frame goes with the filter, with no frame drawn");
+    assert!(
+        !held(&run),
+        "the offscreen frame goes with the filter, with no frame drawn"
+    );
     shown(&mut run, "off again");
     run.stop();
 }
@@ -765,11 +803,17 @@ fn a_filter_that_cannot_be_drawn_is_reported_off() {
     manager_of_bar.set_screen_filter(ActiveState::Enabled, Filter::Greyscale);
     bar.roundtrip(&mut run);
     assert_eq!(taken(&log), [Seen::Filter(0, 0)], "asked for one");
-    assert_eq!(run.state.a11y.screen, stored, "what cannot be shown is not stored");
+    assert_eq!(
+        run.state.a11y.screen, stored,
+        "what cannot be shown is not stored"
+    );
     manager_of_bar.set_screen_filter(ActiveState::Disabled, Filter::None);
     bar.roundtrip(&mut run);
     assert_eq!(taken(&log), [Seen::Filter(0, 0)], "asked for none");
-    assert_eq!(run.state.a11y.screen, stored, "nor lowered, by a user who sees it off");
+    assert_eq!(
+        run.state.a11y.screen, stored,
+        "nor lowered, by a user who sees it off"
+    );
 
     let (_later, log) = manager(&mut bar, &mut run);
     assert!(taken(&log).contains(&Seen::Filter(0, 0)), "bound later");
@@ -856,10 +900,18 @@ fn a_capture_has_neither_the_filter_nor_the_magnifier() {
 #[test]
 fn the_filter_is_kept_as_last_set_and_none_before() {
     let mut run = Running::start(None);
-    assert_eq!(run.state.a11y.screen, ScreenFilter::default(), "none before");
+    assert_eq!(
+        run.state.a11y.screen,
+        ScreenFilter::default(),
+        "none before"
+    );
     let mut bar = Local::connect(&mut run, None);
     let (manager, log) = manager(&mut bar, &mut run);
-    assert_eq!(taken(&log)[1], Seen::Filter(0, Filter::None as u32), "none at bind");
+    assert_eq!(
+        taken(&log)[1],
+        Seen::Filter(0, Filter::None as u32),
+        "none at bind"
+    );
 
     manager.set_screen_filter(ActiveState::Disabled, Filter::Protanopia);
     bar.roundtrip(&mut run);
@@ -873,7 +925,11 @@ fn the_filter_is_kept_as_last_set_and_none_before() {
 
     run.state.a11y.screen.filter = Some("Sepia".into());
     let (_newer, newer) = self::manager(&mut bar, &mut run);
-    assert_eq!(taken(&newer)[1], Seen::Filter(0, Filter::Unknown as u32), "unknown");
+    assert_eq!(
+        taken(&newer)[1],
+        Seen::Filter(0, Filter::Unknown as u32),
+        "unknown"
+    );
     assert!(
         crate::a11y::Affine::of(&run.state.a11y.screen).is_none(),
         "not drawn"
@@ -928,7 +984,11 @@ fn a_delay_above_two_seconds_is_a_protocol_error() {
         key(&mut run.state, KEY_A, true);
         key(&mut run.state, KEY_A, false);
     }
-    assert_eq!(run.state.aids.sent, [], "the request refused turned nothing on");
+    assert_eq!(
+        run.state.aids.sent,
+        [],
+        "the request refused turned nothing on"
+    );
     run.stop();
 }
 
@@ -1056,13 +1116,19 @@ fn the_reduced_motion_request_stops_the_bell_blinking() {
     let mut run = Running::start(None);
     let (mut local, _toplevel) = belled(&mut run);
     let (manager, _log) = manager_at(&mut local, &mut run, 2);
-    assert!(!run.state.bell.reduced_motion, "false until a client sends it");
+    assert!(
+        !run.state.bell.reduced_motion,
+        "false until a client sends it"
+    );
     manager.set_reduced_motion(ActiveState::Enabled);
     local.roundtrip(&mut run);
     assert!(run.state.bell.reduced_motion);
     ring(&mut run, &mut local, true);
     let shown = super::marks::frame(&mut run);
-    assert!(outlined(&shown) && widened(&shown), "twice as wide, never hidden");
+    assert!(
+        outlined(&shown) && widened(&shown),
+        "twice as wide, never hidden"
+    );
     settled(&mut run, "back to its width", |shown| {
         assert!(outlined(shown), "never hidden");
         !widened(shown)
@@ -1070,7 +1136,10 @@ fn the_reduced_motion_request_stops_the_bell_blinking() {
     manager.set_reduced_motion(ActiveState::Disabled);
     local.roundtrip(&mut run);
     let rung = run.state.bell.rung.expect("an honoured bell");
-    run.state.bell.rung = Some(rung.checked_sub(crate::bell::GAP).expect("an earlier instant"));
+    run.state.bell.rung = Some(
+        rung.checked_sub(crate::bell::GAP)
+            .expect("an earlier instant"),
+    );
     ring(&mut run, &mut local, true);
     assert!(hidden(&super::marks::frame(&mut run)), "blinks again");
     run.stop();
@@ -1087,7 +1156,10 @@ fn night_light_is_told_and_drawn_on_every_output() {
     let mut bar = Local::connect(&mut run, None);
     let (manager, log) = manager_at(&mut bar, &mut run, 3);
     let (_old, old) = manager_at(&mut bar, &mut run, 2);
-    assert!(taken(&log).contains(&Seen::NightLight(NEUTRAL)), "told at its bind");
+    assert!(
+        taken(&log).contains(&Seen::NightLight(NEUTRAL)),
+        "told at its bind"
+    );
     taken(&old);
     manager.set_reduced_motion(ActiveState::Enabled);
     manager.set_night_light(3000);
@@ -1151,7 +1223,10 @@ fn night_light_moves_to_the_temperature_set() {
     let (from, since) = night.ramp.expect("a ramp, motion not being reduced");
     assert_eq!(from, NEUTRAL as f32, "from what was drawn");
     let half = night.shown(since + Duration::from_millis(500));
-    assert!((half - 4500.0).abs() < 1.0, "half way at half the ramp: {half}");
+    assert!(
+        (half - 4500.0).abs() < 1.0,
+        "half way at half the ramp: {half}"
+    );
     assert_eq!(night.shown(since + Duration::from_secs(2)), 2500.0);
     run.stop();
 }
@@ -1182,7 +1257,10 @@ fn night_light_stays_while_locked() {
             pixel(&frame, w, w / 2, h / 2)
         })
         .collect();
-    assert!(middles.contains(&warm), "the lock surface, warm: {middles:?}");
+    assert!(
+        middles.contains(&warm),
+        "the lock surface, warm: {middles:?}"
+    );
     assert!(!middles.contains(&white), "and nowhere white: {middles:?}");
     run.stop();
 }
@@ -1222,7 +1300,11 @@ fn night_light_is_not_in_a_capture() {
     let [b, g, r, a] = pixel(&captured, w, blue.0, blue.1);
     assert_eq!([r, g, b, a], BLUE, "not warmed");
     let shown = run.state.capture(0).expect("frame of output 0");
-    assert_ne!(pixel(&shown, w, blue.0, blue.1), BLUE, "the output itself is");
+    assert_ne!(
+        pixel(&shown, w, blue.0, blue.1),
+        BLUE,
+        "the output itself is"
+    );
     run.stop();
 }
 
@@ -1271,11 +1353,17 @@ fn night_light_without_a_pass_is_told_off() {
     taken(&log);
     run.state.no_filter_pass();
     bar.roundtrip(&mut run);
-    assert!(taken(&log).contains(&Seen::NightLight(NEUTRAL)), "told it is off");
+    assert!(
+        taken(&log).contains(&Seen::NightLight(NEUTRAL)),
+        "told it is off"
+    );
     manager.set_night_light(2500);
     bar.roundtrip(&mut run);
     assert_eq!(taken(&log), [Seen::NightLight(NEUTRAL)], "asked for one");
-    assert_eq!(run.state.a11y.night.kelvin, 3000, "what cannot be shown is not stored");
+    assert_eq!(
+        run.state.a11y.night.kelvin, 3000,
+        "what cannot be shown is not stored"
+    );
     run.stop();
 }
 

@@ -59,12 +59,18 @@ fn a_dropped_engine_kills_its_running_calculator() {
     context
         .with_thread_default(|| {
             context.block_on(async {
-                let state = std::env::temp_dir()
-                    .join(format!("athanor-engine-drop-{}/usage.json", std::process::id()));
+                let state = std::env::temp_dir().join(format!(
+                    "athanor-engine-drop-{}/usage.json",
+                    std::process::id()
+                ));
                 let engine = Engine::new(state, None, Vec::new(), |_| {});
                 engine.query("1+1");
                 gio::glib::timeout_future(DEBOUNCE + Duration::from_millis(15)).await;
-                assert_eq!(live_qalc().len(), 1, "the stub qalc is running before the drop");
+                assert_eq!(
+                    live_qalc().len(),
+                    1,
+                    "the stub qalc is running before the drop"
+                );
                 drop(engine);
                 assert!(
                     wait_until(DEADLINE / 2, || live_qalc().is_empty()).await,

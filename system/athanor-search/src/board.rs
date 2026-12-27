@@ -44,7 +44,14 @@ impl Board {
         self.generation
     }
 
-    pub fn put(&mut self, generation: u64, group: Group, source: &str, title: &str, hits: Vec<Hit>) -> bool {
+    pub fn put(
+        &mut self,
+        generation: u64,
+        group: Group,
+        source: &str,
+        title: &str,
+        hits: Vec<Hit>,
+    ) -> bool {
         if generation != self.generation {
             return false;
         }
@@ -52,7 +59,14 @@ impl Board {
         if hits.is_empty() {
             self.sections.remove(&key);
         } else {
-            self.sections.insert(key, Section { group, title: title.to_owned(), hits });
+            self.sections.insert(
+                key,
+                Section {
+                    group,
+                    title: title.to_owned(),
+                    hits,
+                },
+            );
         }
         true
     }
@@ -76,10 +90,18 @@ impl Board {
 
     pub fn rows(&self) -> Rows {
         if let Some(why) = self.refused {
-            return Rows { refused: Some(why), ..Rows::default() };
+            return Rows {
+                refused: Some(why),
+                ..Rows::default()
+            };
         }
         if let Some(command) = self.sections.get(&(Group::Command, String::new())) {
-            return Rows { top: None, sections: vec![command.clone()], indexing: false, refused: None };
+            return Rows {
+                top: None,
+                sections: vec![command.clone()],
+                indexing: false,
+                refused: None,
+            };
         }
         let mut sections: Vec<Section> = self
             .sections
@@ -87,7 +109,9 @@ impl Board {
             .map(|section| {
                 let mut section = section.clone();
                 section.hits.sort_by(|a, b| {
-                    b.score.cmp(&a.score).then_with(|| collate::compare(&a.title, &b.title))
+                    b.score
+                        .cmp(&a.score)
+                        .then_with(|| collate::compare(&a.title, &b.title))
                 });
                 section.hits.truncate(match section.group {
                     Group::Providers => Group::PROVIDER_ROWS,
@@ -98,7 +122,12 @@ impl Board {
             .collect();
         let top = leader(&sections).map(|at| sections[at].hits.remove(0));
         sections.retain(|section| !section.hits.is_empty());
-        Rows { top, sections, indexing: self.indexing, refused: None }
+        Rows {
+            top,
+            sections,
+            indexing: self.indexing,
+            refused: None,
+        }
     }
 }
 
@@ -114,7 +143,9 @@ fn leader(sections: &[Section]) -> Option<usize> {
     match competing.as_slice() {
         [] => None,
         [(at, _)] => Some(*at),
-        [(at, first), (_, second), ..] => (first.learned || first.tier > second.tier).then_some(*at),
+        [(at, first), (_, second), ..] => {
+            (first.learned || first.tier > second.tier).then_some(*at)
+        }
     }
 }
 
@@ -139,7 +170,10 @@ mod tests {
     }
 
     fn titles(rows: &Rows) -> Vec<(Group, Vec<String>)> {
-        rows.sections.iter().map(|s| (s.group, s.hits.iter().map(|h| h.title.clone()).collect())).collect()
+        rows.sections
+            .iter()
+            .map(|s| (s.group, s.hits.iter().map(|h| h.title.clone()).collect()))
+            .collect()
     }
 
     #[test]
@@ -147,10 +181,22 @@ mod tests {
         let mut board = Board::default();
         let old = board.start();
         let new = board.start();
-        assert!(!board.put(old, Group::Apps, "", "", vec![hit(Group::Apps, "Old", Tier::Prefix, 0, false)]));
+        assert!(!board.put(
+            old,
+            Group::Apps,
+            "",
+            "",
+            vec![hit(Group::Apps, "Old", Tier::Prefix, 0, false)]
+        ));
         assert!(!board.set_indexing(old, true));
         assert!(board.rows().sections.is_empty() && !board.rows().indexing);
-        assert!(board.put(new, Group::Apps, "", "", vec![hit(Group::Apps, "New", Tier::Prefix, 0, false)]));
+        assert!(board.put(
+            new,
+            Group::Apps,
+            "",
+            "",
+            vec![hit(Group::Apps, "New", Tier::Prefix, 0, false)]
+        ));
         assert_eq!(board.rows().top.map(|h| h.title), Some("New".into()));
     }
 
@@ -158,15 +204,64 @@ mod tests {
     fn groups_keep_their_order_and_their_caps() {
         let mut board = Board::default();
         let g = board.start();
-        let apps = (0..7).map(|i| hit(Group::Apps, &format!("A{i}"), Tier::Substring, i, false)).collect();
-        board.put(g, Group::Web, "", "", vec![hit(Group::Web, "web", Tier::Scattered, 0, false)]);
-        board.put(g, Group::Providers, "org.b", "B", (0..5).map(|i| hit(Group::Providers, &format!("B{i}"), Tier::Scattered, 0, false)).collect());
-        board.put(g, Group::Providers, "org.a", "A", vec![hit(Group::Providers, "A0", Tier::Scattered, 0, false)]);
-        board.put(g, Group::Calc, "", "", vec![hit(Group::Calc, "8", Tier::Prefix, 0, false)]);
+        let apps = (0..7)
+            .map(|i| hit(Group::Apps, &format!("A{i}"), Tier::Substring, i, false))
+            .collect();
+        board.put(
+            g,
+            Group::Web,
+            "",
+            "",
+            vec![hit(Group::Web, "web", Tier::Scattered, 0, false)],
+        );
+        board.put(
+            g,
+            Group::Providers,
+            "org.b",
+            "B",
+            (0..5)
+                .map(|i| {
+                    hit(
+                        Group::Providers,
+                        &format!("B{i}"),
+                        Tier::Scattered,
+                        0,
+                        false,
+                    )
+                })
+                .collect(),
+        );
+        board.put(
+            g,
+            Group::Providers,
+            "org.a",
+            "A",
+            vec![hit(Group::Providers, "A0", Tier::Scattered, 0, false)],
+        );
+        board.put(
+            g,
+            Group::Calc,
+            "",
+            "",
+            vec![hit(Group::Calc, "8", Tier::Prefix, 0, false)],
+        );
         board.put(g, Group::Apps, "", "", apps);
         let rows = board.rows();
-        let order: Vec<_> = rows.sections.iter().map(|s| (s.group, s.title.as_str())).collect();
-        assert_eq!(order, [(Group::Apps, ""), (Group::Calc, ""), (Group::Providers, "A"), (Group::Providers, "B"), (Group::Web, "")]);
+        let order: Vec<_> = rows
+            .sections
+            .iter()
+            .map(|s| (s.group, s.title.as_str()))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                (Group::Apps, ""),
+                (Group::Calc, ""),
+                (Group::Providers, "A"),
+                (Group::Providers, "B"),
+                (Group::Web, "")
+            ]
+        );
         assert_eq!(rows.sections[0].hits.len(), Group::ROWS);
         assert_eq!(rows.sections[0].hits[0].title, "A6", "best first");
         assert_eq!(rows.sections[3].hits.len(), Group::PROVIDER_ROWS);
@@ -177,11 +272,32 @@ mod tests {
     fn a_row_one_tier_ahead_becomes_the_top_hit_and_leaves_its_group() {
         let mut board = Board::default();
         let g = board.start();
-        board.put(g, Group::Apps, "", "", vec![hit(Group::Apps, "Firefox", Tier::Prefix, 0, false), hit(Group::Apps, "Thunar", Tier::Substring, 0, false)]);
-        board.put(g, Group::Files, "", "", vec![hit(Group::Files, "fire.txt", Tier::Substring, 9, false)]);
+        board.put(
+            g,
+            Group::Apps,
+            "",
+            "",
+            vec![
+                hit(Group::Apps, "Firefox", Tier::Prefix, 0, false),
+                hit(Group::Apps, "Thunar", Tier::Substring, 0, false),
+            ],
+        );
+        board.put(
+            g,
+            Group::Files,
+            "",
+            "",
+            vec![hit(Group::Files, "fire.txt", Tier::Substring, 9, false)],
+        );
         let rows = board.rows();
         assert_eq!(rows.top.as_ref().map(|h| h.title.as_str()), Some("Firefox"));
-        assert_eq!(titles(&rows), [(Group::Apps, vec!["Thunar".into()]), (Group::Files, vec!["fire.txt".into()])]);
+        assert_eq!(
+            titles(&rows),
+            [
+                (Group::Apps, vec!["Thunar".into()]),
+                (Group::Files, vec!["fire.txt".into()])
+            ]
+        );
     }
 
     #[test]
@@ -191,16 +307,37 @@ mod tests {
         let mut learned = hit(Group::Files, "Relazione_Q3.odt", Tier::Prefix, 0, true);
         learned.score += crate::usage::LEARNED_BONUS;
         board.put(g, Group::Files, "", "", vec![learned]);
-        board.put(g, Group::Apps, "", "", vec![hit(Group::Apps, "Release Notes", Tier::Prefix, 5, false)]);
-        assert_eq!(board.rows().top.map(|h| h.title), Some("Relazione_Q3.odt".into()));
+        board.put(
+            g,
+            Group::Apps,
+            "",
+            "",
+            vec![hit(Group::Apps, "Release Notes", Tier::Prefix, 5, false)],
+        );
+        assert_eq!(
+            board.rows().top.map(|h| h.title),
+            Some("Relazione_Q3.odt".into())
+        );
     }
 
     #[test]
     fn calculator_providers_and_web_never_take_the_top() {
         let mut board = Board::default();
         let g = board.start();
-        board.put(g, Group::Calc, "", "", vec![hit(Group::Calc, "8", Tier::Prefix, 0, false)]);
-        board.put(g, Group::Web, "", "", vec![hit(Group::Web, "2+2*3", Tier::Scattered, 0, false)]);
+        board.put(
+            g,
+            Group::Calc,
+            "",
+            "",
+            vec![hit(Group::Calc, "8", Tier::Prefix, 0, false)],
+        );
+        board.put(
+            g,
+            Group::Web,
+            "",
+            "",
+            vec![hit(Group::Web, "2+2*3", Tier::Scattered, 0, false)],
+        );
         assert!(board.rows().top.is_none());
     }
 
@@ -208,8 +345,20 @@ mod tests {
     fn a_command_is_shown_alone() {
         let mut board = Board::default();
         let g = board.start();
-        board.put(g, Group::Apps, "", "", vec![hit(Group::Apps, "htop", Tier::Prefix, 0, false)]);
-        board.put(g, Group::Command, "", "", vec![hit(Group::Command, "htop", Tier::Prefix, 0, false)]);
+        board.put(
+            g,
+            Group::Apps,
+            "",
+            "",
+            vec![hit(Group::Apps, "htop", Tier::Prefix, 0, false)],
+        );
+        board.put(
+            g,
+            Group::Command,
+            "",
+            "",
+            vec![hit(Group::Command, "htop", Tier::Prefix, 0, false)],
+        );
         let rows = board.rows();
         assert!(rows.top.is_none());
         assert_eq!(titles(&rows), [(Group::Command, vec!["htop".into()])]);
@@ -219,13 +368,22 @@ mod tests {
     fn a_refused_command_is_shown_alone() {
         let mut board = Board::default();
         let g = board.start();
-        board.put(g, Group::Web, "", "", vec![hit(Group::Web, ">\"x", Tier::Scattered, 0, false)]);
+        board.put(
+            g,
+            Group::Web,
+            "",
+            "",
+            vec![hit(Group::Web, ">\"x", Tier::Scattered, 0, false)],
+        );
         assert!(board.refuse(g, Refusal::Quoting));
         let rows = board.rows();
         assert!(rows.sections.is_empty() && rows.top.is_none());
         assert_eq!(rows.refused, Some(Refusal::Quoting));
         let next = board.start();
-        assert!(!board.refuse(g, Refusal::Empty), "a stale generation is refused");
+        assert!(
+            !board.refuse(g, Refusal::Empty),
+            "a stale generation is refused"
+        );
         assert!(board.rows().refused.is_none());
         assert_ne!(g, next);
     }
@@ -234,7 +392,16 @@ mod tests {
     fn an_empty_answer_removes_its_section() {
         let mut board = Board::default();
         let g = board.start();
-        board.put(g, Group::Files, "", "", vec![hit(Group::Files, "a", Tier::Prefix, 0, false), hit(Group::Files, "b", Tier::Prefix, 0, false)]);
+        board.put(
+            g,
+            Group::Files,
+            "",
+            "",
+            vec![
+                hit(Group::Files, "a", Tier::Prefix, 0, false),
+                hit(Group::Files, "b", Tier::Prefix, 0, false),
+            ],
+        );
         board.put(g, Group::Files, "", "", Vec::new());
         assert!(board.rows().sections.is_empty());
     }

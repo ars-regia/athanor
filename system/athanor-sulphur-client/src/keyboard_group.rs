@@ -138,7 +138,10 @@ mod tests {
         assert_eq!(names_of(""), Vec::<String>::new());
         assert_eq!(names_of("English (US)\n\n"), ["English (US)", ""]);
         assert_eq!(names_of("\n\n"), ["", ""]);
-        assert_eq!(names_of("English (US)\n\nItalian\n"), ["English (US)", "", "Italian"]);
+        assert_eq!(
+            names_of("English (US)\n\nItalian\n"),
+            ["English (US)", "", "Italian"]
+        );
     }
 
     /// wtype's keymap names no layout: under version 2 the seat's stay, under cosmic-comp the
@@ -170,14 +173,25 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (_connection, client, _bound) =
             crate::windows::tests::connect(&["zcosmic_keyboard_layout_manager_v1"]);
-        assert!(client.inner.state.borrow().globals.keyboard_layouts.is_some());
+        assert!(client
+            .inner
+            .state
+            .borrow()
+            .globals
+            .keyboard_layouts
+            .is_some());
         assert!(client.inner.store.borrow().is_none());
         assert!(!client.inner.state.borrow().layouts_from_store);
         let store = test_store("watch", Some("(layout: \"us,it\", variant: \",\")"));
         let path = store.changing();
         client.follow_store(store);
         assert_eq!(client.keyboard_layouts(), ["English (US)", "Italian"]);
-        let first = client.inner.store.borrow().clone().expect("a watch of the store");
+        let first = client
+            .inner
+            .store
+            .borrow()
+            .clone()
+            .expect("a watch of the store");
         // Once it follows a store, a watch reads no other, the session's included.
         client.watch_keyboard_group().expect("watch");
         assert_eq!(client.inner.store.borrow().as_ref(), Some(&first));
@@ -196,7 +210,11 @@ mod tests {
         assert_eq!(client.keyboard_layouts(), ["Italian"]);
         client.inner.set_closed();
         follow("(layout: \"us\", variant: \"\")", &["English (US)"]);
-        assert_eq!(client.keyboard_layouts(), ["Italian"], "a closed client takes no change");
+        assert_eq!(
+            client.keyboard_layouts(),
+            ["Italian"],
+            "a closed client takes no change"
+        );
     }
 
     /// Under cosmic-comp, a virtual keyboard's keymap after the store's two layouts leaves two.

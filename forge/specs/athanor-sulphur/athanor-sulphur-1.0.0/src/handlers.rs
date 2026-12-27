@@ -51,8 +51,8 @@ use smithay::wayland::selection::primary_selection::set_primary_focus;
 use smithay::wayland::selection::SelectionHandler;
 use smithay::wayland::shell::xdg::dialog::{ToplevelDialogHint, XdgDialogHandler};
 use smithay::wayland::shell::xdg::{
-    Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface,
-    XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
+    Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XdgShellHandler,
+    XdgShellState, XdgToplevelSurfaceData,
 };
 use smithay::wayland::shm::{ShmHandler, ShmState};
 use smithay::wayland::xdg_activation::{
@@ -263,9 +263,9 @@ impl CompositorHandler for State {
             }
         });
         add_destruction_hook::<Self, _>(surface, |state, surface| {
-            if let Some(retained) =
-                with_states(surface, |states| states.data_map.get::<Arc<Retained>>().cloned())
-            {
+            if let Some(retained) = with_states(surface, |states| {
+                states.data_map.get::<Arc<Retained>>().cloned()
+            }) {
                 retained.destroy();
             }
             state.release_held_of(surface);
@@ -381,7 +381,13 @@ impl State {
             })
             .and_then(|output| output.current_mode())
             .map(|mode| Duration::from_secs_f64(1_000.0 / f64::from(mode.refresh.max(1))));
-            stats.commit(surface.id(), pid, dmabuf.is_some(), acquire.is_some(), period);
+            stats.commit(
+                surface.id(),
+                pid,
+                dmabuf.is_some(),
+                acquire.is_some(),
+                period,
+            );
         }
         if let Some(point) = acquire {
             match point.generate_blocker() {
@@ -505,7 +511,11 @@ impl State {
     /// Disconnects `client`, which has more than its bound of commits `how`.
     fn flooded(&self, client: &Client, how: &str) {
         let id = client.id();
-        tracing::warn!(?id, how, "a client has too many commits waiting: disconnected");
+        tracing::warn!(
+            ?id,
+            how,
+            "a client has too many commits waiting: disconnected"
+        );
         client.kill(
             &self.display_handle,
             ProtocolError {
@@ -994,7 +1004,11 @@ impl State {
         };
         let parent: Vec<Option<usize>> = here
             .iter()
-            .map(|kept| kept.toplevel().and_then(|t| t.parent()).and_then(|p| index(&p)))
+            .map(|kept| {
+                kept.toplevel()
+                    .and_then(|t| t.parent())
+                    .and_then(|p| index(&p))
+            })
             .collect();
         let full: Vec<bool> = here.iter().map(is_full_screen).collect();
         let tile: Vec<bool> = here
@@ -1295,7 +1309,11 @@ impl XdgShellHandler for State {
                 pointer.set_grab(self, grab, serial, Focus::Clear);
             }
             Grabbed::Touch(touch, start) => {
-                touch.set_grab(self, ResizeGrab::new(start, at, window, edges, from), serial);
+                touch.set_grab(
+                    self,
+                    ResizeGrab::new(start, at, window, edges, from),
+                    serial,
+                );
             }
         }
     }
@@ -1761,7 +1779,10 @@ impl XdgActivationHandler for State {
         // The seat named is a resource of the client that asks.
         let outside = seat.client().is_some_and(|asking| unconfined(&asking));
         let latest = self.grab_serials.press == Some(serial)
-            && self.grab_serials.focus.is_none_or(|focus| serial.is_no_older_than(&focus));
+            && self
+                .grab_serials
+                .focus
+                .is_none_or(|focus| serial.is_no_older_than(&focus));
         if outside && latest && self.grab_serials.clicked(serial, &client) {
             return true;
         }

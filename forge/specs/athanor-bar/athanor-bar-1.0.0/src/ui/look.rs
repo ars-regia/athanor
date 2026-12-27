@@ -175,7 +175,10 @@ mod tests {
             (look.popover.island_padding, look.popover.island_border),
             (12.0, 1.0)
         );
-        for (top, margin) in [(true, [10.0, 0.0, 0.0, 0.0]), (false, [0.0, 0.0, 10.0, 0.0])] {
+        for (top, margin) in [
+            (true, [10.0, 0.0, 0.0, 0.0]),
+            (false, [0.0, 0.0, 10.0, 0.0]),
+        ] {
             let (ui, frame) = popover("Power", look.popover.clone(), false, top);
             assert!(matches!(
                 ui.widget(frame).kind,

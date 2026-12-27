@@ -11,8 +11,7 @@ fn greeter_fail_closed_binary_starts_nothing() {
     std::fs::create_dir_all(&runtime).expect("runtime dir");
     let marker = dir.join("ran");
     let program = dir.join("program");
-    std::fs::write(&program, format!("#!/bin/sh\ntouch {}\n", marker.display()))
-        .expect("program");
+    std::fs::write(&program, format!("#!/bin/sh\ntouch {}\n", marker.display())).expect("program");
     let cgroup = std::fs::read_to_string("/proc/self/cgroup").expect("cgroup");
     assert!(
         !cgroup.contains("/session-"),

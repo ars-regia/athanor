@@ -4,7 +4,9 @@
 use std::path::Path;
 
 fn replay(target: &str, entry: fn(&[u8]) -> athanor_fuzz_entries::Setup) {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus").join(target);
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fuzz/corpus")
+        .join(target);
     let mut files: Vec<_> = std::fs::read_dir(&dir)
         .unwrap_or_else(|err| panic!("corpus {}: {err}", dir.display()))
         .map(|entry| entry.expect("corpus entry").path())
@@ -79,6 +81,13 @@ fn every_target_is_replayed() {
     on_disk.dedup();
     let mut listed: Vec<String> = TARGETS.iter().map(|name| (*name).to_owned()).collect();
     listed.sort();
-    assert_eq!(on_disk, listed, "corpus directories and [[bin]] names against replay_tests!");
-    assert_eq!(bins.len(), listed.len(), "a corpus directory has no [[bin]] or the reverse");
+    assert_eq!(
+        on_disk, listed,
+        "corpus directories and [[bin]] names against replay_tests!"
+    );
+    assert_eq!(
+        bins.len(),
+        listed.len(),
+        "a corpus directory has no [[bin]] or the reverse"
+    );
 }

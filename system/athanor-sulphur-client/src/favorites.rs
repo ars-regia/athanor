@@ -20,7 +20,9 @@ fn cosmic_favorites_in(user_cosmic_dir: &Path) -> Option<Vec<String>> {
     let text = match cosmic_config::key(&[user_cosmic_dir.to_path_buf()], APP_LIST, "favorites") {
         Ok(text) => text?,
         Err(err) => {
-            tracing::warn!("COSMIC's favourites list cannot be read; the vendor list is imported: {err}");
+            tracing::warn!(
+                "COSMIC's favourites list cannot be read; the vendor list is imported: {err}"
+            );
             return None;
         }
     };
@@ -103,7 +105,11 @@ mod tests {
         let text = format!("[\"{too_long}\", \"{fits}\"]");
         assert_eq!(parse(&text), Some(vec![format!("{fits}.desktop")]));
         let text = format!("[\"{}\"]", "a".repeat(250));
-        assert_eq!(parse(&text), Some(Vec::new()), "250 bytes and `.desktop` exceed NAME_MAX");
+        assert_eq!(
+            parse(&text),
+            Some(Vec::new()),
+            "250 bytes and `.desktop` exceed NAME_MAX"
+        );
     }
 
     #[test]
@@ -125,7 +131,8 @@ mod tests {
     #[test]
     fn an_unreadable_list_imports_the_vendor_list() {
         use athanor_layout::favorites;
-        let dir = std::env::temp_dir().join(format!("athanor-favs-unreadable-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("athanor-favs-unreadable-{}", std::process::id()));
         let _fresh = std::fs::remove_dir_all(&dir);
         let list = crate::cosmic_config::component(&dir, APP_LIST).join("favorites");
         std::fs::create_dir_all(&list).expect("a directory where the list is");

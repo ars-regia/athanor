@@ -33,13 +33,19 @@ fn emit(report: &str) {
             tracing::error!("{line}");
         }
     } else {
-        eprint!("{}", for_stderr(report, crate::journal::is_journal(std::io::stderr())));
+        eprint!(
+            "{}",
+            for_stderr(report, crate::journal::is_journal(std::io::stderr()))
+        );
     }
 }
 
 fn for_stderr(report: &str, journal: bool) -> String {
     let prefix = if journal { "<3>" } else { "" };
-    report.lines().map(|line| format!("{prefix}{line}\n")).collect()
+    report
+        .lines()
+        .map(|line| format!("{prefix}{line}\n"))
+        .collect()
 }
 
 fn through_tracing() -> bool {
@@ -113,7 +119,10 @@ mod tests {
         let make = move || Sink(Arc::clone(&sink));
         tracing::subscriber::with_default(crate::journal::subscriber(make), || emit(report));
         let logged = String::from_utf8(buffer.lock().expect("lock").clone()).expect("utf-8");
-        let from_tracing: String = report.lines().map(|line| format!("<3>athanor_unit::panic: {line}\n")).collect();
+        let from_tracing: String = report
+            .lines()
+            .map(|line| format!("<3>athanor_unit::panic: {line}\n"))
+            .collect();
         assert_eq!(logged, from_tracing);
     }
 

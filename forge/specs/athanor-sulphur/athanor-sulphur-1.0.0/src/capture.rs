@@ -7,8 +7,8 @@
 //! copied into the client's wl_shm buffer at the next frame of the outputs. Nothing is captured
 //! while the session is locked (spike Q7).
 
-use crate::background_effect::Blurs;
 use crate::a11y::Look;
+use crate::background_effect::Blurs;
 use crate::cursor::{pointer_on, Cursor};
 use crate::look::{FilterElement, Filters};
 use crate::marks::{Marks, Stacked};
@@ -111,9 +111,7 @@ impl Target {
     fn transform(&self) -> Transform {
         match self {
             Target::Window(_) => Transform::Normal,
-            Target::Output(output) | Target::Workspace { output, .. } => {
-                output.current_transform()
-            }
+            Target::Output(output) | Target::Workspace { output, .. } => output.current_transform(),
         }
     }
 }
@@ -370,9 +368,17 @@ where
             // ponytail: without the input method's popups; pass them in when a capture needs them.
             let view = View::Space(space, &[], marks);
             let look = Look::default();
-            let result =
-                draw_view(renderer, &mut target, output, 0, view, pointer, &mut tracker, look)
-                    .map_err(|error| format!("{error:?}"))?;
+            let result = draw_view(
+                renderer,
+                &mut target,
+                output,
+                0,
+                view,
+                pointer,
+                &mut tracker,
+                look,
+            )
+            .map_err(|error| format!("{error:?}"))?;
             result.sync.wait()?;
         }
         Target::Workspace { output, windows } => {

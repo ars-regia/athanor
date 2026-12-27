@@ -338,7 +338,10 @@ impl<S: Copy + Eq> Placement<S> {
 
     /// The card's surface.
     fn card(&self) -> Option<S> {
-        let place = self.places.iter().find(|place| Some(place.output) == self.card)?;
+        let place = self
+            .places
+            .iter()
+            .find(|place| Some(place.output) == self.card)?;
         place.face
     }
 
@@ -1465,7 +1468,10 @@ impl Application for Greeter {
         let Some(to) = self.placed.pointer(surface, inside) else {
             return;
         };
-        let card = self.placed.card().and_then(|card| Some((card, shell.ui(card)?)));
+        let card = self
+            .placed
+            .card()
+            .and_then(|card| Some((card, shell.ui(card)?)));
         let menu = shell.popup_parent();
         let Some(from) = card
             .filter(|&(card, ui)| !self.holds_card(ui) && menu != Some(card))
@@ -1792,7 +1798,11 @@ mod tests {
     fn placed_on_two() -> Placement<u32> {
         let mut placed = Placement::new();
         for (output, card) in [(1, true), (2, false)] {
-            assert_eq!(placed.announced(output, AREA), card, "the first takes the card");
+            assert_eq!(
+                placed.announced(output, AREA),
+                card,
+                "the first takes the card"
+            );
             let place = placed.at(output).expect("a place");
             (place.face, place.hearth) = (Some(output * 10), Some(output * 10 + 1));
         }
@@ -1839,7 +1849,11 @@ mod tests {
         let mut placed = placed_on_two();
         assert!(!placed.announced(3, AREA));
         placed.at(3).expect("a place").face = Some(30);
-        assert_eq!(placed.pointer(30, true), Some(3), "held back by the text, say");
+        assert_eq!(
+            placed.pointer(30, true),
+            Some(3),
+            "held back by the text, say"
+        );
         assert_eq!(placed.closed(10), Some(3));
         // The pointer's own goes: the first one left.
         assert_eq!(placed.closed(30), Some(2));

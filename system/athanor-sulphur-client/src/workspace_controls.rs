@@ -420,7 +420,10 @@ mod tests {
     /// last, which cannot move.
     const WORKSPACES: [u32; 3] = [0xff00_0001, 0xff00_0002, 0xff00_0003];
     const TOPLEVEL: u32 = 0xff00_0004;
-    const WINDOW_GLOBALS: [&str; 2] = ["ext_foreign_toplevel_list_v1", "athanor_toplevel_manager_v1"];
+    const WINDOW_GLOBALS: [&str; 2] = [
+        "ext_foreign_toplevel_list_v1",
+        "athanor_toplevel_manager_v1",
+    ];
     const WORKSPACE_GLOBALS: [&str; 3] = ["wl_output", "ext_workspace_manager_v1", MANAGER];
 
     fn uint(value: u32) -> [u8; 4] {
@@ -458,11 +461,18 @@ mod tests {
                 offered: offered.to_vec(),
                 order: WORKSPACES.to_vec(),
                 active: WORKSPACES[0],
-                window_on: if sticky { WORKSPACES[..2].to_vec() } else { vec![WORKSPACES[0]] },
+                window_on: if sticky {
+                    WORKSPACES[..2].to_vec()
+                } else {
+                    vec![WORKSPACES[0]]
+                },
                 objects: WORKSPACES
                     .iter()
                     .map(|w| (*w, "ext_workspace_handle_v1"))
-                    .chain([(TOPLEVEL, "ext_foreign_toplevel_handle_v1"), (GROUP, "ext_workspace_group_handle_v1")])
+                    .chain([
+                        (TOPLEVEL, "ext_foreign_toplevel_handle_v1"),
+                        (GROUP, "ext_workspace_group_handle_v1"),
+                    ])
                     .collect(),
                 ..Self::default()
             }
@@ -488,7 +498,11 @@ mod tests {
             let mut out = Vec::new();
             for (at, workspace) in (0u32..).zip(&self.order) {
                 out.extend(message(*workspace, 2, &[uint(4), uint(at)].concat()));
-                out.extend(message(*workspace, 3, &uint(u32::from(*workspace == self.active))));
+                out.extend(message(
+                    *workspace,
+                    3,
+                    &uint(u32::from(*workspace == self.active)),
+                ));
                 out.extend(message(*workspace, 4, &uint(1)));
             }
             out.extend(message(self.manager.expect("the manager"), 2, &[]));
@@ -499,7 +513,11 @@ mod tests {
         /// all but the last move.
         fn workspace_object(&self, object: u32, workspace: u32) -> Vec<u8> {
             let last = self.order.last() == Some(&workspace);
-            let mut out = message(object, 0, &uint(u32::from(self.pinned.contains(&workspace))));
+            let mut out = message(
+                object,
+                0,
+                &uint(u32::from(self.pinned.contains(&workspace))),
+            );
             out.extend(message(object, 1, &uint(if last { 1 } else { 3 })));
             out
         }
@@ -586,7 +604,8 @@ mod tests {
                 }
                 (_, 0, Some("ext_image_copy_capture_manager_v1")) => {
                     let session = args[0];
-                    self.objects.insert(session, "ext_image_copy_capture_session_v1");
+                    self.objects
+                        .insert(session, "ext_image_copy_capture_session_v1");
                     if self.refuse_workspaces && self.workspace_sources.contains(&args[1]) {
                         reply.extend(message(session, 5, &[]));
                     } else {
@@ -596,7 +615,8 @@ mod tests {
                     }
                 }
                 (_, 0, Some("ext_image_copy_capture_session_v1")) => {
-                    self.objects.insert(args[0], "ext_image_copy_capture_frame_v1");
+                    self.objects
+                        .insert(args[0], "ext_image_copy_capture_frame_v1");
                 }
                 (_, 3, Some("ext_image_copy_capture_frame_v1")) => {
                     reply.extend(message(object, 3, &[]));
@@ -613,7 +633,11 @@ mod tests {
                 (_, 2 | 3, Some("athanor_workspace_v1")) => {
                     let workspace = self.workspace_of[&object];
                     self.order.retain(|w| *w != workspace);
-                    let at = self.order.iter().position(|w| *w == args[0]).expect("other");
+                    let at = self
+                        .order
+                        .iter()
+                        .position(|w| *w == args[0])
+                        .expect("other");
                     self.order.insert(at + usize::from(opcode == 3), workspace);
                     reply.extend(self.workspaces());
                 }
@@ -659,7 +683,13 @@ mod tests {
             std::thread::spawn(move || compositor.serve(theirs));
             let connection = Connection::from_socket(ours).expect("connection");
             let client = Client::connect_wayland(&connection).expect("client");
-            Self { _connection: connection, client, asked, bound, events }
+            Self {
+                _connection: connection,
+                client,
+                asked,
+                bound,
+                events,
+            }
         }
 
         /// Every workspace, in the compositor's order.
@@ -673,7 +703,10 @@ mod tests {
 
         fn asked(&self, interface: &str, opcode: u32) -> usize {
             let asked = self.asked.lock().expect("lock");
-            asked.iter().filter(|(i, o)| *i == interface && *o == opcode).count()
+            asked
+                .iter()
+                .filter(|(i, o)| *i == interface && *o == opcode)
+                .count()
         }
 
         /// The client reads what the compositor sent.
@@ -694,7 +727,11 @@ mod tests {
     }
 
     fn every_global() -> Vec<&'static str> {
-        WORKSPACE_GLOBALS.iter().chain(&WINDOW_GLOBALS).copied().collect()
+        WORKSPACE_GLOBALS
+            .iter()
+            .chain(&WINDOW_GLOBALS)
+            .copied()
+            .collect()
     }
 
     /// OV3 through ext-workspace-v1: `activate` and a commit; the workspace activated is the one
@@ -704,15 +741,30 @@ mod tests {
         let _context = context();
         let harness = Harness::new(&WORKSPACE_GLOBALS, false);
         let before = harness.workspaces();
-        assert_eq!(before.iter().map(|w| w.active).collect::<Vec<_>>(), [true, false, false]);
-        harness.client.activate_workspace(before[1].id).expect("activate");
+        assert_eq!(
+            before.iter().map(|w| w.active).collect::<Vec<_>>(),
+            [true, false, false]
+        );
+        harness
+            .client
+            .activate_workspace(before[1].id)
+            .expect("activate");
         harness.settle();
         assert_eq!(harness.asked("ext_workspace_handle_v1", 1), 1, "activate");
         assert_eq!(harness.asked("ext_workspace_manager_v1", 0), 1, "commit");
         let after = harness.workspaces();
-        assert_eq!(after.iter().map(|w| w.active).collect::<Vec<_>>(), [false, true, false]);
+        assert_eq!(
+            after.iter().map(|w| w.active).collect::<Vec<_>>(),
+            [false, true, false]
+        );
         for (was, is) in before.iter().zip(&after) {
-            assert_eq!(Workspace { active: was.active, ..is.clone() }, *was);
+            assert_eq!(
+                Workspace {
+                    active: was.active,
+                    ..is.clone()
+                },
+                *was
+            );
         }
     }
 
@@ -731,7 +783,15 @@ mod tests {
         assert_eq!(window.workspaces, ids[..2], "sticky");
         assert_eq!(
             window.geometry,
-            [("DP-1".to_owned(), Rect { x: 10, y: 20, width: 300, height: 200 })]
+            [(
+                "DP-1".to_owned(),
+                Rect {
+                    x: 10,
+                    y: 20,
+                    width: 300,
+                    height: 200
+                }
+            )]
         );
         controls.move_to_workspace(window.id, ids[2]).expect("move");
         harness.settle();
@@ -748,14 +808,22 @@ mod tests {
         let harness = Harness::new(&WORKSPACE_GLOBALS, false);
         let controls = harness.client.workspace_controls().expect("granted");
         let ids = harness.ids();
-        controls.move_workspace_after(ids[0], ids[1]).expect("after");
+        controls
+            .move_workspace_after(ids[0], ids[1])
+            .expect("after");
         harness.settle();
         assert_eq!(harness.ids(), [ids[1], ids[0], ids[2]]);
         assert_eq!(
-            harness.workspaces().iter().map(|w| w.coordinates.clone()).collect::<Vec<_>>(),
+            harness
+                .workspaces()
+                .iter()
+                .map(|w| w.coordinates.clone())
+                .collect::<Vec<_>>(),
             [[0], [1], [2]]
         );
-        controls.move_workspace_before(ids[0], ids[1]).expect("before");
+        controls
+            .move_workspace_before(ids[0], ids[1])
+            .expect("before");
         harness.settle();
         assert_eq!(harness.ids(), ids);
 
@@ -775,12 +843,27 @@ mod tests {
     fn capabilities_mirror_the_grants_and_refuse_what_they_hide() {
         let _context = context();
         let harness = Harness::new(&WORKSPACE_GLOBALS, false);
-        let none = WorkspaceCapabilities { activate: true, pin: false, reorder: false };
+        let none = WorkspaceCapabilities {
+            activate: true,
+            pin: false,
+            reorder: false,
+        };
         assert!(harness.workspaces().iter().all(|w| w.capabilities == none));
         let controls = harness.client.workspace_controls().expect("granted");
-        let all = WorkspaceCapabilities { activate: true, pin: true, reorder: true };
-        let last = WorkspaceCapabilities { reorder: false, ..all };
-        let capabilities: Vec<_> = harness.workspaces().iter().map(|w| w.capabilities).collect();
+        let all = WorkspaceCapabilities {
+            activate: true,
+            pin: true,
+            reorder: true,
+        };
+        let last = WorkspaceCapabilities {
+            reorder: false,
+            ..all
+        };
+        let capabilities: Vec<_> = harness
+            .workspaces()
+            .iter()
+            .map(|w| w.capabilities)
+            .collect();
         assert_eq!(capabilities, [all, all, last]);
         let ids = harness.ids();
         assert!(matches!(
@@ -800,8 +883,16 @@ mod tests {
             harness.client.workspace_controls(),
             Err(Error::Unavailable(MANAGER))
         ));
-        assert!(!harness.bound.lock().expect("lock").iter().any(|i| i == MANAGER));
-        assert!(harness.workspaces().iter().all(|w| !w.capabilities.pin && !w.capabilities.reorder));
+        assert!(!harness
+            .bound
+            .lock()
+            .expect("lock")
+            .iter()
+            .any(|i| i == MANAGER));
+        assert!(harness
+            .workspaces()
+            .iter()
+            .all(|w| !w.capabilities.pin && !w.capabilities.reorder));
     }
 
     /// Without `wl_shm` a workspace's capture fails before its source is asked for, and the
@@ -813,7 +904,10 @@ mod tests {
     fn a_capture_without_wl_shm_falls_back_to_window_captures_noted_once_per_opening() {
         let _context = context();
         let mut offered = every_global();
-        offered.extend(["ext_foreign_toplevel_image_capture_source_manager_v1", "ext_image_copy_capture_manager_v1"]);
+        offered.extend([
+            "ext_foreign_toplevel_image_capture_source_manager_v1",
+            "ext_image_copy_capture_manager_v1",
+        ]);
         let harness = Harness::new(&offered, false);
         harness.client.watch_windows().expect("watch the windows");
         let ids = harness.ids();
@@ -828,16 +922,27 @@ mod tests {
         let sources = |harness: &Harness| {
             harness.settle();
             let bound = harness.bound.lock().expect("lock");
-            bound.iter().filter(|i| *i == "ext_foreign_toplevel_image_capture_source_manager_v1").count()
+            bound
+                .iter()
+                .filter(|i| *i == "ext_foreign_toplevel_image_capture_source_manager_v1")
+                .count()
         };
 
         let opening = harness.client.workspace_controls().expect("granted");
-        assert!(matches!(capture(&opening, ids[2]), Ok(WorkspacePicture::Windows(w)) if w.is_empty()));
+        assert!(
+            matches!(capture(&opening, ids[2]), Ok(WorkspacePicture::Windows(w)) if w.is_empty())
+        );
         assert!(opening.fell_back.get(), "noted");
         assert_eq!(sources(&harness), 0, "no window on that workspace");
-        assert!(matches!(capture(&opening, ids[0]), Ok(WorkspacePicture::Windows(w)) if w.is_empty()));
+        assert!(
+            matches!(capture(&opening, ids[0]), Ok(WorkspacePicture::Windows(w)) if w.is_empty())
+        );
         assert_eq!(sources(&harness), 1, "its window's capture was tried");
-        assert_eq!(harness.asked(MANAGER, 3), 0, "no workspace source without a buffer");
+        assert_eq!(
+            harness.asked(MANAGER, 3),
+            0,
+            "no workspace source without a buffer"
+        );
 
         let next = harness.client.workspace_controls().expect("granted");
         assert!(!next.fell_back.get(), "a new opening notes it again");
@@ -917,7 +1022,11 @@ mod tests {
             }
             assert!(opening.fell_back.get(), "noted");
         }
-        assert_eq!(harness.asked(MANAGER, 3), 2, "the workspace's source, each time");
+        assert_eq!(
+            harness.asked(MANAGER, 3),
+            2,
+            "the workspace's source, each time"
+        );
         let next = harness.client.workspace_controls().expect("granted");
         assert!(!next.fell_back.get(), "a new opening notes it again");
     }
@@ -935,16 +1044,37 @@ mod tests {
 
         harness.send(&message(TOPLEVEL, 0, &[]));
         assert!(harness.client.windows().is_empty());
-        assert!(matches!(controls.move_to_workspace(window, ids[0]), Err(Error::NoWindow)));
+        assert!(matches!(
+            controls.move_to_workspace(window, ids[0]),
+            Err(Error::NoWindow)
+        ));
 
         // A workspace's `removed` applies at once, with no `done`.
-        harness.send(&[message(GROUP, 4, &uint(WORKSPACES[1])), message(WORKSPACES[1], 5, &[])].concat());
+        harness.send(
+            &[
+                message(GROUP, 4, &uint(WORKSPACES[1])),
+                message(WORKSPACES[1], 5, &[]),
+            ]
+            .concat(),
+        );
         assert_eq!(harness.workspaces().len(), 2);
         let gone = ids[1];
-        assert!(matches!(harness.client.activate_workspace(gone), Err(Error::NoWorkspace)));
-        assert!(matches!(controls.set_pinned(gone, true), Err(Error::NoWorkspace)));
-        assert!(matches!(controls.move_workspace_before(gone, ids[0]), Err(Error::NoWorkspace)));
-        assert!(matches!(controls.move_workspace_after(ids[0], gone), Err(Error::NoWorkspace)));
+        assert!(matches!(
+            harness.client.activate_workspace(gone),
+            Err(Error::NoWorkspace)
+        ));
+        assert!(matches!(
+            controls.set_pinned(gone, true),
+            Err(Error::NoWorkspace)
+        ));
+        assert!(matches!(
+            controls.move_workspace_before(gone, ids[0]),
+            Err(Error::NoWorkspace)
+        ));
+        assert!(matches!(
+            controls.move_workspace_after(ids[0], gone),
+            Err(Error::NoWorkspace)
+        ));
         #[cfg(feature = "capture")]
         {
             let mut context = std::task::Context::from_waker(std::task::Waker::noop());
@@ -954,7 +1084,13 @@ mod tests {
                 std::task::Poll::Ready(Err(Error::NoWorkspace))
             ));
         }
-        for (interface, opcode) in [("ext_workspace_handle_v1", 1), ("athanor_workspace_v1", 0), ("athanor_workspace_v1", 2), ("athanor_workspace_v1", 3), ("athanor_workspace_window_v1", 0)] {
+        for (interface, opcode) in [
+            ("ext_workspace_handle_v1", 1),
+            ("athanor_workspace_v1", 0),
+            ("athanor_workspace_v1", 2),
+            ("athanor_workspace_v1", 3),
+            ("athanor_workspace_window_v1", 0),
+        ] {
             assert_eq!(harness.asked(interface, opcode), 0, "{interface} {opcode}");
         }
         harness.settle();

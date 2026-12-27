@@ -148,7 +148,10 @@ async fn headset_questions(audio: watch::Receiver<AudioState>, started: Instant)
 
 /// Mono audio (SD15, AX19): the key on a thread of its own, applied once the audio model has
 /// settled.
-async fn mono_audio(model: watch::Receiver<AudioState>, commands: mpsc::UnboundedSender<AudioCommand>) {
+async fn mono_audio(
+    model: watch::Receiver<AudioState>,
+    commands: mpsc::UnboundedSender<AudioCommand>,
+) {
     let values = match mono::values().await {
         Ok(Ok(values)) => values,
         Ok(Err(why)) => {
@@ -204,9 +207,8 @@ async fn serve() -> ExitCode {
                     "the connection to the session bus closed".to_owned()
                 })
             }
-            Supervised::BatteryNotices => tasks.spawn(async {
-                format!("the battery notices ended: {}", battery_notices().await)
-            }),
+            Supervised::BatteryNotices => tasks
+                .spawn(async { format!("the battery notices ended: {}", battery_notices().await) }),
         };
     }
     let identity = ClientIdentity {

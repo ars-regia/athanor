@@ -122,7 +122,9 @@ impl WaylandDndGrabHandler for State {
             source.cancel();
             return;
         }
-        let data_source = (&source as &dyn Any).downcast_ref::<WlDataSource>().cloned();
+        let data_source = (&source as &dyn Any)
+            .downcast_ref::<WlDataSource>()
+            .cloned();
         let ended = Arc::new(AtomicBool::new(false));
         let source = AtDrop {
             source,

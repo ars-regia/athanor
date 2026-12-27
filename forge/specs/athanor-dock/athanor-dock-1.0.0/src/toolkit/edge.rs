@@ -3,9 +3,9 @@
 
 use athanor_dock::autohide::STRIP_PX;
 use athanor_dock::placement::{Anchor, Placement};
+use athanor_sal::driver::{Anchor as Edges, KeyboardInteractivity, Layer, LayerOptions, Side};
 use athanor_sal::Rect;
 use athanor_style::dock;
-use athanor_sal::driver::{Anchor as Edges, KeyboardInteractivity, Layer, LayerOptions, Side};
 
 /// The input region of a dock hidden by intellihide, `size` logical pixels: the strip of
 /// `autohide::STRIP_PX` along its edge, where the pointer reveals it (`toolkit::dock`).
@@ -128,10 +128,20 @@ mod tests {
     fn a_hidden_dock_keeps_a_strip_on_its_edge() {
         let px = STRIP_PX as f32;
         let at = |x, y, w, h| Rect { x, y, w, h };
-        assert_eq!(strip(Anchor::Bottom, (500.0, 80.0)), at(0.0, 80.0 - px, 500.0, px));
+        assert_eq!(
+            strip(Anchor::Bottom, (500.0, 80.0)),
+            at(0.0, 80.0 - px, 500.0, px)
+        );
         assert_eq!(strip(Anchor::Left, (80.0, 500.0)), at(0.0, 0.0, px, 500.0));
-        assert_eq!(strip(Anchor::Right, (80.0, 500.0)), at(80.0 - px, 0.0, px, 500.0));
-        assert_eq!(strip(Anchor::Bottom, (1.0, 1.0)), at(0.0, 0.0, 1.0, 1.0), "within the surface");
+        assert_eq!(
+            strip(Anchor::Right, (80.0, 500.0)),
+            at(80.0 - px, 0.0, px, 500.0)
+        );
+        assert_eq!(
+            strip(Anchor::Bottom, (1.0, 1.0)),
+            at(0.0, 0.0, 1.0, 1.0),
+            "within the surface"
+        );
     }
 
     #[test]

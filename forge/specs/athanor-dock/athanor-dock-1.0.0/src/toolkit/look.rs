@@ -107,7 +107,10 @@ mod tests {
         let look = look(&Appearance::default());
         assert_eq!(look.dock.island_radius, sal::radius::DOCK);
         assert_eq!(look.dock.radius + sal::space::S, look.dock.island_radius);
-        assert_eq!(look.dock.radius, 16.0, "VL7: highlights of 16 px at a 6 px inset");
+        assert_eq!(
+            look.dock.radius, 16.0,
+            "VL7: highlights of 16 px at a 6 px inset"
+        );
     }
 
     #[test]

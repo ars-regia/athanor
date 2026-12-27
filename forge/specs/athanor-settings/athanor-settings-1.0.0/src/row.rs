@@ -148,11 +148,29 @@ mod tests {
         let btn = button(&mut ui, Ui::ROOT, &look, "Reset", None, "Reset");
         assert!(matches!(&ui.widget(btn).kind, Kind::Button(t) if t == "Reset"));
 
-        let dd = drop_down(&mut ui, Ui::ROOT, &look, "Scale", None, &["100%", "150%"], 1);
+        let dd = drop_down(
+            &mut ui,
+            Ui::ROOT,
+            &look,
+            "Scale",
+            None,
+            &["100%", "150%"],
+            1,
+        );
         assert_eq!(ui.chosen(dd), Some(1));
 
-        let sl = slider(&mut ui, Ui::ROOT, &look, "Volume", None, 0.0, 100.0, 5.0, 50.0)
-            .expect("valid slider bounds");
+        let sl = slider(
+            &mut ui,
+            Ui::ROOT,
+            &look,
+            "Volume",
+            None,
+            0.0,
+            100.0,
+            5.0,
+            50.0,
+        )
+        .expect("valid slider bounds");
         assert!(matches!(ui.widget(sl).kind, Kind::Slider(_)));
 
         let fld = field(&mut ui, Ui::ROOT, &look, "Name", None, "athanor");
@@ -184,10 +202,24 @@ mod tests {
         let (mut ui, look) = test_ui();
         let before = ui.widget(Ui::ROOT).children.len();
         for (min, max, step) in [(10.0, 0.0, 1.0), (0.0, 10.0, 0.0), (0.0, f64::NAN, 1.0)] {
-            let added = slider(&mut ui, Ui::ROOT, &look, "Volume", None, min, max, step, 0.0);
+            let added = slider(
+                &mut ui,
+                Ui::ROOT,
+                &look,
+                "Volume",
+                None,
+                min,
+                max,
+                step,
+                0.0,
+            );
             assert_eq!(added, None, "{min} {max} {step}");
         }
-        assert_eq!(ui.widget(Ui::ROOT).children.len(), before, "no row was added");
+        assert_eq!(
+            ui.widget(Ui::ROOT).children.len(),
+            before,
+            "no row was added"
+        );
     }
 
     #[test]

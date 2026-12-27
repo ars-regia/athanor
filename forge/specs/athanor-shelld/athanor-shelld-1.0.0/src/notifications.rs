@@ -1055,7 +1055,8 @@ mod tests {
     /// NC4: a sender's identity is kept until its name leaves the bus, then forgotten.
     #[test]
     fn a_sender_that_left_the_bus_is_forgotten() {
-        let dir = std::env::temp_dir().join(format!("athanor-shelld-forget-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("athanor-shelld-forget-{}", std::process::id()));
         let state: Shared = Arc::new(Mutex::new(State::new(
             History::load(
                 dir.join("state"),

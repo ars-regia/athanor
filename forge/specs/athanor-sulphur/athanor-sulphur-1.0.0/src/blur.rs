@@ -316,7 +316,11 @@ fn clamp(size: Size<i32, Buffer>, most: Size<i32, Buffer>) -> Size<i32, Buffer> 
 }
 
 /// The uniforms of a pass that reads `used` of `source`.
-fn taps(source: &GlesTexture, used: Rectangle<i32, Buffer>, saturate: f32) -> [Uniform<'static>; 3] {
+fn taps(
+    source: &GlesTexture,
+    used: Rectangle<i32, Buffer>,
+    saturate: f32,
+) -> [Uniform<'static>; 3] {
     let size = source.size();
     let (w, h) = (size.w.max(1) as f32, size.h.max(1) as f32);
     let (x, y) = (used.loc.x as f32, used.loc.y as f32);
@@ -329,12 +333,7 @@ fn taps(source: &GlesTexture, used: Rectangle<i32, Buffer>, saturate: f32) -> [U
         Uniform::new("saturate", UniformValue::_1f(saturate)),
         Uniform::new(
             "bounds",
-            UniformValue::_4f(
-                (x + 0.5) / w,
-                (y + 0.5) / h,
-                (uw - 0.5) / w,
-                (uh - 0.5) / h,
-            ),
+            UniformValue::_4f((x + 0.5) / w, (y + 0.5) / h, (uw - 0.5) / w, (uh - 0.5) / h),
         ),
     ]
 }

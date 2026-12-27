@@ -939,7 +939,11 @@ impl Application for Osd {
     }
 
     fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event) {
-        if let Some((_, choices)) = self.headset_ui.as_ref().filter(|(open, _)| *open == surface) {
+        if let Some((_, choices)) = self
+            .headset_ui
+            .as_ref()
+            .filter(|(open, _)| *open == surface)
+        {
             let (apply, cancel) = (choices.apply, choices.cancel);
             self.headset_input(Instant::now());
             match event {
@@ -986,7 +990,11 @@ impl Application for Osd {
         pressed: &Key,
         _modifiers: KeyModifiers,
     ) -> bool {
-        if let Some((_, choices)) = self.headset_ui.as_ref().filter(|(open, _)| *open == surface) {
+        if let Some((_, choices)) = self
+            .headset_ui
+            .as_ref()
+            .filter(|(open, _)| *open == surface)
+        {
             let radios = [choices.headphones, choices.headset];
             let on_choice = shell
                 .ui(surface)
@@ -1096,7 +1104,10 @@ impl Application for Osd {
             .find(|(_, id)| **id == surface)
             .map(|(output, _)| output.clone())
         {
-            tracing::warn!(output, "an output's number was closed; it shows nothing there");
+            tracing::warn!(
+                output,
+                "an output's number was closed; it shows nothing there"
+            );
             self.numbers.remove(&output);
             self.refused.insert(output);
         }
@@ -1108,7 +1119,11 @@ impl Application for Osd {
             // Its output left: the prompt is answered no, so nothing pairs unseen.
             self.answer_pairing(prompt.id, false);
         }
-        if self.headset_ui.take_if(|(open, _)| *open == surface).is_some() {
+        if self
+            .headset_ui
+            .take_if(|(open, _)| *open == surface)
+            .is_some()
+        {
             // Its output left: nothing is applied unseen.
             self.headset.answer(Reply::Cancel);
         }

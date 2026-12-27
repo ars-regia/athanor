@@ -158,8 +158,7 @@ fn length_us(player: &Props) -> Option<i64> {
     let metadata = metadata(player)?;
     props::get_i64(&metadata, "mpris:length")
         .or_else(|| {
-            props::get_u64(&metadata, "mpris:length")
-                .and_then(|length| i64::try_from(length).ok())
+            props::get_u64(&metadata, "mpris:length").and_then(|length| i64::try_from(length).ok())
         })
         .filter(|length| *length > 0)
 }

@@ -209,7 +209,11 @@ impl Dispatch2<WpCommitTimingManagerV1, State> for TimingManagers {
             return;
         };
         let taken = with_states(&surface, |states| {
-            states.data_map.get_or_insert(Timed::default).0.replace(true)
+            states
+                .data_map
+                .get_or_insert(Timed::default)
+                .0
+                .replace(true)
         });
         if taken {
             manager.post_error(
@@ -264,10 +268,7 @@ impl Dispatch2<WpCommitTimerV1, State> for CommitTimer {
             exists
         });
         if exists {
-            timer.post_error(
-                Error::TimestampExists,
-                "the commit has a timestamp already",
-            );
+            timer.post_error(Error::TimestampExists, "the commit has a timestamp already");
         }
     }
 

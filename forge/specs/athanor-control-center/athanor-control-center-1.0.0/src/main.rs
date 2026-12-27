@@ -18,7 +18,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 
-use athanor_control_center::{grants, launch_dir, parse_mode, parse_page, theme_grants, Mode, RFKILL};
+use athanor_control_center::{
+    grants, launch_dir, parse_mode, parse_page, theme_grants, Mode, RFKILL,
+};
 use athanor_layout::loader::{self, Paths, Source};
 use athanor_sal::driver;
 use athanor_services::audio::ClientIdentity;
@@ -54,7 +56,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let mode = parse_mode(env::args_os().nth(1).map(|arg| arg.to_string_lossy().into_owned()).as_deref());
+    let mode = parse_mode(
+        env::args_os()
+            .nth(1)
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .as_deref(),
+    );
     if mode == Mode::RecordExit {
         let result = env::var("SERVICE_RESULT").ok();
         return match crash_loop::record_exit(&dirs.failures, now, result.as_deref()) {

@@ -58,7 +58,10 @@ pub mod sal {
         #[test]
         fn the_factory_accent_derives_the_palette_the_generator_wrote() {
             for (dark, expected) in [(false, LIGHT), (true, DARK)] {
-                let appearance = Appearance { dark, ..Appearance::default() };
+                let appearance = Appearance {
+                    dark,
+                    ..Appearance::default()
+                };
                 assert_eq!(appearance.accent, Accent::Purple);
                 assert_eq!(palette(&appearance), expected, "dark {dark}");
             }
@@ -78,11 +81,17 @@ pub mod sal {
 
         #[test]
         fn a_users_accent_replaces_the_factory_one() {
-            let appearance = Appearance { accent: Accent::Blue, ..Appearance::default() };
+            let appearance = Appearance {
+                accent: Accent::Blue,
+                ..Appearance::default()
+            };
             let blue = Accent::Blue.rgb();
             let palette = palette(&appearance);
             assert_eq!(palette.acc, [blue.red, blue.green, blue.blue, 255]);
-            assert_eq!(palette.surf, LIGHT.surf, "the neutrals keep the factory tint");
+            assert_eq!(
+                palette.surf, LIGHT.surf,
+                "the neutrals keep the factory tint"
+            );
         }
     }
 }

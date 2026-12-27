@@ -136,13 +136,17 @@ pub fn parse(text: &str) -> Result<(Settings, Vec<String>), Refused> {
     let count = settings.layout.split(',').count();
     if count > MAX_LAYOUTS {
         skipped.push(format!("{count} layouts: the first {MAX_LAYOUTS} are kept"));
-        let first = |list: &str| list.split(',').take(MAX_LAYOUTS).collect::<Vec<_>>().join(",");
+        let first = |list: &str| {
+            list.split(',')
+                .take(MAX_LAYOUTS)
+                .collect::<Vec<_>>()
+                .join(",")
+        };
         settings.layout = first(&settings.layout);
         settings.variant = first(&settings.variant);
     }
     Ok((settings, skipped))
 }
-
 
 /// Reads `path` without blocking: a FIFO, a device or a file larger than `LIMIT` is refused,
 /// so a file system a client controls never stalls the event loop. `None` when it does not
@@ -428,7 +432,9 @@ impl State {
                 self.apply_xkb_config(&settings, path)
             }
             Ok(None) => tracing::info!(?path, "no keyboard.toml: the keymap stays"),
-            Err(reason) => tracing::warn!(?path, %reason, "keyboard.toml refused: the keymap stays"),
+            Err(reason) => {
+                tracing::warn!(?path, %reason, "keyboard.toml refused: the keymap stays")
+            }
         }
     }
 
@@ -437,10 +443,16 @@ impl State {
     /// nothing, a virtual keyboard's current keymap included.
     fn apply_xkb_config(&mut self, settings: &Settings, path: &Path) {
         let Some(keyboard) = self.seat.get_keyboard() else {
-            tracing::warn!(?path, "the seat has no keyboard: keyboard.toml is not applied");
+            tracing::warn!(
+                ?path,
+                "the seat has no keyboard: keyboard.toml is not applied"
+            );
             return;
         };
-        let saved = self.virtual_keymap.as_ref().map(|current| current.seat_modifiers);
+        let saved = self
+            .virtual_keymap
+            .as_ref()
+            .map(|current| current.seat_modifiers);
         let [_, _, locked, group] = match saved {
             Some(saved) => saved,
             None => self.seat_modifiers(&keyboard),
@@ -520,11 +532,14 @@ mod tests {
     /// An absent key takes its default; an empty `options` is none.
     #[test]
     fn xkb_config_an_absent_key_takes_its_default() {
-        let (settings, skipped) = parse("schema = 1\nlayout = \"us,it\"\noptions = \"\"\n")
-            .expect("a file");
+        let (settings, skipped) =
+            parse("schema = 1\nlayout = \"us,it\"\noptions = \"\"\n").expect("a file");
         assert!(skipped.is_empty());
         assert_eq!(settings.layout, "us,it");
-        assert_eq!((settings.rules.as_str(), settings.variant.as_str()), ("", ""));
+        assert_eq!(
+            (settings.rules.as_str(), settings.variant.as_str()),
+            ("", "")
+        );
         assert_eq!(settings.options, None);
         assert_eq!((settings.repeat_delay, settings.repeat_rate), (600, 25));
     }
@@ -535,7 +550,10 @@ mod tests {
         let text = "schema = 1\nlayout = \"it\"\nmodel = 3\noptions = false\nrepeat_delay = -1\nrepeat_rate = 4294967296\nrules = \"evdev\"\n";
         let (settings, skipped) = parse(text).expect("a file");
         assert_eq!(skipped.len(), 4, "{skipped:?}");
-        assert_eq!((settings.layout.as_str(), settings.rules.as_str()), ("it", "evdev"));
+        assert_eq!(
+            (settings.layout.as_str(), settings.rules.as_str()),
+            ("it", "evdev")
+        );
         assert_eq!(settings.model, "");
         assert_eq!(settings.options, None);
         assert_eq!((settings.repeat_delay, settings.repeat_rate), (600, 25));
@@ -551,7 +569,10 @@ mod tests {
             "schema = \"1\"\n",
             "(rules: \"\", model: \"\", layout: \"us\", variant: \"\")",
         ] {
-            assert!(matches!(parse(text), Err(Refused::Malformed(_))), "{text:?}");
+            assert!(
+                matches!(parse(text), Err(Refused::Malformed(_))),
+                "{text:?}"
+            );
         }
     }
 
@@ -791,7 +812,10 @@ mod tests {
             let way = ways(path);
             way.last().expect("a way").canonicalize().expect("the end")
         };
-        assert_eq!(ends(&home.join("past")), deep.join("n").canonicalize().expect("n"));
+        assert_eq!(
+            ends(&home.join("past")),
+            deep.join("n").canonicalize().expect("n")
+        );
         assert_eq!(
             ends(&home.join("x/../l")),
             root.join("out").canonicalize().expect("out")

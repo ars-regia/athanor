@@ -31,7 +31,12 @@ where
         event: &Event<'_>,
     ) -> fmt::Result {
         let metadata = event.metadata();
-        write!(writer, "<{}>{}: ", priority(*metadata.level()), metadata.target())?;
+        write!(
+            writer,
+            "<{}>{}: ",
+            priority(*metadata.level()),
+            metadata.target()
+        )?;
         ctx.field_format().format_fields(writer.by_ref(), event)?;
         writeln!(writer)
     }
@@ -91,11 +96,18 @@ where
     build(default_filter(), writer, true, false)
 }
 
-fn build<W>(filter: EnvFilter, writer: W, journal: bool, ansi: bool) -> Box<dyn Subscriber + Send + Sync>
+fn build<W>(
+    filter: EnvFilter,
+    writer: W,
+    journal: bool,
+    ansi: bool,
+) -> Box<dyn Subscriber + Send + Sync>
 where
     W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
 {
-    let fmt = tracing_subscriber::fmt().with_env_filter(filter).with_writer(writer);
+    let fmt = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(writer);
     if journal {
         // journald stores the bytes as they come: colour codes would land in the log.
         Box::new(fmt.with_ansi(false).event_format(SyslogPrefix).finish())
@@ -113,7 +125,10 @@ pub fn is_journal(stream: impl AsFd) -> bool {
 }
 
 fn names_stream(value: Option<&OsStr>, stream: impl AsFd) -> bool {
-    let Some((device, inode)) = value.and_then(OsStr::to_str).and_then(|v| v.split_once(':')) else {
+    let Some((device, inode)) = value
+        .and_then(OsStr::to_str)
+        .and_then(|v| v.split_once(':'))
+    else {
         return false;
     };
     let Ok(stat) = nix::sys::stat::fstat(stream) else {
@@ -150,7 +165,10 @@ mod tests {
             tracing::info!(preset = "float", "default layout picked");
         });
         let text = String::from_utf8(buffer.lock().expect("lock").clone()).expect("utf-8");
-        assert_eq!(text, "<6>athanor_unit::journal::tests: default layout picked preset=\"float\"\n");
+        assert_eq!(
+            text,
+            "<6>athanor_unit::journal::tests: default layout picked preset=\"float\"\n"
+        );
     }
 
     #[test]
@@ -158,13 +176,19 @@ mod tests {
         let buffer = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&buffer);
         let make = move || Sink(Arc::clone(&sink));
-        tracing::subscriber::with_default(build(EnvFilter::new("info"), make, false, false), || {
-            tracing::warn!("default layout picked");
-        });
+        tracing::subscriber::with_default(
+            build(EnvFilter::new("info"), make, false, false),
+            || {
+                tracing::warn!("default layout picked");
+            },
+        );
         let text = String::from_utf8(buffer.lock().expect("lock").clone()).expect("utf-8");
         assert!(!text.starts_with('<'), "{text}");
         assert!(!text.contains('\u{1b}'), "{text}");
-        assert!(text.contains(" WARN ") && text.ends_with("default layout picked\n"), "{text}");
+        assert!(
+            text.contains(" WARN ") && text.ends_with("default layout picked\n"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -178,11 +202,17 @@ mod tests {
         assert!(!names_stream(Some(OsStr::new(&value)), &two));
         assert!(!names_stream(None, &one));
         assert!(!names_stream(Some(OsStr::new("garbage")), &one));
-        assert!(!names_stream(Some(OsStr::new(&format!("{}:x", stat.st_dev))), &one));
+        assert!(!names_stream(
+            Some(OsStr::new(&format!("{}:x", stat.st_dev))),
+            &one
+        ));
     }
 
     fn tempfile_in(dir: &std::path::Path, name: &str) -> std::fs::File {
-        let path = dir.join(format!("athanor-unit-journal-{}-{name}", std::process::id()));
+        let path = dir.join(format!(
+            "athanor-unit-journal-{}-{name}",
+            std::process::id()
+        ));
         let file = std::fs::File::create(&path).expect("create");
         std::fs::remove_file(&path).expect("remove");
         file

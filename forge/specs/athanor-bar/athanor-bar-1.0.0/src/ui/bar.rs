@@ -598,10 +598,13 @@ impl Bar {
         };
         // The focus stays on the control of the same action, or on the same running app's
         // button: a rebuild while the user tabs along the bar would send it back to the start.
-        let kept = current.focus().zip(self.outs.get(&id)).and_then(|(focused, old)| {
-            same_act(&old.acts, focused, &out.acts)
-                .or_else(|| out.row.as_ref()?.same_entry(old.row.as_ref()?, focused))
-        });
+        let kept = current
+            .focus()
+            .zip(self.outs.get(&id))
+            .and_then(|(focused, old)| {
+                same_act(&old.acts, focused, &out.acts)
+                    .or_else(|| out.row.as_ref()?.same_entry(old.row.as_ref()?, focused))
+            });
         replace(current, ui, kept);
         self.outs.insert(id, out);
     }
@@ -629,10 +632,12 @@ impl Bar {
     /// The parent surface and the module of the open popover when a rebuild keeps it: a
     /// module's, not a running entry's menu.
     fn kept_popover(&self) -> Option<(SurfaceId, Module)> {
-        self.popover.as_ref().and_then(|popover| match popover.open {
-            Open::Module(module) => Some((popover.parent, module)),
-            Open::Entry(_) => None,
-        })
+        self.popover
+            .as_ref()
+            .and_then(|popover| match popover.open {
+                Open::Module(module) => Some((popover.parent, module)),
+                Open::Entry(_) => None,
+            })
     }
 
     /// Opens the `kept` popover again from its button on the rebuilt surface, without telling
@@ -799,8 +804,7 @@ impl Bar {
             .iter()
             .min_by(|a, b| a.1.info.name.cmp(&b.1.info.name))
             .map(|(id, _)| *id);
-        let found =
-            first.and_then(|surface| Some((surface, self.anchor(shell, surface, module)?)));
+        let found = first.and_then(|surface| Some((surface, self.anchor(shell, surface, module)?)));
         match found {
             Some((surface, button)) => self.open_popover(shell, surface, button, module),
             None => tracing::warn!(
@@ -1174,8 +1178,7 @@ impl Bar {
             }
             None => {
                 let state = out.row.as_ref().and_then(|row| row.entry(button));
-                let (Some(client), Some(state)) = (self.client.clone(), state)
-                else {
+                let (Some(client), Some(state)) = (self.client.clone(), state) else {
                     return;
                 };
                 if let Press::Menu = row::press(shell, &client, state, APP) {
@@ -1188,7 +1191,9 @@ impl Bar {
 
 impl Bar {
     fn control_center_open(&self) -> bool {
-        self.modules.iter().any(|(_, drawn)| drawn.control_center_open())
+        self.modules
+            .iter()
+            .any(|(_, drawn)| drawn.control_center_open())
     }
 
     fn hand_token(&mut self, module: Module, token: Option<String>) {
@@ -1231,9 +1236,7 @@ impl Application for Bar {
         }
         // A module's popover on this surface stays open and follows the new scale, by
         // rebuild_all's rule: closing it would refuse a pairing the user has not decided.
-        let kept = self
-            .kept_popover()
-            .filter(|(parent, _)| *parent == surface);
+        let kept = self.kept_popover().filter(|(parent, _)| *parent == surface);
         if kept.is_none() && self.popover.as_ref().is_some_and(|p| p.parent == surface) {
             self.close_popover(shell);
         }
@@ -1405,10 +1408,13 @@ impl Application for Bar {
                 }
             }
         }
-        let open = self.popover.as_ref().and_then(|popover| match popover.open {
-            Open::Module(module) => Some(module),
-            Open::Entry(_) => None,
-        });
+        let open = self
+            .popover
+            .as_ref()
+            .and_then(|popover| match popover.open {
+                Open::Module(module) => Some(module),
+                Open::Entry(_) => None,
+            });
         if open.is_some_and(|open| {
             self.modules
                 .iter()
@@ -1477,7 +1483,10 @@ mod tests {
         let mut own = Ui::new("Network", Theme::default(), false);
         own.announce("Wi-Fi is off.", Priority::Assertive);
         carry(failed(), &mut own);
-        assert_eq!(own.announcement(), Some(("Wi-Fi is off.", Priority::Assertive)));
+        assert_eq!(
+            own.announcement(),
+            Some(("Wi-Fi is off.", Priority::Assertive))
+        );
 
         let mut quiet = Ui::new("Battery", Theme::default(), false);
         carry(None, &mut quiet);
@@ -1521,15 +1530,31 @@ mod tests {
         };
         let mut closed = closing(true);
         assert!(closed.clicked(bar, Some((bar, 7))), "the press closes it");
-        assert!(!closed.clicked(bar, Some((bar, 7))), "a screen reader's click opens it");
+        assert!(
+            !closed.clicked(bar, Some((bar, 7))),
+            "a screen reader's click opens it"
+        );
 
-        assert!(!closing(false).clicked(bar, Some((bar, 7))), "closed: the click opens it");
-        assert!(!closing(true).clicked(bar, Some((bar, 8))), "a later key opens it");
+        assert!(
+            !closing(false).clicked(bar, Some((bar, 7))),
+            "closed: the click opens it"
+        );
+        assert!(
+            !closing(true).clicked(bar, Some((bar, 8))),
+            "a later key opens it"
+        );
         let mut lost = closing(true);
         lost.keyboard(other, false, false);
-        assert_eq!(lost.keyboard, Some(bar), "another surface's loss is not its own");
+        assert_eq!(
+            lost.keyboard,
+            Some(bar),
+            "another surface's loss is not its own"
+        );
         lost.keyboard(bar, false, false);
-        assert!(!lost.clicked(bar, Some((bar, 7))), "without the keyboard the click closes it");
+        assert!(
+            !lost.clicked(bar, Some((bar, 7))),
+            "without the keyboard the click closes it"
+        );
 
         // The panel opened and never took the keyboard the bar held: it does not close by itself.
         let mut held = closing(false);
@@ -1542,7 +1567,10 @@ mod tests {
         let mut ui = Ui::new("Bar", Theme::default(), false);
         let [a, b, c] =
             ["Clock", "Power", "Tiling"].map(|n| ui.add(Ui::ROOT, Kind::Button(n.into())));
-        let old = [(a, Act::Popover(Module::Clock)), (b, Act::Popover(Module::Power))];
+        let old = [
+            (a, Act::Popover(Module::Clock)),
+            (b, Act::Popover(Module::Power)),
+        ];
         // The rebuilt surface has a button before them, which moves their widgets.
         let new = [
             (a, Act::Popover(Module::Tiling)),
@@ -1550,7 +1578,11 @@ mod tests {
             (c, Act::Popover(Module::Power)),
         ];
         assert_eq!(same_act(&old, b, &new), Some(c));
-        assert_eq!(same_act(&old, c, &new), None, "a widget with no action keeps none");
+        assert_eq!(
+            same_act(&old, c, &new),
+            None,
+            "a widget with no action keeps none"
+        );
     }
 
     /// A rebuilt bar is laid out across its configured width before a popover can open from
@@ -1574,11 +1606,23 @@ mod tests {
         current.min_width = 1264.0;
         let (mut natural, end) = bar();
         let natural_height = laid_out(&mut natural, None);
-        assert!(right(&natural, end) < 1264.0 - 100.0, "the natural width is narrower");
+        assert!(
+            right(&natural, end) < 1264.0 - 100.0,
+            "the natural width is narrower"
+        );
         let (mut rebuilt, end) = bar();
         let height = laid_out(&mut rebuilt, Some(&current));
-        assert_eq!(rebuilt.min_width, 1264.0, "the configured width carried to the new content");
-        assert!((right(&rebuilt, end) - 1264.0).abs() < 1.0, "the end button at the end");
-        assert_eq!(height, natural_height, "the width leaves the height, the layer's depth");
+        assert_eq!(
+            rebuilt.min_width, 1264.0,
+            "the configured width carried to the new content"
+        );
+        assert!(
+            (right(&rebuilt, end) - 1264.0).abs() < 1.0,
+            "the end button at the end"
+        );
+        assert_eq!(
+            height, natural_height,
+            "the width leaves the height, the layer's depth"
+        );
     }
 }

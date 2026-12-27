@@ -11,6 +11,7 @@ use smithay::desktop::{find_popup_root_surface, Window};
 use smithay::input::keyboard::KeyboardSource;
 use smithay::input::pointer::MotionEvent;
 use smithay::output::Output;
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::wayland_protocols::ext::session_lock::v1::server::ext_session_lock_v1::ExtSessionLockV1;
 use smithay::reexports::wayland_server::protocol::{wl_output::WlOutput, wl_surface::WlSurface};
 use smithay::reexports::wayland_server::Resource;
@@ -19,7 +20,6 @@ use smithay::wayland::compositor::get_parent;
 use smithay::wayland::session_lock::{
     LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker,
 };
-use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -213,7 +213,8 @@ impl State {
                 self.grab_serials.focus = Some(SERIAL_COUNTER.next_serial());
             }
             self.aids_focus_changed(None);
-            self.loop_handle.insert_idle(|state| state.refresh_constraint());
+            self.loop_handle
+                .insert_idle(|state| state.refresh_constraint());
         }
         self.eis_focusing(surface.as_ref());
         keyboard.set_focus(self, surface, SERIAL_COUNTER.next_serial());
@@ -253,7 +254,10 @@ impl State {
     /// `repoint` for `window`, which moved: its own client hears of it under the pointer, as
     /// no other does while what is under the pointer stays.
     pub(crate) fn repoint_moved(&mut self, window: &Window) {
-        let focus = self.seat.get_pointer().and_then(|pointer| pointer.current_focus());
+        let focus = self
+            .seat
+            .get_pointer()
+            .and_then(|pointer| pointer.current_focus());
         let root = focus.map(|mut surface| {
             while let Some(parent) = get_parent(&surface) {
                 surface = parent;

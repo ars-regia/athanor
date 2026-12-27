@@ -195,7 +195,12 @@ pub struct MoveGrab<S = GrabStartData<State>> {
 impl<S> MoveGrab<S> {
     /// The grab of `window`, which a layout leaves alone until it ends (`Held`). A move ends the
     /// resize it replaces, whose `unset` runs after this.
-    pub fn new(start: S, at: Point<f64, Logical>, window: Window, from: Point<i32, Logical>) -> Self {
+    pub fn new(
+        start: S,
+        at: Point<f64, Logical>,
+        window: Window,
+        from: Point<i32, Logical>,
+    ) -> Self {
         hold(&window);
         if let Some(resizing) = window.user_data().get::<Resizing>() {
             resizing.0.set(None);
@@ -281,7 +286,12 @@ impl TouchGrab<State> for MoveGrab<TouchStart> {
     }
 
     /// The finger's client is sent its release, and the window is dropped where it is.
-    fn up(&mut self, data: &mut State, handle: &mut TouchInnerHandle<'_, State>, event: &touch::UpEvent) {
+    fn up(
+        &mut self,
+        data: &mut State,
+        handle: &mut TouchInnerHandle<'_, State>,
+        event: &touch::UpEvent,
+    ) {
         handle.up(data, event);
         self.unframed = true;
         if event.slot == self.start.slot {
@@ -389,7 +399,11 @@ impl<S> ResizeGrab<S> {
             let end = toplevel.send_pending_configure();
             if last {
                 let resizing = self.window.user_data().get_or_insert(Resizing::default);
-                let resize = resizing.0.get().zip(end).filter(|_| !data.is_tile(&self.window));
+                let resize = resizing
+                    .0
+                    .get()
+                    .zip(end)
+                    .filter(|_| !data.is_tile(&self.window));
                 resizing.0.set(resize.map(|(resize, end)| Resize {
                     end: Some(end),
                     ..resize
@@ -447,7 +461,12 @@ impl TouchGrab<State> for ResizeGrab<TouchStart> {
     }
 
     /// The finger's client is sent its release, and the resize ends.
-    fn up(&mut self, data: &mut State, handle: &mut TouchInnerHandle<'_, State>, event: &touch::UpEvent) {
+    fn up(
+        &mut self,
+        data: &mut State,
+        handle: &mut TouchInnerHandle<'_, State>,
+        event: &touch::UpEvent,
+    ) {
         handle.up(data, event);
         self.unframed = true;
         if event.slot == self.start.slot {
@@ -523,7 +542,10 @@ impl State {
             let grabbed = touch.with_grab(|_, grab| {
                 grab.downcast_ref::<MoveGrab<TouchStart>>()
                     .map(|grab| &grab.window)
-                    .or_else(|| grab.downcast_ref::<ResizeGrab<TouchStart>>().map(|grab| &grab.window))
+                    .or_else(|| {
+                        grab.downcast_ref::<ResizeGrab<TouchStart>>()
+                            .map(|grab| &grab.window)
+                    })
                     == Some(window)
             });
             if grabbed == Some(true) {
@@ -686,12 +708,20 @@ pub fn anchored(
     size: Size<i32, Logical>,
 ) -> Point<i32, Logical> {
     let x = if left(edges) {
-        start.loc.x.saturating_add(start.size.w).saturating_sub(size.w)
+        start
+            .loc
+            .x
+            .saturating_add(start.size.w)
+            .saturating_sub(size.w)
     } else {
         start.loc.x
     };
     let y = if top(edges) {
-        start.loc.y.saturating_add(start.size.h).saturating_sub(size.h)
+        start
+            .loc
+            .y
+            .saturating_add(start.size.h)
+            .saturating_sub(size.h)
     } else {
         start.loc.y
     };
@@ -747,8 +777,13 @@ mod tests {
         let none = Size::from((0, 0));
         let grown = resized(ResizeEdge::BottomRight, huge, (1.0, 1.0).into(), none, none);
         assert_eq!(grown, huge);
-        let from_corner =
-            resized(ResizeEdge::TopLeft, (1, 1).into(), (-1e12, -1e12).into(), none, none);
+        let from_corner = resized(
+            ResizeEdge::TopLeft,
+            (1, 1).into(),
+            (-1e12, -1e12).into(),
+            none,
+            none,
+        );
         assert_eq!(from_corner, (i32::MAX, i32::MAX).into());
         let start = Rectangle::new((0, 32).into(), huge);
         assert_eq!(

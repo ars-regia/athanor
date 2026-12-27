@@ -153,7 +153,11 @@ fn reveal_is_protected(window: &mut Local, run: &mut Running, queued: &Receiver<
     let super_alt = 0x40 | 0x08;
     let grabs = [
         ("the whole keyboard", Change::Grab(true), SUPER_ALT.to_vec()),
-        ("Super+Alt+T", Change::KeyGrabs(vec![], vec![(t, super_alt)]), vec![]),
+        (
+            "Super+Alt+T",
+            Change::KeyGrabs(vec![], vec![(t, super_alt)]),
+            vec![],
+        ),
     ];
     for (what, grab, expected) in grabs {
         assert!(call(run, ORCA, ORCA, &ORCA_PROCESS, grab), "{what}");
@@ -221,7 +225,11 @@ fn ax4_a_watcher_receives_every_key_and_the_window_still_gets_it() {
     let reveal = [KEY_LEFTMETA, KEY_LEFTALT, KEY_T];
     let (presses, _) = sent_to(&mut window, &mut run, &reveal);
     assert_eq!(presses, [KEY_LEFTMETA, KEY_LEFTALT], "the binding keeps T");
-    assert_eq!(heard(&queued), SUPER_ALT, "Orca is not sent a protected key");
+    assert_eq!(
+        heard(&queued),
+        SUPER_ALT,
+        "Orca is not sent a protected key"
+    );
 
     assert!(call(
         &mut run,
@@ -565,7 +573,13 @@ fn ax4_a_virtual_modifier_is_let_go_by_its_key() {
     let grabs = Change::KeyGrabs(vec![Keysym::s.raw()], vec![(Keysym::a.raw(), 1 << 15)]);
     assert!(call(&mut run, ORCA, ORCA, &ORCA_PROCESS, grabs));
     let queued = listen(&mut run);
-    assert!(call(&mut run, ORCA, ORCA, &ORCA_PROCESS, Change::Watch(true)));
+    assert!(call(
+        &mut run,
+        ORCA,
+        ORCA,
+        &ORCA_PROCESS,
+        Change::Watch(true)
+    ));
     key(&mut run, KEY_S, KeyState::Pressed);
     let (presses, _) = sent_to(&mut window, &mut run, &[KEY_A]);
     assert_eq!(presses, Vec::<u32>::new(), "S held, A is Orca's");
@@ -595,7 +609,13 @@ fn ax4_while_locked_orca_is_sent_no_protected_key() {
     let mut run = Running::start(None);
     let _window = focused_window(&mut run);
     let queued = listen(&mut run);
-    assert!(call(&mut run, ORCA, ORCA, &ORCA_PROCESS, Change::Watch(true)));
+    assert!(call(
+        &mut run,
+        ORCA,
+        ORCA,
+        &ORCA_PROCESS,
+        Change::Watch(true)
+    ));
     let (mut locker, _lock) = lock_session(&mut run);
     let chords: [(&[u32], &str); 6] = [
         (&[KEY_LEFTMETA, KEY_ESC], "Super+Escape"),
@@ -609,7 +629,11 @@ fn ax4_while_locked_orca_is_sent_no_protected_key() {
     for (codes, what) in chords {
         sent_to(&mut locker, &mut run, codes);
         let sent = heard(&queued);
-        assert_eq!(sent.len(), 2 * (codes.len() - 1), "{what}: Orca hears the modifiers");
+        assert_eq!(
+            sent.len(),
+            2 * (codes.len() - 1),
+            "{what}: Orca hears the modifiers"
+        );
         for (_, sym) in sent {
             assert!(modifiers.contains(&sym), "{what}: Orca is sent {sym:?}");
         }
@@ -641,11 +665,21 @@ fn ax4_caps_lock_leaves_the_lock_as_the_window_knows_it() {
         "Caps Lock as Orca's modifier leaves the lock on"
     );
     let told = window.client.modifier_locks.last().copied();
-    assert_eq!(told.map(|locks| locks & LOCK), Some(LOCK), "as the window knows");
+    assert_eq!(
+        told.map(|locks| locks & LOCK),
+        Some(LOCK),
+        "as the window knows"
+    );
 
     let ungrab = Change::KeyGrabs(vec![], vec![]);
     assert!(call(&mut run, ORCA, ORCA, &ORCA_PROCESS, ungrab));
-    assert!(call(&mut run, ORCA, ORCA, &ORCA_PROCESS, Change::Grab(true)));
+    assert!(call(
+        &mut run,
+        ORCA,
+        ORCA,
+        &ORCA_PROCESS,
+        Change::Grab(true)
+    ));
     assert_eq!(
         sent_to(&mut window, &mut run, &[KEY_CAPSLOCK]),
         (vec![], vec![]),
@@ -653,7 +687,11 @@ fn ax4_caps_lock_leaves_the_lock_as_the_window_knows_it() {
     );
     assert!(!keyboard.modifier_state().caps_lock, "which unlocks");
     let told = window.client.modifier_locks.last().copied();
-    assert_eq!(told.map(|locks| locks & LOCK), Some(0), "as the window is told");
+    assert_eq!(
+        told.map(|locks| locks & LOCK),
+        Some(0),
+        "as the window is told"
+    );
     run.stop();
 }
 
@@ -678,7 +716,8 @@ impl Bus {
         let policy = "<policy context=\"default\"><allow send_destination=\"*\"/>\
                       <allow receive_sender=\"*\"/><allow own=\"*\"/></policy>";
         let listen = format!("unix:path={}", dir.join("bus").display());
-        let text = format!("<busconfig><type>session</type><listen>{listen}</listen>{policy}</busconfig>");
+        let text =
+            format!("<busconfig><type>session</type><listen>{listen}</listen>{policy}</busconfig>");
         std::fs::write(&config, text).expect("bus.conf");
         let mut daemon = Command::new("dbus-daemon")
             .args(["--nofork", "--nopidfile", "--print-address"])
@@ -795,7 +834,10 @@ fn ax4_on_the_bus_the_monitor_serves_orca_alone() {
     while !zbus::block_on(names.name_has_owner(NAME.try_into().expect("a name")))
         .expect("the bus answers")
     {
-        assert!(Instant::now() < deadline, "the monitor took its name in time");
+        assert!(
+            Instant::now() < deadline,
+            "the monitor took its name in time"
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
     zbus::block_on(orca.request_name(ORCA_NAME)).expect("Orca's name");
@@ -807,10 +849,18 @@ fn ax4_on_the_bus_the_monitor_serves_orca_alone() {
         client: orca_name.clone(),
         change: Change::Watch(true),
     };
-    assert_eq!(updates.try_recv().ok(), Some(watch), "before it is answered");
+    assert_eq!(
+        updates.try_recv().ok(),
+        Some(watch),
+        "before it is answered"
+    );
     let denied = Some("org.freedesktop.DBus.Error.AccessDenied".to_owned());
     for method in ["WatchKeyboard", "GrabKeyboard"] {
-        assert_eq!(ask(&other, method), denied, "{method}: another client is refused");
+        assert_eq!(
+            ask(&other, method),
+            denied,
+            "{method}: another client is refused"
+        );
     }
     let body = (vec![1_u32], vec![(2_u32, 3_u32)]);
     let answer =
@@ -820,7 +870,11 @@ fn ax4_on_the_bus_the_monitor_serves_orca_alone() {
         client: orca_name.clone(),
         change: Change::KeyGrabs(vec![1], vec![(2, 3)]),
     };
-    assert_eq!(updates.try_recv().ok(), Some(grabs), "a refused call changes nothing");
+    assert_eq!(
+        updates.try_recv().ok(),
+        Some(grabs),
+        "a refused call changes nothing"
+    );
 
     let (to_orca, to_other) = (key_events(&orca), key_events(&other));
     for (destination, released) in [(&orca_name, false), (&other_name, true)] {
@@ -836,7 +890,11 @@ fn ax4_on_the_bus_the_monitor_serves_orca_alone() {
     }
     let (_, signal) = next_key(to_orca);
     let destination = signal.header().destination().map(|name| name.to_string());
-    assert_eq!(destination, Some(orca_name.clone()), "a key is addressed to Orca");
+    assert_eq!(
+        destination,
+        Some(orca_name.clone()),
+        "a key is addressed to Orca"
+    );
     let body: (bool, u32, u32, u32, u16) = signal.body().deserialize().expect("a KeyEvent");
     assert_eq!(body, (false, 1, Keysym::a.raw(), 'a'.into(), 38));
     let (_, signal) = next_key(to_other);
@@ -848,7 +906,11 @@ fn ax4_on_the_bus_the_monitor_serves_orca_alone() {
         client: orca_name.clone(),
         change: Change::Forget,
     };
-    assert_eq!(updates.recv_timeout(WAIT).ok(), Some(forget), "Orca is forgotten");
+    assert_eq!(
+        updates.recv_timeout(WAIT).ok(),
+        Some(forget),
+        "Orca is forgotten"
+    );
 
     zbus::block_on(orca.request_name(ORCA_NAME)).expect("Orca's name");
     assert_eq!(ask(&orca, "WatchKeyboard"), None, "Orca is admitted again");
@@ -858,7 +920,11 @@ fn ax4_on_the_bus_the_monitor_serves_orca_alone() {
         client: orca_name,
         change: Change::Forget,
     };
-    assert_eq!(updates.recv_timeout(WAIT).ok(), Some(forget), "the bus gone, Orca is forgotten");
+    assert_eq!(
+        updates.recv_timeout(WAIT).ok(),
+        Some(forget),
+        "the bus gone, Orca is forgotten"
+    );
     let ended = server.join().expect("the monitor's thread");
     assert!(ended.is_err(), "and the monitor stops: {ended:?}");
 }
@@ -895,7 +961,11 @@ fn ax11_the_monitor_hears_the_keys_the_aids_let_through() {
     run.state.set_sticky_keys(false, false);
     run.state.set_slow_keys(true, 200).expect("in bounds");
     let (presses, _) = sent_to(&mut window, &mut run, &[KEY_A]);
-    assert_eq!(presses, Vec::<u32>::new(), "a short press reaches no window");
+    assert_eq!(
+        presses,
+        Vec::<u32>::new(),
+        "a short press reaches no window"
+    );
     assert_eq!(heard(&queued), [], "nor Orca");
     run.stop();
 }

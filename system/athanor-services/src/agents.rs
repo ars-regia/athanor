@@ -172,7 +172,9 @@ impl Reason {
 
     /// The reason `text` names, as [`Reason::as_str`] writes it; `None` for any other text.
     pub fn parse(text: &str) -> Option<Reason> {
-        Reason::ALL.into_iter().find(|reason| reason.as_str() == text)
+        Reason::ALL
+            .into_iter()
+            .find(|reason| reason.as_str() == text)
     }
 }
 
@@ -362,7 +364,10 @@ impl Prompter {
                 // gone with the name and never withdraw it.
                 let withdrawal = Request::Withdraw(id, Reason::Timeout);
                 if self.requests.try_send(withdrawal).is_err() {
-                    tracing::warn!(id, "the surface takes no more prompts; the late prompt stays drawn");
+                    tracing::warn!(
+                        id,
+                        "the surface takes no more prompts; the late prompt stays drawn"
+                    );
                 }
                 Ok(false)
             }
@@ -373,10 +378,18 @@ impl Prompter {
         self.require_owner(&h, "Withdraw")?;
         // An unknown reason still closes the prompt.
         let reason = Reason::parse(reason).unwrap_or_else(|| {
-            tracing::warn!(id, reason, "a withdrawal for an unknown reason closes the prompt");
+            tracing::warn!(
+                id,
+                reason,
+                "a withdrawal for an unknown reason closes the prompt"
+            );
             Reason::Cancelled
         });
-        if self.requests.try_send(Request::Withdraw(id, reason)).is_err() {
+        if self
+            .requests
+            .try_send(Request::Withdraw(id, reason))
+            .is_err()
+        {
             // A full queue holds the prompt this closes, which then answers no at its time.
             tracing::warn!(
                 id,
@@ -410,7 +423,13 @@ pub async fn pair_device<A: Admit>(
         return Err(format!("the owner of {NAME} is not athanor-sessiond"));
     }
     connection
-        .call_method(Some(owner.as_str()), PATH, Some(NAME), "PairDevice", &(device,))
+        .call_method(
+            Some(owner.as_str()),
+            PATH,
+            Some(NAME),
+            "PairDevice",
+            &(device,),
+        )
         .await
         .map(|_| ())
         .map_err(|err| err.to_string())
@@ -519,7 +538,12 @@ async fn attach<A: Admit>(
 
 /// An owner of [`NAME`]: admitted as [`SESSIOND`], then attached to; true once attached.
 /// Refused, it is never answered.
-async fn owned<A: Admit>(connection: &Connection, admit: &A, admitted: &Admitted, name: &str) -> bool {
+async fn owned<A: Admit>(
+    connection: &Connection,
+    admit: &A,
+    admitted: &Admitted,
+    name: &str,
+) -> bool {
     if let Err(why) = admit.admit(name, &[SESSIOND]).await {
         tracing::warn!(owner = name, %why, "the owner of {NAME} is not athanor-sessiond; this surface draws none of its prompts");
         return false;
@@ -528,7 +552,10 @@ async fn owned<A: Admit>(connection: &Connection, admit: &A, admitted: &Admitted
     let call = connection.call_method(Some(name), PATH, Some(NAME), "AttachPrompt", &());
     match timeout(ADMIT.saturating_mul(2), call).await {
         Ok(Ok(_)) => {
-            tracing::info!(owner = name, "attached to athanor-sessiond's pairing prompts");
+            tracing::info!(
+                owner = name,
+                "attached to athanor-sessiond's pairing prompts"
+            );
             true
         }
         Ok(Err(err)) => {
@@ -692,10 +719,19 @@ mod tests {
         let to = rig.surface.unique_name().unwrap().to_string();
         let body = (9u32, "failed");
         let withdrawn = stranger
-            .call_method(Some(to.as_str()), PROMPT_PATH, Some(PROMPT), "Withdraw", &body)
+            .call_method(
+                Some(to.as_str()),
+                PROMPT_PATH,
+                Some(PROMPT),
+                "Withdraw",
+                &body,
+            )
             .await;
         assert!(matches!(withdrawn, Err(zbus::Error::FDO(_))));
-        assert!(rig.requests.try_recv().is_err(), "nothing drawn for a stranger");
+        assert!(
+            rig.requests.try_recv().is_err(),
+            "nothing drawn for a stranger"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -731,7 +767,11 @@ mod tests {
             let asked = pair_device(&rig.surface, &table, device).await;
             assert_eq!(asked.is_ok(), taken, "{unit}: {asked:?}");
             let sent = rig.attached.lock().unwrap().clone();
-            assert_eq!(sent.contains(&format!("PairDevice {device}")), taken, "{unit}");
+            assert_eq!(
+                sent.contains(&format!("PairDevice {device}")),
+                taken,
+                "{unit}"
+            );
         }
     }
 

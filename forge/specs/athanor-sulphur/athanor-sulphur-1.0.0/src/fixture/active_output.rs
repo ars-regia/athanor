@@ -200,8 +200,16 @@ fn a_focused_windows_output_the_space_does_not_show_is_passed_over() {
     run.state.pointer_to(middle(&run, 0), InputTime::now());
     let (first, second) = (output_at(&run, 0), output_at(&run, 1));
     run.state.space.unmap_output(&second);
-    assert_eq!(run.state.focused_window(), Some(window.clone()), "still focused");
-    assert_eq!(run.state.output_of_workspace(there), Some(second), "its workspace's output");
+    assert_eq!(
+        run.state.focused_window(),
+        Some(window.clone()),
+        "still focused"
+    );
+    assert_eq!(
+        run.state.output_of_workspace(there),
+        Some(second),
+        "its workspace's output"
+    );
     let mut shell = Local::connect(&mut run, None);
     let placed = open(&mut run, &mut shell, "gone", KeyboardInteractivity::None);
     assert_eq!(placed, Some(first), "the pointer's output");

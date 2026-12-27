@@ -68,7 +68,11 @@ pub fn image(icons: &mut Icons, name: &str, scale: u16, rtl: bool) -> Option<Ima
 /// built its widgets again, or whose widgets set in place changed the layout's size
 /// (`resized`, run only then), is built again at the new size; else `stay` says. A close the
 /// page asked for wins over either reopen, and `stay` consumes it.
-pub fn after_turn(turn: Turn, resized: impl FnOnce() -> bool, stay: impl FnOnce() -> Reply) -> Reply {
+pub fn after_turn(
+    turn: Turn,
+    resized: impl FnOnce() -> bool,
+    stay: impl FnOnce() -> Reply,
+) -> Reply {
     let reopening = match turn {
         Turn::Rebuild => true,
         Turn::Updated => resized(),
@@ -91,12 +95,29 @@ mod tests {
     #[test]
     fn a_page_set_in_place_reopens_the_popover_only_when_its_size_changed() {
         let stay = || Reply::Close;
-        assert_eq!(after_turn(Turn::Updated, || true, || Reply::Stay), Reply::Reopen);
-        assert_eq!(after_turn(Turn::Updated, || true, stay), Reply::Close, "a close wins");
+        assert_eq!(
+            after_turn(Turn::Updated, || true, || Reply::Stay),
+            Reply::Reopen
+        );
+        assert_eq!(
+            after_turn(Turn::Updated, || true, stay),
+            Reply::Close,
+            "a close wins"
+        );
         assert_eq!(after_turn(Turn::Updated, || false, stay), Reply::Close);
-        assert_eq!(after_turn(Turn::Rebuild, || false, || Reply::Stay), Reply::Reopen);
-        assert_eq!(after_turn(Turn::Rebuild, || false, stay), Reply::Close, "a close wins");
-        assert_eq!(after_turn(Turn::Unchanged, || panic!("no turn, no layout"), stay), Reply::Close);
+        assert_eq!(
+            after_turn(Turn::Rebuild, || false, || Reply::Stay),
+            Reply::Reopen
+        );
+        assert_eq!(
+            after_turn(Turn::Rebuild, || false, stay),
+            Reply::Close,
+            "a close wins"
+        );
+        assert_eq!(
+            after_turn(Turn::Unchanged, || panic!("no turn, no layout"), stay),
+            Reply::Close
+        );
     }
 
     #[test]
@@ -107,7 +128,11 @@ mod tests {
             assert_eq!(page.island, popover.island, "the frame is the popover's");
         }
         assert_eq!(rows(&popover).gap, ROW_GAP);
-        assert_eq!(rows(&popover).field_width, popover.field_width, "the entry keeps its width");
+        assert_eq!(
+            rows(&popover).field_width,
+            popover.field_width,
+            "the entry keeps its width"
+        );
         assert_eq!(theme(&popover).field_width, SLIDER_WIDTH);
     }
 }

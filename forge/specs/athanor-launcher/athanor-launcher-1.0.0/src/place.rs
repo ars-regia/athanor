@@ -10,7 +10,9 @@ pub const MAX_HEIGHT: i32 = 480;
 /// The panel's height on an output `output_height` logical pixels high: at most `MAX_HEIGHT`,
 /// and never more than the output leaves under the top margin.
 pub fn panel_height(output_height: i32) -> i32 {
-    output_height.saturating_sub(TOP_MARGIN + BOTTOM_MARGIN).clamp(MIN_HEIGHT, MAX_HEIGHT)
+    output_height
+        .saturating_sub(TOP_MARGIN + BOTTOM_MARGIN)
+        .clamp(MIN_HEIGHT, MAX_HEIGHT)
 }
 
 #[cfg(test)]

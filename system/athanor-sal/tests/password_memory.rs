@@ -115,9 +115,15 @@ fn holds_values(block: &[u8], values: &[u32]) -> bool {
             && (0..=block.len() - span).any(|at| {
                 let code = |n: usize| {
                     let from = at + n * stride;
-                    [block[from], block[from + 1], block[from + 2], block[from + 3]]
+                    [
+                        block[from],
+                        block[from + 1],
+                        block[from + 2],
+                        block[from + 3],
+                    ]
                 };
-                let is = |n: usize, v: u32| code(n) == v.to_le_bytes() || code(n) == v.to_be_bytes();
+                let is =
+                    |n: usize, v: u32| code(n) == v.to_le_bytes() || code(n) == v.to_be_bytes();
                 values.iter().enumerate().all(|(n, &v)| is(n, v))
                     || values.iter().rev().enumerate().all(|(n, &v)| is(n, v))
             })
@@ -126,7 +132,9 @@ fn holds_values(block: &[u8], values: &[u32]) -> bool {
 
 /// The needle, read without allocating.
 fn needle() -> Needle {
-    *NEEDLE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    *NEEDLE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// How many live blocks hold the needle: as code points only when not `utf8`, while the field
@@ -192,7 +200,9 @@ static ALLOCATOR: Searching = Searching;
 /// Sal's own shaping of a password shown at the person's request can leave the same residue,
 /// a risk accepted outside the guarantee (`password.rs`, doc_lock_and_prompts.md LP1).
 fn begin(start: &'static str, drawn: Option<&str>) -> std::sync::MutexGuard<'static, ()> {
-    let one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let one = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut codes = [0; 5];
     for (code, c) in codes.iter_mut().zip(start.chars()) {
         *code = u32::from(c);
@@ -210,7 +220,10 @@ fn begin(start: &'static str, drawn: Option<&str>) -> std::sync::MutexGuard<'sta
             runs += 1;
         }
     }
-    assert!(!drawing || runs > 0, "the secret is drawn in a run of five glyphs");
+    assert!(
+        !drawing || runs > 0,
+        "the secret is drawn in a run of five glyphs"
+    );
     // Letters in alphabetical order have glyph ids one apart in most fonts, as indices are in
     // memory everywhere: such a needle would be found where no copy is.
     for window in glyphs.get(..runs).unwrap_or_default() {
@@ -218,8 +231,14 @@ fn begin(start: &'static str, drawn: Option<&str>) -> std::sync::MutexGuard<'sta
         let even = (1..4).all(|n| step(n) == step(0));
         assert!(!even, "the glyph ids {window:?} step evenly");
     }
-    *NEEDLE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
-        Needle { text: start, codes, glyphs, runs };
+    *NEEDLE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Needle {
+        text: start,
+        codes,
+        glyphs,
+        runs,
+    };
     FOUND.store(0, Ordering::SeqCst);
     one
 }
@@ -301,7 +320,10 @@ fn show_and_hide(start: &'static str, secret: &str, hide: Hide) -> (usize, usize
     for (n, typed) in secret.chars().enumerate() {
         if n == half {
             click(&mut ui, eye_x);
-            assert!(peeking(&ui), "{hide:?} {secret:?}: the eye showed the characters");
+            assert!(
+                peeking(&ui),
+                "{hide:?} {secret:?}: the eye showed the characters"
+            );
         }
         ui.key(Key::Text(typed.to_string()));
         draw(&mut ui);
@@ -317,7 +339,10 @@ fn show_and_hide(start: &'static str, secret: &str, hide: Hide) -> (usize, usize
             } else {
                 ui.set_focus(None);
             }
-            assert!(!peeking(&ui), "{hide:?} {secret:?}: the characters hid again");
+            assert!(
+                !peeking(&ui),
+                "{hide:?} {secret:?}: the characters hid again"
+            );
             draw(&mut ui);
             live_holding(false)
         }
@@ -341,7 +366,11 @@ fn show_and_hide(start: &'static str, secret: &str, hide: Hide) -> (usize, usize
 /// none runs for long.
 fn shown_and_hidden(n: usize) {
     let (start, secret) = SECRETS[n];
-    assert_eq!(UNTRACKED.load(Ordering::SeqCst), 0, "every block is tracked");
+    assert_eq!(
+        UNTRACKED.load(Ordering::SeqCst),
+        0,
+        "every block is tracked"
+    );
     let mut copies = Vec::new();
     for hide in [Hide::Eye, Hide::Focus, Hide::Clear] {
         let found = show_and_hide(start, secret, hide);
@@ -350,7 +379,11 @@ fn shown_and_hidden(n: usize) {
             copies.push((hide, found));
         }
     }
-    assert_eq!(UNTRACKED.load(Ordering::SeqCst), 0, "every block is tracked");
+    assert_eq!(
+        UNTRACKED.load(Ordering::SeqCst),
+        0,
+        "every block is tracked"
+    );
     assert!(
         copies.is_empty(),
         "secret {n}: copies (live once hidden, live once cleared, freed): {copies:?}"
@@ -389,8 +422,17 @@ fn the_search_finds_a_copy_left_on_purpose() {
     let glyphs = needle().glyphs[0];
     let copies: [(&str, Box<[u8]>); 3] = [
         ("UTF-8", START.as_bytes().into()),
-        ("code points", START.chars().flat_map(|c| u32::from(c).to_le_bytes()).collect()),
-        ("glyph ids", glyphs.iter().flat_map(|g| g.to_be_bytes()).collect()),
+        (
+            "code points",
+            START
+                .chars()
+                .flat_map(|c| u32::from(c).to_le_bytes())
+                .collect(),
+        ),
+        (
+            "glyph ids",
+            glyphs.iter().flat_map(|g| g.to_be_bytes()).collect(),
+        ),
     ];
     let before = live_holding(true);
     let mut found = Vec::new();
@@ -402,7 +444,14 @@ fn the_search_finds_a_copy_left_on_purpose() {
         ARMED.store(false, Ordering::SeqCst);
         found.push((what, live, FOUND.load(Ordering::SeqCst) - freed));
     }
-    let expected = [("UTF-8", before, 1), ("code points", before - 1, 1), ("glyph ids", before - 2, 1)];
-    assert_eq!(found, expected, "each copy found live, then freed, from {before} live");
+    let expected = [
+        ("UTF-8", before, 1),
+        ("code points", before - 1, 1),
+        ("glyph ids", before - 2, 1),
+    ];
+    assert_eq!(
+        found, expected,
+        "each copy found live, then freed, from {before} live"
+    );
     assert_eq!(live_holding(true), before - 3, "none of them left");
 }

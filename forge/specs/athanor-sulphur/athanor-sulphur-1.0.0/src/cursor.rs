@@ -220,7 +220,13 @@ where
     match space.output_geometry(output) {
         Some(area) if area.to_f64().contains(location) => {
             let scale = output.current_scale().fractional_scale();
-            pointer_elements(renderer, cursor, status, location - area.loc.to_f64(), scale)
+            pointer_elements(
+                renderer,
+                cursor,
+                status,
+                location - area.loc.to_f64(),
+                scale,
+            )
         }
         _ => Vec::new(),
     }
@@ -384,7 +390,11 @@ mod tests {
         let pixels = renderer.map_texture(&mapping).expect("mapped");
         let pixel = |x: usize, y: usize| <[u8; 4]>::try_from(&pixels[(y * 64 + x) * 4..][..4]).ok();
         assert_eq!(pixel(40, 30), Some(FALLBACK_RGBA), "the hotspot");
-        assert_eq!(pixel(51, 41), Some(FALLBACK_RGBA), "the square's last pixel");
+        assert_eq!(
+            pixel(51, 41),
+            Some(FALLBACK_RGBA),
+            "the square's last pixel"
+        );
         assert_eq!(pixel(39, 30), Some([0; 4]), "left of the hotspot");
         assert_eq!(pixel(52, 30), Some([0; 4]), "right of the square");
 

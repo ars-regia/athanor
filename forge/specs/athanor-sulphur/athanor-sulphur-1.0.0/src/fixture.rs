@@ -69,11 +69,11 @@ use wayland_protocols::ext::session_lock::v1::client::{
 use wayland_protocols::ext::workspace::v1::client::{
     ext_workspace_group_handle_v1, ext_workspace_handle_v1, ext_workspace_manager_v1,
 };
-use wayland_protocols::wp::idle_inhibit::zv1::client::{
-    zwp_idle_inhibit_manager_v1, zwp_idle_inhibitor_v1,
-};
 use wayland_protocols::wp::fractional_scale::v1::client::{
     wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
+};
+use wayland_protocols::wp::idle_inhibit::zv1::client::{
+    zwp_idle_inhibit_manager_v1, zwp_idle_inhibitor_v1,
 };
 use wayland_protocols::wp::security_context::v1::client::{
     wp_security_context_manager_v1, wp_security_context_v1,
@@ -2495,7 +2495,9 @@ fn task8_super_escape_takes_the_keyboard_back_and_asks_for_the_lock() {
     );
     assert_eq!(
         run.state.fired.last(),
-        Some(&crate::bindings::Action::Call(&crate::session_calls::LOG_OUT))
+        Some(&crate::bindings::Action::Call(
+            &crate::session_calls::LOG_OUT
+        ))
     );
     assert_eq!(
         run.state.lock_requests,
@@ -2675,7 +2677,13 @@ fn task8_a_window_on_an_output_that_goes_moves_onto_the_first() {
 
 /// The first output takes the logical size `(width, height)`, as a higher scale gives it.
 fn resize_first(run: &mut Running, width: i32, height: i32) {
-    let first = run.state.space.outputs().next().cloned().expect("an output");
+    let first = run
+        .state
+        .space
+        .outputs()
+        .next()
+        .cloned()
+        .expect("an output");
     let mode = smithay::output::Mode {
         size: (width, height).into(),
         refresh: 60_000,
@@ -2733,11 +2741,20 @@ fn a_window_follows_an_output_that_moves() {
     let (window, _) = fixture_window(&run);
     let second = workspaces_of(&run, 1)[0];
     assert!(run.state.move_window_to(&window, second));
-    let area = run.state.space.outputs().nth(1).cloned().expect("a second output");
+    let area = run
+        .state
+        .space
+        .outputs()
+        .nth(1)
+        .cloned()
+        .expect("a second output");
     let area = run.state.space.output_geometry(&area).expect("placed");
-    run.state.space.relocate_element(&window, (area.loc.x + 30, 30));
+    run.state
+        .space
+        .relocate_element(&window, (area.loc.x + 30, 30));
     let pointed: Point<f64, Logical> = (f64::from(area.loc.x) + 30.0, 30.0).into();
-    run.state.pointer_to(pointed, smithay::backend::input::InputTime::now());
+    run.state
+        .pointer_to(pointed, smithay::backend::input::InputTime::now());
 
     resize_first(&mut run, OUTPUTS[0].width / 2, OUTPUTS[0].height);
 
@@ -2747,7 +2764,11 @@ fn a_window_follows_an_output_that_moves() {
     assert_eq!(shown.map(|shown| shown.loc), Some(moved.into()));
     let pointer = run.state.seat.get_pointer().expect("a pointer");
     let carried = pointed - Point::<i32, Logical>::from((shift, 0)).to_f64();
-    assert_eq!(pointer.current_location(), carried, "the pointer goes with it");
+    assert_eq!(
+        pointer.current_location(),
+        carried,
+        "the pointer goes with it"
+    );
     run.stop();
 }
 
@@ -2758,14 +2779,25 @@ fn a_window_over_the_edge_of_an_output_that_moves_goes_with_it() {
     let (window, _) = fixture_window(&run);
     let second = workspaces_of(&run, 1)[0];
     assert!(run.state.move_window_to(&window, second));
-    let area = run.state.space.outputs().nth(1).cloned().expect("a second output");
+    let area = run
+        .state
+        .space
+        .outputs()
+        .nth(1)
+        .cloned()
+        .expect("a second output");
     let area = run.state.space.output_geometry(&area).expect("placed");
-    run.state.space.relocate_element(&window, (area.loc.x - 20, 30));
+    run.state
+        .space
+        .relocate_element(&window, (area.loc.x - 20, 30));
 
     resize_first(&mut run, OUTPUTS[0].width / 2, OUTPUTS[0].height);
 
     let shown = run.state.space.element_geometry(&window);
-    let moved = (area.loc.x - 20 - (OUTPUTS[0].width - OUTPUTS[0].width / 2), 30);
+    let moved = (
+        area.loc.x - 20 - (OUTPUTS[0].width - OUTPUTS[0].width / 2),
+        30,
+    );
     assert_eq!(shown.map(|shown| shown.loc), Some(moved.into()));
     run.stop();
 }
@@ -2795,7 +2827,9 @@ fn an_output_cut_on_one_side_leaves_the_other_over_a_zone() {
     bar.bar(&mut run, 40);
     let size = window.geometry().size;
     let width = OUTPUTS[0].width;
-    run.state.space.relocate_element(&window, (width - size.w - 10, 5));
+    run.state
+        .space
+        .relocate_element(&window, (width - size.w - 10, 5));
 
     resize_first(&mut run, width - 50, OUTPUTS[0].height);
 
@@ -2811,11 +2845,18 @@ fn the_pointer_stays_on_an_output_that_shrinks() {
     let mut run = Running::start(None);
     // Where the next output comes to stand.
     let pointed: Point<f64, Logical> = (f64::from(OUTPUTS[0].width) * 0.8, 30.0).into();
-    run.state.pointer_to(pointed, smithay::backend::input::InputTime::now());
+    run.state
+        .pointer_to(pointed, smithay::backend::input::InputTime::now());
 
     resize_first(&mut run, OUTPUTS[0].width / 2, OUTPUTS[0].height);
 
-    let first = run.state.space.outputs().next().cloned().expect("an output");
+    let first = run
+        .state
+        .space
+        .outputs()
+        .next()
+        .cloned()
+        .expect("an output");
     let first = run.state.space.output_geometry(&first).expect("placed");
     let pointer = run.state.seat.get_pointer().expect("a pointer");
     assert!(first.to_f64().contains(pointer.current_location()));
@@ -2925,7 +2966,9 @@ fn an_output_that_shrinks_keeps_a_move_on_its_way_whole() {
 fn window_of_client(run: &Running, id: &ClientId) -> smithay::desktop::Window {
     let mut windows = run.state.space.elements();
     let found = windows.find(|window| {
-        let client = window.toplevel().and_then(|toplevel| toplevel.wl_surface().client());
+        let client = window
+            .toplevel()
+            .and_then(|toplevel| toplevel.wl_surface().client());
         client.map(|client| client.id()).as_ref() == Some(id)
     });
     found.expect("the client's window").clone()
@@ -3639,8 +3682,7 @@ fn opened_on(
 ) -> bool {
     let shown = run.state.space.output_geometry(output).expect("placed");
     let geometry = run.state.space.element_geometry(window).expect("shown");
-    run.state.workspace_of(window) == run.state.active_workspace(output)
-        && shown.overlaps(geometry)
+    run.state.workspace_of(window) == run.state.active_workspace(output) && shown.overlaps(geometry)
 }
 
 /// A press on the second output, as on its dock, makes it the active output: the next window
@@ -3656,11 +3698,18 @@ fn new_window_opens_on_the_output_last_clicked() {
     // The pointer moving away without a press changes nothing.
     let away = bottom_of(&run, &first);
     run.state.pointer_to(away, InputTime::now());
-    assert_eq!(run.state.active_output(), Some(second.clone()), "the output pressed last");
+    assert_eq!(
+        run.state.active_output(),
+        Some(second.clone()),
+        "the output pressed last"
+    );
     let mut app = Local::connect(&mut run, None);
     let opened = app.another(&mut run, "opened");
     let window = app.server_window(&run, &opened.surface);
-    assert!(opened_on(&run, &window, &second), "the window opens on the second output");
+    assert!(
+        opened_on(&run, &window, &second),
+        "the window opens on the second output"
+    );
     run.stop();
 }
 
@@ -3675,14 +3724,20 @@ fn keyboard_focus_moves_the_active_output() {
     let mut app = Local::connect(&mut run, None);
     let on_first = app.another(&mut run, "on the first");
     let window = app.server_window(&run, &on_first.surface);
-    assert!(opened_on(&run, &window, &first), "nothing pressed yet: the first output");
+    assert!(
+        opened_on(&run, &window, &first),
+        "nothing pressed yet: the first output"
+    );
     let handle = dock.local.handle(&mut run, "on the first");
     let at = bottom_of(&run, &second);
     press(&mut run, at);
     release(&mut run);
     let other = app.another(&mut run, "mapped by the client");
     let mapped = app.server_window(&run, &other.surface);
-    assert!(opened_on(&run, &mapped, &second), "on the output pressed last");
+    assert!(
+        opened_on(&run, &mapped, &second),
+        "on the output pressed last"
+    );
 
     // A click on its window on the second output gives the client a token, which it spends on
     // its window on the first.
@@ -3695,18 +3750,33 @@ fn keyboard_focus_moves_the_active_output() {
     let activation: xdg_activation_v1::XdgActivationV1 = app.bind(1);
     activation.activate(token, &on_first.surface);
     app.roundtrip(&mut run);
-    assert_eq!(keyboard_focus(&run), Some(surface_of(&window)), "the client activated it");
-    assert_eq!(run.state.active_output(), Some(second.clone()), "the client moves nothing");
+    assert_eq!(
+        keyboard_focus(&run),
+        Some(surface_of(&window)),
+        "the client activated it"
+    );
+    assert_eq!(
+        run.state.active_output(),
+        Some(second.clone()),
+        "the client moves nothing"
+    );
 
     let at = bottom_of(&run, &second);
     press(&mut run, at);
     release(&mut run);
     dock.actions.activate(&handle, &dock.seat);
     dock.local.roundtrip(&mut run);
-    assert_eq!(run.state.active_output(), Some(first.clone()), "the activated window's output");
+    assert_eq!(
+        run.state.active_output(),
+        Some(first.clone()),
+        "the activated window's output"
+    );
     let next = app.another(&mut run, "next");
     let next = app.server_window(&run, &next.surface);
-    assert!(opened_on(&run, &next, &first), "the next window opens there");
+    assert!(
+        opened_on(&run, &next, &first),
+        "the next window opens there"
+    );
     run.stop();
 }
 
@@ -3720,11 +3790,18 @@ fn a_last_output_that_left_falls_back() {
     press(&mut run, at);
     release(&mut run);
     run.state.remove_output(&second);
-    assert_eq!(run.state.active_output(), Some(first.clone()), "the output left");
+    assert_eq!(
+        run.state.active_output(),
+        Some(first.clone()),
+        "the output left"
+    );
     let mut app = Local::connect(&mut run, None);
     let opened = app.another(&mut run, "opened");
     let window = app.server_window(&run, &opened.surface);
-    assert!(opened_on(&run, &window, &first), "the window opens on the first output");
+    assert!(
+        opened_on(&run, &window, &first),
+        "the window opens on the first output"
+    );
     run.stop();
 }
 
@@ -4047,7 +4124,9 @@ fn task4_standard_globals_are_offered() {
         // The bar is granted neither the output manager nor data control.
         let once = usize::from(!matches!(
             global,
-            "zwlr_output_manager_v1" | "ext_data_control_manager_v1" | "zwlr_data_control_manager_v1"
+            "zwlr_output_manager_v1"
+                | "ext_data_control_manager_v1"
+                | "zwlr_data_control_manager_v1"
         ));
         let expected = if global == "wl_output" {
             OUTPUTS.len()
@@ -4059,8 +4138,7 @@ fn task4_standard_globals_are_offered() {
     let context = sandbox(&run);
     let sandboxed = Local::connect(&mut run, Some(context));
     for (global, class) in classified() {
-        let expected = matches!(class, Class::Standard)
-            && !RENDER_NODE_GLOBALS.contains(&global);
+        let expected = matches!(class, Class::Standard) && !RENDER_NODE_GLOBALS.contains(&global);
         assert_eq!(
             sandboxed.sees(global),
             expected,
@@ -4458,9 +4536,11 @@ fn an_idle_inhibitor_holds_while_its_window_is_shown() {
     });
     inhibitor.destroy();
     player.roundtrip(&mut run);
-    daemon.pump(&mut run, "without the inhibitor, the user is idle", |client, _| {
-        client.idle == ["idled", "resumed", "idled"]
-    });
+    daemon.pump(
+        &mut run,
+        "without the inhibitor, the user is idle",
+        |client, _| client.idle == ["idled", "resumed", "idled"],
+    );
     run.stop();
 }
 
@@ -4526,9 +4606,11 @@ fn an_idle_inhibitor_yields_to_the_lock_and_leaves_with_its_client() {
         client.idle == ["idled", "resumed"]
     });
     drop(player);
-    daemon.pump(&mut run, "its client gone, the user is idle", |client, _| {
-        client.idle == ["idled", "resumed", "idled"]
-    });
+    daemon.pump(
+        &mut run,
+        "its client gone, the user is idle",
+        |client, _| client.idle == ["idled", "resumed", "idled"],
+    );
     run.stop();
 }
 
@@ -4596,9 +4678,7 @@ fn workspaces_of(run: &Running, index: usize) -> Vec<crate::workspace::Workspace
 }
 
 /// A client of ext-workspace-v1, as the bar binds it, once it has been sent every workspace.
-fn workspace_client(
-    run: &mut Running,
-) -> (Local, ext_workspace_manager_v1::ExtWorkspaceManagerV1) {
+fn workspace_client(run: &mut Running) -> (Local, ext_workspace_manager_v1::ExtWorkspaceManagerV1) {
     let mut local = Local::connect(run, None);
     let manager = local.bind(1);
     local.pump(run, "the workspaces are sent", |client, _| {
@@ -4673,7 +4753,11 @@ fn each_output_starts_with_one_empty_workspace() {
         run.state.active_workspace(&output_at(&run, 0)),
         Some(first[0])
     );
-    assert_eq!(workspaces_of(&run, 1).len(), 1, "the other output's is empty");
+    assert_eq!(
+        workspaces_of(&run, 1).len(),
+        1,
+        "the other output's is empty"
+    );
     run.stop();
 }
 
@@ -4686,7 +4770,11 @@ fn a_window_on_the_last_workspace_adds_an_empty_one() {
     let before = workspaces_of(&run, 0);
     assert_eq!(heard(&local.client, 0).len(), 2);
     local.another(&mut run, "first");
-    assert_eq!(workspaces_of(&run, 0), before, "the first workspace was not empty");
+    assert_eq!(
+        workspaces_of(&run, 0),
+        before,
+        "the first workspace was not empty"
+    );
 
     assert!(run.state.activate_workspace(before[1]));
     let second = local.another(&mut run, "second");
@@ -4818,7 +4906,10 @@ fn an_emptied_workspace_that_is_not_last_is_removed() {
     assert!(run.state.move_window_to(&window, list[0]));
     let kept = workspaces_of(&run, 0);
     assert_eq!(kept.len(), 3);
-    assert_eq!(kept[1], last, "the active workspace stays while it is active");
+    assert_eq!(
+        kept[1], last,
+        "the active workspace stays while it is active"
+    );
     assert!(run.state.activate_workspace(list[0]));
     assert_eq!(
         workspaces_of(&run, 0),
@@ -5151,7 +5242,10 @@ fn task5_the_bar_s_line_waits_for_the_origin_check() {
     run.state.origin = Some(crate::origin::start(&handle, refuse, State::checked).expect("origin"));
     assert!(!connect(&mut run).privileged(), "refused");
     let admit = |job: &crate::origin::Job| {
-        assert_eq!(job.peer.identity.unit.as_deref(), Some("athanor-bar.service"));
+        assert_eq!(
+            job.peer.identity.unit.as_deref(),
+            Some("athanor-bar.service")
+        );
         Ok(())
     };
     run.state.origin = Some(crate::origin::start(&handle, admit, State::checked).expect("origin"));
@@ -5344,7 +5438,10 @@ fn a_layer_size_above_i32_max_is_a_protocol_error() {
     );
     layer.set_size(100, i32::MAX.unsigned_abs());
     bar.roundtrip(&mut run);
-    assert!(bar.connection.protocol_error().is_none(), "i32::MAX is a size");
+    assert!(
+        bar.connection.protocol_error().is_none(),
+        "i32::MAX is a size"
+    );
     layer.set_size(100, u32::MAX);
     let error = devices::protocol_error(&mut run, &mut bar);
     assert_eq!(error.object_interface, "zwlr_layer_surface_v1");
@@ -5519,11 +5616,19 @@ fn the_touchpad_switch_is_sent_at_bind_and_at_each_change() {
     assert_eq!(osd.client.touchpad_states, [on], "the state at bind");
     chord(&mut run.state, &[KEY_TOUCHPAD_TOGGLE]);
     osd.roundtrip(&mut run);
-    assert_eq!(osd.client.touchpad_states, [on, off], "the key turns them off");
+    assert_eq!(
+        osd.client.touchpad_states,
+        [on, off],
+        "the key turns them off"
+    );
     let mut late = Local::connect(&mut run, None);
     let _late: AthanorTouchpadSwitchV1 = late.bind(1);
     late.roundtrip(&mut run);
-    assert_eq!(late.client.touchpad_states, [off], "a later bind hears the switch as it is");
+    assert_eq!(
+        late.client.touchpad_states,
+        [off],
+        "a later bind hears the switch as it is"
+    );
     chord(&mut run.state, &[KEY_TOUCHPAD_TOGGLE]);
     osd.roundtrip(&mut run);
     late.roundtrip(&mut run);
@@ -5532,7 +5637,11 @@ fn the_touchpad_switch_is_sent_at_bind_and_at_each_change() {
     let (_locker, _lock) = lock_session(&mut run);
     chord(&mut run.state, &[KEY_TOUCHPAD_TOGGLE]);
     osd.roundtrip(&mut run);
-    assert_eq!(osd.client.touchpad_states, [on, off, on], "nothing while locked");
+    assert_eq!(
+        osd.client.touchpad_states,
+        [on, off, on],
+        "nothing while locked"
+    );
     run.stop();
 }
 
@@ -5664,17 +5773,27 @@ fn unlocking_leaves_the_layout_group() {
     locker.roundtrip(&mut run);
     let keyboard = run.state.seat.get_keyboard().expect("a keyboard");
     let holder = keyboard.current_focus().and_then(|focus| focus.client());
-    assert_eq!(holder.map(|client| client.id()), locker.id, "the lock has the keyboard");
+    assert_eq!(
+        holder.map(|client| client.id()),
+        locker.id,
+        "the lock has the keyboard"
+    );
     assert!(run.state.lock.is_some(), "the session is locked");
-    assert_eq!(keyboard.modifier_state().serialized.layout_effective, 1, "while locked");
+    assert_eq!(
+        keyboard.modifier_state().serialized.layout_effective,
+        1,
+        "while locked"
+    );
     window.roundtrip(&mut run);
     window.client.modifier_groups.clear();
     lock.unlock_and_destroy();
     locker.roundtrip(&mut run);
     bar.roundtrip(&mut run);
-    window.pump(&mut run, "the window gets the keyboard back", |client, _| {
-        !client.modifier_groups.is_empty()
-    });
+    window.pump(
+        &mut run,
+        "the window gets the keyboard back",
+        |client, _| !client.modifier_groups.is_empty(),
+    );
 
     assert!(run.state.lock.is_none(), "the session is unlocked");
     assert_eq!(bar.groups_of(&group), [0, 1], "the group stays");
@@ -5926,7 +6045,10 @@ fn the_seat_starts_from_the_file() {
     assert_eq!(layouts(&mut run.state), ["English (US)", "Italian"]);
     // The keymap and the NUL that ends it.
     let size = seat_keymap(&mut run.state).len() + 1;
-    assert_eq!(bar.client.keymap_size as usize, size, "the bar has that keymap");
+    assert_eq!(
+        bar.client.keymap_size as usize, size,
+        "the bar has that keymap"
+    );
     assert_eq!(bar.groups_of(&object), [0]);
     assert_eq!(run.state.repeat, (25, 600));
     run.stop();
@@ -5948,7 +6070,9 @@ fn a_live_change_rebuilds_the_keymap() {
     window.roundtrip(&mut run);
     let keymaps = window.client.keymaps;
     write_xkb(&file, "us,it,de");
-    window.pump(&mut run, "the three layouts", |client, _| client.keymaps > keymaps);
+    window.pump(&mut run, "the three layouts", |client, _| {
+        client.keymaps > keymaps
+    });
     assert_eq!(layouts(&mut run.state).len(), 3);
     assert_eq!(run.state.seat_group(), 1, "the group stays");
     assert!(caps_lock(&run.state), "Caps Lock stays");
@@ -5962,19 +6086,37 @@ fn a_live_change_rebuilds_the_keymap() {
 
     write_xkb(&file, "us,it");
     let keymaps = window.client.keymaps;
-    window.pump(&mut run, "two layouts", |client, _| client.keymaps > keymaps);
+    window.pump(&mut run, "two layouts", |client, _| {
+        client.keymaps > keymaps
+    });
     object.set_group(1);
     window.roundtrip(&mut run);
     let typist = VirtualKeyboard::new(&mut window, &mut run, Some(SWAPPED_KEYMAP));
     typist.key(&mut window, &mut run, 30, true);
     typist.key(&mut window, &mut run, 30, false);
-    assert!(run.state.virtual_keymap.is_some(), "the virtual keymap is current");
+    assert!(
+        run.state.virtual_keymap.is_some(),
+        "the virtual keymap is current"
+    );
     let keymaps = window.client.keymaps;
     write_xkb(&file, "us,it,de");
-    window.pump(&mut run, "the file's keymap", |client, _| client.keymaps > keymaps);
-    assert!(run.state.virtual_keymap.is_none(), "the virtual keymap is dropped");
-    assert_eq!(layouts(&mut run.state).len(), 3, "the file's keymap, not the saved one");
-    assert_eq!(run.state.seat_group(), 1, "the seat's group, not the virtual one");
+    window.pump(&mut run, "the file's keymap", |client, _| {
+        client.keymaps > keymaps
+    });
+    assert!(
+        run.state.virtual_keymap.is_none(),
+        "the virtual keymap is dropped"
+    );
+    assert_eq!(
+        layouts(&mut run.state).len(),
+        3,
+        "the file's keymap, not the saved one"
+    );
+    assert_eq!(
+        run.state.seat_group(),
+        1,
+        "the seat's group, not the virtual one"
+    );
     assert!(caps_lock(&run.state), "the seat's Caps Lock");
     run.stop();
 }
@@ -6504,7 +6646,11 @@ fn a_shadowed_window_is_restored_where_it_was() {
     for _ in 0..2 {
         toplevel.set_maximized();
         local.redraw(&mut run);
-        assert_eq!(location_of(&run, &id), area.loc, "the geometry takes the area");
+        assert_eq!(
+            location_of(&run, &id),
+            area.loc,
+            "the geometry takes the area"
+        );
         toplevel.unset_maximized();
         local.redraw(&mut run);
         assert_eq!(location_of(&run, &id), before, "back where it was");
@@ -6781,7 +6927,11 @@ fn a_token_presented_before_the_first_buffer_gives_the_started_window_the_keyboa
     let held = keyboard_focus(&run);
 
     started_window(&mut run, None);
-    assert_eq!(keyboard_focus(&run), held, "without a token the keyboard stays");
+    assert_eq!(
+        keyboard_focus(&run),
+        held,
+        "without a token the keyboard stays"
+    );
     let serial = click_bar(&mut run, &bar);
     let token = run.activation_token(&mut bar, serial);
     let started = started_window(&mut run, Some(token));
@@ -6842,7 +6992,11 @@ fn a_token_raises_nothing_while_locked() {
     locker.pump(&mut run, "the session is unlocked", |_, state| {
         state.lock.is_none()
     });
-    assert_eq!(keyboard_focus(&run), focus, "the unlock gives the keyboard back");
+    assert_eq!(
+        keyboard_focus(&run),
+        focus,
+        "the unlock gives the keyboard back"
+    );
     run.stop();
 }
 
@@ -6904,7 +7058,12 @@ fn a_key_press_after_a_click_grants_no_token() {
     let serial = click_bar(&mut run, &bar);
     key(&mut run.state, KEY_Q, true);
     key(&mut run.state, KEY_Q, false);
-    let (_, to) = run.state.grab_serials.key_press.clone().expect("a key press");
+    let (_, to) = run
+        .state
+        .grab_serials
+        .key_press
+        .clone()
+        .expect("a key press");
     assert_eq!(Some(to), other.id, "the key went to the window");
     let token = run.activation_token(&mut bar, serial);
     assert!(!granted(&run, &token));
@@ -6999,7 +7158,10 @@ fn a_press_a_move_takes_grants_no_token() {
         .button_input(0x111, ButtonState::Pressed, InputTime::now());
     assert!(moving(&run), "the move goes on");
     let serial = run.state.grab_serials.press.expect("a press");
-    assert!(run.state.grab_serials.button.is_none(), "the press went to no client");
+    assert!(
+        run.state.grab_serials.button.is_none(),
+        "the press went to no client"
+    );
     let token = run.activation_token(&mut bar, serial.into());
     assert!(!granted(&run, &token));
     run.stop();
@@ -7024,7 +7186,11 @@ fn a_press_that_ends_a_popup_grab_is_the_clients_under_it() {
     // `click_bar` checks that the press is the bar's.
     let serial = click_bar(&mut run, &bar);
     assert!(!pointer.is_grabbed(), "the press ended the grab");
-    assert_eq!(keyboard_focus(&run), window, "the window has the keyboard back");
+    assert_eq!(
+        keyboard_focus(&run),
+        window,
+        "the window has the keyboard back"
+    );
     let token = run.activation_token(&mut bar, serial);
     assert!(!granted(&run, &token), "the keyboard moved after the click");
     run.stop();
@@ -7074,7 +7240,11 @@ fn a_press_that_ends_a_pointer_only_popup_grab_grants_a_token() {
     let focus = keyboard_focus(&run);
     let serial = click_bar(&mut run, &bar);
     assert!(!pointer.is_grabbed(), "the press ended the grab");
-    assert_eq!(keyboard_focus(&run), focus, "the grab's end moves no keyboard");
+    assert_eq!(
+        keyboard_focus(&run),
+        focus,
+        "the grab's end moves no keyboard"
+    );
     let token = run.activation_token(&mut bar, serial);
     assert!(granted(&run, &token));
     run.stop();
@@ -7884,11 +8054,20 @@ fn os9_a_configuration_turns_an_output() {
 #[test]
 fn a_device_at_the_origin_of_a_turned_panel_stays_on_the_output() {
     let mut run = Running::start(None);
-    let first = run.state.space.outputs().next().cloned().expect("an output");
+    let first = run
+        .state
+        .space
+        .outputs()
+        .next()
+        .cloned()
+        .expect("an output");
     first.change_current_state(None, Some(smithay::utils::Transform::_90), None, None);
     run.state.arrange_outputs();
     let area = run.state.space.output_geometry(&first).expect("mapped");
-    let at = run.state.on_first_panel(|_| (0.0, 0.0).into()).expect("an output");
+    let at = run
+        .state
+        .on_first_panel(|_| (0.0, 0.0).into())
+        .expect("an output");
     assert!(at.x < f64::from(area.size.w), "{at:?} in {area:?}");
     run.stop();
 }
@@ -7903,7 +8082,13 @@ fn os9_a_refused_head_leaves_the_others_as_they_were() {
         client.output_serial.is_some()
     });
     let serial = control_center.client.output_serial.expect("a serial");
-    let first = run.state.space.outputs().next().cloned().expect("an output");
+    let first = run
+        .state
+        .space
+        .outputs()
+        .next()
+        .cloned()
+        .expect("an output");
 
     let qh = control_center.queue.handle();
     let configuration = manager.create_configuration(serial, &qh, ());
@@ -9219,9 +9404,11 @@ fn os9_a_virtual_modifier_change_reaches_the_seat_at_once() {
     );
     let sent = other.client.modifiers.len();
     run.state.focus(&other_window);
-    other.pump(&mut run, "the other window has the keyboard", |client, _| {
-        client.modifiers.len() > sent
-    });
+    other.pump(
+        &mut run,
+        "the other window has the keyboard",
+        |client, _| client.modifiers.len() > sent,
+    );
     assert_eq!(
         other.client.modifiers.last(),
         Some(&0),
@@ -9358,7 +9545,13 @@ fn os9_a_virtual_pointer_code_outside_the_buttons_is_dropped() {
 #[test]
 fn os9_a_virtual_pointer_on_a_turned_output_points_at_the_panel() {
     let mut run = Running::start(None);
-    let first = run.state.space.outputs().next().cloned().expect("an output");
+    let first = run
+        .state
+        .space
+        .outputs()
+        .next()
+        .cloned()
+        .expect("an output");
     first.change_current_state(None, Some(smithay::utils::Transform::_90), None, None);
     run.state.arrange_outputs();
     let mut local = Local::connect(&mut run, None);
@@ -9375,7 +9568,12 @@ fn os9_a_virtual_pointer_on_a_turned_output_points_at_the_panel() {
     pointer.frame();
     local.roundtrip(&mut run);
     let area = run.state.space.output_geometry(&first).expect("mapped");
-    let at = run.state.seat.get_pointer().expect("a pointer").current_location();
+    let at = run
+        .state
+        .seat
+        .get_pointer()
+        .expect("a pointer")
+        .current_location();
     let (width, height) = (f64::from(area.size.w), f64::from(area.size.h));
     assert_eq!(at, (width * 0.9, height / 4.0).into());
     run.stop();
@@ -9387,8 +9585,14 @@ fn os9_a_virtual_pointer_on_a_turned_output_points_at_the_panel() {
 fn the_nested_output_turns_nothing() {
     let display = smithay::reexports::wayland_server::Display::<State>::new().expect("a display");
     let output = crate::winit::nested_output(&display.handle(), (800, 600).into(), 1.0);
-    assert_eq!(output.current_transform(), smithay::utils::Transform::Flipped180);
-    assert_eq!(crate::input::turn(&output), smithay::utils::Transform::Normal);
+    assert_eq!(
+        output.current_transform(),
+        smithay::utils::Transform::Flipped180
+    );
+    assert_eq!(
+        crate::input::turn(&output),
+        smithay::utils::Transform::Normal
+    );
 }
 
 /// The transform of the nested backend's output rights its frame, and turns nothing: its device
@@ -9397,9 +9601,22 @@ fn the_nested_output_turns_nothing() {
 #[test]
 fn os9_a_transform_that_rights_the_frame_is_no_turn() {
     let mut run = Running::start(None);
-    let first = run.state.space.outputs().next().cloned().expect("an output");
-    first.change_current_state(None, Some(smithay::utils::Transform::Flipped180), None, None);
-    first.user_data().insert_if_missing(|| crate::input::RightsTheFrame);
+    let first = run
+        .state
+        .space
+        .outputs()
+        .next()
+        .cloned()
+        .expect("an output");
+    first.change_current_state(
+        None,
+        Some(smithay::utils::Transform::Flipped180),
+        None,
+        None,
+    );
+    first
+        .user_data()
+        .insert_if_missing(|| crate::input::RightsTheFrame);
     let pointed = run.state.on_first_panel(|_| (10.0, 20.0).into());
     assert_eq!(pointed, Some((10.0, 20.0).into()));
 
@@ -9413,12 +9630,18 @@ fn os9_a_transform_that_rights_the_frame_is_no_turn() {
         head.set_transform(wl_output::Transform::Normal)
     });
     assert_eq!(same, "succeeded");
-    assert_eq!(first.current_transform(), smithay::utils::Transform::Flipped180);
+    assert_eq!(
+        first.current_transform(),
+        smithay::utils::Transform::Flipped180
+    );
     let turned = control_center.configure(&mut run, &manager, serial, "headless-0", |head| {
         head.set_transform(wl_output::Transform::_90)
     });
     assert_eq!(turned, "failed");
-    assert_eq!(first.current_transform(), smithay::utils::Transform::Flipped180);
+    assert_eq!(
+        first.current_transform(),
+        smithay::utils::Transform::Flipped180
+    );
     run.stop();
 }
 
@@ -9523,7 +9746,11 @@ fn lock_session(run: &mut Running) -> (Local, ext_session_lock_v1::ExtSessionLoc
 /// `lock_session`, and the lock surface's `wl_surface` on the client's side.
 fn lock_session_with_surface(
     run: &mut Running,
-) -> (Local, ext_session_lock_v1::ExtSessionLockV1, wl_surface::WlSurface) {
+) -> (
+    Local,
+    ext_session_lock_v1::ExtSessionLockV1,
+    wl_surface::WlSurface,
+) {
     lock_session_in(run, [0, 0, 0, 255])
 }
 
@@ -9531,7 +9758,11 @@ fn lock_session_with_surface(
 fn lock_session_in(
     run: &mut Running,
     colour: [u8; 4],
-) -> (Local, ext_session_lock_v1::ExtSessionLockV1, wl_surface::WlSurface) {
+) -> (
+    Local,
+    ext_session_lock_v1::ExtSessionLockV1,
+    wl_surface::WlSurface,
+) {
     let focus = |state: &State| state.seat.get_keyboard().and_then(|k| k.current_focus());
     let mut locker = Local::connect(run, None);
     let compositor: wl_compositor::WlCompositor = locker.bind(4);
@@ -9575,7 +9806,10 @@ fn a_second_lock_takes_over_a_lock_whose_client_died() {
     drop(locker);
     run.until("the dead lock shows no surface", |state| {
         state.lock.as_ref().is_some_and(|lock| {
-            state.space.outputs().all(|output| lock.surface_on(output).is_none())
+            state
+                .space
+                .outputs()
+                .all(|output| lock.surface_on(output).is_none())
         })
     });
     // The focus may stay on the dead lock surface, which no client owns any more.
@@ -9623,13 +9857,18 @@ fn a_lock_withdrawn_before_it_is_confirmed_leaves_the_session_locked() {
 
     let held = run.state.lock.as_ref().expect("the session stays locked");
     assert!(
-        run.state.space.outputs().all(|output| held.surface_on(output).is_none()),
+        run.state
+            .space
+            .outputs()
+            .all(|output| held.surface_on(output).is_none()),
         "the withdrawn lock's surface is still shown"
     );
     assert_eq!(focus(&run.state), None, "no client has the keyboard");
 
     let lock = locks.lock(&qh, ());
-    locker.pump(&mut run, "the second lock is confirmed", |client, _| client.locked);
+    locker.pump(&mut run, "the second lock is confirmed", |client, _| {
+        client.locked
+    });
     lock.unlock_and_destroy();
     locker.roundtrip(&mut run);
     run.until("the session is unlocked", |state| state.lock.is_none());
@@ -10879,7 +11118,10 @@ fn a_key_another_source_holds_names_no_serial() {
         InputTime::now(),
         KeyboardSource::Auxiliary(1),
     );
-    assert!(run.state.grab_serials.key_release.is_none(), "none on the release");
+    assert!(
+        run.state.grab_serials.key_release.is_none(),
+        "none on the release"
+    );
     run.stop();
 }
 
@@ -10922,7 +11164,12 @@ fn os9_the_input_method_grab_comes_back_with_no_key_held() {
     method.grab_keyboard(&mut ime, &mut run);
     let keyboard = run.state.seat.get_keyboard().expect("a keyboard");
     let key = |state: &mut State, key_state| {
-        state.key_input(38u32.into(), key_state, InputTime::now(), KeyboardSource::Physical);
+        state.key_input(
+            38u32.into(),
+            key_state,
+            InputTime::now(),
+            KeyboardSource::Physical,
+        );
     };
     key(&mut run.state, KeyState::Pressed);
     keyboard.unset_grab(&mut run.state);
@@ -10962,22 +11209,27 @@ fn os9_an_exclusive_surface_suspends_the_input_method_grab() {
             .is_some_and(|surface| surface.client().map(|c| c.id()) == Some(shell_id.clone()))
     });
     chord(&mut run.state, &[30]);
-    ime.pump(&mut run, "the input method takes the surface's key", |_, _| {
-        method.keys() == [30]
-    });
+    ime.pump(
+        &mut run,
+        "the input method takes the surface's key",
+        |_, _| method.keys() == [30],
+    );
 
     drop(steps);
     run.until("the exclusive client left", |state| {
-        focus(state).is_none_or(|surface| surface.client().map(|c| c.id()) != Some(shell_id.clone()))
+        focus(state)
+            .is_none_or(|surface| surface.client().map(|c| c.id()) != Some(shell_id.clone()))
     });
     shell
         .join()
         .expect("the shell's client thread")
         .expect("the shell's client");
     chord(&mut run.state, &[31]);
-    ime.pump(&mut run, "the input method takes the window's key", |_, _| {
-        method.keys() == [30, 31]
-    });
+    ime.pump(
+        &mut run,
+        "the input method takes the window's key",
+        |_, _| method.keys() == [30, 31],
+    );
     run.stop();
 }
 
@@ -11112,15 +11364,19 @@ fn os9_a_stale_input_method_commit_reaches_no_field() {
     let (mut other, _) = focused_window(&mut run);
     let other_field = text_input(&mut other, &mut run);
     enable(&other_field, &mut other, &mut run, "caf");
-    ime.pump(&mut run, "the input method serves the other field", |_, _| {
-        method
-            .method
-            .names_after(0)
-            .iter()
-            .filter(|name| **name == "activate")
-            .count()
-            == 2
-    });
+    ime.pump(
+        &mut run,
+        "the input method serves the other field",
+        |_, _| {
+            method
+                .method
+                .names_after(0)
+                .iter()
+                .filter(|name| **name == "activate")
+                .count()
+                == 2
+        },
+    );
     let other_before = other_field.events().len();
     method.method.send("commit", vec![Argument::Uint(stale)]);
     ime.roundtrip(&mut run);
@@ -11208,7 +11464,10 @@ fn os9_a_virtual_modifier_change_reaches_the_input_method_grab() {
         client.keys.ends_with(&[42])
     });
     let sent = grab.names_after(before);
-    assert!(sent.contains(&"modifiers") && !sent.contains(&"key"), "{sent:?}");
+    assert!(
+        sent.contains(&"modifiers") && !sent.contains(&"key"),
+        "{sent:?}"
+    );
     run.stop();
 }
 
@@ -11317,13 +11576,19 @@ fn os9_a_forwarded_key_pressed_twice_is_let_go_once() {
         client.released == [30]
     });
     assert!(
-        run.state.past_grab_keys.values().all(|held| held.is_empty()),
+        run.state
+            .past_grab_keys
+            .values()
+            .all(|held| held.is_empty()),
         "no key is held past the grab"
     );
     // A code past evdev's last key, KEY_MAX, is not kept.
     forwarder.key(&mut ime, &mut run, 0x300, true);
     assert!(
-        run.state.past_grab_keys.values().all(|held| held.is_empty()),
+        run.state
+            .past_grab_keys
+            .values()
+            .all(|held| held.is_empty()),
         "a code past KEY_MAX is not kept"
     );
     run.stop();
@@ -11363,24 +11628,31 @@ fn os9_a_key_let_go_past_the_grab_is_not_let_go_past_the_next_one() {
             _ => None,
         })
         .collect();
-    assert_eq!(states, ["1", "0"], "the next grab sees the press and the release");
+    assert_eq!(
+        states,
+        ["1", "0"],
+        "the next grab sees the press and the release"
+    );
     window.roundtrip(&mut run);
-    assert_eq!(window.client.released, [30], "the window sees no second release");
+    assert_eq!(
+        window.client.released,
+        [30],
+        "the window sees no second release"
+    );
     run.stop();
 }
 
-
 /// A `zwlr_output_power_v1` of output `index`, made through a manager bound now.
-fn power_of(
-    local: &Local,
-    index: usize,
-) -> zwlr_output_power_v1::ZwlrOutputPowerV1 {
+fn power_of(local: &Local, index: usize) -> zwlr_output_power_v1::ZwlrOutputPowerV1 {
     let manager: zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1 = local.bind(1);
     manager.get_output_power(&local.output(index), &local.queue.handle(), ())
 }
 
 /// The events `object` was sent, in order.
-fn power_events(local: &Local, object: &zwlr_output_power_v1::ZwlrOutputPowerV1) -> Vec<PowerEvent> {
+fn power_events(
+    local: &Local,
+    object: &zwlr_output_power_v1::ZwlrOutputPowerV1,
+) -> Vec<PowerEvent> {
     local
         .client
         .power
@@ -11415,11 +11687,23 @@ fn the_mode_is_sent_at_creation_and_on_change() {
     assert_eq!(power_events(&local, &first), [PowerEvent::On]);
     first.set_mode(zwlr_output_power_v1::Mode::Off);
     local.roundtrip(&mut run);
-    assert_eq!(power_events(&local, &first), [PowerEvent::On, PowerEvent::Off]);
-    assert_eq!(power_events(&local, &second), [PowerEvent::On, PowerEvent::Off]);
+    assert_eq!(
+        power_events(&local, &first),
+        [PowerEvent::On, PowerEvent::Off]
+    );
+    assert_eq!(
+        power_events(&local, &second),
+        [PowerEvent::On, PowerEvent::Off]
+    );
     let outputs: Vec<_> = run.state.space.outputs().cloned().collect();
-    assert!(!run.state.output_power.is_on(&outputs[0]), "the first output is off");
-    assert!(run.state.output_power.is_on(&outputs[1]), "the second output stays on");
+    assert!(
+        !run.state.output_power.is_on(&outputs[0]),
+        "the first output is off"
+    );
+    assert!(
+        run.state.output_power.is_on(&outputs[1]),
+        "the second output stays on"
+    );
     second.set_mode(zwlr_output_power_v1::Mode::On);
     local.roundtrip(&mut run);
     assert_eq!(
@@ -11443,11 +11727,24 @@ fn a_second_client_is_refused_while_one_controls() {
     assert_eq!(power_events(&second, &refused), [PowerEvent::Failed]);
     refused.set_mode(zwlr_output_power_v1::Mode::Off);
     second.roundtrip(&mut run);
-    let output = run.state.space.outputs().next().cloned().expect("an output");
-    assert!(run.state.output_power.is_on(&output), "a refused object does nothing");
+    let output = run
+        .state
+        .space
+        .outputs()
+        .next()
+        .cloned()
+        .expect("an output");
+    assert!(
+        run.state.output_power.is_on(&output),
+        "a refused object does nothing"
+    );
     let other = power_of(&second, 1);
     second.roundtrip(&mut run);
-    assert_eq!(power_events(&second, &other), [PowerEvent::On], "another output is free");
+    assert_eq!(
+        power_events(&second, &other),
+        [PowerEvent::On],
+        "another output is free"
+    );
     held.destroy();
     first.roundtrip(&mut run);
     let taken = power_of(&second, 0);
@@ -11464,10 +11761,18 @@ fn the_output_turns_on_when_its_controller_goes() {
     let power = power_of(&daemon, 0);
     power.set_mode(zwlr_output_power_v1::Mode::Off);
     daemon.roundtrip(&mut run);
-    let output = run.state.space.outputs().next().cloned().expect("an output");
+    let output = run
+        .state
+        .space
+        .outputs()
+        .next()
+        .cloned()
+        .expect("an output");
     assert!(!run.state.output_power.is_on(&output), "off");
     drop(daemon);
-    run.until("the output turns on", |state| state.output_power.is_on(&output));
+    run.until("the output turns on", |state| {
+        state.output_power.is_on(&output)
+    });
     run.stop();
 }
 
@@ -11479,16 +11784,28 @@ fn a_removed_output_fails_its_objects() {
     let power = power_of(&local, 1);
     power.set_mode(zwlr_output_power_v1::Mode::Off);
     local.roundtrip(&mut run);
-    let second = run.state.space.outputs().nth(1).cloned().expect("the second output");
+    let second = run
+        .state
+        .space
+        .outputs()
+        .nth(1)
+        .cloned()
+        .expect("the second output");
     run.state.remove_output(&second);
     local.pump(&mut run, "failed", |client, _| {
-        client.power.iter().any(|(_, event)| *event == PowerEvent::Failed)
+        client
+            .power
+            .iter()
+            .any(|(_, event)| *event == PowerEvent::Failed)
     });
     assert_eq!(
         power_events(&local, &power),
         [PowerEvent::On, PowerEvent::Off, PowerEvent::Failed]
     );
-    assert!(run.state.output_power.is_on(&second), "a gone output is not kept off");
+    assert!(
+        run.state.output_power.is_on(&second),
+        "a gone output is not kept off"
+    );
     run.stop();
 }
 
@@ -11528,10 +11845,7 @@ fn an_unknown_mode_is_a_protocol_error() {
             .expect("dispatch");
     };
     assert_eq!(error.object_interface, "zwlr_output_power_v1");
-    assert_eq!(
-        error.code,
-        zwlr_output_power_v1::Error::InvalidMode as u32
-    );
+    assert_eq!(error.code, zwlr_output_power_v1::Error::InvalidMode as u32);
     run.stop();
 }
 
@@ -11693,9 +12007,18 @@ fn super_w_and_launch_a_toggle_the_overview_and_not_while_locked() {
     use crate::session_calls::OVERVIEW;
     let mut run = Running::start(None);
     let (mut window, _) = focused_window(&mut run);
-    let keys = [(&[KEY_LEFTMETA, KEY_W][..], "Super+W"), (&[KEY_SCALE], "XF86LaunchA")];
+    let keys = [
+        (&[KEY_LEFTMETA, KEY_W][..], "Super+W"),
+        (&[KEY_SCALE], "XF86LaunchA"),
+    ];
     for (codes, what) in keys {
-        acts(&mut window, &mut run, codes, Some(Action::Call(&OVERVIEW)), what);
+        acts(
+            &mut window,
+            &mut run,
+            codes,
+            Some(Action::Call(&OVERVIEW)),
+            what,
+        );
     }
     let (mut locker, _lock) = lock_session(&mut run);
     for (codes, what) in keys {
@@ -11748,7 +12071,13 @@ fn alt_tab_calls_the_switcher_at_every_press_and_not_while_locked() {
     let next = [KEY_LEFTALT, KEY_TAB];
     let previous = [KEY_LEFTALT, KEY_LEFTSHIFT, KEY_TAB];
     for press in ["first", "second"] {
-        acts(&mut window, &mut run, &next, Some(Action::Call(&SWITCHER_NEXT)), press);
+        acts(
+            &mut window,
+            &mut run,
+            &next,
+            Some(Action::Call(&SWITCHER_NEXT)),
+            press,
+        );
         acts(
             &mut window,
             &mut run,
@@ -12190,7 +12519,10 @@ fn ctrl_alt_tab_cycles_the_focused_windows_output() {
     let there = workspaces_of(&run, 1)[0];
     assert!(run.state.move_window_to(&window, there), "the window moves");
     run.state.space.refresh();
-    assert!(keyboard_focus(&run).is_some(), "the window has the keyboard");
+    assert!(
+        keyboard_focus(&run).is_some(),
+        "the window has the keyboard"
+    );
     chord(&mut run.state, &[KEY_LEFTCTRL, KEY_LEFTALT, KEY_TAB]);
     assert_eq!(
         keyboard_focus(&run).as_ref(),
@@ -12231,11 +12563,17 @@ fn ctrl_alt_tab_settles_spanning_window_by_its_workspace() {
     let (_panel_a, panel_a_surface, _) = top_surface_on(&mut run, "panel-a", top, OnDemand, None);
     assert!(
         layer_map_for_output(&first)
-            .layer_for_surface(&panel_a_surface, smithay::desktop::WindowSurfaceType::TOPLEVEL)
+            .layer_for_surface(
+                &panel_a_surface,
+                smithay::desktop::WindowSurfaceType::TOPLEVEL
+            )
             .is_some(),
         "the output-less OnDemand layer surface was placed on A"
     );
-    assert!(keyboard_focus(&run).is_some(), "the window has the keyboard");
+    assert!(
+        keyboard_focus(&run).is_some(),
+        "the window has the keyboard"
+    );
     chord(&mut run.state, &[KEY_LEFTCTRL, KEY_LEFTALT, KEY_TAB]);
     assert_eq!(
         keyboard_focus(&run).as_ref(),
@@ -12262,7 +12600,11 @@ fn ctrl_alt_tab_from_a_popup_continues_after_its_parent() {
     let (mut bar, bar_surface, bar_layer) = top_surface_on(&mut run, "bar", top, OnDemand, None);
     let cycle = [KEY_LEFTCTRL, KEY_LEFTALT, KEY_TAB];
     chord(&mut run.state, &cycle);
-    assert_eq!(keyboard_focus(&run).as_ref(), Some(&bar_surface), "to the bar");
+    assert_eq!(
+        keyboard_focus(&run).as_ref(),
+        Some(&bar_surface),
+        "to the bar"
+    );
 
     // A key typed to the bar lets it open a popup that takes the keyboard.
     let serial = SERIAL_COUNTER.next_serial();
@@ -12310,7 +12652,11 @@ fn ctrl_alt_tab_from_a_popup_continues_after_its_parent() {
         "the popup is closed"
     );
     assert!(
-        !run.state.seat.get_pointer().expect("a pointer").is_grabbed(),
+        !run.state
+            .seat
+            .get_pointer()
+            .expect("a pointer")
+            .is_grabbed(),
         "its grab ends with it"
     );
     run.stop();
@@ -13294,7 +13640,13 @@ fn the_media_keys_call_the_osd() {
         (KEY_PREVIOUSSONG, &PREVIOUS, "XF86AudioPrev"),
     ];
     for (code, call, what) in keys {
-        acts(&mut window, &mut run, &[code], Some(Action::Call(call)), what);
+        acts(
+            &mut window,
+            &mut run,
+            &[code],
+            Some(Action::Call(call)),
+            what,
+        );
     }
     let (mut locker, _lock) = lock_session(&mut run);
     acts(
@@ -13421,19 +13773,31 @@ fn the_volume_and_brightness_keys_call_the_osd() {
 #[test]
 fn the_keyboard_brightness_up_key_calls_the_osd() {
     use crate::session_calls::KEYBOARD_BRIGHTNESS_UP;
-    osd_row(KEY_KBDILLUMUP, &KEYBOARD_BRIGHTNESS_UP, "XF86KbdBrightnessUp");
+    osd_row(
+        KEY_KBDILLUMUP,
+        &KEYBOARD_BRIGHTNESS_UP,
+        "XF86KbdBrightnessUp",
+    );
 }
 
 #[test]
 fn the_keyboard_brightness_down_key_calls_the_osd() {
     use crate::session_calls::KEYBOARD_BRIGHTNESS_DOWN;
-    osd_row(KEY_KBDILLUMDOWN, &KEYBOARD_BRIGHTNESS_DOWN, "XF86KbdBrightnessDown");
+    osd_row(
+        KEY_KBDILLUMDOWN,
+        &KEYBOARD_BRIGHTNESS_DOWN,
+        "XF86KbdBrightnessDown",
+    );
 }
 
 #[test]
 fn the_keyboard_light_key_calls_the_osd() {
     use crate::session_calls::CYCLE_KEYBOARD_BRIGHTNESS;
-    osd_row(KEY_KBDILLUMTOGGLE, &CYCLE_KEYBOARD_BRIGHTNESS, "XF86KbdLightOnOff");
+    osd_row(
+        KEY_KBDILLUMTOGGLE,
+        &CYCLE_KEYBOARD_BRIGHTNESS,
+        "XF86KbdLightOnOff",
+    );
 }
 
 #[test]
@@ -13451,7 +13815,13 @@ fn osd_row(code: u32, call: &'static crate::session_calls::Call, what: &str) {
     use crate::bindings::Action;
     let mut run = Running::start(None);
     let (mut window, _) = focused_window(&mut run);
-    acts(&mut window, &mut run, &[code], Some(Action::Call(call)), what);
+    acts(
+        &mut window,
+        &mut run,
+        &[code],
+        Some(Action::Call(call)),
+        what,
+    );
     let (mut locker, _lock) = lock_session(&mut run);
     reaches(&mut locker, &mut run, &[code], what);
     run.stop();
@@ -13502,7 +13872,10 @@ fn x11_the_satellite_gets_the_standard_globals() {
     assert_eq!(satellite.listed(), standard);
     drop(satellite);
     run.stop();
-    assert!(!wayland.exists(), "the satellite's socket outlives the compositor");
+    assert!(
+        !wayland.exists(),
+        "the satellite's socket outlives the compositor"
+    );
     std::fs::remove_dir_all(&dir).expect("cleanup");
 }
 
@@ -13562,15 +13935,36 @@ fn x11_the_first_client_starts_the_satellite() {
 
     x11.set_read_timeout(Some(TIMEOUT)).expect("timeout");
     let mut byte = [0];
-    assert_eq!(x11.read(&mut byte).expect("read"), 0, "the waiting client stays");
+    assert_eq!(
+        x11.read(&mut byte).expect("read"),
+        0,
+        "the waiting client stays"
+    );
 
-    let first = run.state.x11.as_ref().and_then(|x11| x11.last).expect("started");
+    let first = run
+        .state
+        .x11
+        .as_ref()
+        .and_then(|x11| x11.last)
+        .expect("started");
     let _again = UnixStream::connect(&socket).expect("another X11 client");
     run.until("the satellite starts again", |state| {
-        state.x11.as_ref().is_some_and(|x11| x11.starts == 2 && !x11.running)
+        state
+            .x11
+            .as_ref()
+            .is_some_and(|x11| x11.starts == 2 && !x11.running)
     });
-    let second = run.state.x11.as_ref().and_then(|x11| x11.last).expect("started");
-    assert!(second - first >= crate::xwayland::RESTART, "restarted after {:?}", second - first);
+    let second = run
+        .state
+        .x11
+        .as_ref()
+        .and_then(|x11| x11.last)
+        .expect("started");
+    assert!(
+        second - first >= crate::xwayland::RESTART,
+        "restarted after {:?}",
+        second - first
+    );
     run.stop();
     assert!(!socket.exists(), "the socket outlives the compositor");
     std::fs::remove_dir_all(&dir).expect("cleanup");
@@ -13647,14 +14041,20 @@ fn super_digit_switches_the_workspace() {
     );
     assert_eq!(run.state.active_workspace(&output), Some(list[1]));
     // The last is empty: the keyboard leaves the client before the keys' release.
-    assert_eq!(fires(&mut run, &[KEY_LEFTMETA, KEY_9]), [Action::Workspace(9)]);
+    assert_eq!(
+        fires(&mut run, &[KEY_LEFTMETA, KEY_9]),
+        [Action::Workspace(9)]
+    );
     assert_eq!(
         run.state.active_workspace(&output),
         Some(list[2]),
         "past the last, the last"
     );
     assert!(run.state.activate_workspace(list[0]));
-    assert_eq!(fires(&mut run, &[KEY_LEFTMETA, KEY_0]), [Action::LastWorkspace]);
+    assert_eq!(
+        fires(&mut run, &[KEY_LEFTMETA, KEY_0]),
+        [Action::LastWorkspace]
+    );
     assert_eq!(run.state.active_workspace(&output), Some(list[2]));
     assert_eq!(workspaces_of(&run, 0), list, "switching moves no window");
 
@@ -13836,9 +14236,11 @@ fn leaving_a_workspace_ends_its_popup_grab() {
     run.state.focus(&window);
     grabbing_popup(&mut local, &mut run, &menu.xdg);
     let focus = |state: &State| state.seat.get_keyboard().and_then(|k| k.current_focus());
-    local.pump(&mut run, "the popup's grab takes the keyboard", |_, state| {
-        focus(state).is_some_and(|surface| state.popups.find_popup(&surface).is_some())
-    });
+    local.pump(
+        &mut run,
+        "the popup's grab takes the keyboard",
+        |_, state| focus(state).is_some_and(|surface| state.popups.find_popup(&surface).is_some()),
+    );
     let keyboard = run.state.seat.get_keyboard().expect("a keyboard");
     assert!(keyboard.is_grabbed(), "the popup holds the keyboard");
 
@@ -13851,7 +14253,8 @@ fn leaving_a_workspace_ends_its_popup_grab() {
         run.state
             .space
             .elements()
-            .any(|shown| focus.is_some() && shown.toplevel().map(|t| t.wl_surface()) == focus.as_ref()),
+            .any(|shown| focus.is_some()
+                && shown.toplevel().map(|t| t.wl_surface()) == focus.as_ref()),
         "the keyboard is on a window of the workspace shown"
     );
     run.stop();
@@ -13933,11 +14336,18 @@ fn a_window_dropped_on_another_output_takes_its_workspace() {
         2,
         "an empty workspace follows on the second output"
     );
-    assert_eq!(run.state.space.element_location(&window), Some(area.loc), "where it was dropped");
+    assert_eq!(
+        run.state.space.element_location(&window),
+        Some(area.loc),
+        "where it was dropped"
+    );
 
     let last = *workspaces_of(&run, 0).last().expect("a workspace");
     assert!(run.state.activate_workspace(last));
-    assert!(run.state.space.element_location(&window).is_some(), "still shown");
+    assert!(
+        run.state.space.element_location(&window).is_some(),
+        "still shown"
+    );
     assert_eq!(run.state.output_of_workspace(last), Some(first));
     run.stop();
 }
@@ -13991,7 +14401,10 @@ fn a_popup_of_a_hidden_window_grabs_nothing() {
         }
         let focus = keyboard_focus(&run);
         assert_eq!(
-            focus.as_ref().and_then(|surface| surface.client()).map(|c| c.id()),
+            focus
+                .as_ref()
+                .and_then(|surface| surface.client())
+                .map(|c| c.id()),
             local.id.clone(),
             "a window of the popup's client has the keyboard"
         );
@@ -14030,7 +14443,11 @@ fn minimising_a_window_ends_its_popup_grab() {
         .find(|window| crate::handlers::shown(window))
         .and_then(|window| window.toplevel().map(|t| t.wl_surface().clone()));
     assert!(top.is_some(), "a window is shown");
-    assert_eq!(keyboard_focus(&run), top, "the keyboard is on the window on top");
+    assert_eq!(
+        keyboard_focus(&run),
+        top,
+        "the keyboard is on the window on top"
+    );
     run.stop();
 }
 
@@ -14046,10 +14463,16 @@ fn a_popup_of_a_window_drawing_nothing_grabs_nothing() {
     blank.surface.attach(None, 0, 0);
     blank.surface.commit();
     local.roundtrip(&mut run);
-    assert!(run.state.space.element_location(&window).is_some(), "still in the space");
+    assert!(
+        run.state.space.element_location(&window).is_some(),
+        "still in the space"
+    );
     let focus = keyboard_focus(&run);
     assert_eq!(
-        focus.as_ref().and_then(|surface| surface.client()).map(|c| c.id()),
+        focus
+            .as_ref()
+            .and_then(|surface| surface.client())
+            .map(|c| c.id()),
         local.id.clone(),
         "a window of the popup's client has the keyboard"
     );
@@ -14093,7 +14516,11 @@ fn unplugging_an_output_rehomes_its_workspaces() {
     let within = run.state.space.output_geometry(&first).expect("placed");
     for window in [&shown, &parked] {
         let id = run.state.workspace_of(window).expect("on a workspace");
-        assert_eq!(run.state.output_of_workspace(id), Some(first.clone()), "on the first output");
+        assert_eq!(
+            run.state.output_of_workspace(id),
+            Some(first.clone()),
+            "on the first output"
+        );
         assert!(run.state.activate_workspace(id));
         let geometry = run.state.space.element_geometry(window).expect("shown");
         assert!(within.overlaps(geometry), "on the first output");
@@ -14144,7 +14571,10 @@ fn a_window_fitted_after_a_mode_change_stays_on_its_output() {
     assert!(on_second(&run, &shown), "the shown window is on its output");
     assert_eq!(run.state.workspace_of(&shown), Some(list[0]));
     assert!(run.state.activate_workspace(list[1]));
-    assert!(on_second(&run, &parked), "the parked window comes back on its output");
+    assert!(
+        on_second(&run, &parked),
+        "the parked window comes back on its output"
+    );
     assert_eq!(run.state.workspace_of(&parked), Some(list[1]));
     run.stop();
 }
@@ -14225,12 +14655,22 @@ fn a_window_is_maximised_on_its_output() {
     let id = local.id.clone().expect("an id");
     let window = window_of(&run, &id);
     let (first, second) = (output_at(&run, 0), output_at(&run, 1));
-    let at = run.state.space.output_geometry(&second).expect("placed").loc;
+    let at = run
+        .state
+        .space
+        .output_geometry(&second)
+        .expect("placed")
+        .loc;
     run.state.space.relocate_element(&window, at);
     run.state.settle(&window);
     let list = workspaces_of(&run, 1);
     assert_eq!(run.state.workspace_of(&window), Some(list[0]));
-    let size = run.state.space.output_geometry(&second).expect("placed").size;
+    let size = run
+        .state
+        .space
+        .output_geometry(&second)
+        .expect("placed")
+        .size;
     let edge = at + Point::from((size.w - 20, size.h - 20));
     run.state.space.relocate_element(&window, edge);
 

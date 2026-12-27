@@ -288,10 +288,18 @@ mod tests {
         let caps = held(|m| m.caps_lock = true);
         let before = ui.shortcut(capture).cloned();
         assert_eq!(ui.record_press(9, Keysym::Escape, caps), Some(None));
-        assert_eq!(ui.shortcut(capture).cloned(), before, "Escape still cancels");
+        assert_eq!(
+            ui.shortcut(capture).cloned(),
+            before,
+            "Escape still cancels"
+        );
         ui.activate(capture);
         ui.record_press(37, Keysym::Control_L, caps);
-        ui.record_press(24, Keysym::q, held(|m| (m.ctrl, m.caps_lock) = (true, true)));
+        ui.record_press(
+            24,
+            Keysym::q,
+            held(|m| (m.ctrl, m.caps_lock) = (true, true)),
+        );
         assert_eq!(
             ui.shortcut(capture),
             combination(ctrl(), Some("q")).as_ref()

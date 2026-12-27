@@ -3,7 +3,6 @@
 //! `org.a11y.Status.ScreenReaderEnabled`; 2.61 dropped that property and serves `IsEnabled`
 //! alone, so the key is the one source that Fedora 43 and Fedora 45 both serve.
 
-
 pub use crate::magnifier::SCHEMA;
 pub const KEY: &str = "screen-reader-enabled";
 

@@ -344,7 +344,16 @@ pub async fn notify(proxy: &Proxy<'_>, summary: &str) -> u32 {
     proxy
         .call(
             "Notify",
-            &("app", 0u32, "", summary, "", Vec::<&str>::new(), hints, -1i32),
+            &(
+                "app",
+                0u32,
+                "",
+                summary,
+                "",
+                Vec::<&str>::new(),
+                hints,
+                -1i32,
+            ),
         )
         .await
         .expect("Notify")
