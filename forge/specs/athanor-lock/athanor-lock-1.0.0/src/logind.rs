@@ -110,10 +110,11 @@ pub enum Report {
         preparing_for_sleep: bool,
     },
     /// logind gave the sleep inhibitor that `Call::TakeInhibitor` asked for: the lock now holds
-    /// it (LP4), which its readiness waits for (doc_session.md, SN4).
+    /// it (LP4), which its readiness waits for (doc_session.md, SN4). Or a sleep in progress
+    /// refused a new one while the lock holds the one from before the bus went (LP10).
     Inhibiting,
-    /// logind refused the inhibitor because a sleep is in progress; `PrepareForSleep(false)`
-    /// ends it, and the lock then asks again (LP4).
+    /// logind refused the inhibitor because a sleep is in progress, and the lock holds none;
+    /// `PrepareForSleep(false)` ends it, and the lock then asks again (LP4).
     InhibitorRefused,
     /// A signal of logind, or the end of the thread.
     Event(Event),
@@ -500,6 +501,10 @@ async fn serve(
                     match inhibit(&link.query, &link.manager).await {
                         Ok(held) => {
                             inhibitor.replace(held);
+                            Report::Inhibiting
+                        }
+                        // The sleep waits for the one held: it goes once the lock shows (LP4).
+                        Err(error) if in_progress(&error) && inhibitor.is_some() => {
                             Report::Inhibiting
                         }
                         Err(error) if in_progress(&error) => {

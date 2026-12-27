@@ -339,6 +339,57 @@ fn the_return_reads_logind_again_and_changes_the_inhibitor_in_order() {
     assert!(fake.records.try_recv().is_err());
 }
 
+/// The sleep that refuses the new inhibitor waits for the old one, so the lock says that it holds
+/// one and lets it go once it shows (LP4, LP10).
+#[test]
+fn an_inhibitor_held_through_the_loss_is_let_go_in_a_sleep_that_refuses_a_new_one() {
+    let bus = Bus::start();
+    let fake = Fake::start(
+        &bus,
+        Setup {
+            refuse_in_sleep: true,
+            ..Setup::default()
+        },
+    );
+    let relay = Relay::start(&bus);
+    let mut lock = Lock::at(&relay.address);
+    assert!(matches!(lock.next_but_status(), Report::Ready { .. }));
+    lock.call(Call::TakeInhibitor);
+    assert!(matches!(fake.record(), Record::Inhibit(_)));
+    assert_eq!(lock.next_but_status(), Report::Inhibiting);
+
+    relay.close_all(Way::Closed);
+    assert_eq!(lock.next_but_status(), Report::Event(Event::BusLost));
+    fake.emit(Emit::PrepareForSleep(true));
+    relay.close_all(Way::Open);
+    assert!(matches!(lock.next_but_status(), Report::Ready { .. }));
+    lock.call(Call::TakeInhibitor);
+    assert_eq!(lock.next_but_status(), Report::Inhibiting, "the old one");
+    assert!(matches!(fake.record(), Record::Inhibit(_)));
+    assert!(
+        fake.records.try_recv().is_err(),
+        "held until the lock shows"
+    );
+    lock.call(Call::ReleaseInhibitor);
+    assert_eq!(fake.record(), Record::Released);
+
+    // Refused with none held, then one taken after the sleep, and no other left open.
+    lock.call(Call::TakeInhibitor);
+    assert_eq!(lock.next_but_status(), Report::InhibitorRefused);
+    assert!(matches!(fake.record(), Record::Inhibit(_)));
+    fake.emit(Emit::PrepareForSleep(false));
+    assert_eq!(
+        lock.next_but_status(),
+        Report::Event(Event::PrepareForSleep(false))
+    );
+    lock.call(Call::TakeInhibitor);
+    assert_eq!(lock.next_but_status(), Report::Inhibiting);
+    assert!(matches!(fake.record(), Record::Inhibit(_)));
+    lock.call(Call::ReleaseInhibitor);
+    assert_eq!(fake.record(), Record::Released);
+    assert!(fake.records.try_recv().is_err());
+}
+
 #[test]
 fn the_signals_before_the_loss_come_before_it_in_their_order() {
     let bus = Bus::start();

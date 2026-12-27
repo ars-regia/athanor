@@ -297,6 +297,8 @@ pub struct Setup {
     pub refuse_inhibit: Option<Refusal>,
     /// How many calls of `Inhibit` are refused before one is accepted.
     pub refuse_inhibits: u32,
+    /// `Inhibit` is refused while a sleep is announced, as logind refuses it.
+    pub refuse_in_sleep: bool,
     /// How many calls of `Inhibit` are given an inhibitor only after the lock's `ASK` is over.
     pub late_inhibits: u32,
     /// How many calls of `SetLockedHint` are refused before one is accepted.
@@ -315,6 +317,7 @@ impl Default for Setup {
             preparing_for_sleep: false,
             refuse_inhibit: None,
             refuse_inhibits: 0,
+            refuse_in_sleep: false,
             late_inhibits: 0,
             refuse_hints: 0,
             hold_hints: None,
@@ -334,6 +337,7 @@ struct Manager {
     preparing_for_sleep: bool,
     refuse: Option<Refusal>,
     refusals: AtomicU32,
+    refuse_in_sleep: bool,
     late: AtomicU32,
     records: Sender<Record>,
 }
@@ -352,6 +356,9 @@ impl Manager {
             .expect("record");
         if let Some(refusal) = &self.refuse {
             return Err(refusal.clone());
+        }
+        if self.refuse_in_sleep && self.preparing_for_sleep {
+            return Err(Refusal::OperationInProgress("asleep".into()));
         }
         if one_less(&self.refusals) {
             return Err(Refusal::AccessDenied("refused by the test".into()));
@@ -456,6 +463,7 @@ async fn serve(address: &str, setup: Setup, records: Sender<Record>) -> zbus::Co
                 preparing_for_sleep: setup.preparing_for_sleep,
                 refuse: setup.refuse_inhibit,
                 refusals: setup.refuse_inhibits.into(),
+                refuse_in_sleep: setup.refuse_in_sleep,
                 late: setup.late_inhibits.into(),
                 records: records.clone(),
             },

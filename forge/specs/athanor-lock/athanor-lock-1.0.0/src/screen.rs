@@ -2352,6 +2352,29 @@ mod tests {
     }
 
     #[test]
+    fn an_inhibitor_kept_through_the_loss_goes_once_the_lock_is_drawn() {
+        for (answer, goes) in [(Report::Inhibiting, 1), (Report::InhibitorRefused, 0)] {
+            let mut rig = Rig::new(unreachable());
+            rig.report(ready(false));
+            rig.report(lost());
+            rig.report(Report::Ready {
+                locked_hint: false,
+                preparing_for_sleep: true,
+            });
+            rig.report(answer);
+            rig.open(1);
+            rig.screen.locked(&mut rig.shell);
+            let release = |calls: Vec<Call>| {
+                let released = |call: &&Call| **call == Call::ReleaseInhibitor;
+                calls.iter().filter(released).count()
+            };
+            assert_eq!(release(rig.calls()), 0, "not drawn yet");
+            rig.screen.drawn(&mut rig.shell, 1);
+            assert_eq!(release(rig.calls()), goes);
+        }
+    }
+
+    #[test]
     fn the_inhibitor_goes_once_every_surface_is_drawn_before_sleep() {
         let mut rig = Rig::new(unreachable());
         rig.report(ready(false));
