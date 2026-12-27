@@ -23,6 +23,7 @@ PRESET = PACKAGE / "SOURCES/usr/lib/systemd/system-preset/80-athanor-system.pres
 
 SEAT = "/org/freedesktop/login1/seat/seat0"
 LOGIND = "/org/freedesktop/systemd1/unit/systemd_2dlogind_2eservice"
+DAEMON = "/org/freedesktop/systemd1/unit/usbguard_2eservice"
 STARTED = 1000  # logind's start; the sessions below are created after it
 UNLOCKED = {
     "Id": "3",
@@ -35,8 +36,25 @@ UNLOCKED = {
 LOCKED = {**UNLOCKED, "LockedHint": True}
 GREETER = {**UNLOCKED, "Class": "greeter"}
 
-# The daemon: a value in a file. `ignore-VALUE` takes a value and keeps the old one,
-# `refuse-VALUE` fails on it.
+
+def device(port, interfaces, name="Device", serial="", digest="aaaa="):
+    """A device as `usbguard list-devices` prints it, without its number and target."""
+    return (
+        f'id 1234:5678 serial "{serial}" name "{name}" hash "{digest}" parent-hash "pppp=" '
+        f'via-port "{port}" with-interface {interfaces} with-connect-type "hotplug"'
+    )
+
+
+KEYBOARD = device("1-2", "{ 03:01:01 03:00:00 }")
+MOUSE = device("1-3", "03:01:02", name="Mouse")
+STICK = device("1-4", "08:06:50", name="Stick")
+# A monitor with two hubs, the keyboard behind both.
+OUTER = device("3-1", "09:00:00", name="Outer hub")
+INNER = device("3-1.2", "{ 09:00:01 09:00:02 }", name="Inner hub")
+BEHIND = device("3-1.2.4", "03:01:01", name="Keyboard of the monitor")
+
+# The daemon: a value in a file, and the connected devices in another. `ignore-VALUE` takes a
+# value and keeps the old one, `refuse-VALUE` fails on it; `refuse-allow` fails an allow-device.
 STUB = """#!/bin/sh
 cd "{work}" || exit 9
 echo "$*" >> log
@@ -46,6 +64,11 @@ case "$1 $2" in
     [ -e "ignore-$3" ] || echo "$3" > value
     ;;
 "get-parameter InsertedDevicePolicy") cat value ;;
+"list-devices ") cat devices ;;
+"allow-device "*)
+    [ ! -e refuse-allow ] || exit 1
+    sed -i "s/^$2: block /$2: allow /" devices
+    ;;
 *) exit 8 ;;
 esac
 """
@@ -71,6 +94,8 @@ class Policy(unittest.TestCase):
         stub.write_text(STUB.format(work=self.work))
         stub.chmod(0o755)
         self.value("apply-policy")
+        self.plug()
+        self.daemon = STARTED
         self.module = load()
         self.module.USBGUARD = str(stub)
 
@@ -84,11 +109,29 @@ class Policy(unittest.TestCase):
         path = self.work / "log"
         return path.read_text().splitlines() if path.exists() else []
 
-    def run_main(self, *states):
+    def plug(self, *devices):
+        """The devices now connected, each a number, a target and a rule."""
+        lines = [f"{number}: {target} {rule}\n" for number, target, rule in devices]
+        (self.work / "devices").write_text("".join(lines))
+
+    def replug(self, *steps):
+        """main() through `steps`, each a state of run_main() and the devices then connected.
+        Returns the numbers of the devices that were allowed."""
+        devices = [plugged for _, plugged in steps]
+        self.plug(*devices[0])
+        after = iter(devices[1:])
+        _, seen, stderr = self.run_main(
+            *(state for state, _ in steps), then=lambda: self.plug(*next(after))
+        )
+        self.assertEqual(len(seen), len(steps), stderr)
+        return [int(line.split()[1]) for line in self.log() if "allow-device" in line]
+
+    def run_main(self, *states, then=lambda: None):
         """main() while logind goes through `states`, each the properties of seat0's active
         session, None for no session, or an exception for a call that fails; or a pair of one
         and logind's start, a list for one start per read. Returns the exit status, the
-        parameter after each state, and what was logged."""
+        parameter after each state, and what was logged. then() runs before every state but the
+        first."""
         states = [s if isinstance(s, tuple) else (s, STARTED) for s in states]
         seen = []
         self.opening = []
@@ -100,10 +143,10 @@ class Policy(unittest.TestCase):
             if isinstance(state, Exception):
                 raise state
             if name == "org.freedesktop.systemd1":
+                self.assertIn(path, (LOGIND, DAEMON))
                 self.assertEqual(
-                    (path, method, args),
+                    (method, args),
                     (
-                        LOGIND,
                         "Get",
                         (
                             "org.freedesktop.systemd1.Service",
@@ -111,6 +154,8 @@ class Policy(unittest.TestCase):
                         ),
                     ),
                 )
+                if path == DAEMON:
+                    return (self.daemon,)
                 return (started.pop(0) if isinstance(started, list) else started,)
             self.assertEqual(name, "org.freedesktop.login1")
             if method == "GetSeat":
@@ -134,6 +179,7 @@ class Policy(unittest.TestCase):
             states.pop(0)
             if not states:
                 raise Ended
+            then()
 
         self.module.connect = lambda: (call, wait)
         stderr = io.StringIO()
@@ -308,6 +354,169 @@ class Policy(unittest.TestCase):
                     ],
                 )
 
+    def test_a_keyboard_that_comes_back_while_locked_is_allowed(self):
+        allowed = self.replug(
+            (UNLOCKED, [(7, "allow", KEYBOARD)]),
+            (LOCKED, [(7, "allow", KEYBOARD)]),
+            (LOCKED, []),
+            (LOCKED, [(9, "block", KEYBOARD)]),
+            (LOCKED, [(9, "allow", KEYBOARD)]),
+            (LOCKED, [(12, "block", KEYBOARD)]),
+        )
+        self.assertEqual(allowed, [9, 12])
+        self.assertEqual(self.value(), "block")
+        # For this connection only: no permanent decision, no rule.
+        self.assertIn("allow-device 9", self.log())
+        self.assertNotIn("rule", " ".join(self.log()))
+
+    def test_a_device_that_differs_from_the_keyboard_stays_blocked(self):
+        interfaces = "{ 03:01:01 03:00:00 }"
+        for what, other in (
+            ("port", device("1-5", interfaces)),
+            ("name", device("1-2", interfaces, name="Other")),
+            ("serial", device("1-2", interfaces, serial="1")),
+            ("hash", device("1-2", interfaces, digest="bbbb=")),
+            ("interfaces", device("1-2", "{ 03:01:01 08:06:50 }")),
+        ):
+            with self.subTest(what):
+                allowed = self.replug(
+                    (UNLOCKED, [(7, "allow", KEYBOARD)]),
+                    (LOCKED, [(7, "allow", KEYBOARD)]),
+                    (LOCKED, [(9, "block", other)]),
+                )
+                self.assertEqual(allowed, [])
+
+    def test_a_keyboard_that_was_blocked_at_the_lock_stays_blocked(self):
+        allowed = self.replug(
+            (UNLOCKED, [(7, "block", KEYBOARD)]),
+            (LOCKED, [(7, "block", KEYBOARD)]),
+            (LOCKED, [(9, "block", KEYBOARD)]),
+        )
+        self.assertEqual(allowed, [])
+
+    def test_a_device_that_is_no_keyboard_stays_blocked(self):
+        # The last one writes a keyboard's interface, and a port, in its name.
+        forged = device("1-6", "03:01:02", name='x\\" with-interface 03:01:01 \\"y')
+        for rule in (MOUSE, STICK, OUTER, forged):
+            with self.subTest(rule):
+                allowed = self.replug(
+                    (UNLOCKED, [(7, "allow", rule), (8, "allow", KEYBOARD)]),
+                    (LOCKED, [(7, "allow", rule), (8, "allow", KEYBOARD)]),
+                    (LOCKED, [(9, "block", rule), (8, "allow", KEYBOARD)]),
+                )
+                self.assertEqual(allowed, [])
+
+    def test_the_hubs_of_a_keyboard_come_back_and_what_else_they_hold_does_not(self):
+        beside = device("3-1.3", "03:01:02", name="Mouse of the monitor")
+        near = device("3-10", "09:00:00", name="Another hub")
+        held = [
+            (1, "allow", OUTER),
+            (2, "allow", INNER),
+            (3, "allow", BEHIND),
+            (4, "allow", beside),
+            (5, "allow", near),
+        ]
+        allowed = self.replug(
+            (UNLOCKED, held),
+            (LOCKED, held),
+            (LOCKED, [(11, "block", OUTER), (15, "block", near)]),
+            (
+                LOCKED,
+                [
+                    (11, "allow", OUTER),
+                    (12, "block", INNER),
+                    (14, "block", beside),
+                    (15, "block", near),
+                ],
+            ),
+            (LOCKED, [(12, "allow", INNER), (13, "block", BEHIND)]),
+        )
+        self.assertEqual(allowed, [11, 12, 13])
+
+    def test_the_keyboards_are_forgotten_when_the_lock_is_no_longer_the_same(self):
+        other = {**LOCKED, "Id": "5", "TimestampMonotonic": 2500}
+        for what, between in (
+            ("unlock", UNLOCKED),
+            ("greeter", GREETER),
+            ("no session", None),
+            ("seat switch", {**LOCKED, "Active": False, "State": "online"}),
+            ("another session", other),
+            ("logind restarted", (LOCKED, 1500)),
+        ):
+            with self.subTest(what):
+                allowed = self.replug(
+                    (UNLOCKED, [(7, "allow", KEYBOARD)]),
+                    (LOCKED, [(7, "allow", KEYBOARD)]),
+                    (between, []),
+                    (LOCKED, []),
+                    (LOCKED, [(9, "block", KEYBOARD)]),
+                )
+                self.assertEqual(allowed, [])
+
+    def test_a_restart_of_usbguard_forgets_the_keyboards(self):
+        self.plug((7, "allow", KEYBOARD))
+        steps = iter(range(3))
+
+        def then():
+            if next(steps) == 1:
+                self.daemon = 5000
+                self.plug((3, "block", KEYBOARD))
+
+        self.run_main(UNLOCKED, LOCKED, LOCKED, LOCKED, then=then)
+        self.assertNotIn("allow-device 3", self.log())
+
+    def test_a_service_that_starts_while_locked_allows_nothing(self):
+        allowed = self.replug(
+            (LOCKED, [(7, "allow", KEYBOARD)]), (LOCKED, [(9, "block", KEYBOARD)])
+        )
+        self.assertEqual(allowed, [])
+
+    def test_the_keyboards_are_listed_after_block_is_set(self):
+        self.replug((UNLOCKED, []), (LOCKED, []))
+        # Before the two lines of the block that ends main().
+        self.assertEqual(
+            self.log()[-5:-2],
+            [
+                "set-parameter InsertedDevicePolicy block",
+                "get-parameter InsertedDevicePolicy",
+                "list-devices",
+            ],
+        )
+
+    def test_a_list_that_cannot_be_read_allows_nothing_and_ends_with_an_error(self):
+        self.plug((7, "allow", KEYBOARD))
+
+        def then():
+            # A name with a line break: the second line would pass for the keyboard.
+            path = self.work / "devices"
+            path.write_text(f'8: block id 1:2 name "x\n9: block {KEYBOARD}\n"\n')
+
+        states = [UNLOCKED, LOCKED, LOCKED]
+        changes = iter((lambda: None, then))
+        status, _, stderr = self.run_main(*states, then=lambda: next(changes)())
+        self.assertEqual((status, self.value()), (1, "block"))
+        self.assertIn("list-devices", stderr)
+        self.assertNotIn("allow-device", " ".join(self.log()))
+
+    def test_a_keyboard_that_leaves_before_it_is_allowed_is_allowed_the_next_time(self):
+        self.plug((7, "allow", KEYBOARD))
+        refuse = self.work / "refuse-allow"
+
+        def leaves():
+            self.plug((9, "block", KEYBOARD))
+            refuse.touch()
+
+        def returns():
+            self.plug((10, "block", KEYBOARD))
+            refuse.unlink()
+
+        changes = iter((lambda: None, leaves, returns))
+        _, seen, stderr = self.run_main(
+            UNLOCKED, LOCKED, LOCKED, LOCKED, then=lambda: next(changes)()
+        )
+        self.assertEqual(seen, ["apply-policy", "block", "block", "block"], stderr)
+        self.assertEqual(self.log()[-3], "allow-device 10")
+
     def test_a_usbguard_that_hangs_ends_with_an_error(self):
         stub = self.work / "usbguard"
         stub.write_text("#!/bin/sh\nexec sleep 30\n")
@@ -323,6 +532,7 @@ class Wait(unittest.TestCase):
     def connect(self, flood):
         self.passes = 0
         self.subscribed = []
+        self.signals = []
         self.timers = []
 
         def iteration(_may_block):
@@ -343,9 +553,11 @@ class Wait(unittest.TestCase):
             source.destroy = self.timers.clear
             return source
 
-        bus = SimpleNamespace(
-            signal_subscribe=lambda *args: self.subscribed.append(args[-1])
-        )
+        def signal_subscribe(*args):
+            self.signals.append(args[:3])
+            self.subscribed.append(args[-1])
+
+        bus = SimpleNamespace(signal_subscribe=signal_subscribe)
         repository = SimpleNamespace(
             Gio=SimpleNamespace(
                 bus_get_sync=lambda *_: bus,
@@ -377,6 +589,14 @@ class Wait(unittest.TestCase):
         self.subscribed[0]()
         wait(opening=False)
         self.assertEqual(self.passes, 0)
+
+    def test_a_device_usbguard_has_decided_on_ends_the_wait(self):
+        # Only this signal of usbguard's: one for a parameter would answer our own writes for ever.
+        self.connect(flood=False)
+        self.assertEqual(
+            [signal for signal in self.signals if signal[0] == "org.usbguard1"],
+            [("org.usbguard1", "org.usbguard.Devices1", "DevicePolicyApplied")],
+        )
 
     def test_an_opening_session_ends_the_wait_without_a_signal(self):
         wait = self.connect(flood=False)

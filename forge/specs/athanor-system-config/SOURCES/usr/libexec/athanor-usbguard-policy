@@ -9,8 +9,14 @@ status 1; systemd starts it again, and it sets block first.
 logind does not save LockedHint: one that restarts at the lock says false. So false counts only
 for a session created under the running logind, or one this process has seen locked under it. A
 logind that restarts in an unlocked session thus leaves block until the next lock and unlock.
+
+A keyboard whose cable moves while locked would stay blocked, with nothing left to type the
+password on. So the keyboards allowed when the lock begins, and the hubs between them and the
+computer, are allowed again when they come back the same on the same port: for that connection, by
+no rule, and until the lock ends or this process, usbguard or logind restarts.
 """
 
+import re
 import subprocess
 import sys
 
@@ -23,7 +29,15 @@ TIMEOUT = 5  # seconds, for each usbguard run and each D-Bus call
 LOGIN1 = "org.freedesktop.login1"
 SYSTEMD1 = "org.freedesktop.systemd1"
 LOGIND_UNIT = "/org/freedesktop/systemd1/unit/systemd_2dlogind_2eservice"
+USBGUARD_UNIT = "/org/freedesktop/systemd1/unit/usbguard_2eservice"
 PROPERTIES = "org.freedesktop.DBus.Properties"
+
+# A line of `usbguard list-devices`: a number, a target and the device's rule, whose quoted
+# strings the device chooses. A line that is not whole, as one cut by a name, matches nothing.
+DEVICE = re.compile(r'(\d+): (allow|block|reject) ((?:[^"\\]|"(?:[^"\\]|\\.)*")*)')
+WORD = re.compile(r'"(?:[^"\\]|\\.)*"|[^\s"]+')
+# The interface of a boot keyboard, which wireless receivers have too.
+KEYBOARD = "03:01:01"
 
 
 def usbguard(*args):
@@ -45,11 +59,53 @@ def set_policy(value):
         raise RuntimeError(f"{PARAMETER} is {found!r} after setting {value}")
 
 
-def logind_start(call):
-    """When the running logind was started, on the clock of a session's TimestampMonotonic."""
+def devices():
+    """The number, the target and the rule of every connected device."""
+    found = []
+    for line in filter(None, usbguard("list-devices").split("\n")):
+        device = DEVICE.fullmatch(line)
+        if not device:
+            raise RuntimeError(f"usbguard list-devices printed {line!r}")
+        found.append(device.groups())
+    return found
+
+
+def keyboards():
+    """The rules of the allowed keyboards and of the hubs between them and the computer. A rule
+    holds the port, the name, the serial number, the hash and the interfaces."""
+    ports, typing = {}, []
+    for _, target, rule in devices():
+        words = WORD.findall(rule)
+        port = dict(zip(words, words[1:])).get("via-port", "").strip('"')
+        if target != "allow" or not port:
+            continue
+        ports[port] = rule
+        if KEYBOARD in words:
+            typing.append(port)
+    # The hub on port 3-1 holds the ports 3-1.1, 3-1.2 and so on.
+    return {
+        rule
+        for port, rule in ports.items()
+        if any(port == own or own.startswith(f"{port}.") for own in typing)
+    }
+
+
+def allow_again(kept):
+    for number, target, rule in devices():
+        if target == "block" and rule in kept:
+            try:
+                usbguard("allow-device", number)
+            except subprocess.CalledProcessError as error:
+                # It has left again: it is read again when it comes back.
+                print(f"<4>{error!r}", file=sys.stderr, flush=True)
+
+
+def start_of(call, unit):
+    """When the unit's running process was started, on the clock of a session's
+    TimestampMonotonic."""
     (started,) = call(
         SYSTEMD1,
-        LOGIND_UNIT,
+        unit,
         PROPERTIES,
         "Get",
         f"{SYSTEMD1}.Service",
@@ -75,9 +131,18 @@ def active_session(call):
 def read(call):
     """The active session and the start of the logind that described it. No session when logind
     restarted meanwhile: its new name on the bus ends the next wait."""
-    started = logind_start(call)
+    started = start_of(call, LOGIND_UNIT)
     session = active_session(call)
-    return (session, started) if logind_start(call) == started else ({}, started)
+    same = start_of(call, LOGIND_UNIT) == started
+    return (session if same else {}, started)
+
+
+def in_use(session):
+    return (
+        session.get("Class") == "user"
+        and session.get("State") == "active"
+        and session.get("Active") is True
+    )
 
 
 def policy_for(session, started, locked):
@@ -92,9 +157,7 @@ def policy_for(session, started, locked):
     if session.get("LockedHint") is True:
         locked.add(key)
     unlocked = (
-        session.get("Class") == "user"
-        and session.get("State") == "active"
-        and session.get("Active") is True
+        in_use(session)
         and session.get("LockedHint") is False
         and (created >= started or key in locked)
     )
@@ -102,7 +165,8 @@ def policy_for(session, started, locked):
 
 
 def connect():
-    """(call, wait) on the system bus: call a method, and wait until logind signals."""
+    """(call, wait) on the system bus: call a method, and wait until logind signals, or usbguard
+    has decided on a device."""
     # Imported here: a gi that does not load must not come before the first block.
     from gi.repository import Gio, GLib
 
@@ -154,6 +218,16 @@ def connect():
         none,
         signalled,
     )
+    # Not every signal of usbguard's: one for a parameter would answer our own writes for ever.
+    bus.signal_subscribe(
+        "org.usbguard1",
+        "org.usbguard.Devices1",
+        "DevicePolicyApplied",
+        None,
+        None,
+        none,
+        signalled,
+    )
     return call, wait
 
 
@@ -161,9 +235,24 @@ def follow():
     set_policy(BLOCK)
     call, wait = connect()
     locked = set()
+    # The session seen unlocked, then locked without a break, and what may come back to it.
+    held, kept = None, None
     while True:
+        daemon = start_of(call, USBGUARD_UNIT)
         session, started = read(call)
-        set_policy(policy_for(session, started, locked))
+        policy = policy_for(session, started, locked)
+        set_policy(policy)
+        key = (daemon, started, session.get("Id"), session.get("TimestampMonotonic"))
+        if policy == APPLY:
+            held, kept = key, None
+        elif (
+            key != held or not in_use(session) or session.get("LockedHint") is not True
+        ):
+            held, kept = None, None
+        elif kept is None:
+            kept = keyboards()
+        elif kept:
+            allow_again(kept)
         wait(opening=session.get("State") == "opening")
 
 
