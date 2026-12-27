@@ -19,9 +19,12 @@
 //! of stream (LP10).
 //!
 //! While the system bus is away, Enter starts no attempt: the card says so and the text stays,
-//! 30 s from that Enter or from a later key that changed it. The clocks then stand in for
-//! logind's word of a sleep, read before each key, report and answer of the helper and once a
-//! second. At the return the session is locked, whatever happened meanwhile (LP10).
+//! 30 s from that Enter or from a later key that changed it. At the return the session is
+//! locked, whatever happened meanwhile (LP10).
+//!
+//! The clocks show a sleep before logind's word of it, which may come late and, without the bus,
+//! does not come: they are read before each key, report and answer of the helper while the
+//! session is locked or the bus away, and once a second too while it is away (LP4, LP10).
 //!
 //! The chip switches to the seat's next layout group, and a layout the compositor names anew is
 //! announced politely; the lock restores at unlock the group active at the lock's request
@@ -186,7 +189,7 @@ impl Default for Clock {
 /// read between two reads of the other, and the time between those two is the error.
 type Asleep = Box<dyn Fn() -> Option<(Duration, Duration)>>;
 
-/// The sleeps the clocks show, for the time when logind cannot announce them (LP4, LP10).
+/// The sleeps the clocks show, which logind may announce late or not at all (LP4, LP10).
 struct Sleeps {
     read: Asleep,
     /// The most the machine had slept when last asked; `None` when the clocks could not be read.
@@ -545,7 +548,7 @@ impl<S: Copy + Eq> Screen<S> {
         }
     }
 
-    /// Tells the machine of a sleep the clocks show and logind did not announce (LP4, LP10).
+    /// Tells the machine of a sleep the clocks show and logind has not announced (LP4, LP10).
     fn look_for_a_sleep<C: Compositor<Surface = S>>(&mut self, shell: &mut C) {
         if self.sleeps.slept() {
             self.handle(shell, Event::Slept);
@@ -553,9 +556,10 @@ impl<S: Copy + Eq> Screen<S> {
     }
 
     /// Takes from the field a text that a sleep or its own time has ended, before any key, any
-    /// report or any answer of the helper acts on it (LP10).
+    /// report or any answer of the helper acts on it (LP4, LP10). With the bus there, a sleep
+    /// locks no unlocked session here: logind's word of it does.
     fn expire<C: Compositor<Surface = S>>(&mut self, shell: &mut C, now: Instant) {
-        if self.is_away() {
+        if self.is_away() || self.machine.as_ref().is_some_and(Machine::is_locked) {
             self.look_for_a_sleep(shell);
         }
         if self.kept.is_some_and(|at| at <= now) {
@@ -2760,6 +2764,81 @@ mod tests {
         rig.report(lost());
         rig.screen.turn(&mut rig.shell, Instant::now());
         assert_eq!(typed(&rig), "hunter2");
+    }
+
+    #[test]
+    fn a_sleep_logind_has_not_told_yet_leaves_enter_nothing_to_submit() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        let clocks = clocks(&mut rig);
+        type_only(&mut rig, "hunter2");
+        clocks.set((9_000, 9_001));
+        enter(&mut rig);
+        assert!(rig.screen.attempt.is_none());
+        let refused = listener.accept().map(|_| ()).map_err(|error| error.kind());
+        assert_eq!(refused, Err(ErrorKind::WouldBlock), "no connection");
+        assert_eq!((typed(&rig).as_str(), rig.notice().as_str()), ("", ""));
+    }
+
+    #[test]
+    fn a_sleep_logind_has_not_told_yet_comes_before_the_helpers_answer() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        let clocks = clocks(&mut rig);
+        let mut stream = answered(&mut rig, &listener);
+        stream.write_all(b"SUCCESS\n").expect("verdict");
+        clocks.set((9_000, 9_001));
+        rig.until_answered();
+        assert_eq!(rig.shell.unlocks, 0);
+        rig.after_floor();
+        assert!(takes_input(&rig));
+    }
+
+    #[test]
+    fn a_sleep_the_clocks_show_locks_no_unlocked_session_while_the_bus_is_there() {
+        let mut rig = Rig::new(unreachable());
+        let clocks = clocks(&mut rig);
+        rig.report(ready(false));
+        clocks.set((9_000, 9_001));
+        rig.screen.turn(&mut rig.shell, Instant::now());
+        rig.report(Report::Status(Status::default()));
+        assert_eq!(rig.shell.locks, 0);
+    }
+
+    #[test]
+    fn a_text_typed_after_the_resume_stays_and_opens_the_session() {
+        // The sleep comes before the lock, unannounced; logind tells of it before the text; or
+        // logind has not told of it yet.
+        for sleep in ["before the lock", "announced", "not told yet"] {
+            let (socket, listener) = listening();
+            let mut rig = Rig::new(socket);
+            let clocks = clocks(&mut rig);
+            rig.report(ready(false));
+            if sleep == "before the lock" {
+                clocks.set((9_000, 9_001));
+            }
+            rig.report(Report::Event(Event::Lock));
+            rig.open(1);
+            rig.screen.locked(&mut rig.shell);
+            if sleep == "announced" {
+                rig.report(Report::Event(Event::PrepareForSleep(true)));
+                clocks.set((9_000, 9_001));
+                rig.report(Report::Event(Event::PrepareForSleep(false)));
+            }
+            if sleep == "not told yet" {
+                clocks.set((9_000, 9_001));
+            }
+            // The first key finds the field empty.
+            arrow(&mut rig);
+            type_only(&mut rig, "hunter2");
+            arrow(&mut rig);
+            rig.screen.turn(&mut rig.shell, Instant::now());
+            assert_eq!(typed(&rig), "hunter2", "{sleep}");
+            let mut stream = answered(&mut rig, &listener);
+            stream.write_all(b"SUCCESS\n").expect("verdict");
+            rig.until_answered();
+            assert_eq!(rig.shell.unlocks, 1, "{sleep}");
+        }
     }
 
     #[test]
