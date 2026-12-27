@@ -98,7 +98,7 @@ pub enum Event {
     BusLost,
     /// The system bus and logind are back, on new connections (LP10).
     BusBack,
-    /// The clocks show a sleep that logind could not announce, already over (LP4, LP10).
+    /// The clocks show a sleep that logind has not announced, already over (LP4, LP10).
     Slept,
     /// The compositor confirmed the lock (`Application::locked`).
     Locked,
