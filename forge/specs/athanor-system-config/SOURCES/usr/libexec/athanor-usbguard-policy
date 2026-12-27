@@ -71,10 +71,12 @@ def devices():
 
 
 def keyboards():
-    """The rules of the allowed keyboards and of the hubs between them and the computer. A rule
-    holds the port, the name, the serial number, the hash and the interfaces."""
-    ports, typing = {}, []
-    for _, target, rule in devices():
+    """The rules of the allowed keyboards and of the hubs between them and the computer, and the
+    numbers of every connected device. A rule holds the port, the name, the serial number, the
+    hash and the interfaces; a number is of one connection."""
+    ports, typing, numbers = {}, [], set()
+    for number, target, rule in devices():
+        numbers.add(number)
         words = WORD.findall(rule)
         port = dict(zip(words, words[1:])).get("via-port", "").strip('"')
         if target != "allow" or not port:
@@ -83,16 +85,22 @@ def keyboards():
         if KEYBOARD in words:
             typing.append(port)
     # The hub on port 3-1 holds the ports 3-1.1, 3-1.2 and so on.
-    return {
+    rules = {
         rule
         for port, rule in ports.items()
         if any(port == own or own.startswith(f"{port}.") for own in typing)
     }
+    return rules, numbers
 
 
-def allow_again(kept):
+def allow_again(kept, settled):
+    """Allow the connections that came back. A number in `settled` was connected at the lock or
+    has been allowed since: if it is blocked, a person blocked it. A number joins it only once it
+    is listed allowed, since usbguard lists a device before it blocks it, and would undo ours."""
     for number, target, rule in devices():
-        if target == "block" and rule in kept:
+        if target == "allow":
+            settled.add(number)
+        elif target == "block" and rule in kept and number not in settled:
             try:
                 usbguard("allow-device", number)
             except subprocess.CalledProcessError as error:
@@ -236,7 +244,7 @@ def follow():
     call, wait = connect()
     locked = set()
     # The session seen unlocked, then locked without a break, and what may come back to it.
-    held, kept = None, None
+    held, kept, settled = None, None, None
     while True:
         daemon = start_of(call, USBGUARD_UNIT)
         session, started = read(call)
@@ -250,9 +258,9 @@ def follow():
         ):
             held, kept = None, None
         elif kept is None:
-            kept = keyboards()
+            kept, settled = keyboards()
         elif kept:
-            allow_again(kept)
+            allow_again(kept, settled)
         wait(opening=session.get("State") == "opening")
 
 

@@ -396,7 +396,11 @@ class Policy(unittest.TestCase):
 
     def test_a_device_that_is_no_keyboard_stays_blocked(self):
         # The last one writes a keyboard's interface, and a port, in its name.
-        forged = device("1-6", "03:01:02", name='x\\" with-interface 03:01:01 \\"y')
+        forged = device(
+            "1-6",
+            "03:01:02",
+            name='x\\" via-port \\"1-2\\" with-interface 03:01:01 \\"y',
+        )
         for rule in (MOUSE, STICK, OUTER, forged):
             with self.subTest(rule):
                 allowed = self.replug(
@@ -432,6 +436,49 @@ class Policy(unittest.TestCase):
             (LOCKED, [(12, "allow", INNER), (13, "block", BEHIND)]),
         )
         self.assertEqual(allowed, [11, 12, 13])
+
+    def test_a_keyboard_that_keeps_coming_back_is_allowed_each_time(self):
+        for rules in ([KEYBOARD], [OUTER, INNER, BEHIND]):
+            with self.subTest(len(rules)):
+                held = [(n, "allow", rule) for n, rule in enumerate(rules, 1)]
+                steps, expected = [(UNLOCKED, held), (LOCKED, held)], []
+                for turn in (10, 20, 30):
+                    back = [(turn + n, rule) for n, _, rule in held]
+                    expected += [n for n, _ in back]
+                    steps += [
+                        (LOCKED, []),
+                        (LOCKED, [(n, "block", rule) for n, rule in back]),
+                        (LOCKED, [(n, "allow", rule) for n, rule in back]),
+                    ]
+                (self.work / "log").unlink(missing_ok=True)
+                self.assertEqual(self.replug(*steps), expected)
+
+    def test_a_keyboard_blocked_where_it_is_stays_blocked(self):
+        for what, held in (("keyboard", [KEYBOARD]), ("hub", [OUTER, INNER, BEHIND])):
+            with self.subTest(what):
+                rest = [(n, "allow", rule) for n, rule in enumerate(held[1:], 2)]
+                (self.work / "log").unlink(missing_ok=True)
+                allowed = self.replug(
+                    (UNLOCKED, [(1, "allow", held[0]), *rest]),
+                    (LOCKED, [(1, "allow", held[0]), *rest]),
+                    (LOCKED, [(1, "block", held[0]), *rest]),
+                    # Back once, then blocked again by an administrator.
+                    (LOCKED, [(9, "block", held[0])]),
+                    (LOCKED, [(9, "allow", held[0])]),
+                    (LOCKED, [(9, "block", held[0])]),
+                )
+                self.assertEqual(allowed, [9])
+
+    def test_a_block_that_comes_after_the_allowance_does_not_last(self):
+        # usbguard lists a device before it decides on it: its block can undo ours.
+        allowed = self.replug(
+            (UNLOCKED, [(7, "allow", KEYBOARD)]),
+            (LOCKED, [(7, "allow", KEYBOARD)]),
+            (LOCKED, [(9, "block", KEYBOARD)]),
+            (LOCKED, [(9, "block", KEYBOARD)]),
+            (LOCKED, [(9, "allow", KEYBOARD)]),
+        )
+        self.assertEqual(allowed, [9, 9])
 
     def test_the_keyboards_are_forgotten_when_the_lock_is_no_longer_the_same(self):
         other = {**LOCKED, "Id": "5", "TimestampMonotonic": 2500}
