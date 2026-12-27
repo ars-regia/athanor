@@ -38,8 +38,6 @@ use crate::ui::look;
 const NAME: &str = "org.freedesktop.Notifications";
 use athanor_bus_api::notifications1::{INTERFACE, PATH};
 const TIMEOUT_MS: i32 = 5000;
-/// A `List` that failed for another reason than a refusal (a slow daemon at session start)
-/// is asked once more after this.
 /// A `ReportFullscreen` that failed is sent again after `REPORT_RETRY`, and from the
 /// `REPORT_TRIES`th failure in a row after `REPORT_SLOW_RETRY`: never to stop, since the daemon
 /// may still hold the silence of a window that has closed.
@@ -143,6 +141,8 @@ struct Service {
     asking: Asking,
     /// The last change the daemon refused, in words, until the list closes.
     failed: RefCell<Option<String>>,
+    /// `failed` is not yet read to a screen reader: it is read once, not at every rebuild.
+    unread: Cell<bool>,
     early: RefCell<VecDeque<(String, glib::Variant)>>,
     held: RefCell<Held>,
     /// Bumped whenever `held` changes: the cards drawn from it are drawn again.
@@ -215,6 +215,7 @@ impl Service {
                 generation: Cell::new(0),
                 asking: Asking::default(),
                 failed: RefCell::default(),
+                unread: Cell::default(),
                 early: RefCell::new(VecDeque::new()),
                 held: RefCell::new(Held::default()),
                 revision: Cell::new(0),
@@ -508,6 +509,7 @@ impl Service {
         };
         if let Some(message) = message {
             self.failed.replace(Some(message));
+            self.unread.set(true);
             self.bump();
         }
         self.changed();
@@ -1116,6 +1118,8 @@ struct List {
     acts: Acts,
     scroll: Option<WidgetId>,
     switch: WidgetId,
+    /// The line of the change the daemon refused.
+    failed: Option<WidgetId>,
     revision: u64,
 }
 
@@ -1188,15 +1192,19 @@ fn build_list(
     let separator = ui.add(content, Kind::Separator);
     ui.set_fill(separator, true);
     let switch = ui.switch(content, &tr("Do not disturb"), service.dnd.get());
-    if let Some(message) = service.failed.borrow().as_deref() {
+    let failed = service.failed.borrow().as_deref().map(|message| {
         let label = ui.add(content, Kind::Label(message.into()));
         ui.set_text_style(label, style.note.clone());
-        ui.announce(message, athanor_sal::Priority::Polite);
-    }
+        if service.unread.replace(false) {
+            ui.announce(message, athanor_sal::Priority::Polite);
+        }
+        label
+    });
     let list = List {
         acts,
         scroll: viewport,
         switch,
+        failed,
         revision: service.revision.get(),
     };
     (ui, list)
@@ -1406,6 +1414,14 @@ impl Module for Notifications {
         let Some(list) = &self.list else {
             return Reply::Stay;
         };
+        // The person moved on: the last failure is not what the list says now.
+        if matches!(event, Event::Toggled(_) | Event::Clicked(_))
+            && self.service.failed.take().is_some()
+        {
+            if let Some(line) = list.failed {
+                ui.set_visible(line, false);
+            }
+        }
         match event {
             Event::Toggled(widget) if widget == list.switch => {
                 self.service.set_dnd(ui.is_active(widget));
@@ -1792,6 +1808,43 @@ mod tests {
             service.refused("Close", Some((shown, true)));
             assert!(service.held.borrow().get(1).is_some(), "back");
             assert_eq!(service.popups.borrow().visible(), [1]);
+        });
+    }
+
+    /// A list drawn again for another reason does not read the failure again, and the next thing
+    /// the person does takes it away.
+    #[test]
+    fn a_failure_is_read_once_and_gone_at_the_next_action() {
+        live(|service, _| {
+            let theme = Theme::default();
+            let mut icons = athanor_apps::sal::Icons::new("Adwaita", theme.text);
+            let mut cx = Cx {
+                icons: &mut icons,
+                theme: &theme,
+                secondary: theme.text,
+                rtl: false,
+                top: true,
+                scale: 1,
+                connector: None,
+            };
+            let mut module = Notifications {
+                service: service.clone(),
+                pictures: Pictures {
+                    theme: IconTheme::system("Adwaita"),
+                    cache: HashMap::new(),
+                },
+                drawn: None,
+                list: None,
+                windows: HashMap::new(),
+                placed: HashMap::new(),
+            };
+            service.refused("InvokeAction", None);
+            let first = module.open(&mut cx).expect("a list");
+            assert!(first.announcement().is_some(), "read as it appears");
+            let mut again = module.open(&mut cx).expect("a list");
+            assert_eq!(again.announcement(), None, "read once");
+            module.event(&mut cx, &mut again, Event::Clicked(Ui::ROOT));
+            assert_eq!(*service.failed.borrow(), None);
         });
     }
 

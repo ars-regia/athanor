@@ -341,11 +341,7 @@ where
 }
 
 /// Tells the person, under `summary`, of an action they asked for that failed.
-pub fn reported<T, E: Display>(
-    result: Result<T, E>,
-    summary: String,
-    notify: impl FnOnce(String),
-) {
+pub fn reported<T, E: Display>(result: Result<T, E>, summary: String, notify: impl FnOnce(String)) {
     if let Err(err) = result {
         tracing::error!(error = %err, summary, "an action asked for failed");
         notify(summary);
@@ -416,10 +412,7 @@ mod tests {
     /// wait doubling from 2 to 60 seconds, and nothing is asked after it.
     #[test]
     fn a_silent_service_is_asked_until_it_answers() {
-        assert_eq!(
-            asked(7, || true),
-            (Some(8), vec![2, 4, 8, 16, 32, 60, 60])
-        );
+        assert_eq!(asked(7, || true), (Some(8), vec![2, 4, 8, 16, 32, 60, 60]));
         assert_eq!(asked(0, || true), (Some(1), vec![]));
     }
 

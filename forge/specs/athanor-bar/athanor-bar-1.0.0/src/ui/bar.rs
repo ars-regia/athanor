@@ -331,12 +331,16 @@ impl<S: Copy + PartialEq> PanelClosing<S> {
     }
 }
 
+/// Longer than a unit may take to start (systemd's 90 s by default): a control center starting
+/// cold answers, or the bus says it could not start it, before the bar calls it a failure.
+const TOGGLE_TIMEOUT_MS: i32 = 120_000;
+
 /// Shows or hides the control center (CC1), which answers on the session bus.
 fn toggle_control_center() {
     glib::spawn_future_local(async {
         let result = async {
             let bus = gio::bus_get_future(gio::BusType::Session).await?;
-            bus::call(&bus, NAME, PATH, NAME, "Toggle", None, bus::TIMEOUT_MS).await
+            bus::call(&bus, NAME, PATH, NAME, "Toggle", None, TOGGLE_TIMEOUT_MS).await
         }
         .await;
         modules::reported(

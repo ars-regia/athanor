@@ -54,6 +54,8 @@ struct AccessModule {
     open: Option<Widgets>,
     /// The last change the open menu could not make, in words.
     failed: Option<String>,
+    /// `failed` is not yet read to a screen reader: it is read once, not at every rebuild.
+    unread: bool,
 }
 
 pub fn new(start: &Start) -> Option<Box<dyn Module>> {
@@ -98,6 +100,7 @@ pub fn new(start: &Start) -> Option<Box<dyn Module>> {
         night_light,
         open: None,
         failed: None,
+        unread: false,
     }))
 }
 
@@ -162,6 +165,8 @@ struct Widgets {
     filters: Vec<(WidgetId, ScreenFilter)>,
     /// The offer's button, while the keyboard aids offer one.
     accept: Option<WidgetId>,
+    /// The line of the change the menu could not make.
+    failed: Option<WidgetId>,
 }
 
 /// What the menu shows: the screen reader's key, the compositor's state and the keyboard aid
@@ -206,12 +211,16 @@ fn menu(cx: &Cx, state: &State) -> (Ui, Widgets) {
         ui.add(row, Kind::Label(aids::offer_text(aid)));
         ui.add(row, Kind::Button(tr("Turn on")))
     });
-    if let Some(message) = &state.failed {
+    let failed = state.failed.as_ref().map(|message| {
         let label = ui.add(frame, Kind::Label(message.clone()));
         look::note(&mut ui, label);
-        ui.announce(message, athanor_sal::Priority::Polite);
-    }
-    let switches = [(reader, "reader"), (magnifier, "magnifier"), (inverted, "inverted")];
+        label
+    });
+    let switches = [
+        (reader, "reader"),
+        (magnifier, "magnifier"),
+        (inverted, "inverted"),
+    ];
     for (widget, key) in switches.into_iter().chain([(accept, "accept")]) {
         if let Some(widget) = widget {
             ui.set_key(widget, key);
@@ -227,6 +236,7 @@ fn menu(cx: &Cx, state: &State) -> (Ui, Widgets) {
         inverted,
         filters,
         accept,
+        failed,
     };
     (ui, widgets)
 }
@@ -263,6 +273,7 @@ impl AccessModule {
     /// Keeps what could not be changed, for the menu drawn again with the switches as they are.
     fn not_changed(&mut self, name: &str) -> Reply {
         self.failed = Some(tr_with("“{name}” could not be changed.", "name", name));
+        self.unread = true;
         Reply::Reopen
     }
 }
@@ -308,7 +319,11 @@ impl Module for AccessModule {
             offer: self.aids.offer(),
             failed: self.failed.clone(),
         };
-        let (ui, widgets) = menu(cx, &state);
+        let (mut ui, widgets) = menu(cx, &state);
+        let unread = std::mem::take(&mut self.unread);
+        if let Some(message) = self.failed.as_ref().filter(|_| unread) {
+            ui.announce(message, athanor_sal::Priority::Polite);
+        }
         self.open = Some(widgets);
         Some(ui)
     }
@@ -322,6 +337,12 @@ impl Module for AccessModule {
         let Some(widgets) = &self.open else {
             return Reply::Stay;
         };
+        // The person moved on: the last failure is not what the menu says now.
+        if self.failed.take().is_some() {
+            if let Some(line) = widgets.failed {
+                ui.set_visible(line, false);
+            }
+        }
         let on = ui.is_active(widget);
         if widget == widgets.high_contrast {
             if let Err(err) = appearance::apply(|choice| choice.high_contrast = on, theme::write) {
@@ -502,9 +523,41 @@ mod tests {
         };
         let (after, _) = menu(&cx, &state);
         assert!(says(&after, Ui::ROOT, failed), "the line");
-        assert_eq!(
-            after.announcement(),
-            Some((failed, athanor_sal::Priority::Polite))
-        );
+    }
+
+    /// A menu drawn again for another reason does not read the failure again, and the next thing
+    /// the person does takes its line away.
+    #[test]
+    fn a_failure_is_read_once_and_gone_at_the_next_action() {
+        let mut icons = Icons::new("Adwaita", Theme::default().text);
+        let theme = Theme::default();
+        let mut cx = Cx {
+            icons: &mut icons,
+            theme: &theme,
+            secondary: theme.text,
+            rtl: false,
+            top: true,
+            scale: 1,
+            connector: None,
+        };
+        let mut module = AccessModule {
+            client: None,
+            aids: aids::Service::default(),
+            shown: String::new(),
+            reader_key: None,
+            magnifier_key: None,
+            filter_keys: None,
+            night_light: None,
+            open: None,
+            failed: None,
+            unread: false,
+        };
+        module.not_changed("Magnifier");
+        let first = module.open(&mut cx).expect("a menu");
+        assert!(first.announcement().is_some(), "read as it appears");
+        let mut again = module.open(&mut cx).expect("a menu");
+        assert_eq!(again.announcement(), None, "read once");
+        module.event(&mut cx, &mut again, Event::Clicked(Ui::ROOT));
+        assert_eq!(module.failed, None);
     }
 }
