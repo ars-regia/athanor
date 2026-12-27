@@ -1098,8 +1098,13 @@ impl Page for Displays {
 
     fn section(&self, id: &str) -> Option<WidgetId> {
         let mode = |(_, control): &&(WidgetId, Control)| matches!(control, Control::Resolution(_));
+        // While a trial waits, the focus stays on Revert, so that Enter cancels it (SE12).
+        let revert = |(_, control): &&(WidgetId, Control)| matches!(control, Control::Revert);
         (id == "mode")
-            .then(|| self.controls.iter().find(mode))
+            .then(|| {
+                let revert = self.controls.iter().find(revert);
+                revert.or_else(|| self.controls.iter().find(mode))
+            })
             .flatten()
             .map(|&(widget, _)| widget)
     }
@@ -1934,6 +1939,17 @@ mod tests {
         let rig = rig("section", vec![head("eDP-1", 0)], true);
         let resolution = rig.harness.drop_down("Resolution");
         assert_eq!(rig.page.section("mode"), Some(resolution));
+    }
+
+    /// While a trial waits, a section opened from the search leaves the focus on Revert (SE12).
+    #[test]
+    fn the_mode_section_of_a_waiting_trial_is_revert() {
+        let mut rig = rig("section-trial", vec![head("eDP-1", 0)], true);
+        rig.harness.choose(&mut rig.page, "Resolution", 1);
+        rig.redraw();
+        let revert = button(&rig.harness.ui, "Revert");
+        assert!(revert.is_some());
+        assert_eq!(rig.page.section("mode"), revert);
     }
 
     /// A connection that failed is tried again by the next reader.
