@@ -145,6 +145,8 @@ fn a_ping_needs_the_main_loops_answer() {
     // The attempt that brought the bus back stands in for none of the next absence.
     relay.close_all(Way::Silent);
     while lock.next() != Report::Event(Event::BusLost) {}
+    // A ping may have left just before the loss.
+    pings(&socket);
     let until = Instant::now() + PERIOD * 4;
     while Instant::now() < until {
         lock.answer_the_probes();
