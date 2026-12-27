@@ -24,7 +24,9 @@ must show, in order:
 - after logind's Unlock: `unlock_and_destroy`, no lock surface, LockedHint false, and the lock
   still running;
 - started while logind prepares a sleep, LockedHint false and the inhibitor refused: it locks
-  every output at once and runs on, and takes the inhibitor when the sleep is over (LP4).
+  every output at once and runs on, and takes the inhibitor when the sleep is over (LP4);
+- the system bus ended and started again: an unlocked lock runs on and locks every output at the
+  return; a held one keeps its lock surfaces throughout (LP10).
 
 Sulphur delivers no virtual or injected key while the session is locked (athanor-sulphur's
 lock.rs, `drops_key`), and the headless backend has no physical keyboard. So the password steps
@@ -59,7 +61,11 @@ name, an access point's address and a time to empty. Once locked:
   on the service; and the lock's journal holds no dconf warning;
 - a sleep that begins while the helper still checks the right password: its SUCCESS opens
   nothing, and after the sleep the password typed again unlocks (LP4);
-- the mocks' logs hold no call that would change NetworkManager or UPower.
+- the mocks' logs hold no call that would change NetworkManager or UPower;
+- locked, with the system bus away for longer than WatchdogSec: the right password and Enter reach
+  no helper, the text leaves the field before it is typed again 44 s later, the same lock surface
+  stays and WATCHDOG=1 keeps coming; at the return LockedHint is set, an inhibitor is taken, and
+  one Enter unlocks with the text typed last (LP10).
 
 With RIG_LOCK_TIMING=<n> (`rig.sh lock-timing`) the headless scene runs only n cycles of logind's
 Lock and Unlock and times each from the fake logind's Lock to the compositor's `locked`, on the
@@ -110,6 +116,9 @@ OUTPUTS = 1 if NESTED else int(os.environ.get("RIG_HEADLESS_OUTPUTS", "1"))
 HELPER = Path("/run/athanor/unlockd.socket")
 PASSWORD = "rigtest"
 REFUSAL = "The account is locked due to 5 failed logins. (10 minutes left to unlock)"
+# How long the scene keeps the bus away, in seconds: longer than the unit's WatchdogSec, and
+# less than 30 s after the second Enter of locked_without_the_bus.
+AWAY = 65
 MANAGER = "zwp_virtual_keyboard_manager_v1"
 # Evdev codes of the us layout, which Sulphur's default keymap reads.
 CODES = {
@@ -232,8 +241,8 @@ def until(what, done, seconds=TIMEOUT):
 class Logind:
     """The fake logind, served from a thread of its own on its own main context."""
 
-    def __init__(self):
-        self.hint = False
+    def __init__(self, hint=False):
+        self.hint = hint
         self.preparing = False
         self.calls = []
         self.inhibitors = []
@@ -333,6 +342,86 @@ class Logind:
 
     def called(self, method):
         return [arguments for name, arguments in list(self.calls) if name == method]
+
+
+def running(*words):
+    """The processes whose command line holds each of `words`."""
+    found = []
+    for proc in Path("/proc").iterdir():
+        # A process can end between the listing and the read.
+        with contextlib.suppress(OSError):
+            if proc.name.isdigit():
+                line = (proc / "cmdline").read_bytes().split(b"\0")
+                if all(word.encode() in line for word in words):
+                    found.append(int(proc.name))
+    return found
+
+
+class SystemBus:
+    """session.sh's system bus and its fake systemd, which the scene ends and starts again. A
+    fake logind on it goes with it."""
+
+    DAEMON = [
+        "dbus-daemon",
+        "--config-file=/tmp/rig-system-bus.conf",
+        "--nofork",
+        f"--address=unix:path={SYSTEM_BUS}",
+    ]
+    SYSTEMD = ["/repo/forge/test/shell/fake_systemd.py", "--origin"]
+
+    def close(self):
+        pids = running(*self.DAEMON)
+        if len(pids) != 1:
+            fail(f"not one system bus to close: {pids}")
+        for pid in pids + running(*self.SYSTEMD):
+            os.kill(pid, signal.SIGTERM)
+        until(
+            "the system bus did not end",
+            lambda: not running(*self.DAEMON) and not running(*self.SYSTEMD),
+        )
+        Path(SYSTEM_BUS).unlink(missing_ok=True)
+
+    def open(self, hint):
+        """The bus again, and on it the fake logind, returned, with its LockedHint."""
+        tag = os.environ.get("RIG_TAG", "lock-e2e")
+        with open(f"/out/{tag}-system-bus-again.log", "a") as log:
+            subprocess.Popen(self.DAEMON, stdout=log, stderr=log)
+            until("the system bus did not start again", Path(SYSTEM_BUS).exists)
+            ready = Path("/tmp/rig-fake-systemd-again.ready")
+            with ready.open("w") as out:
+                subprocess.Popen(
+                    [
+                        "python3",
+                        *self.SYSTEMD,
+                        "/usr/share/athanor/sulphur/privileged-clients",
+                        f"/out/{tag}-systemd-again.log",
+                    ],
+                    stdout=out,
+                    stderr=log,
+                )
+        until(
+            "the fake systemd did not start again", lambda: "ready" in ready.read_text()
+        )
+        return Logind(hint)
+
+
+class Watchdog:
+    """The user manager's side of WatchdogSec=60s: when each WATCHDOG=1 came."""
+
+    SOCKET = "/tmp/lock-e2e-notify"
+    ENV = {"NOTIFY_SOCKET": SOCKET, "WATCHDOG_USEC": "60000000"}
+
+    def __init__(self):
+        Path(self.SOCKET).unlink(missing_ok=True)
+        self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        self.socket.bind(self.SOCKET)
+        self.pings = []
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            if b"WATCHDOG=1" in self.socket.recv(4096):
+                self.pings.append(time.monotonic())
 
 
 class Helper:
@@ -500,13 +589,14 @@ def strokes(chords):
             )
 
 
-def start_lock(trace):
+def start_lock(trace, **more):
     with open(trace, "w") as out:
         stat = os.fstat(out.fileno())
         env = dict(
             os.environ,
             WAYLAND_DEBUG="1",
             JOURNAL_STREAM=f"{stat.st_dev}:{stat.st_ino}",
+            **more,
         )
         return subprocess.Popen(
             [IN_UNIT, "athanor-lock.service", LOCK],
@@ -1203,6 +1293,98 @@ def start_during_a_sleep(logind, trace):
         lock.wait(TIMEOUT)
 
 
+def locked_without_the_bus(logind, lock, trace, helper, watchdog):
+    """LP10: a locked session, and the system bus away for longer than WatchdogSec."""
+    held = locks(trace) + 1
+    logind.lock()
+    until("the Lock before the loss did not lock", lambda: locks(trace) == held)
+    surfaces_on_every_output(lock, trace, "the Lock before the loss")
+    surfaces, opened, asked = live(trace), unlocks(trace), helper.connections
+    bus = SystemBus()
+    closed = time.monotonic()
+    bus.close()
+    # The accessibility bus ends with the system bus, so what the helper reads after the return
+    # says what the field held: the first text has left it before the second, or both arrive.
+    for at in (1, 45):
+        time.sleep(max(0, closed + at - time.monotonic()))
+        type_keys(PASSWORD)
+    time.sleep(closed + AWAY - time.monotonic())
+    if (
+        lock.poll() is not None
+        or live(trace) != surfaces
+        or unlocks(trace) != opened
+        or locks(trace) != held
+    ):
+        fail(f"{AWAY} s without the bus: the lock ended, or its surfaces changed")
+    if helper.connections != asked:
+        fail("an Enter without the bus reached the helper")
+    logind = bus.open(True)
+    until(
+        "at the return, no LockedHint and no inhibitor",
+        lambda: logind.called("SetLockedHint") == [(True,)] and logind.inhibitors,
+    )
+    pings = [at for at in watchdog.pings if at < time.monotonic()]
+    gap = max(
+        b - a
+        for a, b in zip([closed, *pings], [*pings, time.monotonic()])
+        if b > closed
+    )
+    if gap >= 60:
+        fail(f"{gap:.0f} s without WATCHDOG=1: the manager would have ended the lock")
+    if (
+        unlocks(trace) != opened
+        or live(trace) != surfaces
+        or helper.connections != asked
+    ):
+        fail("the return of the bus unlocked, or submitted by itself")
+    type_keys("")
+    until(
+        "one Enter after the return did not unlock",
+        lambda: unlocks(trace) == opened + 1 and not live(trace) and not logind.hint,
+    )
+    if helper.connections != asked + 1 or helper.passwords[-1] != PASSWORD:
+        fail("the helper did not read the password of the second Enter alone")
+    note(
+        f"{AWAY} s without the bus: locked throughout, the right password refused without the "
+        f"helper, WATCHDOG=1 at most {gap:.0f} s apart; at the return one Enter unlocked"
+    )
+
+
+def outputs_without_the_bus(trace):
+    """LP10 on every output: the bus lost unlocked, whose return locks, then lost locked."""
+    bus = SystemBus()
+    logind = Logind()
+    lock = start_lock(trace)
+    try:
+        until("the lock did not start", lambda: logind.inhibitors)
+        bus.close()
+        time.sleep(3)
+        if lock.poll() is not None or locks(trace):
+            fail("the loss of the bus ended an unlocked lock, or locked")
+        logind = bus.open(False)
+        until("the return of the bus did not lock", lambda: locks(trace) == 1)
+        surfaces_on_every_output(lock, trace, "the return of the bus")
+        until("the return of the bus did not set LockedHint", lambda: logind.hint)
+        note(f"the bus lost while unlocked: its return locked {OUTPUTS} outputs")
+
+        surfaces = live(trace)
+        bus.close()
+        time.sleep(3)
+        logind = bus.open(True)
+        until("no inhibitor at the second return", lambda: logind.inhibitors)
+        if lock.poll() is not None or live(trace) != surfaces or unlocks(trace):
+            fail("the loss of the bus ended a held lock, or changed its surfaces")
+        logind.unlock()
+        until(
+            "logind's Unlock after the return did not unlock",
+            lambda: unlocks(trace) == 1 and not live(trace) and not logind.hint,
+        )
+        note(f"the bus lost while locked: {OUTPUTS} outputs covered throughout")
+    finally:
+        lock.terminate()
+        lock.wait(TIMEOUT)
+
+
 # Run as a separate process, a sibling of the lock rather than its ancestor, as an unconfined
 # process of the same user would be: Yama's scope 1 lets an ancestor attach.
 PROBE = r"""
@@ -1304,7 +1486,8 @@ def main():
         helper = Helper()
     tag = os.environ.get("RIG_TAG", "lock-e2e")
     first, second = f"/out/{tag}-first.trace", f"/out/{tag}-second.trace"
-    lock = start_lock(first)
+    watchdog = Watchdog()
+    lock = start_lock(first, **watchdog.ENV)
     try:
         until(
             "the lock did not take the sleep inhibitor at start",
@@ -1402,6 +1585,7 @@ def main():
             if warned := [line for line in lines(first) if "dconf" in line.lower()]:
                 fail(f"dconf warned in the lock's journal: {warned}")
             note("NetworkManager and UPower: no call that changes them")
+            locked_without_the_bus(logind, lock, first, helper, watchdog)
             return
         not_attachable(lock)
         cpu_at_rest(lock)
@@ -1441,6 +1625,9 @@ def main():
         lock.terminate()
         lock.wait(TIMEOUT)
         start_during_a_sleep(logind, f"/out/{tag}-third.trace")
+        # Two fake loginds cannot share the bus.
+        logind.bus.close_sync(None)
+        outputs_without_the_bus(f"/out/{tag}-fourth.trace")
     finally:
         lock.terminate()
         lock.wait(TIMEOUT)
