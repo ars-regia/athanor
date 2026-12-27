@@ -32,7 +32,7 @@ athanor-preview-render 16
 athanor-resolver 0
 athanor-sal 348
 athanor-search 9
-athanor-services 22
+athanor-services 19
 athanor-sessiond 0
 athanor-settings 0
 athanor-settings-core 1

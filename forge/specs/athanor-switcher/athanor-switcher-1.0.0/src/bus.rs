@@ -10,9 +10,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use athanor_services::runtime::{Bus, Buses};
 use athanor_unit::logind::{self, counted};
 use tokio::sync::mpsc::{error::TrySendError, Sender};
-use tokio::sync::{Mutex, OnceCell};
+use tokio::sync::Mutex;
 use zbus::{connection, fdo, interface, Connection};
 
 use crate::logic::Call;
@@ -27,14 +28,13 @@ pub const CALLS: usize = 16;
 /// How long the read of the lock state may take.
 const ASK: Duration = Duration::from_secs(2);
 
-/// The `LockedHint` of the user's display session, as athanor-idle reads it (SD4), on a
-/// system-bus connection that serves nothing, connected at the first read. A connection that
-/// fails, or that a timeout drops while it is made, leaves `system` empty, and the next read
-/// connects again. A user with no display session has no lock to respect: not locked.
-async fn hint(system: &OnceCell<Connection>) -> zbus::Result<bool> {
-    let system = system.get_or_try_init(Connection::system).await?;
-    match logind::display_session(system).await? {
-        Some(path) => logind::locked_hint(system, path).await,
+/// The `LockedHint` of the user's display session, as athanor-idle reads it (SD4), on the
+/// system-bus connection of `buses`, which serves nothing and is opened at the first read and
+/// again after it closed. A user with no display session has no lock to respect: not locked.
+async fn hint(buses: &Buses) -> zbus::Result<bool> {
+    let system = buses.connection(Bus::System).await?;
+    match logind::display_session(&system).await? {
+        Some(path) => logind::locked_hint(&system, path).await,
         None => Ok(false),
     }
 }
@@ -42,7 +42,7 @@ async fn hint(system: &OnceCell<Connection>) -> zbus::Result<bool> {
 struct Switcher {
     calls: Sender<Call>,
     /// The system bus, for the lock state ([`hint`]).
-    system: OnceCell<Connection>,
+    buses: Buses,
     /// Held by a call from its arrival until it is handed over: Tokio's mutex is fair, so the
     /// calls reach the surfaces in the order they came, whatever each read of the lock state
     /// takes, and each waits at most the reads before it, two seconds apiece.
@@ -70,7 +70,7 @@ impl Switcher {
     /// read; a read that fails or does not come in time counts as locked: the card shows window
     /// titles, so the switcher fails closed ([`counted`]).
     async fn locked(&self) -> bool {
-        counted(tokio::time::timeout(ASK, hint(&self.system)).await.ok())
+        counted(tokio::time::timeout(ASK, hint(&self.buses)).await.ok())
     }
 
     /// Hands `call` over in its turn, once `locked` is read.
@@ -110,11 +110,16 @@ impl Switcher {
 }
 
 /// Serves `os.athanor.Switcher1` and takes its name, which a second instance cannot
-/// (`zbus::Error::NameTaken`). The connection must live as long as the service.
-pub async fn serve(calls: Sender<Call>, grant: Result<(), String>) -> zbus::Result<Connection> {
+/// (`zbus::Error::NameTaken`). The connection must live as long as the service. The lock state
+/// is read on `buses`.
+pub async fn serve(
+    calls: Sender<Call>,
+    grant: Result<(), String>,
+    buses: Buses,
+) -> zbus::Result<Connection> {
     let switcher = Switcher {
         calls,
-        system: OnceCell::new(),
+        buses,
         turn: Mutex::new(()),
         grant,
         full: AtomicBool::new(false),
@@ -135,11 +140,12 @@ mod tests {
         capacity: usize,
         grant: Result<(), String>,
     ) -> (Switcher, tokio::sync::mpsc::Receiver<Call>) {
+        let runtime = athanor_services::runtime::Runtime::start().expect("a runtime");
         let (calls, rx) = tokio::sync::mpsc::channel(capacity);
         (
             Switcher {
                 calls,
-                system: OnceCell::new(),
+                buses: Buses::new(runtime.handle().clone()),
                 turn: Mutex::new(()),
                 grant,
                 full: AtomicBool::new(false),
@@ -206,5 +212,36 @@ mod tests {
         assert!(first.is_ok() && second.is_ok());
         assert_eq!(rx.try_recv(), Ok(Call::Next), "the slower read came first");
         assert_eq!(rx.try_recv(), Ok(Call::Previous));
+    }
+
+    /// The program's one connection of its own is the one that owns its name, which
+    /// `Buses::hold` watches; every other is asked of `Buses`, which opens a closed one again.
+    #[test]
+    fn no_connection_is_kept_unwatched() {
+        let kept = |line: &str| {
+            [
+                "OnceCell<Connection>",
+                "Connection::system",
+                "Connection::session",
+                "pending::<",
+            ]
+            .iter()
+            .any(|kept| line.contains(kept))
+        };
+        assert!(kept("    system: OnceCell<Connection>,"));
+        assert!(kept(
+            "            Ok(_connection) => std::future::pending::<()>().await,"
+        ));
+        let mut read = 0;
+        for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).expect("src") {
+            let path = entry.expect("an entry").path();
+            let text = std::fs::read_to_string(&path).expect("a source");
+            let code = text.split("#[cfg(test)]").next().unwrap_or_default();
+            for line in code.lines().filter(|l| !l.trim_start().starts_with("//")) {
+                assert!(!kept(line), "{}: {line}", path.display());
+                read += usize::from(line.contains("buses.hold("));
+            }
+        }
+        assert_eq!(read, 1, "the name's connection is held once");
     }
 }

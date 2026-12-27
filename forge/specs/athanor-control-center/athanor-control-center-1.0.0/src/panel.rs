@@ -427,6 +427,8 @@ impl Panel {
             None => ui.add(level, Kind::Label(String::new())),
         };
         let battery_level = ui.add(level, Kind::Label(String::new()));
+        // Its text changes on its own, and the button beside it stays the same.
+        ui.set_key(battery_level, "battery level");
         let settings_name = tr("Settings");
         let settings = match icons.get("preferences-system-symbolic", Icons::BUTTON) {
             Some(image) => ui.icon_button(footer, &settings_name, image, Icons::BUTTON, None),

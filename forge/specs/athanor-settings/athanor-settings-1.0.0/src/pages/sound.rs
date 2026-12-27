@@ -43,14 +43,10 @@ enum Control {
 impl Bind for Control {
     type Slot = Control;
 
-    /// A refused write of a key is shown on its row; a command the sound server refuses is
-    /// shown by the Audio page's note, as in the bar.
+    /// A refused write of a key, and a command the model cannot take, are shown on their row;
+    /// a command the sound server refuses is shown by the Audio page's note, as in the bar.
     fn slot(self) -> Option<Control> {
-        let key = matches!(
-            self,
-            Control::Amplify | Control::EventSounds | Control::Theme
-        );
-        key.then_some(self)
+        Some(self)
     }
 }
 
@@ -186,7 +182,10 @@ impl Sound {
                 ctx.look,
                 // Named with the device, so two devices' sliders read apart.
                 &tr("Balance of {}").replacen("{}", &device.label, 1),
-                Some(&tr("From the left to the right channel")),
+                Some(&self.bound.note(
+                    Control::Balance(at),
+                    tr("From the left to the right channel"),
+                )),
                 -100.0,
                 100.0,
                 BALANCE_STEP,
@@ -326,6 +325,10 @@ impl Sound {
 }
 
 impl Page for Sound {
+    fn refusal(&mut self) -> Option<String> {
+        self.bound.refusal()
+    }
+
     /// Listed once the sound server has answered with a device (SE3).
     fn present(&self, ctx: &Ctx) -> bool {
         let Some(services) = ctx.services else {
@@ -379,7 +382,9 @@ impl Page for Sound {
         if let Some(command) = self.command(ui, id, control) {
             let sent = ctx.services.map(|services| services.audio.1.send(command));
             if !matches!(sent, Some(Ok(()))) {
-                tracing::debug!("the audio model ended; the command is dropped");
+                tracing::error!("the audio model ended; the command is dropped");
+                self.bound.refuse(control, tr("the sound service stopped"));
+                ctx.dirty.notify();
             }
             return;
         }
@@ -440,6 +445,7 @@ impl Page for Sound {
     }
 
     fn leave(&mut self) {
+        self.bound.saved();
         if let Some(audio) = self.audio.get_mut() {
             audio.discarded();
         }
@@ -900,5 +906,26 @@ mod tests {
                 ("ocean".to_owned(), "Ocean".to_owned()),
             ]
         );
+    }
+
+    /// A command the audio model can no longer take is said, not only logged.
+    #[test]
+    fn a_lost_audio_command_is_shown_and_spoken() {
+        on_context(|context| {
+            let models = Models::new();
+            let (mut page, _, _dir) = page("lost", "/", &[]);
+            let mut harness = harness(context, &models, &page, state());
+            harness.draw(&mut page);
+            let Models { audio_commands, .. } = models;
+            drop(audio_commands);
+            let id = page.bound.widget(Control::Balance(0)).expect("a balance");
+            let _moved = harness.ui.set_exact_value(id, 10.0);
+            harness.event(&mut page, &Event::Changed(id));
+            harness.draw(&mut page);
+            assert!(harness
+                .ui
+                .announcement()
+                .is_some_and(|(text, _)| text.starts_with("Not saved: ")));
+        });
     }
 }

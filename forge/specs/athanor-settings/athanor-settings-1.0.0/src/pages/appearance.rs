@@ -99,6 +99,14 @@ impl AppearancePage {
 }
 
 impl Page for AppearancePage {
+    fn leave(&mut self) {
+        self.bound.saved();
+    }
+
+    fn refusal(&mut self) -> Option<String> {
+        self.bound.refusal()
+    }
+
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
         self.bound.clear_controls();
         self.shown = Appearance::read();
@@ -152,6 +160,8 @@ impl Page for AppearancePage {
         if let Some(error) = self.bound.error(Control::Accent(self.shown.accent)) {
             let note = ui.add(body, Kind::Label(not_saved(error)));
             ctx.look.note(ui, note);
+            // It comes and goes, and the switch beside it stays the same.
+            ui.set_key(note, "not saved");
         }
     }
 
@@ -178,5 +188,30 @@ impl Page for AppearancePage {
         }
         // Drawn again from the store, so a control shows what holds, with the reason.
         ctx.dirty.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pages::test_harness::Harness;
+
+    #[test]
+    fn a_refused_accent_leaves_the_switch_beside_it_the_same() {
+        let mut page = AppearancePage {
+            shown: Appearance::default(),
+            bound: Bound::default(),
+        };
+        let mut harness = Harness::new();
+        harness.draw(&mut page);
+        let focus = Some(harness.switch("High contrast"));
+        harness.ui.set_focus(focus);
+        assert_eq!(harness.ui.focus(), focus);
+        let accent = Control::Accent(page.shown.accent);
+        page.bound.refuse(accent, "locked".to_owned());
+        harness.draw(&mut page);
+        assert!(harness.labels().contains(&not_saved("locked")));
+        let now = harness.switch("High contrast");
+        assert_eq!(harness.ui.focus(), Some(now));
     }
 }

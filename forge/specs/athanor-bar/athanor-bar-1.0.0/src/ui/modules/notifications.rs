@@ -1026,6 +1026,8 @@ fn card(
         Place::Popup => (ui.alert(parent, &title), POPUP_MARGIN),
         Place::List => (ui.add(parent, Kind::Group(title.clone())), [0.0; 4]),
     };
+    // Two notifications may have one title and one body.
+    ui.set_key(holder, notice.id);
     let island = ui.island(holder, true, margin);
     // GTK's size request of 360 counts the popup's margin in, as Sal's least width does.
     ui.set_min_width(island, CARD_WIDTH);
@@ -1060,6 +1062,8 @@ fn card(
         Some(image) => ui.icon_button(end, &close_name, image, f32::from(ICON), None),
         None => ui.add(end, Kind::Button(close_name.clone())),
     };
+    // The body beside it may change, as a progress does.
+    ui.set_key(close, "close");
     ui.set_align(close, [Align::Start, Align::Start]);
     ui.set_tooltip(close, Some(&close_name));
     acts.buttons.push((close, Act::Close(notice.id)));
@@ -1092,6 +1096,8 @@ fn build_list(
 ) -> (Ui, List) {
     let name = tr("Notifications");
     let (mut ui, frame) = look::popover(&name, cx.theme.clone(), cx.rtl, cx.top);
+    // A list that empties or fills is the same view to the menu opened in its place.
+    ui.set_key(Ui::ROOT, "notifications");
     let ink = cx.theme.text;
     let content = column(&mut ui, frame, 10.0);
     let header = row(&mut ui, content, 8.0);
@@ -1117,6 +1123,8 @@ fn build_list(
         let empty = ui.add(content, Kind::Label(tr("No notifications")));
         ui.set_text_style(empty, style.note.clone());
         ui.set_ink(empty, Some(style.secondary));
+        // It comes and goes, and the switch below stays the same.
+        ui.set_key(empty, "empty");
     } else {
         let scroll = ui.scroll(content, LIST_HEIGHT);
         ui.set_natural_height(scroll, true);
@@ -1514,6 +1522,130 @@ impl Module for Notifications {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A notification whose title is always the same.
+    fn notice(id: u32, body: &str) -> Notice {
+        Notice {
+            id,
+            app_name: "Mail".into(),
+            summary: "A message".into(),
+            body: body.into(),
+            actions: Vec::new(),
+            has_default: false,
+            urgency: notices::Urgency::Normal,
+            transient: false,
+            resident: false,
+            desktop_entry: None,
+            picture: Picture::None,
+            popup_ms_left: 0,
+        }
+    }
+
+    /// Runs `test` with what draws the list of the notifications of these ids, which all have one
+    /// title and this body.
+    fn lists(test: impl FnOnce(&mut dyn FnMut(&[u32], &str) -> (Ui, List))) {
+        live(|service, _| {
+            let theme = Theme::default();
+            let mut icons = athanor_apps::sal::Icons::new("Adwaita", theme.text);
+            let mut cx = Cx {
+                icons: &mut icons,
+                theme: &theme,
+                secondary: theme.text,
+                rtl: false,
+                top: true,
+                scale: 1,
+                connector: None,
+            };
+            let mut pictures = Pictures {
+                theme: IconTheme::system("Adwaita"),
+                cache: HashMap::new(),
+            };
+            let style = Style::of(&Appearance::default());
+            test(&mut |ids, body| {
+                let held = ids.iter().map(|&id| notice(id, body)).collect();
+                service.held.borrow_mut().replace_all(held);
+                build_list(&mut cx, &service, &mut pictures, &style)
+            });
+        });
+    }
+
+    /// The list drawn again keeps the focus on the do not disturb switch, whether it empties,
+    /// fills or changes. The shell takes the menu it opens in place of the list for the same one
+    /// by the root's key, as the full list and the empty one have no other in common: so the old
+    /// list is given the key here, and `Ui::carry` passes nothing unless the new one has it too.
+    #[test]
+    fn a_list_drawn_again_is_the_same_view() {
+        lists(|list| {
+            for (was, now) in [(vec![1], vec![]), (vec![], vec![1]), (vec![1], vec![2, 1])] {
+                let (mut before, old) = list(&was, "");
+                assert_eq!(old.scroll.is_none(), was.is_empty());
+                before.set_key(Ui::ROOT, "notifications");
+                before.set_focus(Some(old.switch));
+                assert_eq!(before.focus(), Some(old.switch));
+                let (mut after, new) = list(&now, "");
+                after.carry(&before);
+                assert_eq!(after.focus(), Some(new.switch), "{was:?} to {now:?}");
+            }
+        });
+    }
+
+    /// The focus on a card's Close stays on that notification's, also when its body changes, and on
+    /// none once it went: never on that of another with the same title and body.
+    #[test]
+    fn the_focus_on_a_card_follows_its_notification() {
+        let close = |list: &List, id: u32| {
+            let mut buttons = list.acts.buttons.iter();
+            let found = buttons.find(|(_, act)| matches!(act, Act::Close(of) if *of == id));
+            found.map(|(button, _)| *button)
+        };
+        lists(|list| {
+            for (was, now) in [
+                (vec![1, 2], vec![2]),
+                (vec![1, 2], vec![3, 2]),
+                (vec![2], vec![1, 2]),
+                (vec![1, 2], vec![1]),
+                (vec![2], vec![1]),
+            ] {
+                for body in ["40%", "41%"] {
+                    let (mut before, old) = list(&was, "40%");
+                    let on = close(&old, 2);
+                    before.set_focus(on);
+                    assert!(on.is_some() && before.focus() == on);
+                    let (mut after, new) = list(&now, body);
+                    after.carry(&before);
+                    assert_eq!(after.focus(), close(&new, 2), "{was:?} to {now:?}, {body}");
+                }
+            }
+        });
+    }
+
+    /// A popup's Close stays the same when its body changes, and is not that of the next popup with
+    /// the same title: a screen reader that holds it would close one not read yet. `Ui::carry`
+    /// passes the focus by the same match as the accessible objects.
+    #[test]
+    fn a_popup_is_not_taken_for_another_with_its_title() {
+        let style = Style::of(&Appearance::default());
+        let popup = |id: u32, body: &str| {
+            let mut ui = Ui::new("", popups_theme(&Theme::default()), false);
+            let mut acts = Acts::default();
+            let paint = Paint {
+                style: &style,
+                picture: None,
+                close: None,
+            };
+            let notice = notice(id, body);
+            card(&mut ui, Ui::ROOT, &notice, Place::Popup, paint, &mut acts);
+            (ui, acts.buttons[0].0)
+        };
+        for id in [1, 2] {
+            let (mut before, was) = popup(1, "40%");
+            before.set_focus(Some(was));
+            assert_eq!(before.focus(), Some(was));
+            let (mut after, now) = popup(id, "41%");
+            after.carry(&before);
+            assert_eq!(after.focus(), (id == 1).then_some(now), "{id}");
+        }
+    }
 
     /// NC8: a change the bar did not ask for, as a schedule's, moves its switch; a body of another
     /// type moves nothing. Turned on, it ends the popups the daemon says it silences and no other,

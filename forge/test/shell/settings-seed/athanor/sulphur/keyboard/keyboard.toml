@@ -1,0 +1,6 @@
+schema = 1
+model = "pc105"
+layout = "us,de"
+variant = ","
+repeat_delay = 600
+repeat_rate = 25

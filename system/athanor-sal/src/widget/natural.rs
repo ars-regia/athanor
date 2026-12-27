@@ -38,7 +38,11 @@ mod tests {
         assert!(ui.set_natural_height(scroll, true));
         assert!(!ui.set_natural_height(scroll, true), "unchanged");
         ui.layout();
-        assert_eq!(ui.widget(scroll).rect.h, ui.widget(row).rect.h, "the content's");
+        assert_eq!(
+            ui.widget(scroll).rect.h,
+            ui.widget(row).rect.h,
+            "the content's"
+        );
 
         // Content past the height scrolls in a viewport of that height.
         for _ in 0..20 {

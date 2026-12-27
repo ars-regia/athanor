@@ -58,7 +58,11 @@ impl Ui {
         let inner = (outer.w - 2.0 * pad[0]).max(0.0);
         let fills = shown.iter().filter(|&&c| self.widgets[c].fill).count();
         let gaps = gap * shown.len().saturating_sub(1) as f32;
-        let used = shown.iter().map(|&c| self.widgets[c].natural_w).sum::<f32>() + gaps;
+        let used = shown
+            .iter()
+            .map(|&c| self.widgets[c].natural_w)
+            .sum::<f32>()
+            + gaps;
         let spare = inner - used;
         let share = if fills > 0 && spare > 0.0 {
             spare / fills as f32
@@ -240,9 +244,16 @@ mod tests {
         ui.layout();
         assert_eq!(ui.widget(page).rect.w, 400.0, "the root's width");
         for id in [list, wifi, row] {
-            assert_eq!(ui.widget(id).rect.w, 400.0, "filled across, the switch to the end edge");
+            assert_eq!(
+                ui.widget(id).rect.w,
+                400.0,
+                "filled across, the switch to the end edge"
+            );
         }
-        assert!(ui.widget(narrow).rect.w < 400.0, "a column not set to fill keeps its width");
+        assert!(
+            ui.widget(narrow).rect.w < 400.0,
+            "a column not set to fill keeps its width"
+        );
     }
 
     #[test]
@@ -255,7 +266,11 @@ mod tests {
             ui.widget(inline).rect
         };
         let none = rect([0.0, 0.0]);
-        for padding in [[f32::NAN, -4.0], [f32::INFINITY, f32::NEG_INFINITY], [-1.0, f32::NAN]] {
+        for padding in [
+            [f32::NAN, -4.0],
+            [f32::INFINITY, f32::NEG_INFINITY],
+            [-1.0, f32::NAN],
+        ] {
             assert_eq!(rect(padding), none, "{padding:?}");
         }
         assert_eq!(rect([3.0, 0.0]).w, none.w + 6.0, "a valid padding is kept");
@@ -279,7 +294,10 @@ mod tests {
                 assert_eq!(ui.widget(id).rect.w, 120.0, "{rtl}: {id:?}");
             }
             let (b, m) = (ui.widget(center).rect, ui.widget(middle).rect);
-            assert!((m.x + m.w / 2.0 - (b.x + b.w / 2.0)).abs() < 0.01, "{rtl}: still centred");
+            assert!(
+                (m.x + m.w / 2.0 - (b.x + b.w / 2.0)).abs() < 0.01,
+                "{rtl}: still centred"
+            );
         }
     }
 
@@ -419,17 +437,37 @@ mod tests {
         let width = ui.widget(center).rect.w;
         // Room in the window below the box, for a rectangle of the fourth child's own.
         ui.min_height = ui.widget(center).rect.h + 40.0;
-        let fourth = ui.add(center, Kind::Button("A fourth child, wider than the rest".into()));
+        let fourth = ui.add(
+            center,
+            Kind::Button("A fourth child, wider than the rest".into()),
+        );
         let (w, h) = ui.layout();
-        assert_eq!(ui.widget(center).rect.w, width, "measured as three children");
+        assert_eq!(
+            ui.widget(center).rect.w,
+            width,
+            "measured as three children"
+        );
         assert!(!ui.is_visible(fourth), "neither drawn nor read");
         // Even with a rectangle of its own, in the room below the others, no point of it hits it.
         let below = ui.widget(center).rect;
         let y = below.y + below.h + 10.0;
-        ui.widgets[fourth].rect = Rect { x: 0.0, y, w: 50.0, h: 20.0 };
+        ui.widgets[fourth].rect = Rect {
+            x: 0.0,
+            y,
+            w: 50.0,
+            h: 20.0,
+        };
         let probe = (10.0, y + 10.0);
-        let window = Rect { x: 0.0, y: 0.0, w, h };
-        assert!(window.contains(probe.0, probe.1), "{probe:?} inside the window {window:?}");
+        let window = Rect {
+            x: 0.0,
+            y: 0.0,
+            w,
+            h,
+        };
+        assert!(
+            window.contains(probe.0, probe.1),
+            "{probe:?} inside the window {window:?}"
+        );
         assert_eq!(ui.hit(probe.0, probe.1), None, "never hit");
         assert!(!crate::focus::chain(&ui).contains(&fourth), "never focused");
         assert!(three.iter().all(|&c| ui.is_visible(c)));
@@ -441,7 +479,12 @@ mod tests {
     }
 
     /// An inline of `labels` under a root `width` wide, the ones `fill` names filling.
-    fn filled(width: f32, theme: Theme, rtl: bool, labels: &[(&str, bool)]) -> (Ui, WidgetId, Vec<WidgetId>) {
+    fn filled(
+        width: f32,
+        theme: Theme,
+        rtl: bool,
+        labels: &[(&str, bool)],
+    ) -> (Ui, WidgetId, Vec<WidgetId>) {
         let mut ui = Ui::new("Strip", theme, rtl);
         ui.min_width = width;
         let inline = ui.inline(Ui::ROOT, [4.0, 0.0]);
@@ -475,8 +518,15 @@ mod tests {
                     alone.widget(id).rect.w
                 })
                 .collect();
-            let (a, p, b) = (ui.widget(c[0]).rect, ui.widget(c[1]).rect, ui.widget(c[2]).rect);
-            assert!((a.w - natural[0] - (b.w - natural[1])).abs() < 1e-3, "equal shares");
+            let (a, p, b) = (
+                ui.widget(c[0]).rect,
+                ui.widget(c[1]).rect,
+                ui.widget(c[2]).rect,
+            );
+            assert!(
+                (a.w - natural[0] - (b.w - natural[1])).abs() < 1e-3,
+                "equal shares"
+            );
             assert!((a.w + p.w + b.w + 2.0 * 2.0 + 8.0 - 400.0).abs() < 1e-3);
             let i = ui.widget(inline).rect;
             if rtl {
@@ -491,7 +541,12 @@ mod tests {
 
     #[test]
     fn children_that_all_fill_end_on_both_edges() {
-        let (ui, inline, c) = filled(300.0, theme(), false, &[("One", true), ("Two", true), ("Three", true)]);
+        let (ui, inline, c) = filled(
+            300.0,
+            theme(),
+            false,
+            &[("One", true), ("Two", true), ("Three", true)],
+        );
         let i = ui.widget(inline).rect;
         let (first, last) = (ui.widget(c[0]).rect, ui.widget(c[2]).rect);
         assert_eq!(first.x, i.x + 4.0);
@@ -502,7 +557,11 @@ mod tests {
     fn no_spare_width_leaves_a_filling_child_at_its_own() {
         let (mut ui, inline, c) = filled(0.0, theme(), false, &[("Mute", false), ("Volume", true)]);
         let natural = ui.widget(c[1]).rect.w;
-        assert_eq!(ui.widget(inline).rect.w, ui.widget(c[0]).rect.w + natural + 2.0 + 8.0, "no spare");
+        assert_eq!(
+            ui.widget(inline).rect.w,
+            ui.widget(c[0]).rect.w + natural + 2.0 + 8.0,
+            "no spare"
+        );
         // Narrower than its children: they keep their widths and overflow, never shrink.
         ui.widgets[inline].rect.w = 10.0;
         ui.place_inline(inline, 0.0, 0.0, [4.0, 0.0], false);
@@ -512,10 +571,19 @@ mod tests {
 
     #[test]
     fn a_hidden_child_that_fills_leaves_its_share_to_the_others() {
-        let (mut ui, inline, c) = filled(400.0, theme(), false, &[("A", true), ("B", true), ("C", false)]);
+        let (mut ui, inline, c) = filled(
+            400.0,
+            theme(),
+            false,
+            &[("A", true), ("B", true), ("C", false)],
+        );
         ui.set_visible(c[0], false);
         ui.layout();
-        let (b, last, i) = (ui.widget(c[1]).rect, ui.widget(c[2]).rect, ui.widget(inline).rect);
+        let (b, last, i) = (
+            ui.widget(c[1]).rect,
+            ui.widget(c[2]).rect,
+            ui.widget(inline).rect,
+        );
         assert_eq!(b.x, i.x + 4.0, "the hidden child keeps no room");
         assert!(close(last.x + last.w, i.x + i.w - 4.0));
         assert!((b.w + last.w + 2.0 + 8.0 - 400.0).abs() < 1e-3);
@@ -534,13 +602,22 @@ mod tests {
                     width,
                     theme.clone(),
                     rtl,
-                    &[("Mute", false), ("Volume", true), ("Seek", true), ("Open the page", false)],
+                    &[
+                        ("Mute", false),
+                        ("Volume", true),
+                        ("Seek", true),
+                        ("Open the page", false),
+                    ],
                 );
                 let i = ui.widget(inline).rect;
                 let (first, last) = (ui.widget(c[0]).rect, ui.widget(c[3]).rect);
                 if rtl {
                     assert!(close(first.x + first.w, i.x + i.w - 4.0), "{width}");
-                    assert_eq!(last.x, i.x + 4.0, "{width}: the last child on the left edge");
+                    assert_eq!(
+                        last.x,
+                        i.x + 4.0,
+                        "{width}: the last child on the left edge"
+                    );
                 } else {
                     assert_eq!(first.x, i.x + 4.0, "{width}");
                     assert!(close(last.x + last.w, i.x + i.w - 4.0), "{width}");
@@ -575,7 +652,10 @@ mod tests {
         ui.min_width = 304.0;
         let row = ui.add(Ui::ROOT, Kind::Row);
         ui.set_slots(row, 2);
-        let cells: Vec<_> = ["A", "B", "C"].iter().map(|l| ui.add(row, Kind::Button((*l).into()))).collect();
+        let cells: Vec<_> = ["A", "B", "C"]
+            .iter()
+            .map(|l| ui.add(row, Kind::Button((*l).into())))
+            .collect();
         ui.layout();
         let widths: Vec<f32> = cells.iter().map(|&c| ui.widget(c).rect.w).collect();
         assert_eq!(widths, vec![100.0; 3]);
@@ -600,20 +680,38 @@ mod tests {
     #[test]
     fn a_row_with_slots_in_right_to_left_starts_at_the_right_edge() {
         for width in [202.0, 333.3, 411.9] {
-            let mut ui = Ui::new("Strip", Theme { gap: 2.7, margin: 0.0, ..Theme::default() }, true);
+            let mut ui = Ui::new(
+                "Strip",
+                Theme {
+                    gap: 2.7,
+                    margin: 0.0,
+                    ..Theme::default()
+                },
+                true,
+            );
             ui.min_width = width;
             let row = ui.add(Ui::ROOT, Kind::Row);
             ui.set_slots(row, 3);
-            let cells: Vec<_> = ["A", "B", "C"].iter().map(|l| ui.add(row, Kind::Button((*l).into()))).collect();
+            let cells: Vec<_> = ["A", "B", "C"]
+                .iter()
+                .map(|l| ui.add(row, Kind::Button((*l).into())))
+                .collect();
             ui.set_visible(cells[2], false);
             ui.layout();
             let (first, second) = (ui.widget(cells[0]).rect, ui.widget(cells[1]).rect);
-            assert!(close(first.x + first.w, width), "the first cell at the right edge");
+            assert!(
+                close(first.x + first.w, width),
+                "the first cell at the right edge"
+            );
             assert!(second.x + second.w < first.x, "the second to its left");
             assert!(second.x > 0.0, "the third cell stays empty at the left");
             ui.set_visible(cells[2], true);
             ui.layout();
-            assert_eq!(ui.widget(cells[2]).rect.x, 0.0, "{width}: the last cell on the left edge");
+            assert_eq!(
+                ui.widget(cells[2]).rect.x,
+                0.0,
+                "{width}: the last cell on the left edge"
+            );
         }
     }
 
@@ -633,12 +731,27 @@ mod tests {
                 assert!(ui.set_fill(page, true));
                 ui.switch(page, "Wi-Fi", false);
                 ui.layout();
-                let (split, side, page) =
-                    (ui.widget(split).rect, ui.widget(sidebar).rect, ui.widget(page).rect);
+                let (split, side, page) = (
+                    ui.widget(split).rect,
+                    ui.widget(sidebar).rect,
+                    ui.widget(page).rect,
+                );
                 assert_eq!(side.w, 280.0, "the sidebar keeps its width");
-                assert_eq!(side.w + ui.theme.gap + page.w, split.w, "the page takes the rest");
-                assert_eq!((side.h, page.h), (split.h, split.h), "both as tall as the split");
-                let start = if rtl { side.x + side.w == split.x + split.w } else { side.x == split.x };
+                assert_eq!(
+                    side.w + ui.theme.gap + page.w,
+                    split.w,
+                    "the page takes the rest"
+                );
+                assert_eq!(
+                    (side.h, page.h),
+                    (split.h, split.h),
+                    "both as tall as the split"
+                );
+                let start = if rtl {
+                    side.x + side.w == split.x + split.w
+                } else {
+                    side.x == split.x
+                };
                 assert!(start, "the sidebar at the start edge");
             }
         }

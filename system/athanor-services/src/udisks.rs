@@ -23,6 +23,7 @@ use zbus::proxy::MethodFlags;
 use zbus::{Connection, OwnedObjectPath, Proxy, Variant};
 use zeroize::Zeroizing;
 
+use crate::client::{Client, Next};
 use crate::mirror::{self, Snapshot, Source};
 use crate::props::{self, Objects, Props};
 use crate::runtime::{Bus, Buses};
@@ -326,21 +327,51 @@ async fn run(
     handle: Handle,
     buses: Buses,
     state_tx: watch::Sender<UdisksState>,
-    mut cmd_rx: mpsc::UnboundedReceiver<UdisksCommand>,
+    cmd_rx: mpsc::UnboundedReceiver<UdisksCommand>,
 ) {
-    let connection = match buses.connection(Bus::System).await {
-        Ok(conn) => conn,
-        Err(err) => {
-            tracing::error!(error = %err, "no system bus; udisks model stopped");
-            return;
-        }
-    };
-    let mut mirror_rx = mirror::spawn(&handle, connection.clone(), UDISKS2, Source::Managed(ROOT));
+    let mut client = Client::new(buses, Bus::System, cmd_rx);
     let mut refused = 0u32;
+    loop {
+        let next = tokio::select! {
+            next = client.connect() => next,
+            () = state_tx.closed() => return,
+        };
+        match next {
+            Next::Connection(connection) => {
+                if !follow(&handle, connection, &state_tx, &mut client, &mut refused).await {
+                    return;
+                }
+                tracing::error!(
+                    "the udisks mirror ended; the disks are absent until the system bus is back"
+                );
+            }
+            Next::Refused(cmd) => {
+                refuse_command(cmd);
+                refused = refused.saturating_add(1);
+            }
+            Next::Away => {}
+            Next::Ended => return,
+        }
+        state_tx.send_replace(UdisksState {
+            refused,
+            ..UdisksState::default()
+        });
+    }
+}
+
+/// The model on one connection: whether it goes on with a new one, once this one closed.
+async fn follow(
+    handle: &Handle,
+    connection: Connection,
+    state_tx: &watch::Sender<UdisksState>,
+    client: &mut Client<UdisksCommand>,
+    refused: &mut u32,
+) -> bool {
+    let mut mirror_rx = mirror::spawn(handle, connection.clone(), UDISKS2, Source::Managed(ROOT));
 
     let initial = {
         let snapshot = mirror_rx.borrow_and_update();
-        state_from_snapshot(&snapshot, refused)
+        state_from_snapshot(&snapshot, *refused)
     };
     state_tx.send_replace(initial);
 
@@ -348,36 +379,31 @@ async fn run(
         tokio::select! {
             changed = mirror_rx.changed() => {
                 if changed.is_err() {
-                    // The mirror of udisks's objects ended: nothing updates the state any more.
-                    tracing::error!("the udisks mirror ended; udisks model stopped");
-                    let mut down = state_from_snapshot(&mirror_rx.borrow(), refused);
-                    down.available = false;
-                    state_tx.send_replace(down);
-                    return;
+                    return true;
                 }
                 let next = {
                     let snapshot = mirror_rx.borrow_and_update();
-                    state_from_snapshot(&snapshot, refused)
+                    state_from_snapshot(&snapshot, *refused)
                 };
                 state_tx.send_replace(next);
             }
-            cmd = cmd_rx.recv() => {
+            cmd = client.command() => {
                 let Some(cmd) = cmd else {
                     tracing::info!("every udisks command sender is gone; udisks model stopped");
-                    return;
+                    return false;
                 };
                 let current_objects = mirror_rx.borrow().objects.clone();
                 let ok = execute_command(&connection, &current_objects, cmd).await;
                 if !ok {
-                    refused = refused.saturating_add(1);
+                    *refused = refused.saturating_add(1);
                     let next = {
                         let snapshot = mirror_rx.borrow();
-                        state_from_snapshot(&snapshot, refused)
+                        state_from_snapshot(&snapshot, *refused)
                     };
                     state_tx.send_replace(next);
                 }
             }
-            () = state_tx.closed() => return,
+            () = state_tx.closed() => return false,
         }
     }
 }
@@ -698,6 +724,21 @@ where
 {
     if let Some(tx) = reply {
         let _ = tx.send(result.clone());
+    }
+}
+
+/// Answers a command that came with no bus to carry it out on.
+fn refuse_command(cmd: UdisksCommand) {
+    const NO_BUS: &str = "no system bus";
+    match cmd {
+        UdisksCommand::Mount { reply, .. } | UdisksCommand::Unlock { reply, .. } => {
+            send_reply(reply, &Err(NO_BUS.to_owned()));
+        }
+        UdisksCommand::Unmount { reply, .. }
+        | UdisksCommand::Lock { reply, .. }
+        | UdisksCommand::SafelyRemove { reply, .. } => {
+            send_reply(reply, &Err(NO_BUS.to_owned()));
+        }
     }
 }
 
@@ -1194,5 +1235,49 @@ mod tests {
                 format!("PowerOff({drive_path})"),
             ]
         );
+    }
+
+    /// Both a click with a reply and one without are refused while there is no bus.
+    #[tokio::test(flavor = "current_thread")]
+    async fn disks_are_shown_again_after_the_connection_closes_and_no_command_is_sent_later() {
+        let bus = TestBus::start();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let path = "/org/freedesktop/UDisks2/block_devices/sda1";
+        let _server = bus
+            .builder()
+            .serve_at(ROOT, ObjectManager)
+            .serve_at(
+                path,
+                FakeFilesystem {
+                    calls: calls.clone(),
+                    path,
+                    mount_result: "/run/media/ada/Data",
+                },
+            )
+            .name(UDISKS2)
+            .build()
+            .await
+            .expect("udisks server");
+        let mount = |read_only, reply| UdisksCommand::Mount {
+            path: path.into(),
+            read_only,
+            reply,
+        };
+        let buses = Buses::at(Handle::current(), &bus.address);
+        let (mut state_rx, cmd_tx) = spawn(&Handle::current(), buses.clone());
+        wait_state(&mut state_rx, |s| s.available).await;
+        crate::testbus::cut(&buses, Bus::System).await;
+        wait_state(&mut state_rx, |s| !s.available && s.drives.is_empty()).await;
+        let (reply_tx, reply_rx) = oneshot::channel();
+        cmd_tx.send(mount(true, Some(reply_tx))).unwrap();
+        cmd_tx.send(mount(true, None)).unwrap();
+        let reply = timeout(WAIT, reply_rx).await.expect("answered in time");
+        assert!(reply.expect("answered").is_err());
+        wait_state(&mut state_rx, |s| s.available).await;
+        assert_eq!(state_rx.borrow().refused, 2);
+        let (reply_tx, reply_rx) = oneshot::channel();
+        cmd_tx.send(mount(false, Some(reply_tx))).unwrap();
+        reply_rx.await.unwrap().unwrap();
+        assert_eq!(*calls.lock().unwrap(), [format!("Mount({path}, ro=false)")]);
     }
 }

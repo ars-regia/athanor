@@ -25,6 +25,7 @@ use zbus::proxy::{MethodFlags, SignalStream};
 use zbus::{Connection, Proxy};
 use zbus::{OwnedObjectPath, Variant};
 
+use crate::client::{Client, Next};
 use crate::mirror::{self, Snapshot, Source, TIMEOUT};
 use crate::props::{self, Objects, Props, PROPERTIES};
 use crate::retry;
@@ -408,7 +409,8 @@ pub enum BatteryCommand {
 
 /// Starts the model on `handle`'s runtime. `backlight_dir` and `leds_dir` are the sysfs
 /// directories the backlight and the keyboard backlight are read from. The receiver ends when
-/// the model does: without the system bus it never leaves its empty state.
+/// the model does. While there is no system bus only the two backlights are shown, and a command
+/// is refused.
 pub fn spawn(
     handle: &Handle,
     buses: Buses,
@@ -437,18 +439,34 @@ fn start(
     let (commands, command_rx) = mpsc::unbounded_channel();
     let model = handle.clone();
     handle.spawn(async move {
-        let connection = match buses.connection(Bus::System).await {
-            Ok(connection) => connection,
-            Err(err) => {
-                tracing::warn!(error = %err, "no system bus; the battery module is hidden");
-                return;
-            }
-        };
         let dirs = Dirs {
             backlight: backlight_dir,
             leds: leds_dir,
         };
-        run(&model, connection, dirs, notices, state, command_rx).await;
+        let mut kept = Kept::new(&model, dirs, notices);
+        let mut client = Client::new(buses, Bus::System, command_rx);
+        loop {
+            publish(&state, kept.state());
+            let next = tokio::select! {
+                next = client.connect() => next,
+                () = notified(&mut kept.notices) => {
+                    kept.backlight = read_backlight(&kept.dirs.backlight);
+                    kept.backlight_changes = kept.backlight_changes.wrapping_add(1);
+                    continue;
+                }
+            };
+            match next {
+                Next::Connection(connection) => {
+                    if !run(&model, connection, &mut kept, &state, &mut client).await {
+                        return;
+                    }
+                    tracing::warn!("the system bus closed; the battery module is hidden");
+                }
+                Next::Refused(command) => kept.refuse(&command),
+                Next::Away => {}
+                Next::Ended => return,
+            }
+        }
     });
     (rx, commands)
 }
@@ -655,14 +673,100 @@ async fn power_battery(connection: Connection) -> Option<Option<PowerBattery>> {
     (!skipped).then_some(None)
 }
 
+/// What outlives a connection. The backlights are read from sysfs, which needs no bus, and no
+/// count ever goes back: a reader compares it with the last one it saw.
+struct Kept {
+    dirs: Dirs,
+    /// The backlight's notifications, or none without a backlight.
+    notices: Option<mpsc::Receiver<()>>,
+    backlight: Option<Backlight>,
+    keyboard: Option<Backlight>,
+    backlight_changes: u32,
+    keyboard_changes: u32,
+    refused: u32,
+    limit_answered: u64,
+}
+
+impl Kept {
+    /// Both backlights are read at start, and then only when something signals that they
+    /// changed, so the idle model wakes for no backlight (doc_osd.md OD13).
+    fn new(handle: &Handle, dirs: Dirs, notices: Option<mpsc::Receiver<()>>) -> Kept {
+        let backlight = read_backlight(&dirs.backlight);
+        let notices = notices.or_else(|| {
+            let (notify, notices) = mpsc::channel(1);
+            let device = dirs.backlight.join(&backlight.as_ref()?.name);
+            watch_backlight(handle, device.join("actual_brightness"), notify);
+            Some(notices)
+        });
+        Kept {
+            notices,
+            backlight,
+            keyboard: read_keyboard_backlight(&dirs.leds),
+            backlight_changes: 0,
+            keyboard_changes: 0,
+            refused: 0,
+            limit_answered: 0,
+            dirs,
+        }
+    }
+
+    /// Reads both backlights after a write, also a refused one: a reader that sees `refused`
+    /// change puts its controls back to the level that stands.
+    fn read(&mut self) {
+        self.backlight = read_backlight(&self.dirs.backlight);
+        self.keyboard = read_keyboard_backlight(&self.dirs.leds);
+    }
+
+    /// Counts a command that has no bus to go to.
+    fn refuse(&mut self, command: &BatteryCommand) {
+        self.refused = self.refused.wrapping_add(1);
+        if matches!(command, BatteryCommand::SetChargeLimit(_)) {
+            self.limit_answered = self.limit_answered.wrapping_add(1);
+        }
+        self.read();
+    }
+
+    /// The state without a bus.
+    fn state(&self) -> BatteryState {
+        BatteryState {
+            backlight: self.backlight.clone(),
+            keyboard: self.keyboard.clone(),
+            backlight_changes: self.backlight_changes,
+            keyboard_changes: self.keyboard_changes,
+            refused: self.refused,
+            limit_answered: self.limit_answered,
+            ..BatteryState::default()
+        }
+    }
+}
+
+/// The backlight's next notification; never, once there are no more.
+async fn notified(notices: &mut Option<mpsc::Receiver<()>>) {
+    if let Some(receiver) = notices {
+        if receiver.recv().await.is_some() {
+            return;
+        }
+        *notices = None;
+    }
+    std::future::pending().await
+}
+
+fn publish(state: &watch::Sender<BatteryState>, next: BatteryState) {
+    state.send_if_modified(|state| {
+        let changed = *state != next;
+        *state = next;
+        changed
+    });
+}
+
+/// The model on one connection: whether it goes on with a new one, once this one closed.
 async fn run(
     handle: &Handle,
     connection: Connection,
-    dirs: Dirs,
-    notices: Option<mpsc::Receiver<()>>,
-    state: watch::Sender<BatteryState>,
-    mut commands: mpsc::UnboundedReceiver<BatteryCommand>,
-) {
+    kept: &mut Kept,
+    state: &watch::Sender<BatteryState>,
+    client: &mut Client<BatteryCommand>,
+) -> bool {
     let mut upower = mirror::spawn(
         handle,
         connection.clone(),
@@ -675,28 +779,13 @@ async fn run(
         PROFILES,
         Source::Fixed(vec![(PROFILES_PATH, PROFILES)]),
     );
-    let mut backlight = read_backlight(&dirs.backlight);
-    let mut keyboard = read_keyboard_backlight(&dirs.leds);
-    // The backlight's notifications, or none without a backlight.
-    let mut notices = notices.or_else(|| {
-        let backlight = backlight.as_ref()?;
-        let (notify, notices) = mpsc::channel(1);
-        let path = dirs
-            .backlight
-            .join(&backlight.name)
-            .join("actual_brightness");
-        watch_backlight(handle, path, notify);
-        Some(notices)
-    });
-    let mut keyboard_signals = match keyboard {
+    // What UPower signalled of it with no bus was missed.
+    kept.keyboard = read_keyboard_backlight(&kept.dirs.leds);
+    let mut keyboard_signals = match kept.keyboard {
         Some(_) => keyboard_signals(&connection).await,
         None => None,
     };
     let mut commanded = Commanded::default();
-    let mut backlight_changes: u32 = 0;
-    let mut keyboard_changes: u32 = 0;
-    let mut refused: u32 = 0;
-    let mut limit_answered: u64 = 0;
     // Commands wait here while one runs, so the channel is read at once; a new level of a
     // backlight replaces a waiting one of the same backlight, so a drag of the slider ends on
     // its last level and logind is not asked for every step.
@@ -711,7 +800,6 @@ async fn run(
     let mut power: Option<PowerBattery> = None;
     let mut finding: Option<Finding> = None;
     let mut searched = 0;
-    let mut alive = true;
     loop {
         let (owned, generation) = {
             let snapshot = upower.borrow();
@@ -732,17 +820,9 @@ async fn run(
                 }) as Finding
             });
         }
-        // Both backlights are read at start, and then only when something signals that they
-        // changed, so the idle model wakes for no backlight (doc_osd.md OD13).
         let next = BatteryState {
             battery: current(&upower, DISPLAY_DEVICE, DEVICE_IFACE, battery),
             profiles: current(&daemon, PROFILES_PATH, PROFILES, profiles),
-            backlight: backlight.clone(),
-            keyboard: keyboard.clone(),
-            backlight_changes,
-            keyboard_changes,
-            refused,
-            limit_answered,
             health: power
                 .as_ref()
                 .and_then(PowerBattery::props)
@@ -751,23 +831,17 @@ async fn run(
                 .as_ref()
                 .and_then(PowerBattery::props)
                 .and_then(charge_limit),
+            ..kept.state()
         };
-        state.send_if_modified(|state| {
-            let changed = *state != next;
-            *state = next;
-            changed
-        });
-        if !alive {
-            return;
-        }
-        // A mirror ends only after it has emptied itself, so its last state is published too.
+        publish(state, next);
+        let mut alive = true;
         tokio::select! {
             changed = upower.changed() => alive = changed.is_ok(),
             changed = daemon.changed() => alive = changed.is_ok(),
-            command = commands.recv() => match command {
+            command = client.command() => match command {
                 Some(command @ BatteryCommand::SetChargeLimit(_)) => {
                     if limit.replace(command).is_some() {
-                        limit_answered = limit_answered.wrapping_add(1);
+                        kept.limit_answered = kept.limit_answered.wrapping_add(1);
                     }
                 }
                 Some(command) => {
@@ -780,7 +854,7 @@ async fn run(
                     }
                     waiting.push_back(command);
                 }
-                None => return,
+                None => return false,
             },
             result = async {
                 match running.as_mut() {
@@ -790,27 +864,16 @@ async fn run(
             }, if running.is_some() => {
                 running = None;
                 commanded.finish(Instant::now());
-                count_refusal(result, &mut refused);
-                // A refused write is read too: a reader that sees `refused` change puts its
-                // controls back to the level that stands.
-                backlight = read_backlight(&dirs.backlight);
-                keyboard = read_keyboard_backlight(&dirs.leds);
+                count_refusal(result, &mut kept.refused);
+                kept.read();
             }
-            notice = async {
-                match notices.as_mut() {
-                    Some(notices) => notices.recv().await,
-                    None => std::future::pending().await,
+            () = notified(&mut kept.notices) => {
+                kept.backlight = read_backlight(&kept.dirs.backlight);
+                let level = kept.backlight.as_ref().map(|backlight| backlight.level);
+                if !level.is_some_and(|level| commanded.take(level, Instant::now())) {
+                    kept.backlight_changes = kept.backlight_changes.wrapping_add(1);
                 }
-            }, if notices.is_some() => match notice {
-                Some(()) => {
-                    backlight = read_backlight(&dirs.backlight);
-                    let level = backlight.as_ref().map(|backlight| backlight.level);
-                    if !level.is_some_and(|level| commanded.take(level, Instant::now())) {
-                        backlight_changes = backlight_changes.wrapping_add(1);
-                    }
-                }
-                None => notices = None,
-            },
+            }
             signal = async {
                 match keyboard_signals.as_mut() {
                     Some(signals) => signals.next().await,
@@ -818,9 +881,9 @@ async fn run(
                 }
             }, if keyboard_signals.is_some() => match signal {
                 Some(message) => {
-                    keyboard = read_keyboard_backlight(&dirs.leds);
+                    kept.keyboard = read_keyboard_backlight(&kept.dirs.leds);
                     match message.body().deserialize::<(i32, &str)>() {
-                        Ok((_, "external")) => keyboard_changes = keyboard_changes.wrapping_add(1),
+                        Ok((_, "external")) => kept.keyboard_changes = kept.keyboard_changes.wrapping_add(1),
                         Ok(_) => {}
                         Err(err) => tracing::warn!(error = %err, "UPower's keyboard backlight signal had an unexpected type"),
                     }
@@ -834,8 +897,8 @@ async fn run(
                 }
             }, if authorising.is_some() => {
                 authorising = None;
-                limit_answered = limit_answered.wrapping_add(1);
-                count_refusal(result, &mut refused);
+                kept.limit_answered = kept.limit_answered.wrapping_add(1);
+                count_refusal(result, &mut kept.refused);
             }
             found = async {
                 match finding.as_mut() {
@@ -859,6 +922,21 @@ async fn run(
                 }
                 _ => power = None,
             },
+        }
+        if !alive {
+            for command in waiting.iter().chain(&limit) {
+                kept.refuse(command);
+            }
+            if running.is_some() {
+                kept.refused = kept.refused.wrapping_add(1);
+                // logind may have written the level before its answer was lost.
+                kept.read();
+            }
+            if authorising.is_some() {
+                kept.refused = kept.refused.wrapping_add(1);
+                kept.limit_answered = kept.limit_answered.wrapping_add(1);
+            }
+            return true;
         }
         if running.is_none() {
             running = waiting.pop_front().map(|command| {
@@ -1895,6 +1973,179 @@ mod tests {
         changed(0, "internal").await.unwrap();
         let state = wait_for(&mut rx, |state| level(state) == Some(0)).await;
         assert_eq!(state.keyboard_changes, 1);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The model on buses it can open again, with the backlights of `root` and their
+    /// notifications.
+    fn reopening(
+        bus: &TestBus,
+        root: &Path,
+    ) -> (
+        Buses,
+        watch::Receiver<BatteryState>,
+        mpsc::UnboundedSender<BatteryCommand>,
+        mpsc::Sender<()>,
+    ) {
+        let (notices_tx, notices) = mpsc::channel(1);
+        let buses = Buses::at(Handle::current(), &bus.address);
+        let (rx, commands) = start(
+            &Handle::current(),
+            buses.clone(),
+            root.join("backlight"),
+            root.join("leds"),
+            Some(notices),
+        );
+        (buses, rx, commands, notices_tx)
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn battery_shows_its_state_again_after_its_connection_closes() {
+        let bus = TestBus::start();
+        let _server = serve(&bus).await;
+        let (buses, mut rx, commands, _notices) = reopening(&bus, Path::new("/nonexistent"));
+        let shown = |state: &BatteryState| state.battery.is_some() && state.profiles.is_some();
+        wait_for(&mut rx, shown).await;
+        commands
+            .send(BatteryCommand::SetProfile("turbo".into()))
+            .unwrap();
+        wait_for(&mut rx, |state| state.refused == 1).await;
+        testbus::cut(&buses, Bus::System).await;
+        wait_for(&mut rx, |state| {
+            state.battery.is_none() && state.profiles.is_none()
+        })
+        .await;
+        let state = wait_for(&mut rx, shown).await;
+        assert_eq!(state.refused, 1, "the count never goes back");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_command_sent_without_a_bus_is_counted_and_never_sent_later() {
+        let bus = TestBus::start();
+        let _server = serve(&bus).await;
+        let levels = Arc::new(Mutex::new(Vec::new()));
+        let session = FakeSession {
+            levels: levels.clone(),
+            sysfs: None,
+        };
+        let _logind = bus
+            .builder()
+            .serve_at(SESSION_PATH, session)
+            .name(LOGIN1)
+            .build()
+            .await
+            .expect("logind");
+        let (buses, mut rx, commands, _notices) = reopening(&bus, Path::new("/nonexistent"));
+        wait_for(&mut rx, |state| state.battery.is_some()).await;
+        testbus::cut(&buses, Bus::System).await;
+        wait_for(&mut rx, |state| state.battery.is_none()).await;
+        let brightness = |raw| BatteryCommand::SetBrightness {
+            device: "intel_backlight".into(),
+            raw,
+        };
+        commands.send(brightness(30)).unwrap();
+        wait_for(&mut rx, |state| state.refused == 1).await;
+        wait_for(&mut rx, |state| state.battery.is_some()).await;
+        commands.send(brightness(40)).unwrap();
+        tokio::time::timeout(testbus::WAIT, async {
+            while levels.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("a level sent with a bus reaches logind");
+        assert_eq!(*levels.lock().unwrap(), [40]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_level_written_whose_answer_is_lost_is_read_again() {
+        let bus = TestBus::start();
+        let root = sysfs("lost");
+        let _logind = logind(&bus, &root).await;
+        let (buses, mut rx, commands, _notices) = reopening(&bus, &root);
+        let level = |state: &BatteryState| state.keyboard.as_ref().map(|k| k.level);
+        wait_for(&mut rx, |state| level(state) == Some(0)).await;
+        commands
+            .send(BatteryCommand::SetKeyboardBrightness {
+                device: "tpacpi::kbd_backlight".into(),
+                level: 2,
+            })
+            .unwrap();
+        // The fake logind writes at once and answers its first call after 500 ms.
+        let written = root.join("leds/tpacpi::kbd_backlight/brightness");
+        tokio::time::timeout(testbus::WAIT, async {
+            while fs::read_to_string(&written).unwrap().trim() != "2" {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("logind writes the level");
+        testbus::cut(&buses, Bus::System).await;
+        let state = wait_for(&mut rx, |state| state.refused == 1).await;
+        assert_eq!(level(&state), Some(2));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// One limit waits for polkit, one waits behind it, and one comes with no bus.
+    #[tokio::test(flavor = "current_thread")]
+    async fn every_charge_limit_is_answered_across_a_closed_connection() {
+        let bus = TestBus::start();
+        let _server = slow_battery(&bus, &[BAT0], Duration::from_millis(500)).await;
+        let (buses, mut rx, commands, _notices) = reopening(&bus, Path::new("/nonexistent"));
+        wait_for(&mut rx, |state| state.charge_limit.is_some()).await;
+        let limit = |on| commands.send(BatteryCommand::SetChargeLimit(on)).unwrap();
+        limit(true);
+        limit(true);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(rx.borrow().limit_answered, 0, "both still wait");
+        testbus::cut(&buses, Bus::System).await;
+        wait_for(&mut rx, |state| {
+            state.battery.is_none() && state.limit_answered == 2
+        })
+        .await;
+        limit(true);
+        let state = wait_for(&mut rx, |state| state.limit_answered == 3).await;
+        assert_eq!(state.refused, 3);
+        wait_for(&mut rx, |state| state.charge_limit.is_some()).await;
+        limit(true);
+        let state = wait_for(&mut rx, |state| state.limit_answered == 4).await;
+        assert_eq!(state.refused, 3, "the last one is carried out");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_backlight_is_followed_without_a_bus() {
+        let bus = TestBus::start();
+        let root = sysfs("reopening");
+        let upower = serve(&bus).await;
+        let (buses, mut rx, _commands, notices) = reopening(&bus, &root);
+        let level = |state: &BatteryState| state.backlight.as_ref().map(|b| b.level);
+        wait_for(&mut rx, |state| {
+            state.battery.is_some() && level(state) == Some(50)
+        })
+        .await;
+        testbus::cut(&buses, Bus::System).await;
+        let away = wait_for(&mut rx, |state| state.battery.is_none()).await;
+        assert_eq!(level(&away), Some(50), "sysfs needs no bus");
+        fs::write(root.join("backlight/intel_backlight/brightness"), "70").unwrap();
+        notify(&notices).await;
+        let state = wait_for(&mut rx, |state| level(state) == Some(70)).await;
+        assert!(state.battery.is_none(), "still without a bus");
+        assert_eq!(state.backlight_changes, 1);
+        wait_for(&mut rx, |state| state.battery.is_some()).await;
+        // Both backlights are followed on the new connection, and the counts go on.
+        notify(&notices).await;
+        wait_for(&mut rx, |state| state.backlight_changes == 2).await;
+        upower
+            .emit_signal(
+                None::<zbus::names::BusName<'_>>,
+                KBD_BACKLIGHT_PATH,
+                KBD_BACKLIGHT,
+                "BrightnessChangedWithSource",
+                &(1i32, "external"),
+            )
+            .await
+            .unwrap();
+        wait_for(&mut rx, |state| state.keyboard_changes == 1).await;
         fs::remove_dir_all(&root).unwrap();
     }
 }

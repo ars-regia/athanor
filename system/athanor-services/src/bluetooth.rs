@@ -42,6 +42,7 @@ use zbus::DBusError;
 use zbus::{Connection, Proxy};
 use zbus::{ObjectPath, Variant};
 
+use crate::client::{Client, Next};
 use crate::mirror::{self, Snapshot, Source, TIMEOUT};
 use crate::props::{self, Objects, Props, PROPERTIES};
 use crate::runtime::{Bus, Buses};
@@ -582,10 +583,11 @@ impl Agent {
 }
 
 /// Starts the model on `handle`'s runtime. The state receiver holds `None` until BlueZ has an
-/// adapter, and ends when the model does: without the system bus it never leaves `None`.
-/// Commands wait in an unbounded queue and run one at a time; a send fails only when the model
-/// has ended. Take the pairing requests from the last receiver, or pairing from the shell
-/// fails.
+/// adapter, and again while there is no system bus, and ends when the model does. Commands wait
+/// in an unbounded queue and run one at a time; one sent while the bus is gone is refused, but
+/// for the agent's registration and the discovery, which hold for the next connection. A send
+/// fails only when the model has ended. Take the pairing requests from the last receiver, or
+/// pairing from the shell fails.
 pub fn spawn(
     handle: &Handle,
     buses: Buses,
@@ -611,22 +613,36 @@ fn start(
     let (requests, request_rx) = mpsc::channel(REQUESTS);
     let model = handle.clone();
     handle.spawn(async move {
-        let connection = match buses.connection(Bus::System).await {
-            Ok(connection) => connection,
-            Err(err) => {
-                tracing::warn!(error = %err, "no system bus; the Bluetooth module is hidden");
-                return;
-            }
-        };
-        run(
-            &model,
-            connection,
-            state,
-            command_rx,
+        let mut client = Client::new(buses, Bus::System, command_rx);
+        let mut kept = Kept {
             requests,
-            reply_timeout,
-        )
-        .await;
+            owner: false,
+            guest: false,
+            discovery: false,
+            refused: 0,
+        };
+        loop {
+            match client.connect().await {
+                Next::Connection(connection) => {
+                    let model = run(
+                        &model,
+                        connection,
+                        &state,
+                        &mut client,
+                        &mut kept,
+                        reply_timeout,
+                    );
+                    if !model.await {
+                        return;
+                    }
+                    tracing::warn!("the system bus closed; the Bluetooth module is hidden");
+                    state.send_replace(None);
+                }
+                Next::Refused(command) => kept.refuse(&model, command),
+                Next::Away => {}
+                Next::Ended => return,
+            }
+        }
     });
     (rx, commands, request_rx)
 }
@@ -664,15 +680,56 @@ impl Job {
 /// A job being carried out.
 type Running = Pin<Box<dyn Future<Output = zbus::Result<()>> + Send>>;
 
+/// What outlives a connection: what the program wants of every one, and the count of refusals.
+struct Kept {
+    requests: mpsc::Sender<PairingRequest>,
+    /// As in [`Shared`].
+    owner: bool,
+    guest: bool,
+    /// Whether devices are looked for.
+    discovery: bool,
+    refused: u32,
+}
+
+impl Kept {
+    /// Takes a command that has no bus to go to: a call the person asked for is refused, and
+    /// what the program wants holds for the next connection.
+    fn refuse(&mut self, handle: &Handle, command: BluetoothCommand) {
+        match command {
+            #[cfg(feature = "agents")]
+            BluetoothCommand::RegisterAgent => self.owner = true,
+            #[cfg(feature = "agents")]
+            BluetoothCommand::RegisterGuestAgent => self.guest = true,
+            // Whether a pairing page is open, not a click: refused, an open page would never look
+            // for devices again, and a closed one would go on doing so.
+            BluetoothCommand::Discovery(on) => self.discovery = on,
+            // A pairing ends with its connection.
+            BluetoothCommand::CancelPairing(_) => {}
+            command => self.lose(handle, &Job::Command(command), false),
+        }
+    }
+
+    /// Ends a job its connection did not finish; `cancelled` when the person already ended it.
+    fn lose(&mut self, handle: &Handle, job: &Job, cancelled: bool) {
+        if job.counts() && !cancelled {
+            self.refused = self.refused.saturating_add(1);
+        }
+        if let Some(device) = job.pair_of() {
+            dropped(handle, &self.requests, device.to_owned());
+        }
+    }
+}
+
+/// The model on one connection: whether it goes on with a new one, once this one closed.
 async fn run(
     handle: &Handle,
     connection: Connection,
-    state: watch::Sender<Option<BluetoothState>>,
-    mut commands: mpsc::UnboundedReceiver<BluetoothCommand>,
-    requests: mpsc::Sender<PairingRequest>,
+    state: &watch::Sender<Option<BluetoothState>>,
+    client: &mut Client<BluetoothCommand>,
+    kept: &mut Kept,
     // Read only by the agent, which builds with `agents`.
     #[allow(unused_variables)] reply_timeout: Duration,
-) {
+) -> bool {
     let mut bluez = mirror::spawn(handle, connection.clone(), BLUEZ, Source::Managed(ROOT));
     let shared = Arc::new(Shared {
         pairing: Mutex::new(None),
@@ -680,10 +737,10 @@ async fn run(
         cancel: Notify::new(),
         #[cfg(feature = "agents")]
         busy: AtomicBool::new(false),
-        guest: AtomicBool::new(false),
-        owner: AtomicBool::new(false),
+        guest: AtomicBool::new(kept.guest),
+        owner: AtomicBool::new(kept.owner),
         shown: AtomicBool::new(false),
-        requests,
+        requests: kept.requests.clone(),
     });
     // Exported at the first registration, so a model that registers none serves no agent; the
     // exit guard below removes it when the model ends.
@@ -693,7 +750,10 @@ async fn run(
         shared: shared.clone(),
         timeout: reply_timeout,
     });
-    let mut refused = 0;
+    #[cfg(feature = "agents")]
+    if shared.registers() {
+        export(&connection, agent.take()).await;
+    }
     let mut waiting: VecDeque<Job> = VecDeque::new();
     let mut running: Option<(Job, Running)> = None;
     let mut seen = 0;
@@ -702,7 +762,6 @@ async fn run(
     #[cfg(feature = "agents")]
     let mut registered_for: Option<u64> = None;
     let mut had_adapter = false;
-    let mut discovery = false;
     // The value of `Pairable` last asked of BlueZ and not yet seen to change anything: asked
     // again only after the mirror changes, so a BlueZ that refuses is not asked in a loop.
     let mut pairable_tried: Option<bool> = None;
@@ -716,21 +775,31 @@ async fn run(
         adapter: None,
     };
     loop {
-        // The mirror ends only after it has emptied itself, so its last state is published too.
-        let mut alive = true;
         tokio::select! {
             changed = bluez.changed() => {
-                alive = changed.is_ok();
+                if changed.is_err() {
+                    shared.withdraw();
+                    if let Some((job, _)) = running {
+                        let cancelled = job.is_pair() && cancelled;
+                        kept.lose(handle, &job, cancelled);
+                    }
+                    for job in &waiting {
+                        kept.lose(handle, job, false);
+                    }
+                    return true;
+                }
                 pairable_tried = None;
             }
-            command = commands.recv() => match command {
+            command = client.command() => match command {
                 #[cfg(feature = "agents")]
                 Some(BluetoothCommand::RegisterAgent) => {
+                    kept.owner = true;
                     shared.owner.store(true, Ordering::SeqCst);
                     export(&connection, agent.take()).await;
                 }
                 #[cfg(feature = "agents")]
                 Some(BluetoothCommand::RegisterGuestAgent) => {
+                    kept.guest = true;
                     shared.guest.store(true, Ordering::SeqCst);
                     export(&connection, agent.take()).await;
                 }
@@ -766,7 +835,7 @@ async fn run(
                     let busy = waiting.iter().chain(running.iter().map(|(job, _)| job)).any(Job::is_pair);
                     match &job {
                         Job::Command(BluetoothCommand::Discovery(on)) => {
-                            discovery = *on;
+                            kept.discovery = *on;
                             waiting.retain(|queued| !matches!(queued, Job::Command(BluetoothCommand::Discovery(_))));
                             waiting.push_back(job);
                         }
@@ -777,7 +846,7 @@ async fn run(
                         _ => waiting.push_back(job),
                     }
                 }
-                None => return,
+                None => return false,
             },
             result = async {
                 match running.as_mut() {
@@ -790,7 +859,7 @@ async fn run(
                 if let Err(err) = result {
                     tracing::warn!(error = %err, "BlueZ refused or did not answer");
                     if counts {
-                        refused += 1;
+                        kept.refused = kept.refused.saturating_add(1);
                     }
                 }
             }
@@ -837,7 +906,7 @@ async fn run(
         // bluetoothd stops discovery when the adapter powers off: start it again when the
         // adapter comes back on under an open popover.
         let powered = current.as_ref().is_some_and(|state| state.powered);
-        if powered && !was_powered && discovery {
+        if powered && !was_powered && kept.discovery {
             waiting
                 .retain(|queued| !matches!(queued, Job::Command(BluetoothCommand::Discovery(_))));
             waiting.push_back(Job::Command(BluetoothCommand::Discovery(true)));
@@ -880,15 +949,15 @@ async fn run(
                 running = Some((job.clone(), Box::pin(execute(context, job))));
             }
         }
-        let next = current.map(|state| BluetoothState { refused, ..state });
+        let next = current.map(|state| BluetoothState {
+            refused: kept.refused,
+            ..state
+        });
         state.send_if_modified(|state| {
             let changed = *state != next;
             *state = next;
             changed
         });
-        if !alive {
-            return;
-        }
     }
 }
 
@@ -1955,5 +2024,134 @@ mod tests {
             PairingRequest::Withdrawn
         ));
         drop(reply);
+    }
+
+    /// The model on buses it can open again, with the adapter shown.
+    async fn reopening(setup: impl FnOnce(&mut Log)) -> (Rig, Buses) {
+        let bus = TestBus::start();
+        let log = Shared::default();
+        setup(&mut log.lock().unwrap());
+        let bluez = serve(&bus, &log).await;
+        let buses = Buses::at(Handle::current(), &bus.address);
+        let (states, commands, requests) = start(&Handle::current(), buses.clone(), REPLY_TIMEOUT);
+        let mut rig = Rig {
+            client: buses.connection(Bus::System).await.expect("connection"),
+            _bus: bus,
+            bluez,
+            log,
+            states,
+            commands,
+            requests,
+        };
+        wait_for(&mut rig.states, |_| true).await;
+        (rig, buses)
+    }
+
+    async fn gone(states: &mut States) {
+        tokio::time::timeout(testbus::WAIT, states.wait_for(Option::is_none))
+            .await
+            .expect("the adapter is hidden in time")
+            .expect("the model is running");
+    }
+
+    /// The end of a pairing: the device, and whether it was paired and connected.
+    async fn finished(requests: &mut mpsc::Receiver<PairingRequest>) -> (String, bool, bool) {
+        loop {
+            if let PairingRequest::Finished {
+                device,
+                paired,
+                connected,
+            } = next_request(requests).await
+            {
+                return (device, paired, connected);
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_agent_is_registered_again_and_a_running_pairing_ends_unpaired() {
+        let (mut rig, buses) = reopening(|log| log.hold_pair = true).await;
+        rig.commands.send(BluetoothCommand::RegisterAgent).unwrap();
+        rig.commands
+            .send(BluetoothCommand::Discovery(true))
+            .unwrap();
+        rig.commands
+            .send(BluetoothCommand::Pair(PHONE.into()))
+            .unwrap();
+        let started = format!("Pair started {PHONE}");
+        until(&rig.log, |log| log.calls.contains(&started)).await;
+        let sender = |log: &Log| log.registered.as_ref().map(|(sender, ..)| sender.clone());
+        let first = sender(&rig.log.lock().unwrap()).expect("registered");
+        testbus::cut(&buses, Bus::System).await;
+        gone(&mut rig.states).await;
+        assert_eq!(
+            finished(&mut rig.requests).await,
+            (PHONE.to_owned(), false, false)
+        );
+        {
+            // BlueZ ends the pairing of a caller that left.
+            let mut log = rig.log.lock().unwrap();
+            log.hold_pair = false;
+            log.cancel.notify_one();
+        }
+        let state = wait_for(&mut rig.states, |_| true).await;
+        assert_eq!(state.refused, 1, "the pairing the person asked");
+        until(&rig.log, |log| {
+            let discoveries = log.calls.iter().filter(|call| *call == "StartDiscovery");
+            sender(log).is_some_and(|now| now != first) && discoveries.count() == 2
+        })
+        .await;
+        wait_for(&mut rig.states, |state| !state.pairable).await;
+        // The agent of the new connection answers BlueZ.
+        rig.commands
+            .send(BluetoothCommand::Pair(PHONE.into()))
+            .unwrap();
+        let PairingRequest::Confirm { reply, .. } = next_request(&mut rig.requests).await else {
+            panic!("a confirmation is asked");
+        };
+        reply.send(PairingReply::Accept).unwrap();
+        assert_eq!(
+            finished(&mut rig.requests).await,
+            (PHONE.to_owned(), true, true)
+        );
+    }
+
+    /// Registering the agent and looking for devices are what the program wants, not a
+    /// person's click: they hold for the next connection.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_command_sent_without_a_bus_is_counted_and_never_sent_later() {
+        let (mut rig, buses) = reopening(|_| {}).await;
+        testbus::cut(&buses, Bus::System).await;
+        gone(&mut rig.states).await;
+        for command in [
+            BluetoothCommand::Connect(HEADSET.into()),
+            BluetoothCommand::Pair(PHONE.into()),
+            BluetoothCommand::RegisterAgent,
+            BluetoothCommand::Discovery(true),
+        ] {
+            rig.commands.send(command).unwrap();
+        }
+        assert_eq!(
+            finished(&mut rig.requests).await,
+            (PHONE.to_owned(), false, false)
+        );
+        let state = wait_for(&mut rig.states, |_| true).await;
+        assert_eq!(state.refused, 2);
+        until(&rig.log, |log| {
+            log.registered.is_some() && log.calls.iter().any(|call| call == "StartDiscovery")
+        })
+        .await;
+        rig.commands
+            .send(BluetoothCommand::Disconnect(HEADSET.into()))
+            .unwrap();
+        let control = format!("Disconnect {HEADSET}");
+        until(&rig.log, |log| log.calls.contains(&control)).await;
+        let calls = rig.log.lock().unwrap().calls.clone();
+        for sent in ["Connect ", "Pair "] {
+            assert!(
+                !calls.iter().any(|call| call.starts_with(sent)),
+                "{calls:?}"
+            );
+        }
     }
 }

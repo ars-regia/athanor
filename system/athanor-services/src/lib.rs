@@ -19,6 +19,15 @@ pub mod audio;
 pub mod battery;
 #[cfg(feature = "bluetooth")]
 pub mod bluetooth;
+#[cfg(any(
+    feature = "battery",
+    feature = "bluetooth",
+    feature = "media",
+    feature = "network",
+    feature = "udisks",
+    feature = "usbguard"
+))]
+mod client;
 #[cfg(feature = "bluetooth")]
 #[cfg(feature = "agents")]
 #[cfg(test)]
@@ -33,6 +42,16 @@ pub mod mirror;
 #[cfg(feature = "network")]
 pub mod network;
 pub mod props;
+#[cfg(any(
+    feature = "battery",
+    feature = "bluetooth",
+    feature = "logind",
+    feature = "media",
+    feature = "network",
+    feature = "udisks",
+    feature = "usbguard"
+))]
+mod reopen;
 mod retry;
 pub mod runtime;
 #[cfg(all(
@@ -81,10 +100,8 @@ mod tests {
         Ok(())
     }
 
-    /// CC3: a model takes the runtime's handle. An ambient lookup, or a spawn that relies on
-    /// one, aborts the process when a GTK callback reaches it outside the runtime.
-    #[test]
-    fn no_model_looks_up_the_ambient_runtime() {
+    /// The lines of the models for which `wrong` holds, each with its file.
+    fn models_lines(wrong: impl Fn(&str) -> bool) -> Vec<String> {
         let mut files = Vec::new();
         sources(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
@@ -92,15 +109,47 @@ mod tests {
         )
         .expect("src");
         assert!(files.len() >= 3, "the scan found the crate's sources");
+        let mut found = Vec::new();
         for (file, text) in files {
             // Tests may use the runtime they run on; only the code before them is a model.
             let code = text.split("#[cfg(test)]").next().unwrap_or_default();
             for line in code.lines().filter(|l| !l.trim_start().starts_with("//")) {
-                assert!(
-                    !line.contains("Handle::current") && !line.contains("tokio::spawn"),
-                    "{file}: {line}"
-                );
+                if wrong(line) {
+                    found.push(format!("{file}: {}", line.trim()));
+                }
             }
         }
+        found
+    }
+
+    /// CC3: a model takes the runtime's handle. An ambient lookup, or a spawn that relies on
+    /// one, aborts the process when a GTK callback reaches it outside the runtime.
+    #[test]
+    fn no_model_looks_up_the_ambient_runtime() {
+        let found =
+            models_lines(|line| line.contains("Handle::current") || line.contains("tokio::spawn"));
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    /// A model asks `Buses` for its connection each time it needs one, which opens a closed one
+    /// again; one it opened or kept itself would stay closed.
+    #[test]
+    fn only_buses_opens_and_keeps_a_connection() {
+        let own = |line: &str| {
+            [
+                "Connection::system",
+                "Connection::session",
+                "OnceCell<Connection>",
+            ]
+            .iter()
+            .any(|kept| line.contains(kept))
+        };
+        assert!(own("    system: OnceCell<Connection>,"));
+        // runtime.rs holds `Buses`, whose two openings show that the scan reads the code.
+        let (buses, models): (Vec<_>, Vec<_>) = models_lines(own)
+            .into_iter()
+            .partition(|line| line.contains("/runtime.rs: "));
+        assert_eq!(buses.len(), 2, "{buses:?}");
+        assert!(models.is_empty(), "{models:?}");
     }
 }

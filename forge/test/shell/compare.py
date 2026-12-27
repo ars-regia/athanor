@@ -14,9 +14,9 @@ The dock's captures, the goldens under golden/dock, allow 16: its running indica
 
 Settings' pages share the sidebar, which each new page changes by a row (doc_settings.md SE3). A
 golden directory named settings-<page> is compared without it: the window must stand where its
-golden's does at the same size, found by trimming the backdrop, and the start half of the window
-below the title bar, the left one or in right to left the right one, is painted black in both
-images before the count. settings-landing is the sidebar's own golden and is compared whole.
+golden's does at the same size, found by trimming the backdrop, and the sidebar below the title
+bar, at the left or in right to left at the right, is painted black in both images before the
+count. settings-landing is the sidebar's own golden and is compared whole.
 """
 import re
 import subprocess
@@ -25,10 +25,12 @@ from pathlib import Path
 
 TOLERANCE = 64
 DOCK_TOLERANCE = 16
-# Sal's title bar with its separator, in pixels at scale 1.0: the masked half starts below it.
+# Sal's title bar with its separator, in pixels at scale 1.0: the masked sidebar starts below it.
 TITLE_BAR = 36
 # The window's frame, in pixels at scale 1.0 (4 drawn, 7 at 1.5): kept out of the mask, so it is compared.
 FRAME = 6
+# The window's edge to past the sidebar's list, in pixels at scale 1.0: the page starts at 279.
+SIDEBAR = 265
 
 
 def tolerance(golden_dir, tag):
@@ -76,18 +78,19 @@ def window_box(image):
 
 
 def sidebar_rectangle(box, tag):
-    """The start half of the window `box` below its title bar and inside its frame, as left, top,
-    right and bottom, inclusive; right to left, the sidebar is the right half. The tag ends in
+    """The sidebar of the window `box`, below its title bar and inside its frame, as left, top,
+    right and bottom, inclusive; right to left it is at the right. The tag ends in
     -<scale>-<language>."""
     width, height, x, y = box
     scale = float(tag.split("-")[-2])
     frame = round(FRAME * scale)
-    # Equal halves: the split of `frame` in athanor-settings' window.rs (test_compare.py holds it).
-    half = width // 2
+    # The split of `frame` in athanor-settings' window.rs gives the sidebar its own width
+    # (test_compare.py holds the code).
+    side = round(SIDEBAR * scale)
     if tag.endswith("-rtl"):
-        left, right = x + width - half, x + width - 1 - frame
+        left, right = x + width - side, x + width - 1 - frame
     else:
-        left, right = x + frame, x + half - 1
+        left, right = x + frame, x + side - 1
     return left, y + round(TITLE_BAR * scale), right, y + height - 1 - frame
 
 

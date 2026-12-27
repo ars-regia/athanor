@@ -2,20 +2,23 @@
 //! the landing page until a page is opened. Only the pages this build draws are listed and
 //! opened ([`pages::PAGES`]); the rest of the registry joins as SE26 builds it.
 
-use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use athanor_controls::sal::Turn;
 use athanor_controls::Services;
 use athanor_sal::driver::Role;
-use athanor_sal::{Application, Event, Kind, Shell, SurfaceId, Ui, WidgetId, WindowButton};
+use athanor_sal::{
+    Application, Event, Kind, Priority, Shell, SurfaceId, Ui, WidgetId, WindowButton,
+};
 use athanor_settings_core::registry::{Group, Page, Registry};
 use athanor_settings_core::target::{self, Target};
 use athanor_settings_core::window_state;
 use athanor_style::appearance::Appearance;
 
+use crate::gsettings::{Store, Watched};
 use crate::i18n::tr;
 use crate::info::{self, Info};
 use crate::look::{self, Look};
@@ -91,13 +94,16 @@ fn frame(look: &Look, rtl: bool) -> (Ui, WidgetId, WidgetId, WidgetId) {
     let mut ui = Ui::new(&tr("Settings"), look.theme.clone(), rtl);
     ui.min_width = WIDTH;
     ui.min_height = 560.0;
-    // ponytail: equal halves until Sal's split view (SL3) gives the sidebar its own width
-    // and collapses the two below 600 px.
-    let body = ui.add(Ui::ROOT, Kind::Row);
+    // SL3's split: the sidebar at its own width, the page taking the rest.
+    // ponytail: no collapse into one column below 600 px, the window keeps its widgets' size.
+    let body = ui.inline(Ui::ROOT, [0.0, 0.0]);
+    ui.set_spacing(body, Some(look.theme.section_gap));
     let side = ui.add(body, Kind::Column);
     let search = ui.field(side, &tr("Search settings"), "");
+    ui.set_placeholder(search, &tr("Search settings"));
     let nav = ui.list(side, &tr("Pages"));
     let page = ui.add(body, Kind::Column);
+    ui.set_fill(page, true);
     (ui, search, nav, page)
 }
 
@@ -116,6 +122,8 @@ pub struct Settings {
     opening_token: Option<String>,
     search: WidgetId,
     nav: WidgetId,
+    /// The search the sidebar was last filled with.
+    query: String,
     /// The sidebar's rows and where each leads.
     nav_rows: Vec<(WidgetId, Target)>,
     /// The pages present when the sidebar was last filled.
@@ -128,6 +136,10 @@ pub struct Settings {
     system: Option<String>,
     services: Option<Services>,
     dirty: Notifier,
+    /// The pages whose keys changed outside Settings since the last turn.
+    stale: Rc<RefCell<BTreeSet<&'static str>>>,
+    /// The watch over every key Settings may write, for the life of the process.
+    watched: Watched,
     /// Every page of the build, made once and kept while the process lives (SE5).
     pages: Vec<(&'static str, Box<dyn pages::Page>)>,
     /// The `Show` calls since the last turn.
@@ -136,6 +148,8 @@ pub struct Settings {
     state_dir: Option<PathBuf>,
     /// The reopened page has not drawn its first frame yet.
     reopening: bool,
+    /// The appearance the watch last told of, until a turn takes it.
+    appearance: Rc<Cell<Option<Appearance>>>,
 }
 
 impl Settings {
@@ -159,6 +173,7 @@ impl Settings {
             opening_token: None,
             search,
             nav,
+            query: String::new(),
             nav_rows: Vec::new(),
             present: Vec::new(),
             page,
@@ -168,10 +183,13 @@ impl Settings {
             system: info::system(),
             services: None,
             dirty: Notifier::default(),
+            stale: Rc::default(),
+            watched: Watched::default(),
             pages: pages::PAGES.iter().map(|page| (page.id, (page.new)())).collect(),
             shows,
             state_dir,
             reopening: false,
+            appearance: Rc::default(),
         };
         settings.fill_nav(&mut ui, "");
         match first {
@@ -186,6 +204,15 @@ impl Settings {
         }
         settings.ui = Some(ui);
         settings
+    }
+
+    /// Draws the open page again when a key of it takes a value written outside Settings.
+    pub fn with_watch(mut self, store: &Store) -> Self {
+        let stale = self.stale.clone();
+        self.watched = store.watch(move |page| {
+            stale.borrow_mut().insert(page);
+        });
+        self
     }
 
     /// Attaches the shared `athanor-services` handle for pages that read or control system models.
@@ -238,6 +265,8 @@ impl Settings {
         ui.remove_children(self.nav);
         self.nav_rows.clear();
         self.present = self.present_pages();
+        let edited = self.query != query;
+        self.query = query.to_owned();
         if query.trim().is_empty() {
             for group in Group::ALL {
                 let pages: Vec<&Page> = self
@@ -272,6 +301,15 @@ impl Settings {
                 let row = ui.list_row(self.nav, &text);
                 self.nav_rows.push((row, target));
             }
+            if self.nav_rows.is_empty() {
+                let none = tr("No results");
+                // Said for a search that changed, not for a sidebar filled again.
+                if edited {
+                    ui.announce(&none, Priority::Polite);
+                }
+                let label = ui.add(self.nav, Kind::Label(none));
+                self.look.note(ui, label);
+            }
         }
         ui.layout();
     }
@@ -280,6 +318,9 @@ impl Settings {
     /// page that aborts while it draws is not reopened at every restart.
     fn navigate(&mut self, ui: &mut Ui, target: Target) {
         self.on_page(|page, _| page.leave());
+        // Laid out empty, or the next page would take the scrolled place and the focus of this one.
+        ui.remove_children(self.page);
+        ui.layout();
         self.current = target;
         self.draw_page(ui);
         if let Some(dir) = &self.state_dir {
@@ -295,6 +336,14 @@ impl Settings {
             None => {
                 let query = ui.field_text(self.search).unwrap_or_default();
                 self.fill_nav(ui, &query);
+            }
+        }
+        // A hit on a section: focus its first control, which scrolls it into view.
+        if let Target::Section(_, section) = target {
+            let mut first = None;
+            self.on_page(|page, _| first = page.section(section));
+            if first.is_some() {
+                ui.set_focus(first);
             }
         }
     }
@@ -322,21 +371,50 @@ impl Settings {
             self.navigate(ui, Target::Landing);
             return;
         }
+        self.refill_nav(ui);
+        if self.current == Target::Landing {
+            self.draw_page(ui);
+        }
+    }
+
+    /// Fills the sidebar again, keeping the search's query and the shown page's row selected.
+    fn refill_nav(&mut self, ui: &mut Ui) {
         let query = ui.field_text(self.search).unwrap_or_default();
         self.fill_nav(ui, &query);
         if let Some(row) = self.current_row() {
             let _changed = ui.select_row(row);
         }
-        if self.current == Target::Landing {
-            self.draw_page(ui);
-        }
+    }
+
+    /// What `athanor-style`'s appearance watch calls: the open window takes the appearance at
+    /// its next turn.
+    pub fn follow(&self) -> impl Fn(Appearance) + 'static {
+        let told = self.appearance.clone();
+        move |appearance| told.set(Some(appearance))
+    }
+
+    /// Draws the open window again with the appearance it was told of, if any.
+    fn follow_appearance(&mut self, ui: &mut Ui) {
+        let Some(appearance) = self.appearance.take() else {
+            return;
+        };
+        self.look = look::look(&appearance);
+        ui.theme = self.look.theme.clone();
+        self.refill_nav(ui);
+        self.draw_page(ui);
     }
 
     fn draw_page(&mut self, ui: &mut Ui) {
         ui.remove_children(self.page);
         self.page_links.clear();
         let column = self.page;
-        if !self.on_page(|page, ctx| page.draw(ctx, ui, column)) {
+        let drawn = self.on_page(|page, ctx| {
+            page.draw(ctx, ui, column);
+            if let Some(refusal) = page.refusal() {
+                ui.announce(&refusal, Priority::Polite);
+            }
+        });
+        if !drawn {
             self.landing(ui);
         }
         ui.layout();
@@ -380,9 +458,12 @@ impl Settings {
         let user = ui.add(self.page, Kind::Group(tr("Your account")));
         let heading = ui.add(user, Kind::Label(tr("Your account")));
         self.look.heading(ui, heading);
-        if let Some(name) = &info.real_name {
-            ui.add(user, Kind::Label(name.clone()));
-        }
+        // The login name until AccountsService answers, or when it never does.
+        let name = info
+            .real_name
+            .clone()
+            .unwrap_or_else(|| glib::user_name().to_string_lossy().into_owned());
+        ui.add(user, Kind::Label(name));
 
         let device = ui.add(self.page, Kind::Group(tr("This device")));
         let heading = ui.add(device, Kind::Label(tr("This device")));
@@ -399,6 +480,8 @@ impl Settings {
         if !line.is_empty() {
             let note = ui.add(device, Kind::Label(line.join(" \u{b7} ")));
             self.look.note(ui, note);
+            // The model arrives late, and the button beside it stays the same.
+            ui.set_key(note, "device");
         }
         drop(info);
 
@@ -592,8 +675,19 @@ impl Application for Settings {
             let target = resolve(&self.registry, &show.target);
             self.navigate(ui, target);
         }
-        let changed = std::mem::take(&mut self.info.borrow_mut().changed) && shows.is_empty();
-        let dirty = self.dirty.take();
+        self.update(ui, shows.is_empty());
+        self.follow_appearance(ui);
+        self.follow_presence(ui);
+    }
+}
+
+impl Settings {
+    /// Takes what came since the last turn, the identity read, the page's answers and the keys
+    /// changed elsewhere, and draws the open page again when they call for it.
+    fn update(&mut self, ui: &mut Ui, quiet: bool) {
+        let changed = std::mem::take(&mut self.info.borrow_mut().changed) && quiet;
+        let stale = std::mem::take(&mut *self.stale.borrow_mut());
+        let dirty = self.dirty.take() || self.current.page().is_some_and(|id| stale.contains(id));
         let mut page_turn = Turn::Unchanged;
         self.on_page(|page, ctx| {
             page_turn = page.turn(ctx, ui);
@@ -613,13 +707,14 @@ impl Application for Settings {
                 }
             }
         }
-        self.follow_presence(ui);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gsettings::testing::{self, idle_schema};
+    use athanor_settings_core::writes::handle;
     use athanor_style::appearance::Appearance;
     use std::cell::Cell;
 
@@ -645,6 +740,48 @@ mod tests {
             Rc::default(),
             None,
         )
+    }
+
+    impl Settings {
+        /// The first idle timer of the Power page, as drawn.
+        fn idle_row(&mut self) -> WidgetId {
+            let mut row = None;
+            self.on_page(|page, _| row = page.section("idle"));
+            row.expect("the Power page shows its timers")
+        }
+    }
+
+    #[test]
+    fn a_value_changed_elsewhere_appears_in_the_open_page() {
+        pages::test_harness::on_context(|context| {
+            let schemas = [("org.athanor.desktop.idle.gschema.xml", idle_schema())];
+            let (store, _, _dir) = testing::store("window-watch", &schemas, "/");
+            let mut settings = settings(Target::Page("power")).with_watch(&store);
+            let mut ui = settings.ui.take().expect("not yet opened");
+            if let Some((_, page)) = settings.pages.iter_mut().find(|(id, _)| *id == "power") {
+                *page = pages::power::on(store.clone());
+            }
+            settings.draw_page(&mut ui);
+            let row = settings.idle_row();
+            assert_eq!(ui.chosen(row), Some(3), "5 minutes");
+            let blank = handle::<u32>("power", "org.athanor.desktop.idle", "blank-after")
+                .expect("in the table");
+            let settle = || while context.iteration(false) {};
+
+            // Its own write: not drawn again, so a drag, the focus and the caret stay.
+            store.write(&blank, 600).expect("written");
+            settle();
+            settings.update(&mut ui, true);
+            assert_eq!(settings.idle_row(), row);
+
+            testing::elsewhere(&store, &blank, 900);
+            testing::elsewhere(&store, &blank, 60);
+            settle();
+            settings.update(&mut ui, true);
+            let drawn = settings.idle_row();
+            assert_ne!(drawn, row);
+            assert_eq!(ui.chosen(drawn), Some(0), "1 minute");
+        });
     }
 
     #[test]
@@ -756,6 +893,12 @@ mod tests {
     struct Late(Rc<Cell<bool>>);
 
     impl pages::Page for Late {
+        fn leave(&mut self) {}
+
+        fn refusal(&mut self) -> Option<String> {
+            None
+        }
+
         fn present(&self, _: &Ctx) -> bool {
             self.0.get()
         }
@@ -860,6 +1003,71 @@ mod tests {
             before,
             "the landing page's groups are drawn again"
         );
+    }
+
+    /// A page longer than its view, with the same controls wherever it stands.
+    struct Long;
+
+    impl pages::Page for Long {
+        fn draw(&mut self, _: &Ctx, ui: &mut Ui, column: WidgetId) {
+            let view = ui.scroll(column, 100.0);
+            for n in 0..30 {
+                ui.add(view, Kind::Button(format!("Button {n}")));
+            }
+        }
+        fn refusal(&mut self) -> Option<String> {
+            None
+        }
+        fn leave(&mut self) {}
+    }
+
+    #[test]
+    fn a_page_keeps_its_place_when_drawn_anew_and_gives_it_to_no_other() {
+        let mut settings = settings(Target::Landing);
+        for (id, page) in &mut settings.pages {
+            if ["keyboard", "mouse"].contains(id) {
+                *page = Box::new(Long);
+            }
+        }
+        let mut ui = settings.ui.take().expect("not started");
+        let place = |settings: &Settings, ui: &Ui| {
+            let view = ui.widget(settings.page).children[0];
+            match ui.widget(view).kind {
+                Kind::Scroll { offset, .. } => (offset, ui.focus().is_some()),
+                _ => panic!("the page draws its view first"),
+            }
+        };
+        settings.navigate(&mut ui, Target::Page("keyboard"));
+        let view = ui.widget(settings.page).children[0];
+        let last = ui.widget(view).children.last().copied();
+        ui.set_focus(last);
+        let left = place(&settings, &ui);
+        assert!(left.0 > 0.0 && left.1, "{left:?}");
+
+        settings.draw_page(&mut ui);
+        assert_eq!(place(&settings, &ui), left, "the same page, drawn anew");
+        settings.navigate(&mut ui, Target::Page("mouse"));
+        assert_eq!(place(&settings, &ui), (0.0, false), "another page");
+    }
+
+    /// The model comes from a service that answers after the window is drawn.
+    #[test]
+    fn the_model_that_arrives_leaves_the_button_of_the_device_the_same() {
+        let mut settings = settings(Target::Landing);
+        let mut ui = settings.ui.take().expect("not started");
+        let device = |settings: &Settings| {
+            let mut links = settings.page_links.iter();
+            links
+                .find(|(_, to)| *to == Target::Page("about"))
+                .map(|(id, _)| *id)
+        };
+        settings.draw_page(&mut ui);
+        let focus = device(&settings);
+        ui.set_focus(focus);
+        assert!(focus.is_some() && ui.focus() == focus);
+        settings.info.borrow_mut().model = Some("XPS 13".to_owned());
+        settings.draw_page(&mut ui);
+        assert_eq!(ui.focus(), device(&settings));
     }
 
     #[test]
@@ -997,8 +1205,13 @@ mod tests {
         }
         let mut ui = settings.ui.take().expect("not started");
         let (width, _) = ui.layout();
-        // Only the pages that read no real bus: a bus read would complete in another test's turn.
+        // The pages drawn with no service, and Region and Date and Time on the fake bus.
+        // Sound is absent without its service.
         for id in [
+            "keyboard",
+            "mouse",
+            "power",
+            "displays",
             "about",
             "appearance",
             "wallpaper",
@@ -1008,6 +1221,7 @@ mod tests {
             "datetime",
         ] {
             settings.navigate(&mut ui, Target::Page(id));
+            assert!(settings.on_page(|_, _| {}), "{id} is not drawn");
             assert_eq!(ui.layout().0, width, "{id} changes the window's width");
         }
         settings.navigate(&mut ui, Target::Landing);
@@ -1056,7 +1270,7 @@ Group(\"System\") 400@1.000
     Label(\"Athanor 1.0\") 400@1.000
   Row 400@1.000
     Label(\"System integrity\") 400@0.885
-    Label(\"Not verified\") 400@1.000
+    Label(\"Checking…\") 400@1.000
 Group(\"Hardware\") 400@1.000
   Label(\"Hardware\") 600@0.885
   Row 400@1.000
@@ -1215,5 +1429,153 @@ Group(\"Hardware\") 400@1.000
         assert!(!dir.join(window_state::MARKER).exists());
         assert!(!settings.nav_rows.is_empty(), "sidebar stays populated");
         std::fs::remove_dir_all(&dir).expect("cleaned up");
+    }
+
+    /// M1f: the open window takes the appearance it is told of, and keeps its search.
+    #[test]
+    fn the_open_window_follows_the_appearance() {
+        let mut settings = settings(Target::Page("about"));
+        let follow = settings.follow();
+        let mut ui = settings.ui.take().expect("the window's widgets");
+        let _edited = ui.set_field_text(settings.search, "theme");
+        let dark = Appearance {
+            dark: true,
+            high_contrast: true,
+            ..Appearance::default()
+        };
+        follow(dark);
+        settings.follow_appearance(&mut ui);
+        let wanted = crate::look::look(&dark).theme;
+        assert_eq!(format!("{:?}", ui.theme), format!("{wanted:?}"));
+        assert_eq!(ui.field_text(settings.search).as_deref(), Some("theme"));
+    }
+
+    fn children_labels(ui: &Ui, parent: WidgetId) -> Vec<String> {
+        let mut all = vec![parent];
+        let mut at = 0;
+        while let Some(&id) = all.get(at) {
+            all.extend(&ui.widget(id).children);
+            at += 1;
+        }
+        all.into_iter()
+            .filter_map(|id| match &ui.widget(id).kind {
+                Kind::Label(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// M19f: the search says when nothing is found. Its placeholder is checked by the scene.
+    #[test]
+    fn a_search_that_finds_nothing_says_so() {
+        let mut settings = settings(Target::Landing);
+        let mut ui = settings.ui.take().expect("the window's widgets");
+        settings.fill_nav(&mut ui, "zzzz");
+        assert_eq!(children_labels(&ui, settings.nav), ["No results"]);
+        assert_eq!(ui.announcement().map(|(text, _)| text), Some("No results"));
+    }
+
+    /// A sidebar filled again for another reason than an edit says nothing.
+    #[test]
+    fn only_an_edited_search_says_that_it_finds_nothing() {
+        let mut settings = settings(Target::Landing);
+        let mut ui = settings.ui.take().expect("the window's widgets");
+        let _edited = ui.set_field_text(settings.search, "zzzz");
+        settings.fill_nav(&mut ui, "zzzz");
+        ui.announce("since", Priority::Polite);
+        settings.appearance.set(Some(Appearance::default()));
+        settings.follow_appearance(&mut ui);
+        assert_eq!(children_labels(&ui, settings.nav), ["No results"]);
+        assert_eq!(ui.announcement().map(|(text, _)| text), Some("since"));
+    }
+
+    /// M21f: the user's card names the user before, or without, AccountsService's answer.
+    #[test]
+    fn the_account_card_names_the_user_without_an_answer() {
+        let settings = settings(Target::Landing);
+        let ui = settings.ui().expect("the window's widgets");
+        let name = glib::user_name().to_string_lossy().into_owned();
+        assert!(children_labels(ui, settings.page).contains(&name));
+    }
+
+    /// A window on the Power section `idle` of a page whose second button it is, and that button
+    /// as last drawn.
+    fn on_a_section() -> (Settings, Ui, Rc<Cell<Option<WidgetId>>>) {
+        struct Fake(Rc<Cell<Option<WidgetId>>>);
+        impl pages::Page for Fake {
+            fn draw(&mut self, _: &Ctx, ui: &mut Ui, column: WidgetId) {
+                let _first = ui.add(column, Kind::Button("other".to_owned()));
+                self.0
+                    .set(Some(ui.add(column, Kind::Button("idle".to_owned()))));
+            }
+            fn section(&self, id: &str) -> Option<WidgetId> {
+                (id == "idle").then(|| self.0.get()).flatten()
+            }
+            fn refusal(&mut self) -> Option<String> {
+                None
+            }
+            fn leave(&mut self) {}
+        }
+        let mut settings = settings(Target::Landing);
+        let button = Rc::new(Cell::new(None));
+        if let Some((_, page)) = settings.pages.iter_mut().find(|(id, _)| *id == "power") {
+            *page = Box::new(Fake(button.clone()));
+        }
+        let mut ui = settings.ui.take().expect("the window's widgets");
+        settings.navigate(&mut ui, Target::Section("power", "idle"));
+        (settings, ui, button)
+    }
+
+    /// M20f: a target that names a section focuses its first control.
+    #[test]
+    fn a_section_target_focuses_the_sections_first_control() {
+        let (_, ui, button) = on_a_section();
+        assert!(button.get().is_some());
+        assert_eq!(ui.focus(), button.get());
+    }
+
+    /// A9f: a page drawn again keeps the focus, whatever draws it again.
+    fn keeps_the_focus(redraw: impl FnOnce(&mut Settings, &mut Ui)) {
+        let (mut settings, mut ui, button) = on_a_section();
+        let before = button.get();
+        redraw(&mut settings, &mut ui);
+        assert_ne!(button.get(), before, "the page is not drawn again");
+        assert_eq!(ui.focus(), button.get(), "the focus is lost");
+    }
+
+    #[test]
+    fn a_section_keeps_its_focus_when_the_identity_is_read() {
+        keeps_the_focus(|settings, ui| {
+            settings.info.borrow_mut().changed = true;
+            settings.update(ui, true);
+        });
+    }
+
+    #[test]
+    fn a_page_keeps_its_focus_on_an_appearance_change() {
+        keeps_the_focus(|settings, ui| {
+            settings.appearance.set(Some(Appearance::default()));
+            settings.follow_appearance(ui);
+        });
+    }
+
+    #[test]
+    fn a_page_keeps_its_focus_on_a_change_made_elsewhere() {
+        keeps_the_focus(|settings, ui| {
+            settings.stale.borrow_mut().insert("power");
+            settings.update(ui, true);
+        });
+    }
+
+    /// M18f: the sidebar keeps a width of its own, narrower than the page.
+    #[test]
+    fn the_sidebar_is_narrower_than_the_page() {
+        for first in [Target::Landing, Target::Page("about")] {
+            let settings = settings(first);
+            let ui = settings.ui().expect("the window's widgets");
+            let side = ui.widget(settings.nav).rect.w;
+            let page = ui.widget(settings.page).rect.w;
+            assert!(side < page / 2.0, "sidebar {side}, page {page}");
+        }
     }
 }

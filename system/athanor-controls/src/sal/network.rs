@@ -233,6 +233,8 @@ impl Page {
         ui.set_text_style(title, heading());
         let wired = ui.add(list, Kind::Label(String::new()));
         look.note(ui, wired);
+        // Its text changes on its own, and the controls beside it stay the same.
+        ui.set_key(wired, "wired");
         let wifi = switch_row(ui, list, &tr("Wi-Fi"), false);
         let scroll = ui.scroll(list, MAX_LIST_HEIGHT);
         ui.set_natural_height(scroll, true);
@@ -626,6 +628,21 @@ mod tests {
             received.try_recv(),
             Ok(NetworkCommand::Deactivate(active)) if active == "/active/up"
         ));
+    }
+
+    /// The line about the cable changes on its own, over controls that stay the same.
+    #[test]
+    fn a_cable_plugged_in_leaves_the_controls_the_same() {
+        crate::sal::keeps_its_controls(|plugged| {
+            let networks = vec![network("Home", Security::Open)];
+            let mut state = state(networks, vec![vpn("Office VPN", None)]);
+            state.wired = Some(plugged);
+            let (page, _received, ui) = page(state);
+            let ids = ids(&page);
+            let airplane = ids.airplane.expect("the page's own switch");
+            let controls = vec![ids.wifi, ids.rows[0].0, ids.vpn_rows[0].0, airplane];
+            (ui, controls)
+        });
     }
 
     #[test]

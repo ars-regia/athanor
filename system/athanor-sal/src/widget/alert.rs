@@ -36,8 +36,14 @@ mod tests {
         let [first, second] = ui.widget(alert).children[..] else {
             panic!("two children");
         };
-        assert!(ui.widget(second).rect.y > ui.widget(first).rect.y, "a column");
-        assert_eq!(ui.set_text(alert, "Restart refused"), Some(Event::Edited(alert)));
+        assert!(
+            ui.widget(second).rect.y > ui.widget(first).rect.y,
+            "a column"
+        );
+        assert_eq!(
+            ui.set_text(alert, "Restart refused"),
+            Some(Event::Edited(alert))
+        );
     }
 
     #[test]
@@ -48,6 +54,10 @@ mod tests {
         let node = crate::a11y::node(&ui, alert, 1.0);
         assert_eq!(node.role(), Role::Alert);
         assert_eq!(node.label(), Some("Battery low"));
-        assert_eq!(node.orientation(), Some(Orientation::Vertical), "as a group");
+        assert_eq!(
+            node.orientation(),
+            Some(Orientation::Vertical),
+            "as a group"
+        );
     }
 }

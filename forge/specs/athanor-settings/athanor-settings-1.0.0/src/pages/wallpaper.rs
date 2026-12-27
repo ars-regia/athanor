@@ -26,6 +26,7 @@ use crate::i18n::tr;
 use crate::row;
 
 const PAGE: &str = "wallpaper";
+const VIEW_HEIGHT: f32 = 440.0;
 const BACKGROUND: &str = "org.athanor.desktop.background";
 /// The images of the system's directory.
 pub const ROOT: &str = "/usr/share/backgrounds";
@@ -262,6 +263,10 @@ impl Wallpaper {
 }
 
 impl Page for Wallpaper {
+    fn refusal(&mut self) -> Option<String> {
+        self.bound.refusal()
+    }
+
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
         self.bound.clear_controls();
         self.rows.clear();
@@ -276,7 +281,8 @@ impl Page for Wallpaper {
         }
         let current = handle::<String>(PAGE, BACKGROUND, "picture")
             .and_then(|picture| self.store.read(&picture).ok());
-        let body = row::column(ui, column);
+        let view = ui.scroll(column, VIEW_HEIGHT);
+        let body = row::column(ui, view);
         let name = tr("Wallpaper");
         let grid = ui.grid(body, &name);
         ui.grid_mark(grid);
@@ -295,6 +301,8 @@ impl Page for Wallpaper {
         if let Some(error) = self.bound.error(Pick(0)) {
             let note = ui.add(body, Kind::Label(not_saved(error)));
             ctx.look.note(ui, note);
+            // It comes and goes, and the switch beside it stays the same.
+            ui.set_key(note, "not saved");
         }
     }
 
@@ -372,6 +380,7 @@ impl Page for Wallpaper {
     }
 
     fn leave(&mut self) {
+        self.bound.saved();
         self.items = None;
     }
 }
@@ -610,6 +619,21 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_leaves_the_switch_beside_it_the_same() {
+        let (mut page, _root, _private) = per_output_page("wallpaper-same-switch");
+        let mut harness = Harness::new();
+        harness.draw(&mut page);
+        let focus = Some(harness.switch("Same picture on every display"));
+        harness.ui.set_focus(focus);
+        assert_eq!(harness.ui.focus(), focus);
+        page.bound.refuse(Pick(0), "locked".to_owned());
+        harness.draw(&mut page);
+        assert!(harness.labels().contains(&not_saved("locked")));
+        let now = harness.switch("Same picture on every display");
+        assert_eq!(harness.ui.focus(), Some(now));
+    }
+
+    #[test]
     fn per_output_rules() {
         let (mut page, _root, private) = per_output_page("wallpaper-per-output-rules");
         let mut harness = Harness::new();
@@ -635,5 +659,23 @@ mod tests {
         assert_eq!(harness.turn(&mut page), Turn::Unchanged);
         let _refused = page.outputs.apply(&Configuration { heads: Vec::new() });
         assert_eq!(harness.turn(&mut page), Turn::Rebuild);
+    }
+
+    /// Every picture is reached, however many there are.
+    #[test]
+    fn the_page_scrolls() {
+        let (root, private) = tree("wallpaper-scroll");
+        let mut page = with_outputs(root, private.store(), Model::new(None));
+        let mut harness = Harness::new();
+        harness.draw(&mut page);
+        let mut all = vec![Ui::ROOT];
+        let mut at = 0;
+        while let Some(&id) = all.get(at) {
+            all.extend(&harness.ui.widget(id).children);
+            at += 1;
+        }
+        assert!(all
+            .iter()
+            .any(|&id| matches!(harness.ui.widget(id).kind, Kind::Scroll { .. })));
     }
 }

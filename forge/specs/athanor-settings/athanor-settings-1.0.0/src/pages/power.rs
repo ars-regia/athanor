@@ -55,8 +55,13 @@ impl Bind for Timer {
 
 /// The Power page, on GSettings' default backend.
 pub fn new() -> Box<dyn Page> {
+    on(Store::default())
+}
+
+/// The Power page on `store`.
+pub fn on(store: Store) -> Box<dyn Page> {
     Box::new(Power {
-        store: Store::default(),
+        store,
         battery: None,
         on_battery: false,
         bound: Bound::default(),
@@ -118,6 +123,10 @@ impl Power {
 }
 
 impl Page for Power {
+    fn refusal(&mut self) -> Option<String> {
+        self.bound.refusal()
+    }
+
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
         self.bound.clear_controls();
         let title = ctx
@@ -205,7 +214,14 @@ impl Page for Power {
         turn
     }
 
+    fn section(&self, id: &str) -> Option<WidgetId> {
+        (id == "idle")
+            .then(|| self.bound.widget(BLANK_AFTER))
+            .flatten()
+    }
+
     fn leave(&mut self) {
+        self.bound.saved();
         if let Some(page) = &mut self.battery {
             page.discarded();
         }
@@ -458,5 +474,15 @@ mod tests {
         assert_eq!(label(0), "Never");
         assert_eq!(label(60), "1 minute");
         assert_eq!(label(5400), "90 minutes");
+    }
+
+    /// M20f: the "idle" section starts at the blank timer.
+    #[test]
+    fn the_idle_section_starts_at_the_blank_timer() {
+        let (mut page, _, _dir) = page("section", "/");
+        let mut harness = Harness::new();
+        harness.draw(&mut page);
+        assert!(page.section("idle").is_some());
+        assert_eq!(page.section("idle"), page.bound.widget(BLANK_AFTER));
     }
 }

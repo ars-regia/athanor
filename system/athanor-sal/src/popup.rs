@@ -2,7 +2,7 @@
 //! it, and when a tooltip shows, with GTK 4's delays (gtk/gtktooltip.c).
 
 use crate::focus;
-use crate::widget::{Ui, WidgetId};
+use crate::widget::{Held, Ui, WidgetId};
 use std::time::{Duration, Instant};
 
 /// How long the pointer rests on a widget before its tooltip shows: GTK's `HOVER_TIMEOUT`.
@@ -23,7 +23,7 @@ pub(crate) struct OpenPopup<S> {
     /// The surface it was opened from.
     pub parent: S,
     /// The widget of the parent it is placed against.
-    pub anchor: WidgetId,
+    pub anchor: Held,
     /// A menu, which grabs the input and takes the focus; otherwise a tooltip, which does neither.
     pub menu: bool,
     /// An application's menu whose popup asked for the grab: the next one takes its popup.
@@ -55,23 +55,23 @@ impl<S: Copy + PartialEq> OpenPopup<S> {
         popup.popup = true;
         if menu {
             parent.set_expanded(anchor, true);
-            if popup.focus().is_none() {
-                popup.set_focus(focus::step(popup, false));
+            if let Some(first) = focus::on_enter(popup) {
+                popup.set_focus(Some(first));
             }
         }
         Self {
             surface,
             parent: parent_surface,
-            anchor,
+            anchor: parent.hold(anchor),
             menu,
             grabs: false,
         }
     }
 
-    /// The anchor in `parent`, while it is the widget the popup opened from: `None` once the
-    /// application removed it, whatever took its slot since.
+    /// The anchor in `parent`, while it is the widget the popup opened from, or the same item in
+    /// a view drawn again: `None` once the application removed it, whatever took its slot since.
     pub fn anchor_in(&self, parent: &Ui) -> Option<WidgetId> {
-        parent.contains(self.anchor).then_some(self.anchor)
+        parent.held(self.anchor)
     }
 
     /// Whether `input` closes the popup: Escape or a press outside closes a menu; a tooltip
@@ -271,6 +271,11 @@ mod tests {
     use crate::widget::{Event, Key, Kind, PointerButton, Ui};
     use std::time::{Duration, Instant};
 
+    /// A widget that does not matter.
+    fn somewhere() -> Held {
+        Ui::new("t", Theme::default(), false).hold(Ui::ROOT)
+    }
+
     /// Every popup the driver opens goes through [`OpenPopup::opened`], which marks it: a press
     /// on the bare part of a menu or a tooltip then raises no press outside, which the
     /// application would take for one outside its panel.
@@ -290,7 +295,11 @@ mod tests {
                 popup.pointer_release(199.0, 199.0, PointerButton::Primary);
                 event
             };
-            assert_eq!(press(&mut popup), Some(Event::PressedOutside), "not yet opened");
+            assert_eq!(
+                press(&mut popup),
+                Some(Event::PressedOutside),
+                "not yet opened"
+            );
             let _open = OpenPopup::opened(0, anchor, 1, &mut parent, &mut popup, menu);
             assert_eq!(press(&mut popup), None, "menu {menu}");
         }
@@ -354,7 +363,7 @@ mod tests {
         let menu = OpenPopup {
             surface: 2,
             parent: 1,
-            anchor: WidgetId(5, 0),
+            anchor: somewhere(),
             menu: true,
             grabs: true,
         };
@@ -470,7 +479,7 @@ mod tests {
         let menu = OpenPopup {
             surface: 2,
             parent: 1,
-            anchor: WidgetId(5, 0),
+            anchor: somewhere(),
             menu: true,
             grabs: true,
         };
@@ -505,7 +514,7 @@ mod tests {
         let menu = OpenPopup {
             surface: 2,
             parent: 1,
-            anchor: WidgetId(5, 0),
+            anchor: somewhere(),
             menu: true,
             grabs: true,
         };
@@ -535,7 +544,7 @@ mod tests {
         let popup = |surface, parent| OpenPopup {
             surface,
             parent,
-            anchor: WidgetId(5, 0),
+            anchor: somewhere(),
             menu: true,
             grabs: true,
         };

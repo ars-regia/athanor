@@ -70,6 +70,7 @@
 #   rig.sh toolkit-picture  athanor-sal's picture on a full-size background layer surface under headless sway: the output's size at each mode and scale, on each output (SD6; run build-toolkit first)
 #   rig.sh toolkit-solid    athanor-sal's solid-colour layer surface under athanor-sulphur: one single-pixel buffer per output scaled to the output, the client's peak memory on two 3840x2160 outputs within 8 MiB of one 1280x800 output, and each surface destroyed in order once Shell::close closes it and, under headless sway, once its output is unplugged (toolkit_solid_check.py; run build-compositor and build-toolkit first)
 #   rig.sh toolkit-space    athanor-sal activates at Space's release, once while held, from wtype's keyboard, read on the accessibility bus (#1578; run build-toolkit first)
+#   rig.sh toolkit-refill   athanor-sal keeps the focus and the accessible object of an item while its list is drawn again, and gives neither to another item, read on the accessibility bus (run build-toolkit first)
 #   rig.sh toolkit-foreign  athanor-sal's xdg-foreign under athanor-sulphur: a window's handle exported, a dialog of another client on it takes the keyboard as its child where one on an unknown handle does not, stays open when the parent closes, and a handle of 257 bytes is refused (SL9; run build-compositor and build-toolkit first)
 #   rig.sh toolkit-a11y     athanor-sal's root roles, radios, announcements and a surface out of the AT-SPI tree, read on the accessibility bus (Sal's S2; run build-toolkit first)
 #   rig.sh toolkit-popup    athanor-sal's tooltip and menu popups of a layer surface under headless sway: placement, grab, dismissal, keys and activation; under athanor-sulphur, the grab of a menu whose items change (run build-compositor and build-toolkit first)
@@ -953,6 +954,7 @@ build-layout)
         -e CARGO_TARGET_DIR=/out/target -w /repo "$(build_image)" \
         bash -c 'cargo clippy --locked -p athanor-layout -p athanor-layout-chooser -p athanor-unit --all-targets -- -D warnings \
                  && cargo test --locked -p athanor-layout -p athanor-layout-chooser -p athanor-unit \
+                 && dbus-run-session -- cargo test --locked -p athanor-layout-chooser -- --ignored \
                  && cargo build --release --locked -p athanor-layout-chooser \
                  && install -m 0755 /out/target/release/athanor-layout-chooser /out/bin/'
     ;;
@@ -2171,6 +2173,16 @@ toolkit-space)
         dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 toolkit-space -- \
         bash -c "busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true \
                  && exec /out/bin/athanor-sal-gallery --page choices --lang en"
+    ;;
+toolkit-refill)
+    # The focus stays on its item while the list around it is drawn again, by a new Ui and by
+    # filling it, and never goes to another item (toolkit_refill_check.py).
+    require athanor-sal-gallery build-toolkit
+    in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=4 \
+        RIG_HOLD="python3 /repo/forge/test/shell/toolkit_refill_check.py" \
+        dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 toolkit-refill -- \
+        bash -c "busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true \
+                 && exec /out/bin/athanor-sal-gallery --refill --lang en"
     ;;
 toolkit-layer)
     # The dock plan, task 3: the driver keeps one layer surface per output. sway's headless

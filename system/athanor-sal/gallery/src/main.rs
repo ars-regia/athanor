@@ -2,10 +2,13 @@
 //! what the toolkit offers and for the rig to compare with its GTK 4 twin
 //! (`forge/test/shell/gallery_gtk.py`), which shows the same pages from the same strings.
 //!
-//! `athanor-sal-gallery [--lang en|it] [--rtl] [--page <name>]`: `--lang` picks a column of
+//! `athanor-sal-gallery [--lang en|it] [--rtl] [--page <name>] [--refill]`: `--lang` picks a column of
 //! `strings.tsv`, `--rtl` mirrors the window and `--page` names the page shown at the start. The
 //! dialogs page starts with its dialog open, the focus on the dialog's button, and the menus page
-//! with its menu open, the focus on the menu's first item.
+//! with its menu open, the focus on the menu's first item. `--refill` shows, in place of the pages,
+//! a list that is drawn again each time one of its buttons acts ([`refill`]).
+
+mod refill;
 
 use athanor_sal::driver::Role;
 use athanor_sal::{
@@ -69,6 +72,7 @@ struct Options {
     lang: usize,
     rtl: bool,
     page: usize,
+    refill: bool,
 }
 
 impl Options {
@@ -77,11 +81,13 @@ impl Options {
             lang: 0,
             rtl: false,
             page: 0,
+            refill: false,
         };
         while let Some(arg) = args.next() {
             let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
             match arg.as_str() {
                 "--rtl" => options.rtl = true,
+                "--refill" => options.refill = true,
                 "--lang" => {
                     let lang = value("--lang")?;
                     options.lang = LANGUAGES
@@ -560,6 +566,9 @@ impl Application for App {
 fn main() -> ExitCode {
     let run = || -> Result<(), String> {
         let options = Options::parse(std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()).skip(1))?;
+        if options.refill {
+            return driver::run(refill::App::new(options)?).map_err(|error| error.to_string());
+        }
         let (ui, gallery) = build(&options)?;
         let app = App {
             options,
