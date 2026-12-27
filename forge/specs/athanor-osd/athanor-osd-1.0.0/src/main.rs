@@ -39,7 +39,6 @@ use athanor_osd::logic::{self, Compositor, Core, Effect, Key, Part};
 use athanor_osd::pairing;
 use athanor_osd::{bus, confine, i18n, link};
 use athanor_sal::driver;
-use athanor_style::appearance::Watch;
 use athanor_services::agents::{self, Units};
 use athanor_services::audio::{self, AudioCommand, AudioState, ClientIdentity};
 use athanor_services::battery::{self, BatteryCommand, BatteryState, BACKLIGHT_ROOT, LEDS_ROOT};
@@ -48,6 +47,7 @@ use athanor_services::media::{self, MediaCommand, MediaState};
 use athanor_services::network::{self, NetworkCommand, NetworkState};
 use athanor_services::runtime::Buses;
 use athanor_services::Bus;
+use athanor_style::appearance::Watch;
 use athanor_sulphur_client::glib_loop::GlibSource;
 use athanor_sulphur_client::Client;
 use athanor_unit::dirs::Dirs;
@@ -176,7 +176,11 @@ fn main() -> ExitCode {
         )
         .await;
         // Without its core the overlay would take no key: it ends, and systemd restarts it.
-        if views.send(Input::Fail("the keys' core stopped".into())).await.is_err() {
+        if views
+            .send(Input::Fail("the keys' core stopped".into()))
+            .await
+            .is_err()
+        {
             tracing::error!("the overlay's loop ended before its core");
         }
     });

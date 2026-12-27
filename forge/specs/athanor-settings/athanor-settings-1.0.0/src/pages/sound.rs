@@ -774,7 +774,10 @@ mod tests {
             off.cards[0].active = Some("off".to_owned());
             models.audio.send_replace(off);
             settle(context);
-            assert!(page.present(&harness.ctx()), "the page stays in the sidebar");
+            assert!(
+                page.present(&harness.ctx()),
+                "the page stays in the sidebar"
+            );
             assert_eq!(harness.turn(&mut page), Turn::Rebuild);
             harness.draw(&mut page);
             let profile = page

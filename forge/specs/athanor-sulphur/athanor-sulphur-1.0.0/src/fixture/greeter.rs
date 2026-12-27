@@ -373,13 +373,15 @@ fn a_three_finger_swipe_calls_nothing_in_the_greeters_mode() {
     let gestures: zwp_pointer_gestures_v1::ZwpPointerGesturesV1 = greeter.bind(1);
     let _swipe = gestures.get_swipe_gesture(&pointer, &qh, ());
     greeter.roundtrip(&mut run);
-    run.state.pointer_to(Point::from((100.0, 100.0)), InputTime::now());
+    run.state
+        .pointer_to(Point::from((100.0, 100.0)), InputTime::now());
     greeter.pump(&mut run, "the pointer enters the card", |client, _| {
         client.pointer_enter.is_some()
     });
     for (fingers, travel) in [(3, -200.0), (3, 200.0), (2, -200.0)] {
         run.state.swipe_begin(InputTime::now(), fingers);
-        run.state.swipe_update(InputTime::now(), Point::from((0.0, travel)));
+        run.state
+            .swipe_update(InputTime::now(), Point::from((0.0, travel)));
         run.state.swipe_end(InputTime::now(), false);
     }
     greeter.pump(&mut run, "the two-finger swipe arrives", |client, _| {

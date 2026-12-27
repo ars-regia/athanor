@@ -70,12 +70,17 @@ impl Drop for Running {
 /// rates are read from `$XDG_DATA_HOME/qalculate`, where the timer writes them.
 pub fn config_home() -> Option<&'static Path> {
     static HOME: OnceLock<PathBuf> = OnceLock::new();
-    ready(&HOME, || gio::glib::user_cache_dir().join("athanor/launcher/qalc"))
+    ready(&HOME, || {
+        gio::glib::user_cache_dir().join("athanor/launcher/qalc")
+    })
 }
 
 /// The prepared directory, or nothing: only a success is kept, so a later call retries a
 /// failed setup, and the calculator does not run without it (a query must not be kept).
-fn ready(slot: &'static OnceLock<PathBuf>, home: impl FnOnce() -> PathBuf) -> Option<&'static Path> {
+fn ready(
+    slot: &'static OnceLock<PathBuf>,
+    home: impl FnOnce() -> PathBuf,
+) -> Option<&'static Path> {
     if let Some(home) = slot.get() {
         return Some(home);
     }
@@ -85,7 +90,10 @@ fn ready(slot: &'static OnceLock<PathBuf>, home: impl FnOnce() -> PathBuf) -> Op
         Err(err) => {
             static LOGGED: AtomicBool = AtomicBool::new(false);
             if !LOGGED.swap(true, Ordering::Relaxed) {
-                tracing::warn!("qalc config directory {}: {err}; no calculator", home.display());
+                tracing::warn!(
+                    "qalc config directory {}: {err}; no calculator",
+                    home.display()
+                );
             }
             None
         }
@@ -94,11 +102,17 @@ fn ready(slot: &'static OnceLock<PathBuf>, home: impl FnOnce() -> PathBuf) -> Op
 
 /// The directory (0700) with qalc's history sent to /dev/null: no query is kept on disk.
 fn private_config(home: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, symlink};
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(home)?;
+    use std::os::unix::fs::{symlink, DirBuilderExt};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(home)?;
     let history = home.join("qalculate/qalc.history");
     if let Some(parent) = history.parent() {
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)?;
     }
     if std::fs::read_link(&history).is_ok_and(|to| to == Path::new("/dev/null")) {
         return Ok(());
@@ -153,7 +167,13 @@ pub async fn evaluate(query: &str) -> Option<Calc> {
     launcher.setenv("XDG_CONFIG_HOME", config, true);
     // The query comes after `--`: it is an expression even when it starts with `-`.
     let argv = [
-        "qalc", "-s", "color 0", "-s", "update exchange rates 0", "--", query,
+        "qalc",
+        "-s",
+        "color 0",
+        "-s",
+        "update exchange rates 0",
+        "--",
+        query,
     ]
     .map(std::ffi::OsStr::new);
     let process = match launcher.spawn(&argv) {
@@ -188,7 +208,9 @@ pub fn hit(calc: &Calc) -> Hit {
         tier: Tier::Prefix,
         score: 0,
         learned: false,
-        action: Action::Copy { text: calc.result.clone() },
+        action: Action::Copy {
+            text: calc.result.clone(),
+        },
     }
 }
 
@@ -241,7 +263,11 @@ impl Rates {
 fn read_rates(path: &Path) -> Option<String> {
     use std::io::Read;
     let mut text = String::new();
-    std::fs::File::open(path).ok()?.take(MAX_RATES_BYTES + 1).read_to_string(&mut text).ok()?;
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_RATES_BYTES + 1)
+        .read_to_string(&mut text)
+        .ok()?;
     if text.len() as u64 > MAX_RATES_BYTES {
         tracing::warn!(
             "{} is larger than {MAX_RATES_BYTES} bytes and is ignored",
@@ -281,7 +307,10 @@ mod tests {
             gio::MemoryInputStream::from_bytes(&gio::glib::Bytes::from_owned(vec![b'a'; len]))
                 .upcast::<gio::InputStream>()
         };
-        assert_eq!(block_on(read_bounded(&stream(100), 4096)).map(|o| o.len()), Some(100));
+        assert_eq!(
+            block_on(read_bounded(&stream(100), 4096)).map(|o| o.len()),
+            Some(100)
+        );
         assert!(block_on(read_bounded(&stream(5000), 4096)).is_none());
     }
 
@@ -309,7 +338,10 @@ mod tests {
         std::fs::write(&history, "old query 123").expect("write");
         private_config(&dir).expect("prepared");
         private_config(&dir).expect("prepared twice");
-        assert_eq!(std::fs::read_link(&history).expect("link"), Path::new("/dev/null"));
+        assert_eq!(
+            std::fs::read_link(&history).expect("link"),
+            Path::new("/dev/null")
+        );
         std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 
@@ -327,7 +359,10 @@ mod tests {
     fn the_expression_and_the_result_are_split() {
         assert_eq!(
             parse("2 + (2 × 3) = 8\n", "2+2*3"),
-            Some(Calc { expression: "2 + (2 × 3)".into(), result: "8".into() })
+            Some(Calc {
+                expression: "2 + (2 × 3)".into(),
+                result: "8".into()
+            })
         );
         assert_eq!(
             parse("warning: It has been 430 days since the exchange rates last were updated.\n100 USD ≈ 85,80744809 €\n", "100 USD to EUR"),
@@ -352,15 +387,33 @@ mod tests {
         let rates = Rates::read(&[dir.join("absent.xml"), file.clone()]).expect("rates");
         assert_eq!(rates.date, "2025-07-28");
         assert!(rates.codes.contains("USD") && rates.codes.contains("EUR"));
-        assert!(rates.involves(&Calc { expression: "100 USD".into(), result: "85,8 €".into() }));
-        assert!(rates.involves(&Calc { expression: "10 CHF".into(), result: "11 CHF".into() }));
-        assert!(!rates.involves(&Calc { expression: "2 + (2 × 3)".into(), result: "8".into() }));
+        assert!(rates.involves(&Calc {
+            expression: "100 USD".into(),
+            result: "85,8 €".into()
+        }));
+        assert!(rates.involves(&Calc {
+            expression: "10 CHF".into(),
+            result: "11 CHF".into()
+        }));
+        assert!(!rates.involves(&Calc {
+            expression: "2 + (2 × 3)".into(),
+            result: "8".into()
+        }));
         assert!(Rates::read(&[dir.join("absent.xml")]).is_none());
         // Over the bound: ignored, and the next file is read.
         let large = dir.join("large.xml");
         let padding = " ".repeat(usize::try_from(MAX_RATES_BYTES).expect("small"));
-        std::fs::write(&large, format!("<Cube time='2099-01-01'><Cube currency='XXX' rate='1'/>{padding}")).expect("write");
-        assert_eq!(Rates::read(&[large.clone(), file]).expect("the next file").date, "2025-07-28");
+        std::fs::write(
+            &large,
+            format!("<Cube time='2099-01-01'><Cube currency='XXX' rate='1'/>{padding}"),
+        )
+        .expect("write");
+        assert_eq!(
+            Rates::read(&[large.clone(), file])
+                .expect("the next file")
+                .date,
+            "2025-07-28"
+        );
         assert!(Rates::read(&[large]).is_none());
         std::fs::remove_dir_all(&dir).expect("cleanup");
     }

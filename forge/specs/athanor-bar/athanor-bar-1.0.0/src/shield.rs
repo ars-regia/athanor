@@ -3,10 +3,15 @@
 //! binary's `ui::shield` says each of these in our own translations, so "verified" never
 //! comes from the file. Every string taken from the file passes `athanor_trust_state::display`.
 
-use athanor_trust_state::{display, postponed_until, Badge, ErrorCode, Postpone, ReadError, Reason, State, UpdateState, POSTPONE_SECS};
+use athanor_trust_state::{
+    display, postponed_until, Badge, ErrorCode, Postpone, ReadError, Reason, State, UpdateState,
+    POSTPONE_SECS,
+};
 
-pub use athanor_trust_state::{state_reply, STATE_METHOD, UPDATE_INTERFACE, UPDATE_NAME, UPDATE_PATH};
 use athanor_trust_state::ERROR_PREFIX;
+pub use athanor_trust_state::{
+    state_reply, STATE_METHOD, UPDATE_INTERFACE, UPDATE_NAME, UPDATE_PATH,
+};
 
 #[must_use]
 pub fn icon(badge: Badge) -> &'static str {
@@ -20,7 +25,9 @@ pub fn icon(badge: Badge) -> &'static str {
 /// SH12's badge; a file that cannot be read backs nothing, so it is Attention.
 #[must_use]
 pub fn badge(read: &Result<State, ReadError>, now: i64) -> Badge {
-    read.as_ref().map_or(Badge::Attention, |state| athanor_trust_state::badge(state, now))
+    read.as_ref().map_or(Badge::Attention, |state| {
+        athanor_trust_state::badge(state, now)
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,8 +84,12 @@ pub fn sheet(read: &Result<State, ReadError>, now: i64) -> Sheet {
         reason: state.verified.reason,
         last_check: state.last_successful_check,
         update: state.update,
-        error: (state.last_error != ErrorCode::None)
-            .then(|| (state.last_error, state.last_error_host.as_deref().map(display))),
+        error: (state.last_error != ErrorCode::None).then(|| {
+            (
+                state.last_error,
+                state.last_error_host.as_deref().map(display),
+            )
+        }),
         // UT7's closed list names the one reason that says the policy was not in force.
         policy_in_force: state.verified.reason != Reason::PolicyNotInForce,
         policy_shipped: state.policy.shipped,
@@ -87,7 +98,12 @@ pub fn sheet(read: &Result<State, ReadError>, now: i64) -> Sheet {
         go_back: go_back_offered(read),
         automatic_security_updates: state.automatic_security_updates,
         // An expired budget shows the will-apply row alone: UT13 words no "until" for it.
-        postponed_until: postponed_until(state).filter(|_| state.postpone.as_ref().is_some_and(|postpone| budget_open(postpone, now))),
+        postponed_until: postponed_until(state).filter(|_| {
+            state
+                .postpone
+                .as_ref()
+                .is_some_and(|postpone| budget_open(postpone, now))
+        }),
         postpone_offered: postpone_offered(read, now),
     })
 }
@@ -95,7 +111,8 @@ pub fn sheet(read: &Result<State, ReadError>, now: i64) -> Sheet {
 /// UT6: `Apply()` refuses unless the state is `downloaded`, and never downloads.
 #[must_use]
 pub fn restart_to_update_offered(read: &Result<State, ReadError>) -> bool {
-    read.as_ref().is_ok_and(|state| state.update == UpdateState::Downloaded && state.downloaded.is_some())
+    read.as_ref()
+        .is_ok_and(|state| state.update == UpdateState::Downloaded && state.downloaded.is_some())
 }
 
 /// UT6: `GoBack()` targets the immediately previous deployment.
@@ -116,7 +133,10 @@ fn budget_open(postpone: &Postpone, now: i64) -> bool {
 pub fn postpone_offered(read: &Result<State, ReadError>, now: i64) -> bool {
     read.as_ref().is_ok_and(|state| {
         state.update == UpdateState::WillApplyAtNextShutdown
-            && state.postpone.as_ref().is_some_and(|postpone| !postpone.postponed && budget_open(postpone, now))
+            && state
+                .postpone
+                .as_ref()
+                .is_some_and(|postpone| !postpone.postponed && budget_open(postpone, now))
     })
 }
 
@@ -176,7 +196,9 @@ pub fn withdrawn(read: &Result<State, ReadError>, request: Request) -> Refusal {
 /// error). An `os.athanor.Update1.Error` this build does not know is a failure, not silence.
 #[must_use]
 pub fn refusal(remote_error: Option<&str>) -> Refusal {
-    let Some(name) = remote_error else { return Refusal::NoAnswer };
+    let Some(name) = remote_error else {
+        return Refusal::NoAnswer;
+    };
     match name.strip_prefix(ERROR_PREFIX) {
         Some("NotAuthorized") => Refusal::NotAuthorized,
         Some("Busy") => Refusal::Busy,
@@ -193,7 +215,9 @@ pub fn refusal(remote_error: Option<&str>) -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use athanor_trust_state::{Deployment, ErrorCode, Postpone, Reason, UpdateState, POSTPONE_BOOTS};
+    use athanor_trust_state::{
+        Deployment, ErrorCode, Postpone, Reason, UpdateState, POSTPONE_BOOTS,
+    };
 
     const NOW: i64 = 1_789_725_600;
 
@@ -337,8 +361,14 @@ mod tests {
             ),
             ("os.athanor.Update1.Error.Blocked", Refusal::Blocked),
             ("os.athanor.Update1.Error.Failed", Refusal::Failed),
-            ("os.athanor.Update1.Error.AlreadyPostponed", Refusal::AlreadyPostponed),
-            ("os.athanor.Update1.Error.NotSecurityClass", Refusal::NotSecurityClass),
+            (
+                "os.athanor.Update1.Error.AlreadyPostponed",
+                Refusal::AlreadyPostponed,
+            ),
+            (
+                "os.athanor.Update1.Error.NotSecurityClass",
+                Refusal::NotSecurityClass,
+            ),
             (
                 "org.freedesktop.DBus.Error.ServiceUnknown",
                 Refusal::NoAnswer,
@@ -357,9 +387,18 @@ mod tests {
 
     #[test]
     fn a_withdrawn_request_says_why_only_when_the_state_backs_it() {
-        assert_eq!(withdrawn(&Ok(verified()), Request::Apply), Refusal::NothingDownloaded);
-        assert_eq!(withdrawn(&Ok(verified()), Request::GoBack), Refusal::NoPreviousVersion);
-        assert_eq!(withdrawn(&Err(ReadError::Missing), Request::Apply), Refusal::NothingDownloaded);
+        assert_eq!(
+            withdrawn(&Ok(verified()), Request::Apply),
+            Refusal::NothingDownloaded
+        );
+        assert_eq!(
+            withdrawn(&Ok(verified()), Request::GoBack),
+            Refusal::NoPreviousVersion
+        );
+        assert_eq!(
+            withdrawn(&Err(ReadError::Missing), Request::Apply),
+            Refusal::NothingDownloaded
+        );
         let no_answer = Err(ReadError::Io(std::io::ErrorKind::NotConnected));
         assert_eq!(withdrawn(&no_answer, Request::Apply), Refusal::NoAnswer);
         assert_eq!(withdrawn(&no_answer, Request::GoBack), Refusal::NoAnswer);
@@ -370,7 +409,10 @@ mod tests {
         assert_eq!(Request::Apply.method(), "Apply");
         assert_eq!(Request::GoBack.method(), "GoBack");
         assert_eq!(Request::Postpone.method(), "Postpone");
-        assert_eq!(Request::SetAutomatic(false).method(), "SetAutomaticSecurityUpdates");
+        assert_eq!(
+            Request::SetAutomatic(false).method(),
+            "SetAutomaticSecurityUpdates"
+        );
     }
 
     fn security_notice() -> State {
@@ -390,7 +432,9 @@ mod tests {
     }
 
     fn rows_at(state: State, now: i64) -> Rows {
-        let Sheet::Read(rows) = sheet(&Ok(state), now) else { panic!("read") };
+        let Sheet::Read(rows) = sheet(&Ok(state), now) else {
+            panic!("read")
+        };
         rows
     }
 
@@ -405,7 +449,11 @@ mod tests {
     #[test]
     fn the_persistent_warning_shows_while_automatic_is_off() {
         // Item 17: the warning row is drawn from this one field, whatever the update state.
-        for update in [UpdateState::None, UpdateState::Downloaded, UpdateState::Held] {
+        for update in [
+            UpdateState::None,
+            UpdateState::Downloaded,
+            UpdateState::Held,
+        ] {
             let mut state = verified();
             state.update = update;
             state.automatic_security_updates = false;
@@ -451,7 +499,10 @@ mod tests {
         let last = NOW + POSTPONE_SECS - 1;
         let expired = NOW + POSTPONE_SECS;
         assert!(postpone_offered(&Ok(security_notice()), last));
-        assert!(!postpone_offered(&Ok(security_notice()), expired), "BR6 item 7: unexpired only");
+        assert!(
+            !postpone_offered(&Ok(security_notice()), expired),
+            "BR6 item 7: unexpired only"
+        );
         assert!(rows_at(security_notice(), last).postpone_offered);
         assert!(!rows_at(security_notice(), expired).postpone_offered);
     }
@@ -463,13 +514,23 @@ mod tests {
             postpone.postponed = true;
         }
         let last = NOW + POSTPONE_SECS - 1;
-        assert_eq!(rows_at(state.clone(), last).postponed_until, Some(NOW + POSTPONE_SECS));
-        assert_eq!(rows_at(state, NOW + POSTPONE_SECS).postponed_until, None, "a past date is not shown");
+        assert_eq!(
+            rows_at(state.clone(), last).postponed_until,
+            Some(NOW + POSTPONE_SECS)
+        );
+        assert_eq!(
+            rows_at(state, NOW + POSTPONE_SECS).postponed_until,
+            None,
+            "a past date is not shown"
+        );
     }
 
     #[test]
     fn a_withdrawn_postpone_says_already_postponed() {
-        assert_eq!(withdrawn(&Ok(downloaded()), Request::Postpone), Refusal::AlreadyPostponed);
+        assert_eq!(
+            withdrawn(&Ok(downloaded()), Request::Postpone),
+            Refusal::AlreadyPostponed
+        );
         let no_answer = Err(ReadError::Io(std::io::ErrorKind::NotConnected));
         assert_eq!(withdrawn(&no_answer, Request::Postpone), Refusal::NoAnswer);
     }

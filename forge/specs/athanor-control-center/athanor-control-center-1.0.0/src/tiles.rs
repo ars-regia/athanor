@@ -32,7 +32,9 @@ pub struct Present {
 
 pub fn present(snapshot: &Snapshot<'_>) -> Present {
     Present {
-        wifi: snapshot.network.is_some_and(|network| network.wifi.is_some()),
+        wifi: snapshot
+            .network
+            .is_some_and(|network| network.wifi.is_some()),
         bluetooth: snapshot.bluetooth.is_some(),
         output_volume: !snapshot.audio.outputs.is_empty(),
         input_volume: !snapshot.audio.inputs.is_empty(),

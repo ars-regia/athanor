@@ -60,14 +60,19 @@ fn scratch_dir(name: &'static str) -> std::io::Result<std::path::PathBuf> {
     use std::os::unix::fs::DirBuilderExt as _;
     use std::sync::Mutex;
     static DIRS: Mutex<Vec<(&'static str, std::path::PathBuf)>> = Mutex::new(Vec::new());
-    let mut dirs = DIRS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut dirs = DIRS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((_, dir)) = dirs.iter().find(|(known, _)| *known == name) {
         return Ok(dir.clone());
     }
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
-    let dir = std::env::temp_dir().join(format!("athanor-fuzz-{name}-{}-{nanos}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "athanor-fuzz-{name}-{}-{nanos}",
+        std::process::id()
+    ));
     std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
     dirs.push((name, dir.clone()));
     Ok(dir)

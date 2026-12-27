@@ -23,7 +23,10 @@ pub const PREDICATE_TYPE: &str =
 pub const LAYER_MEDIA_TYPE: &str = "application/vnd.dsse.envelope.v1+json";
 pub const PAYLOAD_TYPE: &str = "application/vnd.in-toto+json";
 /// The in-toto statement types of ADR-0127, point 2: v0.1, which cosign 3.0.6 writes, and v1.
-pub const STATEMENT_TYPES: [&str; 2] = ["https://in-toto.io/Statement/v0.1", "https://in-toto.io/Statement/v1"];
+pub const STATEMENT_TYPES: [&str; 2] = [
+    "https://in-toto.io/Statement/v0.1",
+    "https://in-toto.io/Statement/v1",
+];
 pub(crate) const MAX_MANIFEST: u64 = 1 << 20;
 pub(crate) const MAX_PAYLOAD: u64 = 64 << 10;
 /// Layers past this many make the object of the feature class unread.
@@ -165,7 +168,11 @@ fn verdict(statement: &[u8], repository: &str, hex: &str) -> Option<Class> {
     if about.predicate_type != PREDICATE_TYPE {
         return None;
     }
-    if !about.subject.iter().any(|subject| subject.name == repository && subject.digest.sha256 == hex) {
+    if !about
+        .subject
+        .iter()
+        .any(|subject| subject.name == repository && subject.digest.sha256 == hex)
+    {
         return None;
     }
     if !STATEMENT_TYPES.contains(&about.kind.as_str()) || about.subject.len() != 1 {
@@ -173,9 +180,21 @@ fn verdict(statement: &[u8], repository: &str, hex: &str) -> Option<Class> {
     }
     // doc_update_trust.md item 18: the security class comes "with advisory ids", so a
     // security statement that names none is of the feature class.
-    let within_bounds = |advisories: &[String]| !advisories.is_empty() && advisories.len() <= MAX_ADVISORIES && advisories.iter().all(|id| !id.is_empty() && id.len() <= MAX_ADVISORY_LEN);
+    let within_bounds = |advisories: &[String]| {
+        !advisories.is_empty()
+            && advisories.len() <= MAX_ADVISORIES
+            && advisories
+                .iter()
+                .all(|id| !id.is_empty() && id.len() <= MAX_ADVISORY_LEN)
+    };
     match serde_json::from_slice::<Statement<Predicate>>(statement) {
-        Ok(Statement { predicate, .. }) if predicate.class == "security" && within_bounds(&predicate.advisories) => Some(Class::Security { advisories: predicate.advisories }),
+        Ok(Statement { predicate, .. })
+            if predicate.class == "security" && within_bounds(&predicate.advisories) =>
+        {
+            Some(Class::Security {
+                advisories: predicate.advisories,
+            })
+        }
         _ => Some(Class::Feature),
     }
 }
@@ -422,7 +441,9 @@ mod tests {
 
     #[test]
     fn only_the_in_toto_statement_types_v0_1_and_v1_are_read() {
-        let security = Class::Security { advisories: vec!["CVE-2026-0001".into()] };
+        let security = Class::Security {
+            advisories: vec!["CVE-2026-0001".into()],
+        };
         assert_eq!(class("att-statement-v01", &[key("a")]), security);
         assert_eq!(class("att-security", &[key("a")]), security, "v1");
         assert_eq!(class("att-statement-v2", &[key("a")]), Class::Feature);
@@ -432,9 +453,17 @@ mod tests {
     fn a_statement_shaped_as_cosign_writes_it_matches_the_repository_of_the_reference() {
         let repository = crate::sigobj::repository_of("ghcr.io/owner/athanor-system:stable");
         assert_eq!(repository, "ghcr.io/owner/athanor-system");
-        let security = Class::Security { advisories: vec!["CVE-2026-0001".into()] };
-        assert_eq!(class_of(&vectors("att-cosign"), &[key("a")], repository, &digest()), security);
-        assert_eq!(class_of(&vectors("att-cosign"), &[key("a")], REPO, &digest()), Class::Feature);
+        let security = Class::Security {
+            advisories: vec!["CVE-2026-0001".into()],
+        };
+        assert_eq!(
+            class_of(&vectors("att-cosign"), &[key("a")], repository, &digest()),
+            security
+        );
+        assert_eq!(
+            class_of(&vectors("att-cosign"), &[key("a")], REPO, &digest()),
+            Class::Feature
+        );
     }
 
     #[test]
@@ -446,10 +475,7 @@ mod tests {
     #[test]
     fn a_security_statement_with_no_advisory_is_feature() {
         // doc_update_trust.md item 18: security class only "with advisory ids".
-        assert_eq!(
-            class("att-empty-advisories", &[key("a")]),
-            Class::Feature
-        );
+        assert_eq!(class("att-empty-advisories", &[key("a")]), Class::Feature);
     }
 
     #[test]

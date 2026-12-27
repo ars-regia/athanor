@@ -166,7 +166,10 @@ mod tests {
             |id| id != FILES,
         );
         assert_eq!(store.ids(), Some(ids(&[NAUTILUS, A])));
-        assert_eq!(favorites::read(&file).expect("read"), Some(ids(&[NAUTILUS, A])));
+        assert_eq!(
+            favorites::read(&file).expect("read"),
+            Some(ids(&[NAUTILUS, A]))
+        );
     }
 
     #[test]

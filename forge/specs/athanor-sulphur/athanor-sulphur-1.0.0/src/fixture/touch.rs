@@ -76,7 +76,11 @@ fn a_touch_down_makes_its_output_active() {
     let shown = run.state.space.output_geometry(&second).expect("placed");
     let at = (shown.loc + Point::from((shown.size.w / 2, shown.size.h / 2))).to_f64();
     down(&mut run, 0, at);
-    assert_eq!(run.state.active_output(), Some(second), "the output touched last");
+    assert_eq!(
+        run.state.active_output(),
+        Some(second),
+        "the output touched last"
+    );
     run.stop();
 }
 

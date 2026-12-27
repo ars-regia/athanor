@@ -229,7 +229,8 @@ impl Center {
         // kept it; else the first control.
         let kept = shell.ui(surface).and_then(focus_path);
         let secondary = Rgba(sal::palette(&self.appearance).ink2);
-        self.panel.build(&mut ui, content, &mut self.icons, secondary);
+        self.panel
+            .build(&mut ui, content, &mut self.icons, secondary);
         if let Some(slot) = shell.ui_mut(surface) {
             *slot = ui;
             let target = if focus { self.panel.first() } else { None };
@@ -264,9 +265,7 @@ impl Center {
                 self.hide(shell);
             }
             Action::SetDark(dark) => {
-                if let Err(error) =
-                    appearance::apply(|choice| choice.dark = dark, cosmic::write)
-                {
+                if let Err(error) = appearance::apply(|choice| choice.dark = dark, cosmic::write) {
                     // `apply` may fail after writing some keys: in its GNOME stage, once a
                     // key is set and the next is not, or in `cosmic::write`, after every
                     // GNOME key, with the error of `appearance.toml` alone. The tile shows
@@ -518,7 +517,11 @@ mod tests {
         let path = focus_path(&before).expect("a focus");
         let (after, again) = build();
         assert_eq!(find_path(&after, &path), Some(again));
-        assert_eq!(find_path(&after, &[0, 9]), None, "a place the view no longer has");
+        assert_eq!(
+            find_path(&after, &[0, 9]),
+            None,
+            "a place the view no longer has"
+        );
     }
 
     #[test]
@@ -529,7 +532,11 @@ mod tests {
         assert_eq!(theme.island_padding, 12.0);
         assert_eq!(theme.background.0[3], 0, "transparent around the panel");
         assert_eq!(theme.focus, theme.accent, "purple on the focus ring");
-        assert_eq!(theme.font_family.as_deref(), Some("Inter"), "the GTK surfaces' font");
+        assert_eq!(
+            theme.font_family.as_deref(),
+            Some("Inter"),
+            "the GTK surfaces' font"
+        );
         assert_eq!(theme.font_size, 13.0);
     }
 

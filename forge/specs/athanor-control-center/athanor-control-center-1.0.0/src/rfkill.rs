@@ -102,7 +102,11 @@ mod tests {
         let bytes = block_all(true).encode();
         assert_eq!(bytes.len(), 8);
         assert_eq!(bytes[..4], 0u32.to_ne_bytes());
-        assert_eq!(bytes[4..], [0, 3, 1, 0], "type ALL, op CHANGE_ALL, soft, not hard");
+        assert_eq!(
+            bytes[4..],
+            [0, 3, 1, 0],
+            "type ALL, op CHANGE_ALL, soft, not hard"
+        );
         assert_eq!(block_all(false).encode()[6], 0);
     }
 

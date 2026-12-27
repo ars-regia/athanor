@@ -73,5 +73,8 @@ fn the_preset_starts_it_with_the_session() {
 fn the_bus_starts_the_unit_and_never_the_program() {
     assert_eq!(values(ACTIVATION, "Name"), ["os.athanor.Overview1"]);
     assert_eq!(values(ACTIVATION, "Exec"), ["/bin/false"]);
-    assert_eq!(values(ACTIVATION, "SystemdService"), ["athanor-overview.service"]);
+    assert_eq!(
+        values(ACTIVATION, "SystemdService"),
+        ["athanor-overview.service"]
+    );
 }

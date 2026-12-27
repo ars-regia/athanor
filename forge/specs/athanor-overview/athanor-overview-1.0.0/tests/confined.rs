@@ -88,7 +88,11 @@ fn child() {
     let home = base.join("home");
     let dirs = Dirs::from_vars("athanor-overview", |name| std::env::var_os(name)).expect("dirs");
     let grants = confine::overview(&dirs, |name| std::env::var_os(name));
-    assert_eq!(grants.write.len(), 2, "dconf's and the captures': {grants:?}");
+    assert_eq!(
+        grants.write.len(),
+        2,
+        "dconf's and the captures': {grants:?}"
+    );
     let capture = grants.capture.clone().expect("the captures' directory");
     // Bound before the ruleset: only the connection is refused after it.
     let tcp = TcpListener::bind("127.0.0.1:0").expect("bind before the ruleset");

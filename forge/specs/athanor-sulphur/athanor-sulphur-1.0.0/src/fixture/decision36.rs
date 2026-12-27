@@ -234,7 +234,10 @@ fn a_lease_is_tried_again_after_the_lock_is_withdrawn() {
     let lock = request_lock(&mut run, &mut locker);
     lock.destroy();
     locked_withheld(&mut run, &mut locker, "the lock is withdrawn");
-    assert!(run.state.leases.proof().is_none(), "the lease has not ended");
+    assert!(
+        run.state.leases.proof().is_none(),
+        "the lease has not ended"
+    );
     refuse_leases(&mut run, None);
     run.until("the lease ends", |state| state.leases.proof().is_some());
     assert!(run.state.lock.is_some(), "the session stays locked");

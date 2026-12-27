@@ -436,7 +436,11 @@ fn the_three_finger_swipe_shows_and_hides_the_overview_and_others_reach_the_clie
     swiped(&mut run, 3, (300.0, 50.0), false);
     swiped(&mut run, 3, (0.0, -20.0), false);
     swiped(&mut run, 3, (0.0, -200.0), true);
-    assert_eq!(run.state.fired.len(), 2, "sideways, short and cancelled do nothing");
+    assert_eq!(
+        run.state.fired.len(),
+        2,
+        "sideways, short and cancelled do nothing"
+    );
     swiped(&mut run, 2, (0.0, -200.0), false);
     swiped(&mut run, 4, (0.0, 200.0), false);
     local.pump(&mut run, "the two swipes arrive", |client, _| {
@@ -699,7 +703,10 @@ fn a_tip_down_does_not_move_the_magnified_view() {
     run.event_loop
         .dispatch(Some(Duration::ZERO), &mut run.state)
         .expect("dispatch");
-    assert!(keyboard_focus(&run).is_some(), "the window has the keyboard");
+    assert!(
+        keyboard_focus(&run).is_some(),
+        "the window has the keyboard"
+    );
     assert_eq!(run.state.a11y.focus, None, "the focus is not followed");
     run.stop();
 }
@@ -1112,13 +1119,22 @@ fn a_pen_takes_the_pointer_to_another_lock_surface_and_a_touch_does_not() {
         focus.map(|surface| surface.id().protocol_id())
     };
     let keyboard_on = |run: &Running| {
-        let focus = run.state.seat.get_keyboard().and_then(|k| k.current_focus());
+        let focus = run
+            .state
+            .seat
+            .get_keyboard()
+            .and_then(|k| k.current_focus());
         focus.map(|surface| surface.id().protocol_id())
     };
     let (first, second) = (first.id().protocol_id(), second.id().protocol_id());
     let there = centre(&run, 0);
-    run.state.pointer_moved_to("mouse".into(), there, InputTime::now());
-    assert_eq!(pointer_on(&run), Some(first), "the mouse on the first output");
+    run.state
+        .pointer_moved_to("mouse".into(), there, InputTime::now());
+    assert_eq!(
+        pointer_on(&run),
+        Some(first),
+        "the mouse on the first output"
+    );
     assert_eq!(keyboard_on(&run), Some(first));
 
     let there = centre(&run, 1);
@@ -1147,7 +1163,11 @@ fn a_pen_takes_the_pointer_to_another_lock_surface_and_a_touch_does_not() {
         AxisFrame::default(),
         InputTime::now(),
     );
-    assert_eq!(pointer_on(&run), Some(second), "a pen takes the pointer along");
+    assert_eq!(
+        pointer_on(&run),
+        Some(second),
+        "a pen takes the pointer along"
+    );
     assert_eq!(keyboard_on(&run), Some(first), "the keyboard stays");
     run.stop();
 }

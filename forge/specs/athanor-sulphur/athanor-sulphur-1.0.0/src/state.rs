@@ -1,17 +1,17 @@
 //! The compositor's state: the protocol globals, the space of windows and its outputs, the seat
 //! and the backend that draws them.
 
+use crate::a11y::Look;
+use crate::background_effect::Blurs;
+use crate::cursor::Cursor;
 use crate::handlers::{shown, HeldCommit};
 use crate::headless::{FrameStats, Headless};
 use crate::identity::{AllowList, Identity, Peer, Privilege, Proc, Process};
 use crate::input_method::PlacedPopup;
-use crate::a11y::Look;
 use crate::keyboard_group::protocol::athanor_keyboard_group_v1::AthanorKeyboardGroupV1;
-use crate::look::{FilterElement, Filters};
-use crate::background_effect::Blurs;
-use crate::cursor::Cursor;
-use crate::marks::{Marks, Stacked};
 use crate::lock::Lock;
+use crate::look::{FilterElement, Filters};
+use crate::marks::{Marks, Stacked};
 use crate::output_management::OutputManagement;
 use crate::output_power::OutputPower;
 use crate::toplevel_state::protocol::athanor_toplevel_state_v1::AthanorToplevelStateV1;
@@ -30,12 +30,12 @@ use smithay::backend::renderer::element::{
 };
 use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
 use smithay::backend::renderer::{ImportDma, Texture};
+use smithay::desktop::space::SpaceElement;
 use smithay::desktop::utils::{
     send_frames_surface_tree, surface_presentation_feedback_flags_from_states,
     surface_primary_scanout_output, update_surface_primary_scanout_output,
     with_surfaces_surface_tree, OutputPresentationFeedback,
 };
-use smithay::desktop::space::SpaceElement;
 use smithay::desktop::{
     layer_map_for_output, LayerSurface, PopupGrab, PopupManager, Space, Window, WindowSurfaceType,
 };
@@ -80,8 +80,8 @@ use smithay::wayland::session_lock::SessionLockManagerState;
 use smithay::wayland::shell::wlr_layer::{Layer, WlrLayerShellState};
 use smithay::wayland::shell::xdg::{ToplevelSurface, XdgShellState};
 use smithay::wayland::shm::ShmState;
-use smithay::wayland::socket::ListeningSocketSource;
 use smithay::wayland::single_pixel_buffer::SinglePixelBufferState;
+use smithay::wayland::socket::ListeningSocketSource;
 use smithay::wayland::viewporter::ViewporterState;
 use smithay::wayland::virtual_keyboard::{VirtualKeyboardDevice, VirtualKeyboardManagerState};
 use smithay::wayland::virtual_pointer::{VirtualPointerDevice, VirtualPointerManagerState};
@@ -167,10 +167,8 @@ pub struct State {
     /// The touch points the seat was told of (`touch.rs`).
     pub touches: crate::touch::Touches,
     /// The barrel buttons each tablet tool holds pressed, as the seat knows them (`tablet.rs`).
-    pub tool_pressed: std::collections::HashMap<
-        smithay::backend::input::TabletToolDescriptor,
-        Vec<u32>,
-    >,
+    pub tool_pressed:
+        std::collections::HashMap<smithay::backend::input::TabletToolDescriptor, Vec<u32>>,
     /// Counts the locks taken: a request for the session bus carries the epoch it was asked
     /// in, and the worker drops one asked before a lock (`session_calls`).
     pub lock_epoch: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -315,7 +313,8 @@ pub struct State {
     /// Whether the touchpad key has turned the touchpads off, for the session (D16).
     pub touchpads_off: bool,
     /// The live objects of athanor-touchpad-v1 (doc_osd.md K2).
-    pub touchpad_switches: Vec<crate::touchpad_switch::protocol::athanor_touchpad_switch_v1::AthanorTouchpadSwitchV1>,
+    pub touchpad_switches:
+        Vec<crate::touchpad_switch::protocol::athanor_touchpad_switch_v1::AthanorTouchpadSwitchV1>,
     /// The magnifier and the colour filters, and the managers of athanor-a11y-v1.
     pub a11y: crate::a11y::A11y,
     pub focus_theme: crate::focus_theme::FocusTheme,
@@ -959,7 +958,8 @@ impl State {
                 );
                 let wanted = Point::from((at.x + by.0, at.y + by.1));
                 let on = was.to_f64().contains(at);
-                on.then(|| crate::input::confine(&[shown], at, wanted)).flatten()
+                on.then(|| crate::input::confine(&[shown], at, wanted))
+                    .flatten()
             });
             let to = carried.or_else(|| crate::input::confine(&outputs, at, at));
             if let Some(to) = to.filter(|to| *to != at) {
@@ -1005,7 +1005,8 @@ impl State {
                 shown.loc.y.saturating_sub(was.loc.y),
             ));
             let moved = Rectangle::new(crate::dnd::moved(kept.loc, by), kept.size);
-            was.overlaps(kept).then_some((shown, moved, was.contains_rect(kept)))
+            was.overlaps(kept)
+                .then_some((shown, moved, was.contains_rect(kept)))
         });
         match (moved, self.home_area(window)) {
             (Some((shown, moved, true)), Some(area)) if !shown.contains_rect(moved) => {
@@ -1028,7 +1029,11 @@ impl State {
 
     /// `stays_whole` for the places a window comes back to, or is on its way to.
     fn fit_kept_places(&mut self, changed: &[(Output, Rectangle<i32, Logical>)]) {
-        let away = self.parked.iter().chain(&self.minimised).map(|(window, _)| window);
+        let away = self
+            .parked
+            .iter()
+            .chain(&self.minimised)
+            .map(|(window, _)| window);
         let windows: Vec<Window> = self.space.elements().chain(away).cloned().collect();
         for window in windows {
             let data = window.user_data();

@@ -118,7 +118,10 @@ fn an_unconfined_or_x11_window_does_not_take_the_keyboard_of_an_instance() {
             Local::connect(&mut run, None)
         };
         let opened = opens(&mut run, context(launcher, Some("78560abb")), command);
-        assert!(!opened.took, "the keyboard stays with the terminal (x11: {x11})");
+        assert!(
+            !opened.took,
+            "the keyboard stays with the terminal (x11: {x11})"
+        );
         run.stop();
     }
 }

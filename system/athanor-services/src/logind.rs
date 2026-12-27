@@ -212,10 +212,7 @@ pub async fn end(buses: &Buses, end: SessionEnd) -> zbus::Result<()> {
         return within(TIMEOUT, async {
             let proxy = Proxy::new(&connection, SYSTEMD, SYSTEMD_PATH, SYSTEMD_MANAGER).await?;
             proxy
-                .call::<_, _, zbus::OwnedObjectPath>(
-                    "StopUnit",
-                    &(SESSION_TARGET, "replace"),
-                )
+                .call::<_, _, zbus::OwnedObjectPath>("StopUnit", &(SESSION_TARGET, "replace"))
                 .await
                 .map(|_job| ())
         })
@@ -396,7 +393,11 @@ mod tests {
         assert_eq!(wait(&mut locked, Some(true)).await, Some(true));
         drop(session);
         logind.close().await.expect("logind leaves");
-        assert_eq!(wait(&mut locked, None).await, None, "logind gone: counted as locked");
+        assert_eq!(
+            wait(&mut locked, None).await,
+            None,
+            "logind gone: counted as locked"
+        );
     }
 
     /// logind stays up and unlocked: only the connection to it is lost.

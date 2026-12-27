@@ -185,7 +185,10 @@ impl Settings {
             dirty: Notifier::default(),
             stale: Rc::default(),
             watched: Watched::default(),
-            pages: pages::PAGES.iter().map(|page| (page.id, (page.new)())).collect(),
+            pages: pages::PAGES
+                .iter()
+                .map(|page| (page.id, (page.new)()))
+                .collect(),
             shows,
             state_dir,
             reopening: false,
@@ -366,7 +369,11 @@ impl Settings {
         if present == self.present {
             return;
         }
-        if self.current.page().is_some_and(|page| !present.contains(&page)) {
+        if self
+            .current
+            .page()
+            .is_some_and(|page| !present.contains(&page))
+        {
             // Fills the sidebar too, with no row selected.
             self.navigate(ui, Target::Landing);
             return;
@@ -814,7 +821,10 @@ mod tests {
         assert_eq!(raising_token(None, &shows), Some("second"));
         // A window a Show opened after a close is raised with that Show's token.
         assert_eq!(raising_token(Some("opening"), &[]), Some("opening"));
-        assert_eq!(raising_token(Some("opening"), &[show(None)]), Some("opening"));
+        assert_eq!(
+            raising_token(Some("opening"), &[show(None)]),
+            Some("opening")
+        );
         assert_eq!(raising_token(Some("opening"), &shows), Some("second"));
     }
 
@@ -872,17 +882,29 @@ mod tests {
         assert_eq!(settings.nav_rows.len(), 1);
         settings.fill_nav(&mut ui, "sticky keys");
         assert_eq!(
-            settings.nav_rows.iter().map(|(_, t)| *t).collect::<Vec<_>>(),
+            settings
+                .nav_rows
+                .iter()
+                .map(|(_, t)| *t)
+                .collect::<Vec<_>>(),
             vec![Target::Page("accessibility")]
         );
         settings.fill_nav(&mut ui, "shortcuts");
         assert_eq!(
-            settings.nav_rows.iter().map(|(_, t)| *t).collect::<Vec<_>>(),
+            settings
+                .nav_rows
+                .iter()
+                .map(|(_, t)| *t)
+                .collect::<Vec<_>>(),
             vec![Target::Page("keyboard")]
         );
         settings.fill_nav(&mut ui, "touchpad");
         assert_eq!(
-            settings.nav_rows.iter().map(|(_, t)| *t).collect::<Vec<_>>(),
+            settings
+                .nav_rows
+                .iter()
+                .map(|(_, t)| *t)
+                .collect::<Vec<_>>(),
             vec![Target::Page("mouse")]
         );
         settings.fill_nav(&mut ui, "");
@@ -907,7 +929,11 @@ mod tests {
     }
 
     fn rows(settings: &Settings) -> Vec<Target> {
-        settings.nav_rows.iter().map(|(_, target)| *target).collect()
+        settings
+            .nav_rows
+            .iter()
+            .map(|(_, target)| *target)
+            .collect()
     }
 
     #[test]
@@ -946,7 +972,11 @@ mod tests {
         let filled: Vec<WidgetId> = settings.nav_rows.iter().map(|(row, _)| *row).collect();
         settings.follow_presence(&mut ui);
         assert_eq!(
-            settings.nav_rows.iter().map(|(row, _)| *row).collect::<Vec<_>>(),
+            settings
+                .nav_rows
+                .iter()
+                .map(|(row, _)| *row)
+                .collect::<Vec<_>>(),
             filled,
             "no change, no new rows"
         );
@@ -1225,7 +1255,11 @@ mod tests {
             assert_eq!(ui.layout().0, width, "{id} changes the window's width");
         }
         settings.navigate(&mut ui, Target::Landing);
-        assert_eq!(ui.layout().0, width, "the landing page is as wide as before");
+        assert_eq!(
+            ui.layout().0,
+            width,
+            "the landing page is as wide as before"
+        );
     }
 
     /// The widgets under `id`, one line each, indented by depth: what each is and shows, and
@@ -1344,9 +1378,15 @@ Group(\"Hardware\") 400@1.000
         );
         let mut started = settings.start();
         assert_eq!(started.len(), 1);
-        assert!(marker.exists(), "the reopened page is drawn inside the marker");
+        assert!(
+            marker.exists(),
+            "the reopened page is drawn inside the marker"
+        );
         let (ui, _) = started.first_mut().expect("the window");
-        assert!(ui.selected(settings.nav).is_some(), "About is built and selected");
+        assert!(
+            ui.selected(settings.nav).is_some(),
+            "About is built and selected"
+        );
         settings.end_reopen();
         assert!(!marker.exists(), "its first frame removes the marker");
         std::fs::remove_dir_all(&dir).expect("cleaned up");
@@ -1375,17 +1415,29 @@ Group(\"Hardware\") 400@1.000
             Rc::default(),
             Some(dir.clone()),
         );
-        assert!(!settings.close_ends_run(), "closing the window does not end the run");
+        assert!(
+            !settings.close_ends_run(),
+            "closing the window does not end the run"
+        );
         let first = settings.start();
         let (ui, _) = first.first().expect("the window");
         let first_nav = settings.nav;
-        assert!(ui.selected(first_nav).is_none(), "the landing page selects no row");
+        assert!(
+            ui.selected(first_nav).is_none(),
+            "the landing page selects no row"
+        );
         let marker = dir.join(window_state::MARKER);
-        assert!(marker.exists(), "the reopened page is drawn inside the marker");
+        assert!(
+            marker.exists(),
+            "the reopened page is drawn inside the marker"
+        );
 
         settings.close_window();
         assert_eq!(state(), None, "a crash with no window open reopens none");
-        assert!(!marker.exists(), "a page closed before its first frame leaves no marker");
+        assert!(
+            !marker.exists(),
+            "a page closed before its first frame leaves no marker"
+        );
 
         let next = settings.window_at(Target::Page("about"));
         assert!(
@@ -1393,15 +1445,24 @@ Group(\"Hardware\") 400@1.000
             "the new window's own sidebar selects About"
         );
         assert_eq!(state(), Some(Target::Page("about")));
-        assert!(!marker.exists(), "only a page reopened after a crash is marked");
+        assert!(
+            !marker.exists(),
+            "only a page reopened after a crash is marked"
+        );
         std::fs::remove_dir_all(&dir).expect("cleaned up");
     }
 
     #[test]
     fn a_close_ends_the_window_before_its_first_frame_and_on_its_own_surface_only() {
-        assert!(closes_window(None, 7), "before the first frame any surface is the window");
+        assert!(
+            closes_window(None, 7),
+            "before the first frame any surface is the window"
+        );
         assert!(closes_window(Some(7), 7));
-        assert!(!closes_window(Some(7), 8), "a dialog's Close leaves the window open");
+        assert!(
+            !closes_window(Some(7), 8),
+            "a dialog's Close leaves the window open"
+        );
     }
 
     #[test]
@@ -1425,7 +1486,10 @@ Group(\"Hardware\") 400@1.000
             Some(dir.clone()),
         )
         .with_services(None);
-        assert!(settings.reopening, "with_services must not start drawing a reopened page");
+        assert!(
+            settings.reopening,
+            "with_services must not start drawing a reopened page"
+        );
         assert!(!dir.join(window_state::MARKER).exists());
         assert!(!settings.nav_rows.is_empty(), "sidebar stays populated");
         std::fs::remove_dir_all(&dir).expect("cleaned up");

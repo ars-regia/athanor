@@ -639,7 +639,10 @@ mod tests {
         assert!(!dnd.on());
         assert_eq!(
             fs::read_to_string(dir.0.join(HELD_FILE)).expect("held"),
-            format!("schedule until={}\n", at(15, 7, 0, &tz).timestamp().as_second())
+            format!(
+                "schedule until={}\n",
+                at(15, 7, 0, &tz).timestamp().as_second()
+            )
         );
         assert!(!dir.0.join(FILE).exists());
         dnd.evaluate(&global, &at(15, 3, 0, &tz));
@@ -671,12 +674,18 @@ mod tests {
         assert_eq!(next, at(15, 9, 0, &tz).timestamp());
         assert_eq!(
             fs::read_to_string(dir.0.join(HELD_FILE)).expect("held"),
-            format!("schedule until={}\n", at(15, 9, 0, &tz).timestamp().as_second())
+            format!(
+                "schedule until={}\n",
+                at(15, 9, 0, &tz).timestamp().as_second()
+            )
         );
         dnd.evaluate(&later, &at(15, 8, 0, &tz));
         assert!(!dnd.on(), "held past the old end");
         dnd.evaluate(&later, &at(15, 9, 0, &tz));
-        assert!(!dir.0.join(HELD_FILE).exists(), "the hold ended with the new window");
+        assert!(
+            !dir.0.join(HELD_FILE).exists(),
+            "the hold ended with the new window"
+        );
         // An edit that ends the window ends the hold.
         let dir = Scratch::new("held-edited-out");
         let mut dnd = Dnd::load(dir.0.clone(), at(14, 23, 0, &tz).timestamp());
@@ -686,7 +695,10 @@ mod tests {
         let mut earlier = global;
         earlier.schedule.to = Time::constant(23, 15, 0, 0);
         dnd.evaluate(&earlier, &at(14, 23, 30, &tz));
-        assert!(!dir.0.join(HELD_FILE).exists(), "out of the window: the hold ended");
+        assert!(
+            !dir.0.join(HELD_FILE).exists(),
+            "out of the window: the hold ended"
+        );
         assert!(!dnd.on());
     }
 
@@ -907,7 +919,11 @@ mod tests {
         assert_eq!(load("garbage").manual, Manual::On(None));
         assert_eq!(load("").manual, Manual::On(None));
         fs::remove_file(dir.0.join(FILE)).expect("rm");
-        fs::write(dir.0.join(HELD_FILE), "fullscreen\nwhat\nschedule until=soon\n").expect("write");
+        fs::write(
+            dir.0.join(HELD_FILE),
+            "fullscreen\nwhat\nschedule until=soon\n",
+        )
+        .expect("write");
         let held = Dnd::load(dir.0.clone(), now);
         assert_eq!(held.manual, Manual::Off);
         assert_eq!(

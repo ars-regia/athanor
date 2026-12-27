@@ -14,7 +14,6 @@ use zbus::fdo::DBusProxy;
 use zbus::names::BusName;
 use zbus::Proxy;
 
-
 #[tokio::test]
 async fn a_hand_edited_rule_applies_to_the_next_notify_within_a_second() {
     let bus = Bus::start("rules-hand-edit");
@@ -43,7 +42,10 @@ async fn a_hand_edited_rule_applies_to_the_next_notify_within_a_second() {
     std::fs::write(apps.join("bar.conf"), "allowed=false\n").expect("hand edit");
     let edited = Instant::now();
     while !held(&public, notify(&public, "again").await).await {
-        assert!(edited.elapsed() < Duration::from_secs(1), "the edit did not apply within a second");
+        assert!(
+            edited.elapsed() < Duration::from_secs(1),
+            "the edit did not apply within a second"
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
@@ -258,7 +260,11 @@ async fn an_identity_is_kept_for_its_name_and_a_failed_one_is_not() {
     let start = daemon.asked().await;
     notify(&public, "a").await;
     notify(&public, "b").await;
-    assert_eq!(daemon.asked().await, start + 2, "a failed lookup is not kept");
+    assert_eq!(
+        daemon.asked().await,
+        start + 2,
+        "a failed lookup is not kept"
+    );
     daemon.place_in(APP).await;
     notify(&public, "c").await;
     notify(&public, "d").await;

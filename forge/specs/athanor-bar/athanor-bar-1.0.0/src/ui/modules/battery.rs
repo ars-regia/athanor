@@ -76,8 +76,11 @@ impl Module for BatteryModule {
     fn open(&mut self, cx: &mut Cx) -> Option<Ui> {
         let (mut ui, frame) =
             look::popover(&tr("Battery"), controls::theme(cx.theme), cx.rtl, cx.top);
-        self.page
-            .build(&mut ui, frame, &controls::look(cx.icons, cx.scale, cx.rtl, cx.secondary));
+        self.page.build(
+            &mut ui,
+            frame,
+            &controls::look(cx.icons, cx.scale, cx.rtl, cx.secondary),
+        );
         // The brightness keys change the backlight without a signal: read it again.
         self.page.opened(&mut ui);
         Some(ui)

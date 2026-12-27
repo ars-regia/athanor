@@ -19,7 +19,9 @@ pub fn init() {
         Catalog::empty()
     });
     if CATALOG.set(catalog).is_err() {
-        eprintln!("<4>athanor-lock: the translations were already loaded; the second load is ignored");
+        eprintln!(
+            "<4>athanor-lock: the translations were already loaded; the second load is ignored"
+        );
     }
 }
 

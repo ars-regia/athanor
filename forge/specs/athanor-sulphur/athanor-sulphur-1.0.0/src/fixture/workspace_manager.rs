@@ -521,11 +521,18 @@ fn requests_for_a_just_closed_window_or_a_removed_workspace_are_harmless() {
     let copy: ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1 = local.bind(1);
     let source = manager.get_capture_source(&handles[1], &qh, ());
     let session = copy
-        .create_session(&source, ext_image_copy_capture_manager_v1::Options::empty(), &qh, ())
+        .create_session(
+            &source,
+            ext_image_copy_capture_manager_v1::Options::empty(),
+            &qh,
+            (),
+        )
         .id();
-    local.pump(&mut run, "the removed workspace's capture is refused", |client, _| {
-        client.stopped.contains(&session)
-    });
+    local.pump(
+        &mut run,
+        "the removed workspace's capture is refused",
+        |client, _| client.stopped.contains(&session),
+    );
     local.roundtrip(&mut run);
     assert_eq!(workspaces_of(&run, 0), kept, "nothing moved, nothing kept");
     assert_eq!(run.state.workspace_of(&probe), Some(list[0]));
@@ -622,9 +629,7 @@ fn two_windows(
     run.state
         .space
         .map_element(green.clone(), (100, 100), false);
-    run.state
-        .space
-        .map_element(blue.clone(), (600, 400), false);
+    run.state.space.map_element(blue.clone(), (600, 400), false);
     local.roundtrip(run);
     (app, green, blue)
 }
@@ -714,7 +719,10 @@ fn a_workspace_captured_while_the_overview_is_shown_holds_no_layer_pixel() {
         (),
     );
     layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
-    assert!(local.answer(&mut run, &surface), "the overview is configured");
+    assert!(
+        local.answer(&mut run, &surface),
+        "the overview is configured"
+    );
     let (serial, width, height) = local.client.layer_configure.expect("a configure");
     layer.ack_configure(serial);
     let (width, height) = (
@@ -727,7 +735,11 @@ fn a_workspace_captured_while_the_overview_is_shown_holds_no_layer_pixel() {
     local.roundtrip(&mut run);
     let screen = run.state.capture(0).expect("frame of output 0");
     assert!(
-        screen.as_chunks::<4>().0.iter().all(|&[r, g, b, _]| [r, g, b] == [255, 0, 0]),
+        screen
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|&[r, g, b, _]| [r, g, b] == [255, 0, 0]),
         "the overview covers the output"
     );
     let handles = local.handles(&mut run, 0);
@@ -738,7 +750,11 @@ fn a_workspace_captured_while_the_overview_is_shown_holds_no_layer_pixel() {
     let (bx, by) = centre(&run, &blue, 0);
     assert_eq!(pixel(&frame, output, gx, gy), GREEN, "the green window");
     assert_eq!(pixel(&frame, output, bx, by), BLUE, "the blue window");
-    assert_eq!(pixel(&frame, output, 5, 795), [0; 4], "transparent where no window is");
+    assert_eq!(
+        pixel(&frame, output, 5, 795),
+        [0; 4],
+        "transparent where no window is"
+    );
     assert!(
         !frame.as_chunks::<4>().0.contains(&RED),
         "no pixel of the overview"
@@ -853,7 +869,8 @@ fn a_workspace_keeps_its_frame_when_it_is_left() {
     let (mut local, manager) = overview(&mut run);
     let (_app, green, blue) = two_windows(&mut run, &mut local);
     let handles = local.handles(&mut run, 0);
-    let geometry = |run: &Running, window| run.state.space.element_geometry(window).expect("mapped");
+    let geometry =
+        |run: &Running, window| run.state.space.element_geometry(window).expect("mapped");
     let (unfocused, focused) = (geometry(&run, &green), geometry(&run, &blue));
     let shown = captured_workspace(&mut local, &mut run, &manager, &handles[0], 0);
     let list = workspaces_of(&run, 0);
@@ -873,14 +890,23 @@ fn a_workspace_keeps_its_frame_when_it_is_left() {
         }
     };
     // Two pixels round the window not focused: its edge, where the divider is, and outside it.
-    let (x, y, w, h) = (unfocused.loc.x, unfocused.loc.y, unfocused.size.w, unfocused.size.h);
+    let (x, y, w, h) = (
+        unfocused.loc.x,
+        unfocused.loc.y,
+        unfocused.size.w,
+        unfocused.size.h,
+    );
     same(x - 2, y - 2, x + w + 2, y + h + 2);
     assert_ne!(
         pixel(&left, width, x, y + h / 2),
         GREEN,
         "the divider on the window's left edge"
     );
-    assert_eq!(pixel(&left, width, x + 1, y + h / 2), GREEN, "inside the divider");
+    assert_eq!(
+        pixel(&left, width, x + 1, y + h / 2),
+        GREEN,
+        "inside the divider"
+    );
     // The focused window away from its corners, which the outline's ring overlaps.
     let corner = 16;
     let (x, y, w, h) = (focused.loc.x, focused.loc.y, focused.size.w, focused.size.h);
@@ -919,7 +945,8 @@ fn a_tiled_workspace_keeps_its_marks_when_it_is_left() {
     plain.redraw(&mut run);
     run.state.focus(&confined);
     local.roundtrip(&mut run);
-    let geometry = |run: &Running, window| run.state.space.element_geometry(window).expect("mapped");
+    let geometry =
+        |run: &Running, window| run.state.space.element_geometry(window).expect("mapped");
     let (bordered, divided) = (geometry(&run, &confined), geometry(&run, &tiled));
     assert!(
         bordered.loc.x != divided.loc.x && bordered.size.w < OUTPUTS[0].width / 2,
@@ -951,12 +978,25 @@ fn a_tiled_workspace_keeps_its_marks_when_it_is_left() {
         "the divider on the tiled window's edge"
     );
     // The confined window, focused while shown: its two lines, inside the outline's ring.
-    let (x, y, w, h) = (bordered.loc.x, bordered.loc.y, bordered.size.w, bordered.size.h);
+    let (x, y, w, h) = (
+        bordered.loc.x,
+        bordered.loc.y,
+        bordered.size.w,
+        bordered.size.h,
+    );
     let middle = y + h / 2;
     same(x - 3, middle, x + w + 3, middle + 1);
     same(x + w / 2, y - 3, x + w / 2 + 1, y + h + 3);
-    assert_eq!(pixel(&left, width, x - 2, middle), super::marks::WHITE, "the white line");
-    assert_eq!(pixel(&left, width, x - 3, middle), super::marks::BLACK, "the black line");
+    assert_eq!(
+        pixel(&left, width, x - 2, middle),
+        super::marks::WHITE,
+        "the white line"
+    );
+    assert_eq!(
+        pixel(&left, width, x - 3, middle),
+        super::marks::BLACK,
+        "the black line"
+    );
     run.stop();
 }
 

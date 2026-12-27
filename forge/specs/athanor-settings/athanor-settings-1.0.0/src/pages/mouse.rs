@@ -445,8 +445,13 @@ mod tests {
             }
         }
         for factor in SCROLL_FACTORS {
-            input::set(&store, Section::Mouse, "scroll_factor", Some(Setting::Number(factor).to_toml()))
-                .expect("a factor");
+            input::set(
+                &store,
+                Section::Mouse,
+                "scroll_factor",
+                Some(Setting::Number(factor).to_toml()),
+            )
+            .expect("a factor");
         }
         std::fs::remove_dir_all(dir).expect("cleanup");
     }

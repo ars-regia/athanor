@@ -58,11 +58,19 @@ impl Drop for Lock {
 impl Store {
     #[must_use]
     pub fn system() -> Self {
-        Self { run: "/run/athanor-update".into(), var: "/var/lib/athanor-update".into() }
+        Self {
+            run: "/run/athanor-update".into(),
+            var: "/var/lib/athanor-update".into(),
+        }
     }
 
     fn lock_file(&self) -> std::io::Result<File> {
-        std::fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(self.run.join("lock"))
+        std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(self.run.join("lock"))
     }
 
     /// Waits for the lock: the check may have to wait for a request, never the reverse.
@@ -103,13 +111,24 @@ impl Store {
 
     /// As [`Store::read_line`], parsed; a value that is no number is `InvalidData`.
     fn read_number(&self, name: &str) -> std::io::Result<Option<i64>> {
-        self.read_line(name)?.map(|line| line.parse().map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{name}: {err}")))).transpose()
+        self.read_line(name)?
+            .map(|line| {
+                line.parse().map_err(|err| {
+                    std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{name}: {err}"))
+                })
+            })
+            .transpose()
     }
 
     /// Writes `contents` to `dir/name` atomically and durably. An error from the final
     /// directory sync comes after the rename, so the new file may already be in place:
     /// callers treat an error as "not known to be durable", and write idempotently.
-    pub(crate) fn replace(dir: &Path, name: &str, mode: u32, contents: &[u8]) -> std::io::Result<()> {
+    pub(crate) fn replace(
+        dir: &Path,
+        name: &str,
+        mode: u32,
+        contents: &[u8],
+    ) -> std::io::Result<()> {
         let temporary = dir.join(format!(".{name}.{}", std::process::id()));
         // A leftover of a killed run would make create_new fail for ever. create_new is
         // O_EXCL, which never follows a link planted at the temporary name.
@@ -117,7 +136,11 @@ impl Store {
             Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
             _ => {}
         }
-        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&temporary)?;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(&temporary)?;
         file.write_all(contents)?;
         file.sync_all()?;
         std::fs::rename(&temporary, dir.join(name))?;
@@ -148,7 +171,12 @@ impl Store {
     /// The file cannot be written or removed.
     pub fn set_refused(&self, digest: Option<&str>) -> std::io::Result<()> {
         match digest {
-            Some(digest) => Self::replace(&self.var, "refused", 0o644, format!("{digest}\n").as_bytes()),
+            Some(digest) => Self::replace(
+                &self.var,
+                "refused",
+                0o644,
+                format!("{digest}\n").as_bytes(),
+            ),
             None => match std::fs::remove_file(self.var.join("refused")) {
                 Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
                 _ => Ok(()),
@@ -171,7 +199,12 @@ impl Store {
         if build_time <= newest {
             return Ok(newest);
         }
-        Self::replace(&self.var, "newest-booted", 0o644, format!("{build_time}\n").as_bytes())?;
+        Self::replace(
+            &self.var,
+            "newest-booted",
+            0o644,
+            format!("{build_time}\n").as_bytes(),
+        )?;
         Ok(build_time)
     }
 
@@ -184,7 +217,12 @@ impl Store {
     /// # Errors
     /// The file cannot be written.
     pub fn set_last_success(&self, now: i64) -> std::io::Result<()> {
-        Self::replace(&self.var, "last-success", 0o644, format!("{now}\n").as_bytes())
+        Self::replace(
+            &self.var,
+            "last-success",
+            0o644,
+            format!("{now}\n").as_bytes(),
+        )
     }
 
     #[must_use]
@@ -228,9 +266,16 @@ impl Store {
     pub fn move_record(&self, digest: &str) -> std::io::Result<MoveRecord> {
         let line = self.read_line("move-record")?.unwrap_or_default();
         let mut fields = line.split(' ');
-        let mut record = MoveRecord { digest: digest.to_owned(), failed_boots: 0, staged: None };
+        let mut record = MoveRecord {
+            digest: digest.to_owned(),
+            failed_boots: 0,
+            staged: None,
+        };
         if fields.next() == Some(digest) {
-            record.failed_boots = fields.next().and_then(|count| count.parse().ok()).unwrap_or(0);
+            record.failed_boots = fields
+                .next()
+                .and_then(|count| count.parse().ok())
+                .unwrap_or(0);
             record.staged = fields.next().map(str::to_owned);
         }
         Ok(record)
@@ -239,8 +284,17 @@ impl Store {
     /// # Errors
     /// The file cannot be written.
     pub fn set_move_record(&self, record: &MoveRecord) -> std::io::Result<()> {
-        let staged = record.staged.as_deref().map(|staged| format!(" {staged}")).unwrap_or_default();
-        Self::replace(&self.var, "move-record", 0o644, format!("{} {}{staged}\n", record.digest, record.failed_boots).as_bytes())
+        let staged = record
+            .staged
+            .as_deref()
+            .map(|staged| format!(" {staged}"))
+            .unwrap_or_default();
+        Self::replace(
+            &self.var,
+            "move-record",
+            0o644,
+            format!("{} {}{staged}\n", record.digest, record.failed_boots).as_bytes(),
+        )
     }
 
     /// The directory of the signature object of `digest`; `None` for anything but `sha256:<64 hex>`.
@@ -267,7 +321,10 @@ impl Store {
     }
 
     fn retain(&self, kind: &str, keep: &[&str]) -> std::io::Result<()> {
-        let keep: Vec<PathBuf> = keep.iter().filter_map(|digest| self.object_dir(kind, digest)).collect();
+        let keep: Vec<PathBuf> = keep
+            .iter()
+            .filter_map(|digest| self.object_dir(kind, digest))
+            .collect();
         for entry in std::fs::read_dir(self.var.join(kind))? {
             let entry = entry?;
             if keep.contains(&entry.path()) {
@@ -284,7 +341,8 @@ impl Store {
 
     fn object_dir(&self, kind: &str, digest: &str) -> Option<PathBuf> {
         let hex = digest.strip_prefix("sha256:")?;
-        (hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then(|| self.var.join(kind).join(hex))
+        (hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+            .then(|| self.var.join(kind).join(hex))
     }
 
     /// Publishes the state: a temporary name in the same directory, then a rename.
@@ -307,18 +365,34 @@ impl Store {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Lineage::default()),
             Err(err) => return Err(err),
         };
-        let invalid = |what: String| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("lineage.json: {what}"));
-        let lineage: Lineage = serde_json::from_slice(&text).map_err(|err| invalid(err.to_string()))?;
+        let invalid = |what: String| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("lineage.json: {what}"),
+            )
+        };
+        let lineage: Lineage =
+            serde_json::from_slice(&text).map_err(|err| invalid(err.to_string()))?;
         // The anchor is a booted digest the check recorded: anything else was not written by
         // the service, and a long one would push the published state past its size cap.
-        if lineage.anchor.as_deref().is_some_and(|anchor| !sha256_digest(anchor)) {
+        if lineage
+            .anchor
+            .as_deref()
+            .is_some_and(|anchor| !sha256_digest(anchor))
+        {
             return Err(invalid("the anchor is not a sha256 digest".into()));
         }
-        if lineage.anchor.is_some() != lineage.anchor_build_time.is_some() || lineage.anchor_build_time.is_some_and(|time| time < 0) {
-            return Err(invalid("the anchor's build time is missing, unexpected or negative".into()));
+        if lineage.anchor.is_some() != lineage.anchor_build_time.is_some()
+            || lineage.anchor_build_time.is_some_and(|time| time < 0)
+        {
+            return Err(invalid(
+                "the anchor's build time is missing, unexpected or negative".into(),
+            ));
         }
         match lineage.published() {
-            Some(postpone) if !postpone.consistent() => Err(invalid("boots or first notice out of range".into())),
+            Some(postpone) if !postpone.consistent() => {
+                Err(invalid("boots or first notice out of range".into()))
+            }
             _ => Ok(lineage),
         }
     }
@@ -346,7 +420,10 @@ impl Store {
             Ok(text) => match text.trim() {
                 "on" => Ok(true),
                 "off" => Ok(false),
-                other => Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("automatic-security-updates: {other:?} is neither on nor off"))),
+                other => Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("automatic-security-updates: {other:?} is neither on nor off"),
+                )),
             },
         }
     }
@@ -354,13 +431,20 @@ impl Store {
     /// # Errors
     /// The file cannot be written.
     pub fn set_automatic_security_updates(&self, enabled: bool) -> std::io::Result<()> {
-        Self::replace(&self.var, "automatic-security-updates", 0o644, if enabled { "on\n" } else { "off\n" }.as_bytes())
+        Self::replace(
+            &self.var,
+            "automatic-security-updates",
+            0o644,
+            if enabled { "on\n" } else { "off\n" }.as_bytes(),
+        )
     }
 }
 
 /// True for `sha256:` and 64 lowercase hex digits, the form `signature_dir` accepts.
 fn sha256_digest(digest: &str) -> bool {
-    digest.strip_prefix("sha256:").is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+    digest.strip_prefix("sha256:").is_some_and(|hex| {
+        hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
 }
 
 #[cfg(test)]
@@ -369,12 +453,18 @@ mod tests {
     use crate::lineage::Lineage;
 
     pub(crate) fn scratch(test: &str) -> Store {
-        let dir = std::env::temp_dir().join(format!("athanor-update-store-{}-{test}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "athanor-update-store-{}-{test}",
+            std::process::id()
+        ));
         // A reused TMPDIR may hold the files of an earlier run with the same pid.
         if dir.exists() {
             std::fs::remove_dir_all(&dir).expect("clean");
         }
-        let store = Store { run: dir.join("run"), var: dir.join("var") };
+        let store = Store {
+            run: dir.join("run"),
+            var: dir.join("var"),
+        };
         std::fs::create_dir_all(&store.run).expect("mkdir");
         std::fs::create_dir_all(store.var.join("signatures")).expect("mkdir");
         store
@@ -384,17 +474,30 @@ mod tests {
     fn the_newest_booted_build_time_only_grows() {
         let store = scratch("newest");
         assert_eq!(store.record_booted(2000).expect("write"), 2000);
-        assert_eq!(store.record_booted(1000).expect("write"), 2000, "booting an older image after going back");
+        assert_eq!(
+            store.record_booted(1000).expect("write"),
+            2000,
+            "booting an older image after going back"
+        );
         assert_eq!(store.newest_booted().expect("read"), 2000);
     }
 
     #[test]
     fn held_and_refused_survive_and_only_refused_clears() {
         let store = scratch("held");
-        assert_eq!((store.held().expect("read"), store.refused().expect("read")), (None, None));
+        assert_eq!(
+            (store.held().expect("read"), store.refused().expect("read")),
+            (None, None)
+        );
         store.set_held("sha256:aa").expect("write");
         store.set_refused(Some("sha256:bb")).expect("write");
-        assert_eq!((store.held().expect("read").as_deref(), store.refused().expect("read").as_deref()), (Some("sha256:aa"), Some("sha256:bb")));
+        assert_eq!(
+            (
+                store.held().expect("read").as_deref(),
+                store.refused().expect("read").as_deref()
+            ),
+            (Some("sha256:aa"), Some("sha256:bb"))
+        );
         store.set_refused(None).expect("clear");
         store.set_refused(None).expect("clearing twice is fine");
         assert_eq!(store.refused().expect("read"), None);
@@ -403,7 +506,13 @@ mod tests {
     #[test]
     fn a_state_file_that_cannot_be_read_is_an_error_and_only_an_absent_one_is_none() {
         let store = scratch("unreadable");
-        for name in ["held", "refused", "newest-booted", "last-success", "move-record"] {
+        for name in [
+            "held",
+            "refused",
+            "newest-booted",
+            "last-success",
+            "move-record",
+        ] {
             assert_eq!(store.read_line(name).expect("absent"), None, "{name}");
             // A directory in place of the file fails with EISDIR, whoever runs the test.
             std::fs::create_dir(store.var.join(name)).expect("mkdir");
@@ -412,14 +521,20 @@ mod tests {
         assert!(store.held().is_err() && store.refused().is_err());
         assert!(store.newest_booted().is_err() && store.last_success().is_err());
         assert!(store.move_record("sha256:aa").is_err());
-        assert!(store.record_booted(1).is_err(), "an unreadable record is not read as 0");
+        assert!(
+            store.record_booted(1).is_err(),
+            "an unreadable record is not read as 0"
+        );
     }
 
     #[test]
     fn a_number_file_that_is_not_a_number_is_an_error() {
         let store = scratch("garbled");
         std::fs::write(store.var.join("newest-booted"), "soon\n").expect("write");
-        assert_eq!(store.newest_booted().expect_err("garbled").kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(
+            store.newest_booted().expect_err("garbled").kind(),
+            std::io::ErrorKind::InvalidData
+        );
     }
 
     #[test]
@@ -431,7 +546,11 @@ mod tests {
         lineage.notice(1_790_000_000, "boot-0");
         store.set_lineage(&lineage).expect("write");
         assert_eq!(store.lineage().expect("read"), lineage);
-        let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(store.var.join("lineage.json")).expect("metadata").permissions());
+        let mode = std::os::unix::fs::PermissionsExt::mode(
+            &std::fs::metadata(store.var.join("lineage.json"))
+                .expect("metadata")
+                .permissions(),
+        );
         assert_eq!(mode & 0o777, 0o644);
     }
 
@@ -441,30 +560,75 @@ mod tests {
         let good = r#"{"anchor":null,"anchor_build_time":null,"open":{"first_notice_at":1790000000,"boots_remaining":7,"postponed":false,"last_boot_id":"b"}}"#;
         std::fs::write(store.var.join("lineage.json"), good).expect("write");
         assert!(store.lineage().is_ok());
-        for bad in ["", "{", "{}", "null", &good.replace("7", "8"), &good.replace("1790000000", "-1"), &good.replace(r#""b"}"#, r#""b","extra":1}"#), &good.replace(r#""anchor_build_time":null,"#, "")] {
+        for bad in [
+            "",
+            "{",
+            "{}",
+            "null",
+            &good.replace("7", "8"),
+            &good.replace("1790000000", "-1"),
+            &good.replace(r#""b"}"#, r#""b","extra":1}"#),
+            &good.replace(r#""anchor_build_time":null,"#, ""),
+        ] {
             std::fs::write(store.var.join("lineage.json"), bad).expect("write");
-            assert_eq!(store.lineage().map_err(|err| err.kind()), Err(std::io::ErrorKind::InvalidData), "{bad:?}");
-            assert_eq!(std::fs::read_to_string(store.var.join("lineage.json")).expect("read"), bad, "the file is left as it is");
+            assert_eq!(
+                store.lineage().map_err(|err| err.kind()),
+                Err(std::io::ErrorKind::InvalidData),
+                "{bad:?}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(store.var.join("lineage.json")).expect("read"),
+                bad,
+                "the file is left as it is"
+            );
         }
         std::fs::remove_file(store.var.join("lineage.json")).expect("remove");
         std::fs::create_dir(store.var.join("lineage.json")).expect("mkdir");
-        assert!(store.lineage().is_err(), "an unreadable file is not an absent one");
+        assert!(
+            store.lineage().is_err(),
+            "an unreadable file is not an absent one"
+        );
     }
 
     #[test]
     fn a_lineage_anchor_that_is_no_digest_is_a_storage_error() {
         let store = scratch("lineage-anchor");
         let digest = format!("sha256:{}", "a".repeat(64));
-        let with = |anchor: &str| format!(r#"{{"anchor":{anchor},"anchor_build_time":{},"open":null}}"#, if anchor == "null" { "null" } else { "1789000000" });
+        let with = |anchor: &str| {
+            format!(
+                r#"{{"anchor":{anchor},"anchor_build_time":{},"open":null}}"#,
+                if anchor == "null" {
+                    "null"
+                } else {
+                    "1789000000"
+                }
+            )
+        };
         for good in ["null".to_owned(), format!("\"{digest}\"")] {
             std::fs::write(store.var.join("lineage.json"), with(&good)).expect("write");
             assert!(store.lineage().is_ok(), "{good}");
         }
         let long = format!("sha256:{}", "a".repeat(70_000));
         let upper = format!("sha256:{}", "A".repeat(64));
-        for bad in ["sha256:aa", "sha512:aa", "", "aaaa", &upper, &long, &format!("{digest}\n")] {
-            std::fs::write(store.var.join("lineage.json"), with(&serde_json::to_string(bad).expect("json"))).expect("write");
-            assert_eq!(store.lineage().map_err(|err| err.kind()), Err(std::io::ErrorKind::InvalidData), "{bad:.20?}");
+        for bad in [
+            "sha256:aa",
+            "sha512:aa",
+            "",
+            "aaaa",
+            &upper,
+            &long,
+            &format!("{digest}\n"),
+        ] {
+            std::fs::write(
+                store.var.join("lineage.json"),
+                with(&serde_json::to_string(bad).expect("json")),
+            )
+            .expect("write");
+            assert_eq!(
+                store.lineage().map_err(|err| err.kind()),
+                Err(std::io::ErrorKind::InvalidData),
+                "{bad:.20?}"
+            );
         }
     }
 
@@ -472,14 +636,29 @@ mod tests {
     fn the_anchor_and_its_build_time_are_null_together() {
         let store = scratch("lineage-anchor-time");
         let digest = format!("sha256:{}", "a".repeat(64));
-        let with = |anchor: &str, time: &str| format!(r#"{{"anchor":{anchor},"anchor_build_time":{time},"open":null}}"#);
-        for good in [with("null", "null"), with(&format!("\"{digest}\""), "0"), with(&format!("\"{digest}\""), "1789000000")] {
+        let with = |anchor: &str, time: &str| {
+            format!(r#"{{"anchor":{anchor},"anchor_build_time":{time},"open":null}}"#)
+        };
+        for good in [
+            with("null", "null"),
+            with(&format!("\"{digest}\""), "0"),
+            with(&format!("\"{digest}\""), "1789000000"),
+        ] {
             std::fs::write(store.var.join("lineage.json"), &good).expect("write");
             assert!(store.lineage().is_ok(), "{good}");
         }
-        for bad in [with("null", "0"), with("null", "1789000000"), with(&format!("\"{digest}\""), "null"), with(&format!("\"{digest}\""), "-1")] {
+        for bad in [
+            with("null", "0"),
+            with("null", "1789000000"),
+            with(&format!("\"{digest}\""), "null"),
+            with(&format!("\"{digest}\""), "-1"),
+        ] {
             std::fs::write(store.var.join("lineage.json"), &bad).expect("write");
-            assert_eq!(store.lineage().map_err(|err| err.kind()), Err(std::io::ErrorKind::InvalidData), "{bad}");
+            assert_eq!(
+                store.lineage().map_err(|err| err.kind()),
+                Err(std::io::ErrorKind::InvalidData),
+                "{bad}"
+            );
         }
     }
 
@@ -488,25 +667,40 @@ mod tests {
         let store = scratch("opt-out");
         assert!(store.automatic_security_updates().expect("absent is on"));
         store.set_automatic_security_updates(false).expect("write");
-        assert_eq!(std::fs::read_to_string(store.var.join("automatic-security-updates")).expect("read"), "off\n");
+        assert_eq!(
+            std::fs::read_to_string(store.var.join("automatic-security-updates")).expect("read"),
+            "off\n"
+        );
         assert!(!store.automatic_security_updates().expect("read"));
         store.set_automatic_security_updates(true).expect("write");
         assert!(store.automatic_security_updates().expect("read"));
         for bad in ["maybe\n", "", "\n", "On\n", "on off\n"] {
             std::fs::write(store.var.join("automatic-security-updates"), bad).expect("write");
-            assert_eq!(store.automatic_security_updates().map_err(|err| err.kind()), Err(std::io::ErrorKind::InvalidData), "{bad:?}");
+            assert_eq!(
+                store.automatic_security_updates().map_err(|err| err.kind()),
+                Err(std::io::ErrorKind::InvalidData),
+                "{bad:?}"
+            );
         }
         std::fs::remove_file(store.var.join("automatic-security-updates")).expect("remove");
         std::fs::create_dir(store.var.join("automatic-security-updates")).expect("mkdir");
-        assert!(store.automatic_security_updates().is_err(), "an unreadable file is not an absent one");
+        assert!(
+            store.automatic_security_updates().is_err(),
+            "an unreadable file is not an absent one"
+        );
     }
 
     #[test]
     fn a_second_taker_of_the_lock_is_told_it_is_busy() {
-        let _spawning = crate::goback::tests::SPAWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _spawning = crate::goback::tests::SPAWN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let store = scratch("lock");
         let held = store.lock().expect("lock");
-        assert_eq!(store.try_lock().err().map(|err| err.kind()), Some(std::io::ErrorKind::WouldBlock));
+        assert_eq!(
+            store.try_lock().err().map(|err| err.kind()),
+            Some(std::io::ErrorKind::WouldBlock)
+        );
         drop(held);
         assert!(store.try_lock().is_ok());
     }
@@ -514,24 +708,58 @@ mod tests {
     #[test]
     fn the_move_record_survives_and_belongs_to_one_digest() {
         let store = scratch("move-record");
-        let empty = MoveRecord { digest: "sha256:aa".into(), failed_boots: 0, staged: None };
+        let empty = MoveRecord {
+            digest: "sha256:aa".into(),
+            failed_boots: 0,
+            staged: None,
+        };
         assert_eq!(store.move_record("sha256:aa").expect("read"), empty);
-        let record = MoveRecord { failed_boots: 1, staged: Some("b87d.1".into()), ..empty.clone() };
+        let record = MoveRecord {
+            failed_boots: 1,
+            staged: Some("b87d.1".into()),
+            ..empty.clone()
+        };
         store.set_move_record(&record).expect("write");
         assert_eq!(store.move_record("sha256:aa").expect("read"), record);
-        assert_eq!(store.move_record("sha256:a").expect("read").failed_boots, 0, "a prefix is another digest");
-        store.set_move_record(&MoveRecord { staged: None, ..record }).expect("write");
+        assert_eq!(
+            store.move_record("sha256:a").expect("read").failed_boots,
+            0,
+            "a prefix is another digest"
+        );
+        store
+            .set_move_record(&MoveRecord {
+                staged: None,
+                ..record
+            })
+            .expect("write");
         assert_eq!(store.move_record("sha256:aa").expect("read").staged, None);
-        assert_eq!(store.move_record("sha256:bb").expect("read"), MoveRecord { digest: "sha256:bb".into(), ..empty });
+        assert_eq!(
+            store.move_record("sha256:bb").expect("read"),
+            MoveRecord {
+                digest: "sha256:bb".into(),
+                ..empty
+            }
+        );
     }
 
     #[test]
     fn a_signature_or_attestation_directory_exists_only_for_a_sha256_digest() {
         let store = scratch("sigdir");
         let digest = format!("sha256:{}", "a".repeat(64));
-        assert_eq!(store.signature_dir(&digest), Some(store.var.join("signatures").join("a".repeat(64))));
-        assert_eq!(store.attestation_dir(&digest), Some(store.var.join("attestations").join("a".repeat(64))));
-        for bad in ["sha256:../../etc", "sha512:aa", "", &format!("sha256:{}", "A".repeat(64))] {
+        assert_eq!(
+            store.signature_dir(&digest),
+            Some(store.var.join("signatures").join("a".repeat(64)))
+        );
+        assert_eq!(
+            store.attestation_dir(&digest),
+            Some(store.var.join("attestations").join("a".repeat(64)))
+        );
+        for bad in [
+            "sha256:../../etc",
+            "sha512:aa",
+            "",
+            &format!("sha256:{}", "A".repeat(64)),
+        ] {
             assert_eq!(store.signature_dir(bad), None, "{bad}");
             assert_eq!(store.attestation_dir(bad), None, "{bad}");
         }
@@ -541,12 +769,25 @@ mod tests {
     fn the_state_is_replaced_by_rename_and_is_world_readable() {
         use std::os::unix::fs::PermissionsExt as _;
         let store = scratch("publish");
-        std::os::unix::fs::symlink("/etc/passwd", store.run.join(format!(".state.json.{}", std::process::id()))).expect("plant a link at the temporary name");
-        let state: State = serde_json::from_str(include_str!("../tests/state-verified.json")).expect("fixture");
+        std::os::unix::fs::symlink(
+            "/etc/passwd",
+            store
+                .run
+                .join(format!(".state.json.{}", std::process::id())),
+        )
+        .expect("plant a link at the temporary name");
+        let state: State =
+            serde_json::from_str(include_str!("../tests/state-verified.json")).expect("fixture");
         store.publish(&state).expect("publish");
         let meta = std::fs::symlink_metadata(store.run.join("state.json")).expect("metadata");
         assert!(meta.is_file());
         assert_eq!(meta.permissions().mode() & 0o777, 0o644);
-        assert_eq!(athanor_trust_state::read_owned_by(&store.run.join("state.json"), std::os::unix::fs::MetadataExt::uid(&meta)), Ok(state));
+        assert_eq!(
+            athanor_trust_state::read_owned_by(
+                &store.run.join("state.json"),
+                std::os::unix::fs::MetadataExt::uid(&meta)
+            ),
+            Ok(state)
+        );
     }
 }

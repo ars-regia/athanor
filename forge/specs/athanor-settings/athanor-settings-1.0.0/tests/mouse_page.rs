@@ -396,7 +396,10 @@ fn the_page_writes_its_key_of_input_toml_and_no_other() {
     let event = ui.set_active(id, true).expect("the switch changed");
     page.event(&window.ctx(), &mut ui, &event);
     assert!(window.dirty.take(), "the refusal redraws the page");
-    assert_eq!(std::fs::read_to_string(&target).expect("target"), "schema = 1\n");
+    assert_eq!(
+        std::fs::read_to_string(&target).expect("target"),
+        "schema = 1\n"
+    );
     let ui = window.draw(page);
     assert!(
         !ui.is_active(control(&ui, "Mouse", "Natural scrolling")),

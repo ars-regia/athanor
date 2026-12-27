@@ -48,9 +48,7 @@ mod tests {
         let store = Path::new(athanor_sulphur_client::store::RELATIVE);
         let appearance = store.join(athanor_sulphur_client::theme::DIR);
         assert!(
-            declared
-                .iter()
-                .any(|name| appearance.starts_with(name)),
+            declared.iter().any(|name| appearance.starts_with(name)),
             "{declared:?}"
         );
         for name in &declared {

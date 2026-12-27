@@ -38,8 +38,14 @@ impl Application for Lock {
         let open: Vec<SurfaceId> = shell.surfaces().collect();
         if self.locked && !self.counted && !open.is_empty() {
             self.counted = true;
-            let given = open.iter().filter(|id| shell.layer_wl_surface(**id).is_some());
-            println!("lock surfaces given out: {} of {}", given.count(), open.len());
+            let given = open
+                .iter()
+                .filter(|id| shell.layer_wl_surface(**id).is_some());
+            println!(
+                "lock surfaces given out: {} of {}",
+                given.count(),
+                open.len()
+            );
         }
     }
 

@@ -122,7 +122,8 @@ impl XdgDecorationHandler for State {
     /// The client destroyed the decoration object: no answer is owed to it any more, and the
     /// window stays client-side, as every window is.
     fn decoration_destroyed(&mut self, toplevel: ToplevelSurface) {
-        self.decoration_owed.retain(|owed| owed != toplevel.wl_surface());
+        self.decoration_owed
+            .retain(|owed| owed != toplevel.wl_surface());
     }
 }
 

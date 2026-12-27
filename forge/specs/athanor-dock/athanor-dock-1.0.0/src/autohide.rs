@@ -118,16 +118,41 @@ pub struct Rect {
 pub fn input_region(edge: Anchor, surface: Rect, island: Option<Rect>) -> Vec<Rect> {
     let Rect { x, y, w, h } = surface;
     let strip = match edge {
-        Anchor::Bottom => Rect { x, y: y + h - STRIP_PX, w, h: STRIP_PX },
-        Anchor::Left => Rect { x, y, w: STRIP_PX, h },
-        Anchor::Right => Rect { x: x + w - STRIP_PX, y, w: STRIP_PX, h },
+        Anchor::Bottom => Rect {
+            x,
+            y: y + h - STRIP_PX,
+            w,
+            h: STRIP_PX,
+        },
+        Anchor::Left => Rect {
+            x,
+            y,
+            w: STRIP_PX,
+            h,
+        },
+        Anchor::Right => Rect {
+            x: x + w - STRIP_PX,
+            y,
+            w: STRIP_PX,
+            h,
+        },
     };
     let mut region = vec![strip];
     if let Some(i) = island {
         region.push(match edge {
-            Anchor::Bottom => Rect { h: y + h - i.y, ..i },
-            Anchor::Left => Rect { x, w: i.x + i.w - x, ..i },
-            Anchor::Right => Rect { w: x + w - i.x, ..i },
+            Anchor::Bottom => Rect {
+                h: y + h - i.y,
+                ..i
+            },
+            Anchor::Left => Rect {
+                x,
+                w: i.x + i.w - x,
+                ..i
+            },
+            Anchor::Right => Rect {
+                w: x + w - i.x,
+                ..i
+            },
         });
     }
     region
@@ -292,15 +317,54 @@ mod tests {
         assert_eq!(state.feed(Event::PointerOut), Timer::Cancel);
         assert_eq!(state.phase(), Phase::Hidden);
     }
-    const SURFACE: Rect = Rect { x: 0, y: 0, w: 1920, h: 60 };
-    const ISLAND: Rect = Rect { x: 782, y: 14, w: 356, h: 40 };
+    const SURFACE: Rect = Rect {
+        x: 0,
+        y: 0,
+        w: 1920,
+        h: 60,
+    };
+    const ISLAND: Rect = Rect {
+        x: 782,
+        y: 14,
+        w: 356,
+        h: 40,
+    };
 
     #[test]
     fn hidden_only_the_strip_on_the_edge_takes_input() {
-        assert_eq!(input_region(Anchor::Bottom, SURFACE, None), vec![Rect { x: 0, y: 56, w: 1920, h: 4 }]);
-        let tall = Rect { x: 0, y: 0, w: 60, h: 1080 };
-        assert_eq!(input_region(Anchor::Left, tall, None), vec![Rect { x: 0, y: 0, w: 4, h: 1080 }]);
-        assert_eq!(input_region(Anchor::Right, tall, None), vec![Rect { x: 56, y: 0, w: 4, h: 1080 }]);
+        assert_eq!(
+            input_region(Anchor::Bottom, SURFACE, None),
+            vec![Rect {
+                x: 0,
+                y: 56,
+                w: 1920,
+                h: 4
+            }]
+        );
+        let tall = Rect {
+            x: 0,
+            y: 0,
+            w: 60,
+            h: 1080,
+        };
+        assert_eq!(
+            input_region(Anchor::Left, tall, None),
+            vec![Rect {
+                x: 0,
+                y: 0,
+                w: 4,
+                h: 1080
+            }]
+        );
+        assert_eq!(
+            input_region(Anchor::Right, tall, None),
+            vec![Rect {
+                x: 56,
+                y: 0,
+                w: 4,
+                h: 1080
+            }]
+        );
     }
 
     #[test]
@@ -309,11 +373,50 @@ mod tests {
         // region left it out, the dock would hide under the pointer and show again.
         assert_eq!(
             input_region(Anchor::Bottom, SURFACE, Some(ISLAND)),
-            vec![Rect { x: 0, y: 56, w: 1920, h: 4 }, Rect { x: 782, y: 14, w: 356, h: 46 }]
+            vec![
+                Rect {
+                    x: 0,
+                    y: 56,
+                    w: 1920,
+                    h: 4
+                },
+                Rect {
+                    x: 782,
+                    y: 14,
+                    w: 356,
+                    h: 46
+                }
+            ]
         );
-        let tall = Rect { x: 0, y: 0, w: 60, h: 1080 };
-        let island = Rect { x: 14, y: 400, w: 40, h: 280 };
-        assert_eq!(input_region(Anchor::Left, tall, Some(island))[1], Rect { x: 0, y: 400, w: 54, h: 280 });
-        assert_eq!(input_region(Anchor::Right, tall, Some(island))[1], Rect { x: 14, y: 400, w: 46, h: 280 });
+        let tall = Rect {
+            x: 0,
+            y: 0,
+            w: 60,
+            h: 1080,
+        };
+        let island = Rect {
+            x: 14,
+            y: 400,
+            w: 40,
+            h: 280,
+        };
+        assert_eq!(
+            input_region(Anchor::Left, tall, Some(island))[1],
+            Rect {
+                x: 0,
+                y: 400,
+                w: 54,
+                h: 280
+            }
+        );
+        assert_eq!(
+            input_region(Anchor::Right, tall, Some(island))[1],
+            Rect {
+                x: 14,
+                y: 400,
+                w: 46,
+                h: 280
+            }
+        );
     }
 }

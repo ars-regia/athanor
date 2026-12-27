@@ -72,7 +72,11 @@ impl Resources {
             .iter()
             .find(|(uploaded, _)| Arc::ptr_eq(uploaded, pixmap))
             .map(|(uploaded, id)| {
-                ImageSource::external_texture(*id, TextureRegion::Full, uploaded.may_have_transparency())
+                ImageSource::external_texture(
+                    *id,
+                    TextureRegion::Full,
+                    uploaded.may_have_transparency(),
+                )
             })
     }
 
@@ -273,7 +277,12 @@ impl Painter {
                 | Kind::IconToggle(crate::icon_toggle::IconToggle { image, .. })
                 | Kind::Picture { image, .. } => vec![image.pixmap()],
                 // Both of a tile's glyphs, so that turning it over draws one already uploaded.
-                Kind::Tile(tile) => tile.glyphs.iter().flat_map(|g| &g.tinted).map(|i| i.pixmap()).collect(),
+                Kind::Tile(tile) => tile
+                    .glyphs
+                    .iter()
+                    .flat_map(|g| &g.tinted)
+                    .map(|i| i.pixmap())
+                    .collect(),
                 _ => Vec::new(),
             })
             .collect();

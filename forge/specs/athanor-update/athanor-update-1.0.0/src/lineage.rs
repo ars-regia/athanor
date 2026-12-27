@@ -55,13 +55,22 @@ impl Lineage {
     /// opens the lineage, unless one is open, which the digest then inherits unchanged.
     pub fn notice(&mut self, now: i64, boot_id: &str) {
         if self.open.is_none() {
-            self.open = Some(Open { first_notice_at: now, boots_remaining: POSTPONE_BOOTS, postponed: false, last_boot_id: boot_id.to_owned() });
+            self.open = Some(Open {
+                first_notice_at: now,
+                boots_remaining: POSTPONE_BOOTS,
+                postponed: false,
+                last_boot_id: boot_id.to_owned(),
+            });
         }
     }
 
     /// The machine runs boot `boot_id`: one boot fewer remains when it is not the one last counted.
     pub fn boot(&mut self, boot_id: &str) {
-        if let Some(open) = self.open.as_mut().filter(|open| open.last_boot_id != boot_id) {
+        if let Some(open) = self
+            .open
+            .as_mut()
+            .filter(|open| open.last_boot_id != boot_id)
+        {
             open.boots_remaining = open.boots_remaining.saturating_sub(1);
             boot_id.clone_into(&mut open.last_boot_id);
         }
@@ -79,7 +88,9 @@ impl Lineage {
     /// expires it, which errs toward applying the fix.
     #[must_use]
     pub fn expired(&self, now: i64) -> bool {
-        self.open.as_ref().is_some_and(|open| open.boots_remaining == 0 || now >= open.first_notice_at.saturating_add(POSTPONE_SECS))
+        self.open.as_ref().is_some_and(|open| {
+            open.boots_remaining == 0 || now >= open.first_notice_at.saturating_add(POSTPONE_SECS)
+        })
     }
 
     /// Spends the lineage's one postpone and returns its expiry, the first notice plus seven days.
@@ -102,7 +113,12 @@ impl Lineage {
     /// The state's `postpone` member: `None` while no lineage is open.
     #[must_use]
     pub fn published(&self) -> Option<Postpone> {
-        self.open.as_ref().map(|open| Postpone { anchor: self.anchor.clone(), first_notice_at: open.first_notice_at, boots_remaining: open.boots_remaining, postponed: open.postponed })
+        self.open.as_ref().map(|open| Postpone {
+            anchor: self.anchor.clone(),
+            first_notice_at: open.first_notice_at,
+            boots_remaining: open.boots_remaining,
+            postponed: open.postponed,
+        })
     }
 }
 
@@ -126,10 +142,22 @@ mod tests {
     #[test]
     fn notice_opens_once_and_never_moves_first_notice_at() {
         let mut lineage = Lineage::default();
-        assert_eq!(lineage.published(), None, "no lineage is open before the first notice");
+        assert_eq!(
+            lineage.published(),
+            None,
+            "no lineage is open before the first notice"
+        );
         lineage.notice(FIRST, "boot-0");
         let published = lineage.published().expect("open");
-        assert_eq!((published.first_notice_at, published.boots_remaining, published.postponed, published.anchor.clone()), (FIRST, POSTPONE_BOOTS, false, None));
+        assert_eq!(
+            (
+                published.first_notice_at,
+                published.boots_remaining,
+                published.postponed,
+                published.anchor.clone()
+            ),
+            (FIRST, POSTPONE_BOOTS, false, None)
+        );
         lineage.notice(FIRST + 3 * 86_400, "boot-1");
         assert_eq!(lineage.published(), Some(published));
     }
@@ -166,17 +194,28 @@ mod tests {
         assert!(lineage.expired(FIRST));
         assert_eq!(lineage.postpone(FIRST), Err(Budget::Expired));
         lineage.boot("boot-8");
-        assert_eq!(lineage.published().expect("open").boots_remaining, 0, "never below zero");
+        assert_eq!(
+            lineage.published().expect("open").boots_remaining,
+            0,
+            "never below zero"
+        );
     }
 
     #[test]
     fn the_same_boot_id_counts_once() {
         let mut lineage = opened();
         lineage.boot("boot-0");
-        assert_eq!(lineage.published().expect("open").boots_remaining, POSTPONE_BOOTS, "the boot of the notice is not counted");
+        assert_eq!(
+            lineage.published().expect("open").boots_remaining,
+            POSTPONE_BOOTS,
+            "the boot of the notice is not counted"
+        );
         lineage.boot("boot-1");
         lineage.boot("boot-1");
-        assert_eq!(lineage.published().expect("open").boots_remaining, POSTPONE_BOOTS - 1);
+        assert_eq!(
+            lineage.published().expect("open").boots_remaining,
+            POSTPONE_BOOTS - 1
+        );
         let mut closed = Lineage::default();
         closed.boot("boot-1");
         assert_eq!(closed, Lineage::default(), "no lineage, nothing to count");
@@ -187,12 +226,30 @@ mod tests {
         let mut lineage = opened();
         assert!(lineage.postpone(FIRST).is_ok());
         lineage.applied("sha256:aa", 5);
-        assert_eq!(lineage, Lineage { anchor: Some("sha256:aa".into()), anchor_build_time: Some(5), open: None });
+        assert_eq!(
+            lineage,
+            Lineage {
+                anchor: Some("sha256:aa".into()),
+                anchor_build_time: Some(5),
+                open: None
+            }
+        );
         assert_eq!(lineage.published(), None);
         lineage.notice(FIRST + 30 * 86_400, "boot-9");
         let published = lineage.published().expect("a new lineage");
-        assert_eq!((published.anchor.as_deref(), published.first_notice_at, published.postponed), (Some("sha256:aa"), FIRST + 30 * 86_400, false));
-        assert_eq!(lineage.postpone(FIRST + 30 * 86_400), Ok(FIRST + 37 * 86_400), "the budget is new");
+        assert_eq!(
+            (
+                published.anchor.as_deref(),
+                published.first_notice_at,
+                published.postponed
+            ),
+            (Some("sha256:aa"), FIRST + 30 * 86_400, false)
+        );
+        assert_eq!(
+            lineage.postpone(FIRST + 30 * 86_400),
+            Ok(FIRST + 37 * 86_400),
+            "the budget is new"
+        );
     }
 
     #[test]
@@ -201,11 +258,18 @@ mod tests {
         assert!(!lineage.expired(1_000_000_000));
         lineage.notice(1_000_000_000, "boot-0");
         assert_eq!(first_notice_at(&lineage), Some(FIRST));
-        assert_eq!(lineage.postpone(1_000_000_000), Ok(FIRST + POSTPONE_SECS), "the expiry stays the first notice's");
+        assert_eq!(
+            lineage.postpone(1_000_000_000),
+            Ok(FIRST + POSTPONE_SECS),
+            "the expiry stays the first notice's"
+        );
         for boot in 1..=7 {
             lineage.boot(&format!("boot-{boot}"));
         }
-        assert!(lineage.expired(1_000_000_000), "seven boots expire it whatever the clock says");
+        assert!(
+            lineage.expired(1_000_000_000),
+            "seven boots expire it whatever the clock says"
+        );
         assert_eq!(first_notice_at(&lineage), Some(FIRST));
     }
 
@@ -216,7 +280,13 @@ mod tests {
         assert!(lineage.expired(FIRST + POSTPONE_SECS));
         assert!(lineage.expired(i64::MAX));
         let mut lineage = lineage;
-        assert_eq!(lineage.postpone(FIRST + 10 * 365 * 86_400), Err(Budget::Expired));
-        assert!(!Lineage::default().expired(i64::MAX), "no lineage, nothing to expire");
+        assert_eq!(
+            lineage.postpone(FIRST + 10 * 365 * 86_400),
+            Err(Budget::Expired)
+        );
+        assert!(
+            !Lineage::default().expired(i64::MAX),
+            "no lineage, nothing to expire"
+        );
     }
 }

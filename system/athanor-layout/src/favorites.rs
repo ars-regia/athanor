@@ -232,9 +232,18 @@ pub fn load_or_import(
 /// The defaults the image replaced, as (removed, successor) desktop ids (doc_software.md,
 /// decision 7; doc_bar.md BR7). Every successor is in the vendor list.
 pub const SUCCESSORS: &[(&str, &str)] = &[
-    ("com.system76.CosmicFiles.desktop", "org.gnome.Nautilus.desktop"),
-    ("com.system76.CosmicTerm.desktop", "org.gnome.Ptyxis.desktop"),
-    ("com.system76.CosmicEdit.desktop", "org.gnome.TextEditor.desktop"),
+    (
+        "com.system76.CosmicFiles.desktop",
+        "org.gnome.Nautilus.desktop",
+    ),
+    (
+        "com.system76.CosmicTerm.desktop",
+        "org.gnome.Ptyxis.desktop",
+    ),
+    (
+        "com.system76.CosmicEdit.desktop",
+        "org.gnome.TextEditor.desktop",
+    ),
 ];
 
 /// `ids` with each favourite that is no longer installed replaced, in place, by its
@@ -383,8 +392,14 @@ mod tests {
     fn an_absent_successor_replaces_nothing_and_a_pinned_one_drops_the_dead_entry() {
         let only_ptyxis = |id: &str| id == PTYXIS;
         assert_eq!(with_successors(&ids(&[FILES]), only_ptyxis), None);
-        assert_eq!(with_successors(&ids(&[PTYXIS, TERM]), only_ptyxis), Some(ids(&[PTYXIS])));
-        assert_eq!(with_successors(&ids(&[TERM, PTYXIS]), only_ptyxis), Some(ids(&[PTYXIS])));
+        assert_eq!(
+            with_successors(&ids(&[PTYXIS, TERM]), only_ptyxis),
+            Some(ids(&[PTYXIS]))
+        );
+        assert_eq!(
+            with_successors(&ids(&[TERM, PTYXIS]), only_ptyxis),
+            Some(ids(&[PTYXIS]))
+        );
     }
 
     #[test]

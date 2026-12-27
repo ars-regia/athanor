@@ -372,13 +372,16 @@ async fn without_bluez_the_agent_keeps_its_name_and_finds_no_device() {
 async fn no_process_takes_the_name_from_the_daemon() {
     let rig = Rig::start(WAIT, |_| {}).await;
     let thief = rig.bus.connect().await;
-    let flags = zbus::fdo::RequestNameFlags::REPLACE_EXISTING
-        | zbus::fdo::RequestNameFlags::DO_NOT_QUEUE;
+    let flags =
+        zbus::fdo::RequestNameFlags::REPLACE_EXISTING | zbus::fdo::RequestNameFlags::DO_NOT_QUEUE;
     let taken = thief.request_name_with_flags(NAME, flags).await;
     assert!(taken.is_err(), "{taken:?}");
     let dbus = zbus::fdo::DBusProxy::new(&thief).await.unwrap();
     let owner = dbus.get_name_owner(NAME.try_into().unwrap()).await.unwrap();
-    assert_eq!(owner.as_str(), rig.daemon.name.unique_name().unwrap().as_str());
+    assert_eq!(
+        owner.as_str(),
+        rig.daemon.name.unique_name().unwrap().as_str()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -557,7 +560,10 @@ async fn a_code_shown_again_at_each_key_keeps_its_prompt_and_the_pairing() {
     let (bar, mut surface) = rig.surface(BAR.unit).await;
     assert_eq!(rig.pair(&bar, PHONE).await, "ok");
     let (prompt, _held) = ask(&mut surface).await;
-    assert_eq!((prompt.kind, prompt.code.as_str()), (Kind::DisplayCode, "123456"));
+    assert_eq!(
+        (prompt.kind, prompt.code.as_str()),
+        (Kind::DisplayCode, "123456")
+    );
     // Until the requests stop, a second prompt is answered no, as the bar and athanor-osd do.
     let mut again = 0;
     while let Ok(Some(request)) = tokio::time::timeout(QUIET, surface.recv()).await {
@@ -845,7 +851,11 @@ async fn an_open_passkey_whose_device_or_surface_leaves_pairs_nothing() {
             !lock(&rig.log).agent_results.is_empty()
         })
         .await;
-        assert_ne!(lock(&rig.log).agent_results, ["ok"], "device leaves: {device_leaves}");
+        assert_ne!(
+            lock(&rig.log).agent_results,
+            ["ok"],
+            "device leaves: {device_leaves}"
+        );
         tokio::time::sleep(QUIET).await;
         assert!(!saw(&rig.log, &format!("Connect {PHONE}")));
         assert!(!saw(&rig.log, "Trusted true"));
@@ -927,10 +937,7 @@ async fn a_name_already_taken_leaves_the_daemon_running_and_is_taken_once_free()
     let bus = Bus::start();
     let squatter = bus.connect().await;
     let flags = zbus::fdo::RequestNameFlags::DO_NOT_QUEUE;
-    squatter
-        .request_name_with_flags(NAME, flags)
-        .await
-        .unwrap();
+    squatter.request_name_with_flags(NAME, flags).await.unwrap();
     let units = Arc::new(Units::default());
     let name = bus.connect().await;
     units.place(&name, SESSIOND.unit);
@@ -939,7 +946,10 @@ async fn a_name_already_taken_leaves_the_daemon_running_and_is_taken_once_free()
         agent(address.clone(), admit.clone(), name)
     }));
     tokio::time::sleep(QUIET).await;
-    assert!(!supervised.is_finished(), "the daemon goes on without its name");
+    assert!(
+        !supervised.is_finished(),
+        "the daemon goes on without its name"
+    );
     squatter.release_name(NAME).await.unwrap();
     let dbus = zbus::fdo::DBusProxy::new(&squatter).await.unwrap();
     let daemon = name.unique_name().unwrap().to_string();

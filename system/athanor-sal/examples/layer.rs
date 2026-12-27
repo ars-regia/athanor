@@ -88,7 +88,10 @@ impl Application for Bars {
     fn turn(&mut self, shell: &mut Shell) {
         // The surface's first frame was drawn in this turn's events; the driver reports it after
         // the turn, and must not once it is closed.
-        let closing = self.extras.iter().find(|(id, n)| *n == CLOSED && shell.drawn(*id));
+        let closing = self
+            .extras
+            .iter()
+            .find(|(id, n)| *n == CLOSED && shell.drawn(*id));
         let Some(&(id, _)) = closing else {
             return;
         };
@@ -217,7 +220,9 @@ impl Application for Moves {
 }
 
 fn main() -> ExitCode {
-    let mut args = std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()).skip(1);
+    let mut args = std::env::args_os()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .skip(1);
     let extra = match (args.next().as_deref(), args.next(), args.next()) {
         (None, _, _) => None,
         (Some("--extra"), Some(output), None) => Some(output),

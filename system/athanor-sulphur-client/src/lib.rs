@@ -12,11 +12,11 @@ mod capture;
 mod connection;
 mod cosmic_config;
 pub mod favorites;
+#[cfg(feature = "calloop")]
+pub mod glib_loop;
 pub mod idle;
 pub mod import;
 pub mod input;
-#[cfg(feature = "calloop")]
-pub mod glib_loop;
 pub mod keyboard;
 mod keyboard_group;
 mod keymap;
@@ -30,8 +30,8 @@ pub mod store;
 pub mod theme;
 mod touchpad;
 mod unit;
-mod windows;
 pub mod window_management;
+mod windows;
 mod workspace_controls;
 mod workspace_tiling;
 mod workspaces;
@@ -45,15 +45,15 @@ pub use actions::WindowActions;
 #[cfg(feature = "capture")]
 pub use capture::{OutputPicture, Picture, PixelFormat};
 pub use connection::{Client, Error};
-#[cfg(feature = "capture")]
-pub use workspace_controls::WorkspacePicture;
-pub use workspace_controls::WorkspaceControls;
 pub use launch::{LaunchError, Opener};
-/// `athanor_dock_overlap_v1` (doc_own_stack.md decision 35), the one protocol whose types leave
-/// the crate: the dock binds it on its toolkit's connection, which owns the dock's layer surface.
-pub use protocols::dock_overlap::client as dock_overlap;
-pub use shortcuts::SETTINGS_PAGE_PREFIX;
 pub use model::{
     Accessibility, Event, KeyboardAid, KeyboardAids, Modifier, Rect, ScreenFilter, Tiling, Window,
     WindowId, WindowState, Workspace, WorkspaceCapabilities, WorkspaceId, MAX_AID_DELAY,
 };
+/// `athanor_dock_overlap_v1` (doc_own_stack.md decision 35), the one protocol whose types leave
+/// the crate: the dock binds it on its toolkit's connection, which owns the dock's layer surface.
+pub use protocols::dock_overlap::client as dock_overlap;
+pub use shortcuts::SETTINGS_PAGE_PREFIX;
+pub use workspace_controls::WorkspaceControls;
+#[cfg(feature = "capture")]
+pub use workspace_controls::WorkspacePicture;

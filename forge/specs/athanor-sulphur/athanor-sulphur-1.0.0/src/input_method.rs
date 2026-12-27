@@ -264,7 +264,12 @@ impl State {
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };
-        if self.composing.method.as_ref().is_none_or(|m| m.grab.is_none()) {
+        if self
+            .composing
+            .method
+            .as_ref()
+            .is_none_or(|m| m.grab.is_none())
+        {
             return;
         }
         let root = keyboard.with_grab(|_, current| {
@@ -326,7 +331,8 @@ impl Composing {
         let (Some(_), Some(focus)) = (&self.active, &self.focus) else {
             return Vec::new();
         };
-        let (Some(origin), Some(area)) = (surface_origin(space, focus), space.output_geometry(output))
+        let (Some(origin), Some(area)) =
+            (surface_origin(space, focus), space.output_geometry(output))
         else {
             return Vec::new();
         };

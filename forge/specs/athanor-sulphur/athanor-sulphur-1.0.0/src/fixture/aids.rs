@@ -586,9 +586,7 @@ fn ax11_the_end_of_a_lock_with_no_surface_is_told() {
     let mut locker = Local::connect(&mut run, None);
     let locks: ExtSessionLockManagerV1 = locker.bind(1);
     let lock = locks.lock(&locker.queue.handle(), ());
-    locker.pump(&mut run, "the session is locked", |client, _| {
-        client.locked
-    });
+    locker.pump(&mut run, "the session is locked", |client, _| client.locked);
     assert_eq!(told(&mut run), []);
     lock.unlock_and_destroy();
     locker.pump(&mut run, "the session is unlocked", |_, state| {
@@ -621,7 +619,11 @@ fn ax11_the_aids_work_under_a_shortcuts_inhibitor() {
 
     run.state.set_slow_keys(true, 200).expect("in bounds");
     let (pressed, _) = sent_to(&mut window, &mut run, &[KEY_A]);
-    assert_eq!(pressed, Vec::<u32>::new(), "slow keys hold a short press back");
+    assert_eq!(
+        pressed,
+        Vec::<u32>::new(),
+        "slow keys hold a short press back"
+    );
     assert_eq!(told(&mut run), [Notice::Rejected(Aid::Slow)]);
     run.state.set_slow_keys(false, 0).expect("in bounds");
     run.state.set_sticky_keys(true, false);
@@ -765,8 +767,16 @@ fn ax11_a_focus_change_drops_a_press_held_back() {
     key(&mut run.state, KEY_A, false);
     first.roundtrip(&mut run);
     second.roundtrip(&mut run);
-    assert_eq!(first.client.keys, Vec::<u32>::new(), "the first window is sent nothing");
-    assert_eq!(second.client.keys, Vec::<u32>::new(), "and the second no press");
+    assert_eq!(
+        first.client.keys,
+        Vec::<u32>::new(),
+        "the first window is sent nothing"
+    );
+    assert_eq!(
+        second.client.keys,
+        Vec::<u32>::new(),
+        "and the second no press"
+    );
     assert_eq!(second.client.released, Vec::<u32>::new(), "and no release");
     assert!(no_key_pressed(&run));
     run.stop();
@@ -802,7 +812,11 @@ fn ax11_a_focus_change_within_a_client_drops_a_press_held_back() {
     wait(&mut run, 1100);
     key(&mut run.state, KEY_A, false);
     local.roundtrip(&mut run);
-    assert_eq!(local.client.keys, Vec::<u32>::new(), "neither surface is sent the press");
+    assert_eq!(
+        local.client.keys,
+        Vec::<u32>::new(),
+        "neither surface is sent the press"
+    );
     assert!(no_key_pressed(&run));
     run.stop();
 }
@@ -844,7 +858,11 @@ fn ax11_a_lock_drops_a_press_held_back() {
     assert!(no_key_pressed(&run), "no press lands under the lock");
     key(&mut run.state, KEY_A, false);
     window.roundtrip(&mut run);
-    assert_eq!(window.client.keys, Vec::<u32>::new(), "and the window is sent nothing");
+    assert_eq!(
+        window.client.keys,
+        Vec::<u32>::new(),
+        "and the window is sent nothing"
+    );
     assert_eq!(window.client.released, Vec::<u32>::new());
     run.stop();
 }
@@ -865,7 +883,11 @@ fn ax11_an_unlock_keeps_a_password_key_from_the_window_underneath() {
     wait(&mut run, 1100);
     key(&mut run.state, KEY_A, false);
     window.roundtrip(&mut run);
-    assert_eq!(window.client.keys, Vec::<u32>::new(), "the window is sent no press");
+    assert_eq!(
+        window.client.keys,
+        Vec::<u32>::new(),
+        "the window is sent no press"
+    );
     assert_eq!(window.client.released, Vec::<u32>::new(), "and no release");
     run.stop();
 }
@@ -1271,7 +1293,11 @@ fn ax11_a_second_press_keeps_the_timer_of_the_first() {
     key(&mut run.state, KEY_A, true);
     wait(&mut run, 1600);
     window.roundtrip(&mut run);
-    assert_eq!(window.client.keys, Vec::<u32>::new(), "the first timer was cancelled");
+    assert_eq!(
+        window.client.keys,
+        Vec::<u32>::new(),
+        "the first timer was cancelled"
+    );
     wait(&mut run, 500);
     window.roundtrip(&mut run);
     assert_eq!(window.client.keys, [KEY_A], "the delay ends the press");
@@ -1368,7 +1394,11 @@ fn ax11_a_pause_forgets_a_press_held_back() {
     key(&mut run.state, KEY_A, true);
     wait(&mut run, 800);
     window.roundtrip(&mut run);
-    assert_eq!(window.client.keys, Vec::<u32>::new(), "the first timer stopped");
+    assert_eq!(
+        window.client.keys,
+        Vec::<u32>::new(),
+        "the first timer stopped"
+    );
     wait(&mut run, 400);
     window.roundtrip(&mut run);
     assert_eq!(window.client.keys, [KEY_A], "the second press was timed");

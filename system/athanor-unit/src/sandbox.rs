@@ -362,7 +362,10 @@ mod tests {
                 .open(&replace)
                 .expect("an unnamed file");
             denied(std::fs::create_dir(replace.join("sub")), "no directory");
-            denied(std::fs::create_dir(existing.join("sub")), "no directory in a subdirectory");
+            denied(
+                std::fs::create_dir(existing.join("sub")),
+                "no directory in a subdirectory",
+            );
             denied(
                 std::os::unix::fs::symlink("/etc", replace.join("link")),
                 "no link",

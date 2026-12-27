@@ -100,7 +100,10 @@ pub struct BluetoothState {
 
 /// The icon the theme has for each of BlueZ's `Icon` kinds; the last, generic, for any other.
 const KINDS: [(&[&str], &str); 8] = [
-    (&["audio-headphones", "audio-headset"], "audio-headphones-symbolic"),
+    (
+        &["audio-headphones", "audio-headset"],
+        "audio-headphones-symbolic",
+    ),
     (&["audio-card", "audio-speakers"], "audio-speakers-symbolic"),
     (&["input-keyboard"], "input-keyboard-symbolic"),
     (&["input-mouse", "input-tablet"], "input-mouse-symbolic"),
@@ -1296,7 +1299,10 @@ mod tests {
     fn every_icon_a_device_maps_to_is_in_the_list() {
         let named = KINDS.iter().flat_map(|(kinds, _)| kinds.iter().copied());
         for kind in named.chain(["printer", ""]) {
-            assert!(ICONS.contains(&icon(kind)), "{kind:?} maps to an unlisted icon");
+            assert!(
+                ICONS.contains(&icon(kind)),
+                "{kind:?} maps to an unlisted icon"
+            );
         }
         assert_eq!(icon("printer"), "bluetooth-symbolic");
     }
@@ -1646,7 +1652,9 @@ mod tests {
             .send(BluetoothCommand::Pair(PHONE.into()))
             .unwrap();
         until(&rig.log, |log| {
-            log.calls.iter().any(|call| call == &format!("Pair {PHONE}"))
+            log.calls
+                .iter()
+                .any(|call| call == &format!("Pair {PHONE}"))
         })
         .await;
         let log = rig.log.lock().unwrap();
@@ -1759,7 +1767,10 @@ mod tests {
             agent_call(&rig.client, &rig.bluez, "RequestConfirmation", HEADSET).await,
             "org.bluez.Error.Rejected"
         );
-        assert!(rig.requests.try_recv().is_err(), "the other device showed nothing");
+        assert!(
+            rig.requests.try_recv().is_err(),
+            "the other device showed nothing"
+        );
         drop(reply);
     }
 
@@ -1893,7 +1904,11 @@ mod tests {
         assert_eq!((paired, connected), (true, false));
         let log = rig.log.lock().unwrap();
         let connect = format!("Connect {PHONE}");
-        assert!(!log.calls.iter().any(|call| call.starts_with("Trusted")), "{:?}", log.calls);
+        assert!(
+            !log.calls.iter().any(|call| call.starts_with("Trusted")),
+            "{:?}",
+            log.calls
+        );
         assert!(!log.calls.contains(&connect), "{:?}", log.calls);
     }
 

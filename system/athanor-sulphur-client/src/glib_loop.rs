@@ -171,9 +171,8 @@ impl GlibSource {
             };
             // SAFETY: plain system call on a number, which may name a closed descriptor: the
             // kernel answers EBADF then. `set` is open and `event` lives across the call.
-            let added = unsafe {
-                libc::epoll_ctl(set.0.as_raw_fd(), libc::EPOLL_CTL_ADD, fd, &mut event)
-            };
+            let added =
+                unsafe { libc::epoll_ctl(set.0.as_raw_fd(), libc::EPOLL_CTL_ADD, fd, &mut event) };
             if added < 0 {
                 match Errno::last() {
                     Errno::EPERM | Errno::EBADF => always_ready = true,
@@ -405,7 +404,10 @@ mod tests {
                 .expect("dispatch");
         }
         new_peer.write_all(b"x").expect("write");
-        assert!(until(&mut event_loop, &fired), "the reused number woke the loop");
+        assert!(
+            until(&mut event_loop, &fired),
+            "the reused number woke the loop"
+        );
         second.destroy();
         drop(old);
 
@@ -413,7 +415,10 @@ mod tests {
         let file = File::open(std::env::current_exe().expect("exe")).expect("open");
         let fired = Arc::new(AtomicBool::new(false));
         let file_source = on_readable(file.as_raw_fd(), &fired);
-        assert!(until(&mut event_loop, &fired), "a regular file is ready at once");
+        assert!(
+            until(&mut event_loop, &fired),
+            "a regular file is ready at once"
+        );
         file_source.destroy();
 
         // A closed descriptor, which epoll refuses and poll answers POLLNVAL. A number far
@@ -421,10 +426,17 @@ mod tests {
         const CLOSED: RawFd = 900;
         // SAFETY: only asks whether the number names a descriptor.
         let open = unsafe { libc::fcntl(CLOSED, libc::F_GETFD) };
-        assert_eq!((open, Errno::last()), (-1, Errno::EBADF), "fd {CLOSED} is closed");
+        assert_eq!(
+            (open, Errno::last()),
+            (-1, Errno::EBADF),
+            "fd {CLOSED} is closed"
+        );
         let fired = Arc::new(AtomicBool::new(false));
         let closed_source = on_readable(CLOSED, &fired);
-        assert!(until(&mut event_loop, &fired), "a closed descriptor is reported at once");
+        assert!(
+            until(&mut event_loop, &fired),
+            "a closed descriptor is reported at once"
+        );
         closed_source.destroy();
     }
 }

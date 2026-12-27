@@ -2,13 +2,13 @@
 //! must leave opaque (`marks.rs`).
 
 use super::*;
+use crate::handlers::{MAX_HELD_COMMITS, MAX_RETAINED_COMMITS};
+use crate::pacing::MAX_TIMED_WAIT;
+use crate::toplevel_icon::{ToplevelIcon, MAX_ICON_BUFFERS};
 use smithay::reexports::wayland_protocols_misc::server_decoration::server::__interfaces::{
     ORG_KDE_KWIN_SERVER_DECORATION_INTERFACE, ORG_KDE_KWIN_SERVER_DECORATION_MANAGER_INTERFACE,
 };
 use smithay::wayland::compositor::{get_children, with_states};
-use crate::handlers::{MAX_HELD_COMMITS, MAX_RETAINED_COMMITS};
-use crate::pacing::MAX_TIMED_WAIT;
-use crate::toplevel_icon::{ToplevelIcon, MAX_ICON_BUFFERS};
 use smithay::wayland::fifo::FifoBarrierCachedState;
 use wayland_client::protocol::{wl_fixes, wl_subcompositor};
 use wayland_protocols::wp::commit_timing::v1::client::{
@@ -726,7 +726,11 @@ fn a_parent_waiting_on_a_destroyed_subsurface_s_timestamp_is_applied() {
     surface.attach(Some(&buffer), 0, 0);
     surface.commit();
     local.roundtrip(&mut run);
-    assert_eq!(run.state.held.len(), 1, "the subsurface's timed commit is held");
+    assert_eq!(
+        run.state.held.len(),
+        1,
+        "the subsurface's timed commit is held"
+    );
     assert_ne!(
         applied_width(&run.state, &id),
         Some(WIDTH + 3),
@@ -852,9 +856,10 @@ fn commits_kept_through_set_desync_count_for_their_subsurface_alone() {
         first.commit();
     }
     local.connection.flush().expect("flush");
-    run.until("the subsurface past the bound has its client disconnected", |_| {
-        !served.is_alive()
-    });
+    run.until(
+        "the subsurface past the bound has its client disconnected",
+        |_| !served.is_alive(),
+    );
     run.stop();
 }
 
@@ -882,14 +887,18 @@ fn an_orphaned_subsurface_s_commits_count_for_it_alone() {
         other.commit();
     }
     local.roundtrip(&mut run);
-    assert!(served.is_alive(), "an orphan and a subsurface each under the bound");
+    assert!(
+        served.is_alive(),
+        "an orphan and a subsurface each under the bound"
+    );
     for _ in KEPT..=MAX_HELD_COMMITS {
         orphan.commit();
     }
     local.connection.flush().expect("flush");
-    run.until("the orphan past the bound has its client disconnected", |_| {
-        !served.is_alive()
-    });
+    run.until(
+        "the orphan past the bound has its client disconnected",
+        |_| !served.is_alive(),
+    );
     run.stop();
 }
 
@@ -923,8 +932,14 @@ fn commits_kept_by_destroyed_subsurfaces_leave_the_bound_with_them() {
         child.destroy();
     }
     local.roundtrip(&mut run);
-    assert!(served.is_alive(), "destroyed subsurfaces past the bound together");
-    assert!(held.len() >= destroyed, "the compositor holds each destroyed subsurface");
+    assert!(
+        served.is_alive(),
+        "destroyed subsurfaces past the bound together"
+    );
+    assert!(
+        held.len() >= destroyed,
+        "the compositor holds each destroyed subsurface"
+    );
     let (buffer, _file) = local.buffer(&shm, WIDTH + 13, HEIGHT, [0, 0, 255, 255]);
     surface.attach(Some(&buffer), 0, 0);
     surface.commit();
@@ -962,13 +977,17 @@ fn many_subsurfaces_keeping_commits_together_past_the_client_bound_are_disconnec
         }
     }
     local.roundtrip(&mut run);
-    assert!(served.is_alive(), "the subsurfaces' commits under the client's bound");
+    assert!(
+        served.is_alive(),
+        "the subsurfaces' commits under the client's bound"
+    );
     for _ in 0..EACH {
         last.commit();
     }
     local.connection.flush().expect("flush");
-    run.until("the client past its bound on kept commits is disconnected", |_| {
-        !served.is_alive()
-    });
+    run.until(
+        "the client past its bound on kept commits is disconnected",
+        |_| !served.is_alive(),
+    );
     run.stop();
 }

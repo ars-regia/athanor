@@ -47,16 +47,18 @@ fn main() -> ExitCode {
             eprintln!("resident_probe: the standard input's reader stopped");
             std::process::exit(1);
         };
-        queue.borrow_mut().extend(lines.drain(..).map(|line| match line.split_once(' ') {
-            Some((target, token)) => Show {
-                target: target.to_owned(),
-                token: Some(token.to_owned()),
-            },
-            None => Show {
-                target: line,
-                token: None,
-            },
-        }));
+        queue
+            .borrow_mut()
+            .extend(lines.drain(..).map(|line| match line.split_once(' ') {
+                Some((target, token)) => Show {
+                    target: target.to_owned(),
+                    token: Some(token.to_owned()),
+                },
+                None => Show {
+                    target: line,
+                    token: None,
+                },
+            }));
         glib::ControlFlow::Continue
     });
     let settings = Settings::new(

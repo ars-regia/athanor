@@ -1174,7 +1174,10 @@ mod tests {
         assert!(read_text(&dir.0.join(SYSTEM)).is_err(), "a FIFO, at once");
         assert!(read_text(&target).expect("a regular file").is_some());
         let mut rules = Rules::load(dir.0.clone());
-        assert!(rules.rule(&Group::Other).popups, "the link's rule is not applied");
+        assert!(
+            rules.rule(&Group::Other).popups,
+            "the link's rule is not applied"
+        );
     }
 
     #[test]
@@ -1331,17 +1334,33 @@ mod tests {
                 bypass_dnd: bypass,
                 timeout_s: None,
             };
-            let urgency = if critical { Urgency::Critical } else { Urgency::Normal };
+            let urgency = if critical {
+                Urgency::Critical
+            } else {
+                Urgency::Normal
+            };
             let decision = decide(proven, rule, &global, urgency, -1);
             let case = format!("{bits:07b}");
             assert_eq!(decision.allowed, allowed, "{case}");
             assert_eq!(decision.popups, popups, "{case}");
-            assert_eq!(decision.bypass_dnd, proven && bypass, "{case}: bypass needs a proof");
+            assert_eq!(
+                decision.bypass_dnd,
+                proven && bypass,
+                "{case}: bypass needs a proof"
+            );
             let mut held = content("x", urgency, decision.timeout_ms);
             held.transient = transient;
             held.popups = decision.popups;
             held.bypass_dnd = decision.bypass_dnd;
-            let left = popup_ms_left(&Notification { id: 1, arrived_ms: 0, content: held }, 0, dnd);
+            let left = popup_ms_left(
+                &Notification {
+                    id: 1,
+                    arrived_ms: 0,
+                    content: held,
+                },
+                0,
+                dnd,
+            );
             let expected = match () {
                 () if !popups => 0,
                 () if critical => u32::MAX,

@@ -255,7 +255,11 @@ pub async fn serve<A: Admit>(
         if let Err(err) = connection.release_name(NAME).await {
             tracing::warn!(error = %err, "{NAME} could not be released");
         }
-        if let Err(err) = connection.object_server().remove::<Agents<A>, _>(PATH).await {
+        if let Err(err) = connection
+            .object_server()
+            .remove::<Agents<A>, _>(PATH)
+            .await
+        {
             tracing::warn!(error = %err, "{PATH} could not be removed");
         }
     }

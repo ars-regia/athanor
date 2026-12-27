@@ -35,7 +35,10 @@ fn main() -> glib::ExitCode {
             return glib::ExitCode::FAILURE;
         }
     };
-    if env::args_os().nth(1).is_some_and(|arg| arg == "--record-exit") {
+    if env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--record-exit")
+    {
         let result = env::var("SERVICE_RESULT").ok();
         return match crash_loop::record_exit(&dirs.failures, now, result.as_deref()) {
             Ok(()) => glib::ExitCode::SUCCESS,
@@ -76,7 +79,9 @@ fn main() -> glib::ExitCode {
         (true, _) => session_usage,
     };
     // Created before the ruleset, so each grant has a directory to hold on to.
-    let usage_dir = usage_path.parent().map_or_else(|| dirs.unit_runtime.clone(), Path::to_path_buf);
+    let usage_dir = usage_path
+        .parent()
+        .map_or_else(|| dirs.unit_runtime.clone(), Path::to_path_buf);
     if let Err(err) = std::fs::create_dir_all(&usage_dir) {
         tracing::warn!(error = %err, dir = %usage_dir.display(), "cannot create a directory the launcher writes");
     }
@@ -97,7 +102,10 @@ fn main() -> glib::ExitCode {
         ],
         dirs::owned_dir,
     ));
-    let devices: Vec<&Path> = athanor_launcher::DEVICE_WRITES.iter().map(Path::new).collect();
+    let devices: Vec<&Path> = athanor_launcher::DEVICE_WRITES
+        .iter()
+        .map(Path::new)
+        .collect();
     let devices = dirs::existing(&devices, dirs::owned_node);
     let confined = sandbox::ensure_single_threaded()
         .and_then(|()| sandbox::restrict_writes(&write, &devices))

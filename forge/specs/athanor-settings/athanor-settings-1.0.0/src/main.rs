@@ -133,7 +133,11 @@ fn se6_write_dirs(dirs: &Dirs, data_home: Option<&Path>) -> Vec<PathBuf> {
 /// `dirs::existing` skips a missing path: the grant never widens to a parent.
 fn create_se6_dirs(paths: &[PathBuf]) {
     for path in paths {
-        if let Err(error) = fs::DirBuilder::new().recursive(true).mode(0o755).create(path) {
+        if let Err(error) = fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o755)
+            .create(path)
+        {
             let error = dirs::not_granted(path, error);
             tracing::warn!(%error, "cannot create an SE6 directory");
         }
@@ -315,7 +319,13 @@ mod tests {
         assert!(!PathBuf::from(&dir).join(window_state::MARKER).exists());
         fs::remove_dir_all(parent).expect("remove the test directory");
 
-        for result in [Some("exit-code"), Some("signal"), Some("timeout"), Some(""), None] {
+        for result in [
+            Some("exit-code"),
+            Some("signal"),
+            Some("timeout"),
+            Some(""),
+            None,
+        ] {
             let (dir, parent) = saved("stop-failed");
             assert!(exits_zero(stopped(result, Some(&dir))));
             assert!(kept(&dir), "{result:?} keeps the state");
@@ -333,7 +343,10 @@ mod tests {
         assert!(window_state::clear(&PathBuf::from(&dir)).is_err());
         assert!(exits_zero(stopped(Some("success"), Some(&dir))));
         // No directory of Settings among the names, or none at all.
-        assert!(exits_zero(stopped(Some("success"), Some("/run/user/1000/other"))));
+        assert!(exits_zero(stopped(
+            Some("success"),
+            Some("/run/user/1000/other")
+        )));
         assert!(exits_zero(stopped(Some("success"), None)));
         fs::remove_dir_all(parent).expect("remove the test directory");
     }
@@ -519,13 +532,25 @@ mod tests {
                 );
             };
             denied(fs::write(cosmic.join("file"), b"x"), "a file under cosmic");
-            denied(fs::create_dir(cosmic.join("v1")), "a directory under cosmic");
-            denied(fs::write(rules.join("file"), b"x"), "a new notification rule");
+            denied(
+                fs::create_dir(cosmic.join("v1")),
+                "a directory under cosmic",
+            );
+            denied(
+                fs::write(rules.join("file"), b"x"),
+                "a new notification rule",
+            );
             let changed = fs::write(rules.join("rules.toml"), b"x");
             denied(changed, "a changed notification rule");
-            denied(fs::write(athanor.join("file"), b"x"), "a file beside the store");
+            denied(
+                fs::write(athanor.join("file"), b"x"),
+                "a file beside the store",
+            );
             denied(fs::create_dir(athanor.join("dir")), "a directory beside it");
-            denied(fs::write(config.join("file"), b"x"), "a file beside athanor");
+            denied(
+                fs::write(config.join("file"), b"x"),
+                "a file beside athanor",
+            );
         })
         .join()
         .expect("the confined thread");

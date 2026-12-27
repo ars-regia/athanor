@@ -497,7 +497,10 @@ fn publish(
     });
 }
 
-fn send_reply<T: Clone>(reply: Option<oneshot::Sender<Result<T, String>>>, res: &Result<T, String>) {
+fn send_reply<T: Clone>(
+    reply: Option<oneshot::Sender<Result<T, String>>>,
+    res: &Result<T, String>,
+) {
     if let Some(tx) = reply {
         let _ = tx.send(res.clone());
     }
@@ -572,7 +575,12 @@ async fn remove_rule_interactive(policy_proxy: &PolicyProxy<'_>, id: u32) -> Res
 async fn session_path(connection: &Connection) -> zbus::Result<OwnedObjectPath> {
     timeout(TIMEOUT, logind::display_session(connection))
         .await
-        .map_err(|_| zbus::Error::Failure(format!("the display session: no answer within {} s", TIMEOUT.as_secs())))??
+        .map_err(|_| {
+            zbus::Error::Failure(format!(
+                "the display session: no answer within {} s",
+                TIMEOUT.as_secs()
+            ))
+        })??
         .ok_or_else(|| zbus::Error::Failure("the user has no display session".into()))
 }
 
@@ -599,7 +607,9 @@ async fn next_lock_signal(stream: &mut Option<MessageStream>) -> zbus::Message {
         };
         match signals.next().await {
             Some(Ok(msg)) => return msg,
-            Some(Err(err)) => tracing::warn!(error = %err, "unreadable message on logind's LockedHint stream"),
+            Some(Err(err)) => {
+                tracing::warn!(error = %err, "unreadable message on logind's LockedHint stream")
+            }
             None => {
                 tracing::warn!("logind's LockedHint stream ended; blocked devices are no longer refreshed on unlock");
                 *stream = None;
@@ -608,10 +618,18 @@ async fn next_lock_signal(stream: &mut Option<MessageStream>) -> zbus::Message {
     }
 }
 
-async fn read_locked_hint(connection: &Connection, session: &OwnedObjectPath) -> zbus::Result<bool> {
+async fn read_locked_hint(
+    connection: &Connection,
+    session: &OwnedObjectPath,
+) -> zbus::Result<bool> {
     timeout(TIMEOUT, logind::locked_hint(connection, session.clone()))
         .await
-        .map_err(|_| zbus::Error::Failure(format!("LockedHint: no answer within {} s", TIMEOUT.as_secs())))?
+        .map_err(|_| {
+            zbus::Error::Failure(format!(
+                "LockedHint: no answer within {} s",
+                TIMEOUT.as_secs()
+            ))
+        })?
 }
 
 /// Applies a `DevicePresenceChanged` event to `map`.
@@ -884,7 +902,10 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(format!("applyDevicePolicy({id}, {target}, {permanent})"));
-            self.blocked.lock().unwrap().retain(|(dev_id, _)| *dev_id != id);
+            self.blocked
+                .lock()
+                .unwrap()
+                .retain(|(dev_id, _)| *dev_id != id);
             42
         }
 
@@ -928,10 +949,7 @@ mod tests {
 
         #[zbus(name = "removeRule")]
         fn remove_rule(&self, id: u32) {
-            self.calls
-                .lock()
-                .unwrap()
-                .push(format!("removeRule({id})"));
+            self.calls.lock().unwrap().push(format!("removeRule({id})"));
             self.rules.lock().unwrap().retain(|(r, _)| *r != id);
         }
     }
@@ -986,7 +1004,8 @@ mod tests {
             ),
             (
                 11,
-                r#"block id 0951:1666 serial "" name "NoSerial" with-interface 08:06:50"#.to_owned(),
+                r#"block id 0951:1666 serial "" name "NoSerial" with-interface 08:06:50"#
+                    .to_owned(),
             ),
         ]));
         let rules = Arc::new(Mutex::new(vec![
@@ -1145,7 +1164,8 @@ mod tests {
     impl FakeUser {
         #[zbus(property)]
         fn display(&self) -> zbus::fdo::Result<(String, OwnedObjectPath)> {
-            let path = OwnedObjectPath::try_from(SESSION).map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
+            let path = OwnedObjectPath::try_from(SESSION)
+                .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
             Ok(("_32".into(), path))
         }
     }

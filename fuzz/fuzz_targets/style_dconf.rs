@@ -1,3 +1,5 @@
 #![no_main]
 
-libfuzzer_sys::fuzz_target!(|data: &[u8]| athanor_fuzz_entries::must(athanor_fuzz_entries::style::dconf(data)));
+libfuzzer_sys::fuzz_target!(|data: &[u8]| athanor_fuzz_entries::must(
+    athanor_fuzz_entries::style::dconf(data)
+));

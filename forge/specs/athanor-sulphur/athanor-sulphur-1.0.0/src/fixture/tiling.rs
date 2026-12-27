@@ -250,8 +250,16 @@ fn the_tiling_state_follows_the_toggle() {
 
     run.state.set_tiling(id, false);
     local.roundtrip(&mut run);
-    assert_eq!(local.tilings_of(&object), [FLOATING, TILED, FLOATING], "whoever changes it");
-    assert_eq!(local.tilings_of(&other), [FLOATING], "another workspace hears nothing");
+    assert_eq!(
+        local.tilings_of(&object),
+        [FLOATING, TILED, FLOATING],
+        "whoever changes it"
+    );
+    assert_eq!(
+        local.tilings_of(&other),
+        [FLOATING],
+        "another workspace hears nothing"
+    );
     run.stop();
 }
 
@@ -281,7 +289,11 @@ fn a_workspace_gone_ends_its_tiling_object() {
     assert!(!run.state.is_tiled(list[1]), "inert");
     assert_eq!(watcher.tilings_of(&object), [FLOATING, None]);
     let late = watcher.tiling(&mut run, &second);
-    assert_eq!(watcher.tilings_of(&late), [None], "made for a workspace already gone");
+    assert_eq!(
+        watcher.tilings_of(&late),
+        [None],
+        "made for a workspace already gone"
+    );
     run.stop();
 }
 
@@ -296,7 +308,11 @@ fn a_second_tiling_object_of_a_workspace_is_an_error() {
     let object = local.tiling(&mut run, &first);
     let theirs = workspace_handle(&other.client, &heard(&other.client, 0)[0].0);
     let their_object = other.tiling(&mut run, &theirs);
-    assert_eq!(other.tilings_of(&their_object), [FLOATING], "another client's own");
+    assert_eq!(
+        other.tilings_of(&their_object),
+        [FLOATING],
+        "another client's own"
+    );
     assert_eq!(local.tilings_of(&object), [FLOATING]);
     assert_eq!(run.state.workspace_tilings.len(), 2);
 
@@ -321,7 +337,10 @@ fn a_second_tiling_object_of_a_workspace_is_an_error() {
             .dispatch(Some(Duration::from_millis(5)), &mut run.state)
             .expect("dispatch");
     };
-    assert_eq!(error.object_interface, "athanor_workspace_tiling_manager_v1");
+    assert_eq!(
+        error.object_interface,
+        "athanor_workspace_tiling_manager_v1"
+    );
     assert_eq!(
         error.code,
         athanor_workspace_tiling::athanor_workspace_tiling_manager_v1::Error::AlreadyMade as u32
@@ -500,7 +519,9 @@ fn a_window_born_tiled_is_placed_when_tiling_ends() {
     without_the_fixture(&mut run);
     let (mut upper, _, _) = window(&mut run);
     let id = first_workspace(&run);
-    answer_all(&mut run, &mut [&mut upper], |run| run.state.set_tiling(id, true));
+    answer_all(&mut run, &mut [&mut upper], |run| {
+        run.state.set_tiling(id, true)
+    });
     let mut born = Local::connect(&mut run, None);
     let (surface, _) = born.unborn();
     surface.commit();
@@ -614,11 +635,17 @@ fn a_client_slow_to_answer_keeps_its_place() {
     lower.roundtrip(&mut run);
     lower.client.configure = None;
 
-    answer_all(&mut run, &mut [&mut upper], |run| run.state.set_tiling(id, true));
+    answer_all(&mut run, &mut [&mut upper], |run| {
+        run.state.set_tiling(id, true)
+    });
     assert_eq!(geometry(&run, &above), rect(LEFT));
     assert_eq!(geometry(&run, &below), before, "not answered yet");
     run.state.fit_tiles();
-    assert_eq!(geometry(&run, &below), before, "a second layout does not move it");
+    assert_eq!(
+        geometry(&run, &below),
+        before,
+        "a second layout does not move it"
+    );
 
     lower.redraw(&mut run);
     assert_eq!(geometry(&run, &below), rect(RIGHT));
@@ -658,10 +685,18 @@ fn a_new_window_first_shows_at_its_tile() {
 
     let (width, height, _) = new.redraw(&mut run);
 
-    assert_eq!((width, height), (LEFT_RIGHT.2, LEFT_RIGHT.3), "the initial configure");
+    assert_eq!(
+        (width, height),
+        (LEFT_RIGHT.2, LEFT_RIGHT.3),
+        "the initial configure"
+    );
     let window = new.server_window(&run, &surface);
     assert_eq!(tiled_states(&window), 4);
-    assert_eq!(geometry(&run, &window), rect(LEFT_RIGHT), "at its first commit");
+    assert_eq!(
+        geometry(&run, &window),
+        rect(LEFT_RIGHT),
+        "at its first commit"
+    );
     assert!(!configured(&mut run, &mut new), "no second configure");
     let (width, _, _) = upper.redraw(&mut run);
     assert_eq!(width, LEFT_LEFT.2);
@@ -760,7 +795,10 @@ fn no_end_leaves_a_tile_behind() {
     run.state.remove_output(&second);
     assert!(run.state.is_tile(&dropping), "its workspace keeps its tree");
     run.state.set_tiling(there, false);
-    assert!(!run.state.is_tile(&dropping), "its workspace's tiling ended");
+    assert!(
+        !run.state.is_tile(&dropping),
+        "its workspace's tiling ended"
+    );
     assert_eq!(tiled_states(&dropping), 0);
     assert!(run.state.tilings.is_empty());
     run.stop();
@@ -814,7 +852,10 @@ fn a_full_screen_tile_returns_to_its_tile() {
     });
     assert_eq!(geometry(&run, &above), rect(OUTPUT));
     assert!(run.state.is_tile(&above));
-    assert!(!configured(&mut run, &mut lower), "the neighbour does not change");
+    assert!(
+        !configured(&mut run, &mut lower),
+        "the neighbour does not change"
+    );
     assert_eq!(geometry(&run, &below), rect(RIGHT));
 
     let answers = answer_all(&mut run, &mut [&mut upper], |run| {
@@ -833,8 +874,12 @@ fn a_new_tile_restores_a_maximised_window() {
     without_the_fixture(&mut run);
     let (mut upper, _, above) = window(&mut run);
     let id = first_workspace(&run);
-    answer_all(&mut run, &mut [&mut upper], |run| run.state.set_tiling(id, true));
-    answer_all(&mut run, &mut [&mut upper], |run| run.state.maximise(&above));
+    answer_all(&mut run, &mut [&mut upper], |run| {
+        run.state.set_tiling(id, true)
+    });
+    answer_all(&mut run, &mut [&mut upper], |run| {
+        run.state.maximise(&above)
+    });
     assert_eq!(geometry(&run, &above), rect(OUTPUT));
     upper.client.configure = None;
 
@@ -857,7 +902,9 @@ fn a_window_maximised_before_its_first_commit_keeps_that_size() {
     without_the_fixture(&mut run);
     let (mut upper, upper_toplevel, above) = window(&mut run);
     let id = first_workspace(&run);
-    answer_all(&mut run, &mut [&mut upper], |run| run.state.set_tiling(id, true));
+    answer_all(&mut run, &mut [&mut upper], |run| {
+        run.state.set_tiling(id, true)
+    });
     let mut new = Local::connect(&mut run, None);
     let (surface, toplevel) = new.unborn();
     toplevel.set_maximized();
@@ -934,7 +981,11 @@ fn a_dropped_tile_goes_back_to_the_layout() {
     move_tile(&mut run, &mut pair.upper, &pair.upper_toplevel, at);
     run.state
         .pointer_to(at + Point::from((100.0, 50.0)), InputTime::now());
-    assert_eq!(geometry(&run, &pair.above).loc, (108, 58).into(), "it follows");
+    assert_eq!(
+        geometry(&run, &pair.above).loc,
+        (108, 58).into(),
+        "it follows"
+    );
 
     release(&mut run);
     pair.upper.roundtrip(&mut run);
@@ -958,10 +1009,11 @@ fn a_dropped_tile_reaches_the_client_under_the_pointer() {
 
     release(&mut run);
 
-    pair.upper
-        .pump(&mut run, "the pointer enters the dropped tile", |client, _| {
-            client.pointer_enter.is_some()
-        });
+    pair.upper.pump(
+        &mut run,
+        "the pointer enters the dropped tile",
+        |client, _| client.pointer_enter.is_some(),
+    );
     assert_eq!(geometry(&run, &pair.above), rect(RIGHT));
     run.stop();
 }
@@ -1066,7 +1118,9 @@ fn a_hidden_window_takes_no_tile_at_the_toggle() {
     lower.hide(&mut run);
     let id = first_workspace(&run);
 
-    answer_all(&mut run, &mut [&mut upper], |run| run.state.set_tiling(id, true));
+    answer_all(&mut run, &mut [&mut upper], |run| {
+        run.state.set_tiling(id, true)
+    });
 
     assert_eq!(geometry(&run, &above), rect(WHOLE));
     assert!(!run.state.is_tile(&below));
@@ -1112,14 +1166,18 @@ fn a_window_sent_a_tile_floats_when_the_toggle_beats_its_buffer() {
     without_the_fixture(&mut run);
     let (mut upper, _, _) = window(&mut run);
     let id = first_workspace(&run);
-    answer_all(&mut run, &mut [&mut upper], |run| run.state.set_tiling(id, true));
+    answer_all(&mut run, &mut [&mut upper], |run| {
+        run.state.set_tiling(id, true)
+    });
     let mut new = Local::connect(&mut run, None);
     let (surface, _) = new.unborn();
     surface.commit();
     new.pump(&mut run, "the initial configure", |client, _| {
         client.configure.is_some()
     });
-    answer_all(&mut run, &mut [&mut upper], |run| run.state.set_tiling(id, false));
+    answer_all(&mut run, &mut [&mut upper], |run| {
+        run.state.set_tiling(id, false)
+    });
 
     let (width, _, _) = new.redraw(&mut run);
     assert_eq!(width, RIGHT.2, "the tile it was sent");
@@ -1166,7 +1224,9 @@ fn the_toggle_keeps_the_order_of_the_stack() {
     let (_b, _, _) = window(&mut run);
     let (mut c, _, top) = window(&mut run);
     let id = first_workspace(&run);
-    answer_all(&mut run, &mut [&mut c], |run| run.state.set_tiling(id, true));
+    answer_all(&mut run, &mut [&mut c], |run| {
+        run.state.set_tiling(id, true)
+    });
     assert_eq!(geometry(&run, &top), rect(LEFT));
 
     let mut new = Local::connect(&mut run, None);
@@ -1208,7 +1268,10 @@ fn a_dialog_floats_above_its_parent() {
     assert!(!configured(&mut run, &mut pair.lower));
     assert_eq!(geometry(&run, &pair.above), rect(LEFT));
     assert_eq!(geometry(&run, &pair.below), rect(RIGHT));
-    assert!(level(&run, &dialog) > level(&run, &pair.above), "above its parent");
+    assert!(
+        level(&run, &dialog) > level(&run, &pair.above),
+        "above its parent"
+    );
     run.state.focus(&pair.above);
     assert!(
         level(&run, &dialog) > level(&run, &pair.above),
@@ -1234,7 +1297,10 @@ fn a_click_on_another_tile_leaves_a_dialog_on_top() {
     pair.lower.roundtrip(&mut run);
 
     assert_eq!(stack(&run).last(), Some(&dialog), "the dialog is on top");
-    assert!(level(&run, &pair.below) > level(&run, &pair.above), "the click raised the tile");
+    assert!(
+        level(&run, &pair.below) > level(&run, &pair.above),
+        "the click raised the tile"
+    );
     run.stop();
 }
 
@@ -1268,12 +1334,7 @@ fn a_window_of_one_size_floats() {
 /// tile with the floating configure of a window born tiled, is placed at the size it answers
 /// with, above the tiles, and the upper tile takes its space back.
 fn leaves_its_tile(
-    change: impl FnOnce(
-        &mut Running,
-        &mut Local,
-        &xdg_toplevel::XdgToplevel,
-        &wl_surface::WlSurface,
-    ),
+    change: impl FnOnce(&mut Running, &mut Local, &xdg_toplevel::XdgToplevel, &wl_surface::WlSurface),
 ) {
     let mut run = Running::start(None);
     let mut pair = tiled_pair(&mut run);
@@ -1290,7 +1351,11 @@ fn leaves_its_tile(
 
     assert_eq!(tiles(&run, pair.id), 2, "it left its tile");
     let (width, height, _) = new.redraw(&mut run);
-    assert_eq!((width, height), (0, 0), "no floating size: it was born tiled");
+    assert_eq!(
+        (width, height),
+        (0, 0),
+        "no floating size: it was born tiled"
+    );
     assert_eq!(tiled_states(&window), 0);
     assert_eq!(geometry(&run, &window), placed_new(&run, &window));
     let tiles_top = level(&run, &pair.above).max(level(&run, &pair.below));
@@ -1440,8 +1505,15 @@ fn a_focused_full_screen_tile_stays_above_a_float() {
 
     run.state.focus(&pair.above);
 
-    assert_eq!(stack(&run).last(), Some(&pair.above), "the full-screen tile is on top");
-    assert!(level(&run, &window) > level(&run, &pair.below), "above the other tile");
+    assert_eq!(
+        stack(&run).last(),
+        Some(&pair.above),
+        "the full-screen tile is on top"
+    );
+    assert!(
+        level(&run, &window) > level(&run, &pair.below),
+        "above the other tile"
+    );
     run.stop();
 }
 
@@ -1520,7 +1592,11 @@ fn a_tile_gone_full_screen_stands_above_a_float() {
         run.state.full_screen(&pair.above, None)
     });
 
-    assert_eq!(stack(&run).last(), Some(&pair.above), "the full-screen tile is on top");
+    assert_eq!(
+        stack(&run).last(),
+        Some(&pair.above),
+        "the full-screen tile is on top"
+    );
     run.stop();
 }
 
@@ -1540,7 +1616,11 @@ fn a_tile_leaving_full_screen_goes_under_a_float() {
         run.state.leave_full_screen(&pair.above)
     });
 
-    assert_eq!(stack(&run).last(), Some(&float), "the float is on top again");
+    assert_eq!(
+        stack(&run).last(),
+        Some(&float),
+        "the float is on top again"
+    );
     run.stop();
 }
 
@@ -1557,8 +1637,15 @@ fn a_float_placed_under_a_full_screen_tile_stays_under_it() {
 
     let (_new, float) = one_size(&mut run);
 
-    assert_eq!(stack(&run).last(), Some(&pair.above), "the full-screen tile is on top");
-    assert!(level(&run, &float) > level(&run, &pair.below), "above the other tile");
+    assert_eq!(
+        stack(&run).last(),
+        Some(&pair.above),
+        "the full-screen tile is on top"
+    );
+    assert!(
+        level(&run, &float) > level(&run, &pair.below),
+        "above the other tile"
+    );
     run.stop();
 }
 
@@ -1570,7 +1657,11 @@ fn layered(run: &Running, step: &str, layers: &[(&Window, u8)]) {
         .filter_map(|kept| layers.iter().find(|(window, _)| *window == kept))
         .map(|(_, layer)| *layer)
         .collect();
-    assert_eq!(order.len(), layers.len(), "{step}: every window is in the stack");
+    assert_eq!(
+        order.len(),
+        layers.len(),
+        "{step}: every window is in the stack"
+    );
     assert!(
         order.windows(2).all(|pair| pair[0] <= pair[1]),
         "{step}: the layers, bottom to top, are {order:?}"
@@ -1599,7 +1690,11 @@ fn a_tiled_workspace_keeps_its_layers() {
     run.state.full_screen(&above, None);
     let full = [(&below, 0), (&float, 1), (&above, 2), (&dialog, 2)];
     layered(&run, "full screen", &full);
-    assert_eq!(level(&run, &dialog), level(&run, &above) + 1, "its dialog just above it");
+    assert_eq!(
+        level(&run, &dialog),
+        level(&run, &above) + 1,
+        "its dialog just above it"
+    );
 
     assert!(run.state.minimise(&below));
     assert!(run.state.unminimise(&below));
@@ -1607,7 +1702,10 @@ fn a_tiled_workspace_keeps_its_layers() {
     // the tiles, under it, and the float stays above every tile.
     let under = [(&above, 0), (&dialog, 0), (&below, 0), (&float, 1)];
     layered(&run, "unminimised", &under);
-    assert!(level(&run, &below) > level(&run, &dialog), "the tile with the keyboard above");
+    assert!(
+        level(&run, &below) > level(&run, &dialog),
+        "the tile with the keyboard above"
+    );
     run.state.focus(&above);
     layered(&run, "the full-screen tile focused again", &full);
 
@@ -1616,7 +1714,11 @@ fn a_tiled_workspace_keeps_its_layers() {
     assert!(run.state.activate_workspace(next));
     assert!(run.state.activate_workspace(pair.id));
     layered(&run, "parked and back", &full);
-    assert_eq!(level(&run, &dialog), level(&run, &above) + 1, "its dialog just above it");
+    assert_eq!(
+        level(&run, &dialog),
+        level(&run, &above) + 1,
+        "its dialog just above it"
+    );
 
     run.state.maximise(&below);
     layered(&run, "maximised", &full);
@@ -1650,8 +1752,15 @@ fn a_full_screen_apps_own_float_with_the_keyboard_is_on_top() {
     pair.upper.redraw(&mut run);
     let float = pair.upper.server_window(&run, &surface);
 
-    assert_eq!(stack(&run).last(), Some(&float), "the float with the keyboard is on top");
-    assert!(level(&run, &pair.above) > level(&run, &pair.below), "over the other tile");
+    assert_eq!(
+        stack(&run).last(),
+        Some(&float),
+        "the float with the keyboard is on top"
+    );
+    assert!(
+        level(&run, &pair.above) > level(&run, &pair.below),
+        "over the other tile"
+    );
     run.stop();
 }
 
@@ -1668,7 +1777,11 @@ fn float_of_full_screen_app(run: &mut Running) -> (Pair, Window) {
     surface.commit();
     pair.upper.redraw(run);
     let float = pair.upper.server_window(&*run, &surface);
-    assert_eq!(stack(run).last(), Some(&float), "the float with the keyboard is on top");
+    assert_eq!(
+        stack(run).last(),
+        Some(&float),
+        "the float with the keyboard is on top"
+    );
     (pair, float)
 }
 
@@ -1681,7 +1794,10 @@ fn a_float_whose_popup_holds_the_keyboard_stays_on_top() {
     let (_, xdg) = pair.upper.window.clone().expect("the float");
     let (_popup, _menu) = grabbing_popup(&mut pair.upper, &mut run, &xdg);
     let focus = keyboard_focus(&run).expect("a keyboard focus");
-    assert!(run.state.popups.find_popup(&focus).is_some(), "the popup holds the keyboard");
+    assert!(
+        run.state.popups.find_popup(&focus).is_some(),
+        "the popup holds the keyboard"
+    );
 
     run.state.fit_tiles();
 
@@ -1712,7 +1828,10 @@ fn a_float_stays_on_top_while_a_layer_surface_holds_the_keyboard() {
     );
     layer.set_size(100, 100);
     layer.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
-    assert!(shell.answer(&mut run, &surface), "the surface is configured");
+    assert!(
+        shell.answer(&mut run, &surface),
+        "the surface is configured"
+    );
     let (serial, width, height) = shell.client.layer_configure.expect("a configure");
     layer.ack_configure(serial);
     let (buffer, _) = shell.buffer(&shm, width as i32, height as i32, [0, 0, 0, 255]);
@@ -1720,18 +1839,31 @@ fn a_float_stays_on_top_while_a_layer_surface_holds_the_keyboard() {
     surface.commit();
     shell.roundtrip(&mut run);
     assert!(run.state.exclusive_layer().is_some(), "the layer is mapped");
-    assert_eq!(keyboard_focus(&run), run.state.exclusive_layer(), "and holds the keyboard");
+    assert_eq!(
+        keyboard_focus(&run),
+        run.state.exclusive_layer(),
+        "and holds the keyboard"
+    );
     assert_eq!(stack(&run).last(), Some(&float), "the float stays on top");
 
     surface.attach(None, 0, 0);
     surface.commit();
     shell.roundtrip(&mut run);
 
-    assert!(run.state.exclusive_layer().is_none(), "the layer is unmapped");
-    assert_eq!(stack(&run).last(), Some(&float), "the float is still on top");
+    assert!(
+        run.state.exclusive_layer().is_none(),
+        "the layer is unmapped"
+    );
+    assert_eq!(
+        stack(&run).last(),
+        Some(&float),
+        "the float is still on top"
+    );
     assert_eq!(
         keyboard_focus(&run),
-        float.toplevel().map(|toplevel| toplevel.wl_surface().clone()),
+        float
+            .toplevel()
+            .map(|toplevel| toplevel.wl_surface().clone()),
         "with the keyboard"
     );
     run.stop();
@@ -1747,7 +1879,11 @@ fn a_maximised_tile_leaving_full_screen_goes_under_a_float() {
     run.state.focus(&pair.above);
     run.state.maximise(&pair.above);
     run.state.full_screen(&pair.above, None);
-    assert_eq!(stack(&run).last(), Some(&pair.above), "the full-screen tile is on top");
+    assert_eq!(
+        stack(&run).last(),
+        Some(&pair.above),
+        "the full-screen tile is on top"
+    );
 
     run.state.leave_full_screen(&pair.above);
 
@@ -1757,7 +1893,10 @@ fn a_maximised_tile_leaving_full_screen_goes_under_a_float() {
         )
     });
     assert!(maximised, "maximised again");
-    assert!(level(&run, &float) > level(&run, &pair.above), "the float above it again");
+    assert!(
+        level(&run, &float) > level(&run, &pair.above),
+        "the float above it again"
+    );
     run.stop();
 }
 
@@ -1773,7 +1912,10 @@ fn a_tile_activated_under_a_full_screen_tile_comes_above_it() {
 
     run.state.focus(&pair.below);
 
-    assert!(level(&run, &pair.below) > level(&run, &pair.above), "above the full-screen tile");
+    assert!(
+        level(&run, &pair.below) > level(&run, &pair.above),
+        "above the full-screen tile"
+    );
     run.stop();
 }
 

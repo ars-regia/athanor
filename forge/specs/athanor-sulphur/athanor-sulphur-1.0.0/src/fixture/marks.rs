@@ -72,7 +72,13 @@ pub(super) fn paint(run: &mut Running, local: &mut Local, width: i32, height: i3
 fn a_panel_shows_what_a_device_points_at(transform: smithay::utils::Transform) {
     let mut run = Running::start(None);
     clear_the_fixture(&mut run);
-    let first = run.state.space.outputs().next().cloned().expect("an output");
+    let first = run
+        .state
+        .space
+        .outputs()
+        .next()
+        .cloned()
+        .expect("an output");
     first.change_current_state(None, Some(transform), None, None);
     run.state.arrange_outputs();
     let mut local = Local::connect(&mut run, None);
@@ -85,7 +91,11 @@ fn a_panel_shows_what_a_device_points_at(transform: smithay::utils::Transform) {
         (f64::from(x), f64::from(y)).into()
     });
     let pointed = pointed.expect("an output");
-    focused_at(&mut run, &local, (pointed.x as i32 - 20, pointed.y as i32 - 20));
+    focused_at(
+        &mut run,
+        &local,
+        (pointed.x as i32 - 20, pointed.y as i32 - 20),
+    );
 
     assert_eq!(at(&frame(&mut run), x, y), [255, 0, 0, 255]);
     run.stop();
@@ -189,8 +199,14 @@ fn the_divider_follows_cosmic_comp_at_a_fractional_scale() {
     let w = OUTPUTS[1].width;
     // The window's 100 to 300 logical pixels are 150 to 450 at scale 1.5.
     let row = 150 + HEIGHT * 3 / 4;
-    assert!(background(&pixel(&shown, w, 149, row)), "left of the window");
-    assert!(background(&pixel(&shown, w, 450, row)), "right of the window");
+    assert!(
+        background(&pixel(&shown, w, 149, row)),
+        "left of the window"
+    );
+    assert!(
+        background(&pixel(&shown, w, 450, row)),
+        "right of the window"
+    );
     for (column, colour) in [
         (150, DIVIDER),
         (151, BLACK),
@@ -278,7 +294,11 @@ fn a_maximised_window_has_no_outline() {
     let (x, y) = AT;
     let middle = y + HEIGHT / 2;
     assert_eq!(at(&frame(&mut run), x - 1, middle), ACCENT, "before");
-    assert_eq!(at(&frame(&mut run), x, middle), DIVIDER, "the divider before");
+    assert_eq!(
+        at(&frame(&mut run), x, middle),
+        DIVIDER,
+        "the divider before"
+    );
     local.roundtrip(&mut run);
     local.client.configure = None;
     toplevel.set_maximized();
@@ -643,7 +663,12 @@ fn a_zone_that_leaves_no_room_hides_no_border() {
 
 /// A blue popup of 60 by 40 on `local`'s window at `origin`, centred on the window and moved by
 /// `shift` upwards or downwards; where it lies. The compositor draws its surface red.
-pub(super) fn popup(run: &mut Running, local: &mut Local, origin: (i32, i32), shift: i32) -> (i32, i32) {
+pub(super) fn popup(
+    run: &mut Running,
+    local: &mut Local,
+    origin: (i32, i32),
+    shift: i32,
+) -> (i32, i32) {
     popup_as(run, local, origin, shift, None, true)
 }
 
@@ -760,8 +785,11 @@ fn the_outline_follows_a_theme_change() {
     });
 
     // A high-contrast change of the dark mode: the divider's colour.
-    std::fs::write(&theme, "schema = 1\nactive_hint = 6\ndivider = \"#767884ff\"\n")
-        .expect("a divider");
+    std::fs::write(
+        &theme,
+        "schema = 1\nactive_hint = 6\ndivider = \"#767884ff\"\n",
+    )
+    .expect("a divider");
     settled(&mut run, "the high-contrast divider", |shown| {
         at(shown, x, middle) == [0x76, 0x78, 0x84, 255]
     });
@@ -774,7 +802,8 @@ fn the_outline_follows_a_theme_change() {
     )
     .expect("a mode and an accent");
     settled(&mut run, "the teal outline and the divider", |shown| {
-        at(shown, x - 6, middle) == [0x21, 0x90, 0xa4, 255] && at(shown, x, middle) == [255, 0, 0, 255]
+        at(shown, x - 6, middle) == [0x21, 0x90, 0xa4, 255]
+            && at(shown, x, middle) == [255, 0, 0, 255]
     });
 
     std::fs::write(&windows, "schema = 1\nactive_hint = false\n").expect("the hint");
@@ -871,7 +900,11 @@ fn a_window_s_alpha_leaves_its_marks_opaque() {
         "the window is transparent"
     );
     assert_eq!(at(&shown, x - 2, middle), WHITE, "the border's white line");
-    assert_eq!(at(&shown, x - BORDER, middle), BLACK, "the border's outer line");
+    assert_eq!(
+        at(&shown, x - BORDER, middle),
+        BLACK,
+        "the border's outer line"
+    );
     assert_eq!(at(&shown, x - BORDER - 1, middle), ACCENT, "the outline");
 
     let output = run.state.space.outputs().next().expect("an output").clone();
@@ -990,7 +1023,10 @@ fn a_bell_is_honoured_at_most_once_a_second() {
     ring(&mut run, &mut local, true);
     settled(&mut run, "drawn again", outlined);
     ring(&mut run, &mut local, true);
-    assert!(outlined(&frame(&mut run)), "a second bell within the second is dropped");
+    assert!(
+        outlined(&frame(&mut run)),
+        "a second bell within the second is dropped"
+    );
     let rung = run.state.bell.rung.expect("an honoured bell");
     run.state.bell.rung = Some(rung.checked_sub(GAP).expect("an earlier instant"));
     ring(&mut run, &mut local, true);
@@ -1013,7 +1049,10 @@ fn a_bell_from_another_client_is_dropped() {
     assert!(outlined(&frame(&mut run)), "no blink");
     assert!(run.state.bell.rung.is_none(), "not honoured");
     ring(&mut run, &mut local, true);
-    assert!(!outlined(&frame(&mut run)), "the focused client's bell blinks");
+    assert!(
+        !outlined(&frame(&mut run)),
+        "the focused client's bell blinks"
+    );
     run.stop();
 }
 
@@ -1038,7 +1077,11 @@ fn a_bell_is_dropped_while_the_session_is_locked() {
     let keyboard = run.state.seat.get_keyboard().expect("a keyboard");
     let surface = window.toplevel().map(|t| t.wl_surface().clone());
     keyboard.set_focus(&mut run.state, surface, SERIAL_COUNTER.next_serial());
-    assert_eq!(run.state.focused_window(), Some(window), "the window has the keyboard");
+    assert_eq!(
+        run.state.focused_window(),
+        Some(window),
+        "the window has the keyboard"
+    );
     ring(&mut run, &mut local, true);
     assert!(run.state.bell.rung.is_none(), "not honoured");
     run.stop();
