@@ -75,13 +75,38 @@ pub struct Chooser {
     look: Look,
     /// The window's widgets until the driver opens them.
     ui: Option<Ui>,
-    /// The window, once drawn.
-    window: Option<SurfaceId>,
     groups: Vec<Group>,
     status: WidgetId,
     question: Option<Question>,
-    /// The tokens of second launches, to raise the window with.
-    activations: mpsc::Receiver<Option<String>>,
+    /// The window, once drawn, and what raises it.
+    raising: Raising<SurfaceId>,
+}
+
+/// The window, once drawn, and the tokens of second launches to raise it with. `W` is a
+/// [`SurfaceId`], which a test cannot make.
+struct Raising<W> {
+    window: Option<W>,
+    tokens: mpsc::Receiver<Option<String>>,
+}
+
+impl<W: Copy> Raising<W> {
+    fn drawn(&mut self, surface: W, activate: impl FnMut(W, &str) -> bool) {
+        self.window.get_or_insert(surface);
+        self.waiting(activate);
+    }
+
+    /// Raises the window with each token that waits; before the first frame they stay.
+    fn waiting(&self, mut activate: impl FnMut(W, &str) -> bool) {
+        let Some(window) = self.window else {
+            return;
+        };
+        for token in self.tokens.try_iter() {
+            // Without a token, or with one that cannot be asked with, the window stays put.
+            if !token.is_some_and(|token| activate(window, &token)) {
+                tracing::info!("a second launch brought no usable activation token");
+            }
+        }
+    }
 }
 
 impl Chooser {
@@ -135,11 +160,13 @@ impl Chooser {
             paths,
             look,
             ui: None,
-            window: None,
             groups,
             status,
             question: None,
-            activations,
+            raising: Raising {
+                window: None,
+                tokens: activations,
+            },
         };
         chooser.refresh(&mut ui);
         chooser.ui = Some(ui);
@@ -272,23 +299,19 @@ impl Application for Chooser {
     }
 
     fn turn(&mut self, shell: &mut Shell) {
-        let Some(window) = self.window else {
-            return;
-        };
-        for token in self.activations.try_iter() {
-            // Without a token, or with one that cannot be asked with, the window stays put.
-            if !token.is_some_and(|token| shell.activate_window(window, &token)) {
-                tracing::info!("a second launch brought no usable activation token");
-            }
-        }
+        self.raising
+            .waiting(|window, token| shell.activate_window(window, token));
     }
 
-    fn drawn(&mut self, _: &mut Shell, surface: SurfaceId) {
-        self.window.get_or_insert(surface);
+    fn drawn(&mut self, shell: &mut Shell, surface: SurfaceId) {
+        // A second launch may come before the first frame: its turn found no window.
+        self.raising.drawn(surface, |window, token| {
+            shell.activate_window(window, token)
+        });
     }
 
     fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event) {
-        let Some(window) = self.window else {
+        let Some(window) = self.raising.window else {
             return;
         };
         if self.question.as_ref().is_some_and(|q| q.dialog == surface) {
@@ -504,5 +527,22 @@ mod tests {
         assert_ne!(cancel, replace);
         assert!(matches!(ui.widget(cancel).kind, Kind::Button(ref t) if t == "Cancel"));
         assert!(matches!(ui.widget(replace).kind, Kind::Button(ref t) if t == "Replace"));
+    }
+
+    #[test]
+    fn a_second_launch_before_the_first_frame_raises_the_window_once_it_is_drawn() {
+        let (sender, tokens) = mpsc::channel();
+        let mut raising = Raising::<u32> {
+            window: None,
+            tokens,
+        };
+        let mut raised = Vec::new();
+        sender.send(Some("early".to_owned())).expect("a channel");
+        raising.waiting(|_, _| panic!("there is no window yet"));
+        raising.drawn(7, |window, token| {
+            raised.push((window, token.to_owned()));
+            true
+        });
+        assert_eq!(raised, [(7, "early".to_owned())]);
     }
 }
