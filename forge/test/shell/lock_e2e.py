@@ -1228,7 +1228,7 @@ def locked_without_the_bus(logind, lock, trace, helper, watchdog):
     bus.close()
     # The accessibility bus ends with the system bus, so what the helper reads after the return
     # says what the field held: the first text has left it before the second, or both arrive.
-    for at in (1, 45):
+    for at in (1, 50):
         time.sleep(max(0, closed + at - time.monotonic()))
         type_keys(PASSWORD)
         time.sleep(1)
@@ -1282,14 +1282,14 @@ def locked_without_the_bus(logind, lock, trace, helper, watchdog):
 
 
 def outputs_without_the_bus(trace):
-    """LP10 on every output, for an instant and for 3 s: the bus lost unlocked, whose return
-    locks, then lost locked."""
+    """LP10 on every output, for an instant, for 3 s and for longer than WatchdogSec: the bus lost
+    unlocked, whose return locks, then lost locked."""
     bus = SystemBus()
     logind = Logind()
     lock = start_lock(trace)
     try:
         until("the lock did not start", lambda: logind.inhibitors)
-        for turn, away in enumerate((0, 3), 1):
+        for turn, away in enumerate((0, 3, AWAY), 1):
             bus.close()
             time.sleep(away)
             if lock.poll() is not None or locks(trace) != turn - 1:
@@ -1354,11 +1354,15 @@ def compositor_closed_without_the_bus(trace):
         until("the Lock did not lock", lambda: locks(trace) == 1 and live(trace))
         bus.close()
         time.sleep(1)
+        if lock.poll() is not None:
+            fail("the loss of the bus ended the lock before its compositor closed")
         compositor.kill()
         ended = time.monotonic()
         # Sal's SESSION_STOP_GRACE is 30 s.
         until("the lock outlived its compositor", lambda: lock.poll() is not None, AWAY)
         after = time.monotonic() - ended
+        if after < 25:
+            fail(f"the lock ended {after:.0f} s after its compositor, before Sal's 30 s")
         if lock.returncode <= 0 or unlocks(trace):
             fail(
                 f"without its compositor the lock exited {lock.returncode}, or unlocked"
