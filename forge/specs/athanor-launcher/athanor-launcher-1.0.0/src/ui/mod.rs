@@ -25,7 +25,7 @@ use athanor_preview::{Card, Preview};
 use athanor_sal::driver::{
     Anchor, Application, KeyboardInteractivity, Layer, LayerOptions, OutputInfo, Shell, SurfaceId,
 };
-use athanor_sal::{Event, Key as SalKey, KeyModifiers, Kind, Rect, Ui, WidgetId, Wrap};
+use athanor_sal::{Event, Key as SalKey, KeyModifiers, Kind, LayerProbe, Rect, Ui, WidgetId, Wrap};
 use athanor_search::apps::Catalog;
 use athanor_search::engine::Engine;
 use athanor_search::files::Files;
@@ -189,7 +189,8 @@ pub struct Launcher {
     listed: Listed,
     /// A context singleton: it lives, and keeps its handler, only while held.
     _apps_monitor: gio::AppInfoMonitor,
-    _owner: gio::OwnerId,
+    /// Asked before the name is taken: `Show` would open nothing on a refused layer.
+    probe: LayerProbe,
 }
 
 /// The size of `output` in logical pixels.
@@ -477,14 +478,16 @@ impl Launcher {
         let watched = queue.clone();
         apps_monitor.connect_changed(move |_| watched.borrow_mut().push(Change::Apps));
         let toggles = queue.clone();
-        let owner = bus::own(
-            move || toggles.borrow_mut().push(Change::Toggle),
-            || {
-                if let Err(err) = athanor_unit::notify::notify_ready() {
-                    tracing::warn!(error = %err, "cannot tell systemd the launcher is ready");
-                }
-            },
-        );
+        let probe = LayerProbe::new(Layer::Overlay, "athanor-launcher-probe", move || {
+            bus::own(
+                move || toggles.borrow_mut().push(Change::Toggle),
+                || {
+                    if let Err(err) = athanor_unit::notify::notify_ready() {
+                        tracing::warn!(error = %err, "cannot tell systemd the launcher is ready");
+                    }
+                },
+            );
+        });
         let look = look::look(&Appearance::read());
         Launcher {
             client: client.map(Rc::new),
@@ -510,7 +513,7 @@ impl Launcher {
             following: false,
             listed: Listed::default(),
             _apps_monitor: apps_monitor,
-            _owner: owner,
+            probe,
         }
     }
 
@@ -943,6 +946,7 @@ impl Application for Launcher {
             shell.fail("the compositor client's connection closed".into());
             return;
         }
+        self.probe.turn(shell);
         if self.shown.is_some_and(|id| shell.ui(id).is_none()) {
             self.forget_shown(shell);
         }
@@ -981,7 +985,8 @@ impl Application for Launcher {
     }
 
     /// §5 item 1: from the Show call to the panel's first frame.
-    fn drawn(&mut self, _shell: &mut Shell, surface: SurfaceId) {
+    fn drawn(&mut self, shell: &mut Shell, surface: SurfaceId) {
+        self.probe.drawn(shell, surface);
         if self.shown == Some(surface) {
             if let Some(asked) = self.asked.take() {
                 tracing::info!(
@@ -993,9 +998,14 @@ impl Application for Launcher {
     }
 
     fn closed(&mut self, shell: &mut Shell, surface: SurfaceId) {
+        self.probe.closed(shell, surface);
         if self.shown == Some(surface) {
             self.forget_shown(shell);
         }
+    }
+
+    fn output_left(&mut self, _shell: &mut Shell, _output: &OutputInfo) {
+        self.probe.output_left();
     }
 }
 

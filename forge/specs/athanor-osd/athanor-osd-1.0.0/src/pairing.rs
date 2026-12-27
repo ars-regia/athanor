@@ -5,7 +5,7 @@
 //! answer comes back with the prompt's id.
 
 use athanor_services::agents::{Kind, Prompt, Request};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::i18n::{tr, tr_with};
 
@@ -60,17 +60,22 @@ pub fn view(prompt: &Prompt) -> PairingView {
     }
 }
 
-/// Hands each prompt of `requests` to the surface through `views`, wrapped by `wrap` (`None`
-/// closes it), and each answer of `answers` back to athanor-sessiond, one prompt at a time: a
-/// prompt asked while another is open is answered no. An answer that names another prompt than
-/// the open one came late and is dropped. Ends when either channel closes; the open prompt's
+/// Once `held` says that the surface can show a prompt, and not before, so that none is answered
+/// unseen: hands each prompt of `requests` to the surface through `views`, wrapped by `wrap`
+/// (`None` closes it), and each answer of `answers` back to athanor-sessiond, one prompt at a
+/// time: a prompt asked while another is open is answered no. An answer that names another prompt
+/// than the open one came late and is dropped. Ends when either channel closes; the open prompt's
 /// answer is then dropped, which athanor-sessiond takes as a no.
 pub async fn relay<T>(
     mut requests: mpsc::Receiver<Request>,
     mut answers: mpsc::Receiver<(u32, bool)>,
+    mut held: watch::Receiver<bool>,
     views: mpsc::Sender<T>,
     wrap: fn(Option<PairingView>) -> T,
 ) {
+    if held.wait_for(|held| *held).await.is_err() {
+        return;
+    }
     let mut open: Option<(u32, oneshot::Sender<bool>)> = None;
     loop {
         tokio::select! {
@@ -151,17 +156,20 @@ mod tests {
     struct Relay {
         requests: mpsc::Sender<Request>,
         answers: mpsc::Sender<(u32, bool)>,
+        held: watch::Sender<bool>,
         views: mpsc::Receiver<Option<PairingView>>,
     }
 
-    fn relayed() -> Relay {
+    fn relayed(held: bool) -> Relay {
         let (requests, request_rx) = mpsc::channel(4);
         let (answers, answer_rx) = mpsc::channel(4);
         let (views, view_rx) = mpsc::channel(4);
-        tokio::spawn(relay(request_rx, answer_rx, views, |view| view));
+        let (held, held_rx) = watch::channel(held);
+        tokio::spawn(relay(request_rx, answer_rx, held_rx, views, |view| view));
         Relay {
             requests,
             answers,
+            held,
             views: view_rx,
         }
     }
@@ -174,8 +182,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_prompt_waits_until_the_surface_can_show_it() {
+        let mut relay = relayed(false);
+        let mut first = ask(&relay, 1).await;
+        let mut second = ask(&relay, 2).await;
+        tokio::task::yield_now().await;
+        assert!(relay.views.try_recv().is_err(), "nothing to show it on");
+        for answer in [&mut first, &mut second] {
+            assert_eq!(answer.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+        }
+        relay.held.send(true).unwrap();
+        assert_eq!(relay.views.recv().await.unwrap().unwrap().id, 1);
+        relay.answers.send((1, true)).await.unwrap();
+        assert_eq!(first.await, Ok(true));
+    }
+
+    #[tokio::test]
     async fn an_answer_goes_back_and_closes_the_prompt() {
-        let mut relay = relayed();
+        let mut relay = relayed(true);
         let answer = ask(&relay, 4).await;
         assert_eq!(relay.views.recv().await.unwrap().unwrap().id, 4);
         relay.answers.send((4, true)).await.unwrap();
@@ -185,7 +209,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_second_prompt_is_answered_no_and_a_late_answer_is_dropped() {
-        let mut relay = relayed();
+        let mut relay = relayed(true);
         let first = ask(&relay, 1).await;
         assert!(relay.views.recv().await.unwrap().is_some());
         let second = ask(&relay, 2).await;
@@ -202,7 +226,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_withdrawal_of_another_prompt_leaves_the_open_one() {
-        let mut relay = relayed();
+        let mut relay = relayed(true);
         let mut answer = ask(&relay, 7).await;
         assert!(relay.views.recv().await.unwrap().is_some());
         relay

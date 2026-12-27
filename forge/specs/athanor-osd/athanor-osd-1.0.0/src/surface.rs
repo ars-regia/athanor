@@ -22,8 +22,8 @@ use athanor_osd::logic::{Compositor, Level, Notice, Source, View, CEILING};
 use athanor_osd::pairing::PairingView;
 use athanor_sal::driver::{Anchor, KeyboardInteractivity, Layer, OutputInfo};
 use athanor_sal::{
-    Application, Curve, Event, IconTheme, Image, Key, KeyModifiers, Kind, LayerOptions, Motion,
-    Pose, Rgba, RootRole, Shell, SurfaceId, TextStyle, Theme, Ui, WidgetId,
+    Application, Curve, Event, IconTheme, Image, Key, KeyModifiers, Kind, LayerOptions, LayerProbe,
+    Motion, Pose, Rgba, RootRole, Shell, SurfaceId, TextStyle, Theme, Ui, WidgetId,
 };
 use athanor_services::audio::AudioCommand;
 use athanor_services::headset::Choice;
@@ -31,6 +31,7 @@ use athanor_style::appearance::Appearance;
 use athanor_style::sal;
 use athanor_sulphur_client::{Client, Event as CompositorEvent};
 use tokio::sync::mpsc::{error::TrySendError, Sender, UnboundedSender};
+use tokio::sync::watch;
 
 /// The layer shell's namespace of every overlay surface.
 const NAMESPACE: &str = "athanor-osd";
@@ -187,12 +188,17 @@ pub struct Osd {
     /// as a notice: only with the compositor client, as the layout and the touchpad.
     modes: Modes,
     core: Option<Sender<Compositor>>,
+    /// Whether the overlay layer is this program's, asked before its bus name is taken, and
+    /// where the answer goes: what a person must see waits for it.
+    probe: LayerProbe,
+    held: watch::Sender<bool>,
 }
 
 impl Osd {
     /// The surfaces, fed by `inputs`; the compositor client's layout and touchpad events go to
     /// the keys' core through `compositor`, a dialog's answers through `answers` and the
-    /// pairing prompt's through `pairing_answers`.
+    /// pairing prompt's through `pairing_answers`. The last pair is the question whether the
+    /// overlay layer is this program's, and who hears that it is.
     pub fn new(
         inputs: Rc<RefCell<Vec<Input>>>,
         client: Option<Client>,
@@ -200,6 +206,7 @@ impl Osd {
         answers: Sender<(u64, Answer)>,
         pairing_answers: Sender<(u32, bool)>,
         audio: UnboundedSender<AudioCommand>,
+        (probe, held): (LayerProbe, watch::Sender<bool>),
     ) -> Osd {
         let appearance = Appearance::read();
         if let Some(client) = &client {
@@ -271,6 +278,8 @@ impl Osd {
             numbers: HashMap::new(),
             refused: HashSet::new(),
             modes: Modes::default(),
+            probe,
+            held,
         }
     }
 
@@ -1031,6 +1040,7 @@ impl Application for Osd {
             tracing::warn!("the compositor client closed; the overlay shows on the first output");
             self.client = None;
         }
+        self.probe.turn(shell);
         let inputs = std::mem::take(&mut *self.inputs.borrow_mut());
         let mut calls = Vec::new();
         for input in inputs {
@@ -1096,7 +1106,18 @@ impl Application for Osd {
         }
     }
 
-    fn closed(&mut self, _shell: &mut Shell, surface: SurfaceId) {
+    fn drawn(&mut self, shell: &mut Shell, surface: SurfaceId) {
+        if self.probe.drawn(shell, surface) {
+            self.held.send_replace(true);
+        }
+    }
+
+    fn output_left(&mut self, _shell: &mut Shell, _output: &OutputInfo) {
+        self.probe.output_left();
+    }
+
+    fn closed(&mut self, shell: &mut Shell, surface: SurfaceId) {
+        self.probe.closed(shell, surface);
         self.surfaces.remove(&surface);
         if let Some(output) = self
             .numbers
@@ -1484,6 +1505,11 @@ mod tests {
     use athanor_osd::logic::{Topic, AIRPLANE_ICON};
     use athanor_sal::PointerButton;
 
+    fn unasked() -> (LayerProbe, watch::Sender<bool>) {
+        let probe = LayerProbe::new(Layer::Overlay, "a-probe", || {});
+        (probe, watch::Sender::new(false))
+    }
+
     fn level(percent: f64, max: f64) -> Level {
         Level {
             source: Source::Output,
@@ -1548,7 +1574,7 @@ mod tests {
         let (paired, _pairing) = tokio::sync::mpsc::channel(1);
         let (audio, _commands) = tokio::sync::mpsc::unbounded_channel();
         let inputs = Rc::new(RefCell::new(Vec::new()));
-        let mut osd = Osd::new(inputs, None, core, answers, paired, audio);
+        let mut osd = Osd::new(inputs, None, core, answers, paired, audio, unasked());
         let notice = Notice {
             topic: Topic::Airplane,
             icon: AIRPLANE_ICON,
@@ -1783,7 +1809,7 @@ mod tests {
         let (paired, _pairing) = tokio::sync::mpsc::channel(1);
         let (audio, _commands) = tokio::sync::mpsc::unbounded_channel();
         let inputs = Rc::new(RefCell::new(Vec::new()));
-        let mut osd = Osd::new(inputs, None, core, answers, paired, audio);
+        let mut osd = Osd::new(inputs, None, core, answers, paired, audio, unasked());
         osd.appearance = Appearance {
             font_size: 22.0,
             ..Appearance::default()

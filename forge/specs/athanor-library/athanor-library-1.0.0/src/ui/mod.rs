@@ -19,7 +19,9 @@ use athanor_library::view::{self, App, Origin, View};
 use athanor_sal::driver::{
     Anchor, Application, KeyboardInteractivity, Layer, LayerOptions, OutputInfo, Shell, SurfaceId,
 };
-use athanor_sal::{Event, Key, KeyModifiers, Kind, Priority, Ui, WidgetId, Wrap, FALLBACK_ICON};
+use athanor_sal::{
+    Event, Key, KeyModifiers, Kind, LayerProbe, Priority, Ui, WidgetId, Wrap, FALLBACK_ICON,
+};
 use athanor_search::apps::Catalog;
 use athanor_search::usage::Usage;
 use athanor_style::appearance::{self, Appearance};
@@ -137,7 +139,8 @@ pub struct Library {
     queue: Queue,
     /// A context singleton: it lives, and keeps its handler, only while held.
     _apps_monitor: gio::AppInfoMonitor,
-    _owner: gio::OwnerId,
+    /// Asked before the name is taken: `Show` would open nothing on a refused layer.
+    probe: LayerProbe,
 }
 
 /// The applications the library shows: those of the launcher's application source (LA2),
@@ -382,14 +385,16 @@ impl Library {
         let watched = queue.clone();
         apps_monitor.connect_changed(move |_| watched.borrow_mut().push(Change::Apps));
         let calls = queue.clone();
-        let owner = bus::own(
-            move |call| calls.borrow_mut().push(Change::Call(call)),
-            || {
-                if let Err(err) = athanor_unit::notify::notify_ready() {
-                    tracing::warn!(error = %err, "cannot tell systemd the library is ready");
-                }
-            },
-        );
+        let probe = LayerProbe::new(Layer::Overlay, "athanor-library-probe", move || {
+            bus::own(
+                move |call| calls.borrow_mut().push(Change::Call(call)),
+                || {
+                    if let Err(err) = athanor_unit::notify::notify_ready() {
+                        tracing::warn!(error = %err, "cannot tell systemd the library is ready");
+                    }
+                },
+            );
+        });
         let look = look::look(&Appearance::read());
         Library {
             client: client.map(Rc::new),
@@ -415,7 +420,7 @@ impl Library {
             asked: None,
             queue,
             _apps_monitor: apps_monitor,
-            _owner: owner,
+            probe,
         }
     }
 
@@ -837,6 +842,7 @@ impl Application for Library {
             shell.fail("the compositor client's connection closed".into());
             return;
         }
+        self.probe.turn(shell);
         if self.shown.is_some_and(|id| shell.ui(id).is_none()) {
             self.forget_shown(shell);
         }
@@ -875,7 +881,8 @@ impl Application for Library {
     }
 
     /// §5 item 1: from the Show call to the panel's first frame.
-    fn drawn(&mut self, _shell: &mut Shell, surface: SurfaceId) {
+    fn drawn(&mut self, shell: &mut Shell, surface: SurfaceId) {
+        self.probe.drawn(shell, surface);
         if self.shown == Some(surface) {
             if let Some(asked) = self.asked.take() {
                 let ms = u64::try_from(asked.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -885,9 +892,14 @@ impl Application for Library {
     }
 
     fn closed(&mut self, shell: &mut Shell, surface: SurfaceId) {
+        self.probe.closed(shell, surface);
         if self.shown == Some(surface) {
             self.forget_shown(shell);
         }
+    }
+
+    fn output_left(&mut self, _shell: &mut Shell, _output: &OutputInfo) {
+        self.probe.output_left();
     }
 }
 
