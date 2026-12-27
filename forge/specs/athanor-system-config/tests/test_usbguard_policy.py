@@ -687,7 +687,7 @@ class Wait(unittest.TestCase):
             return source
 
         def signal_subscribe(*args):
-            self.signals.append(args[:3])
+            self.signals.append(args[:5])
             self.subscribed.append(args[-1])
 
         bus = SimpleNamespace(signal_subscribe=signal_subscribe)
@@ -725,11 +725,15 @@ class Wait(unittest.TestCase):
 
     def test_a_device_usbguard_has_decided_on_ends_the_wait(self):
         # Only this signal of usbguard's: one for a parameter would answer our own writes for ever.
-        self.connect(flood=False)
+        wait = self.connect(flood=False)
+        ours = ("org.usbguard1", "org.usbguard.Devices1", "DevicePolicyApplied")
         self.assertEqual(
-            [signal for signal in self.signals if signal[0] == "org.usbguard1"],
-            [("org.usbguard1", "org.usbguard.Devices1", "DevicePolicyApplied")],
+            [signal for signal in self.signals if signal[0] == ours[0]],
+            [(*ours, None, None)],
         )
+        self.subscribed[self.signals.index((*ours, None, None))]()
+        wait(opening=False)
+        self.assertEqual(self.passes, 0)
 
     def test_an_opening_session_ends_the_wait_without_a_signal(self):
         wait = self.connect(flood=False)
