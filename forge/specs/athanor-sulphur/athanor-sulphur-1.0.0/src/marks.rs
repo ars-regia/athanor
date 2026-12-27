@@ -1004,7 +1004,11 @@ const PLATE_INSET: i32 = 8;
 
 /// What a surface's name plate was last made for, the name, the bits of the scale and the
 /// room it was given, and the plate.
-type MadePlate = ((String, u64, (i32, i32)), MemoryRenderBuffer, Size<i32, Physical>);
+type MadePlate = (
+    (String, u64, (i32, i32)),
+    MemoryRenderBuffer,
+    Size<i32, Physical>,
+);
 
 /// A surface's name plate as last made. A window keeps its own, since the damage tracker
 /// tells elements apart by the buffer's id.
@@ -1115,7 +1119,14 @@ fn window_plate<R>(
     } else {
         place.area
     };
-    name_plate(renderer, elements, toplevel.wl_surface(), located, cut, place);
+    name_plate(
+        renderer,
+        elements,
+        toplevel.wl_surface(),
+        located,
+        cut,
+        place,
+    );
 }
 
 fn surface_tree<R>(
@@ -1277,14 +1288,28 @@ fn window_elements<R>(
             let radius = marks.edge.radius.map(|corner| corner.saturating_add(width));
             let shape = place.indicator(grown(located, width), width, radius);
             let [red, green, blue, _] = outline.colour;
-            indicator(renderer, elements, surface, OUTLINE, shape, [red, green, blue, 1.0]);
+            indicator(
+                renderer,
+                elements,
+                surface,
+                OUTLINE,
+                shape,
+                [red, green, blue, 1.0],
+            );
         }
     }
     if marked {
         // cosmic-comp 1.11.0 draws its divider as 1 px of `bg_divider` just inside the geometry
         // of every window neither maximised nor full-screen.
         let shape = place.indicator(located, 1, marks.edge.radius);
-        indicator(renderer, elements, surface, DIVIDER, shape, marks.edge.divider);
+        indicator(
+            renderer,
+            elements,
+            surface,
+            DIVIDER,
+            shape,
+            marks.edge.divider,
+        );
     }
     elements.extend(surface_tree(renderer, surface, drawn_at, place));
     if full_screen && full_screen_area(window) == Some(place.output) {
@@ -1355,10 +1380,11 @@ pub fn lifted<'a>(
     output: &Output,
 ) -> Option<&'a Window> {
     let area = space.output_geometry(output)?;
-    let top = space
-        .elements()
-        .rev()
-        .find(|window| space.element_bbox(window).is_some_and(|bbox| area.overlaps(bbox)));
+    let top = space.elements().rev().find(|window| {
+        space
+            .element_bbox(window)
+            .is_some_and(|bbox| area.overlaps(bbox))
+    });
     focused.filter(|window| whole_on(window, area) && top == Some(*window))
 }
 
@@ -1397,7 +1423,8 @@ where
                     )
                 };
                 for (popup, offset) in PopupManager::popups_for_surface(surface) {
-                    let offset = less(offset, popup.geometry().loc).to_physical_precise_round(scale);
+                    let offset =
+                        less(offset, popup.geometry().loc).to_physical_precise_round(scale);
                     elements.extend(tree(renderer, popup.wl_surface(), moved(at, offset)));
                 }
                 elements.extend(tree(renderer, surface, at));
@@ -1425,10 +1452,20 @@ where
         // window's popup, so that none can draw a plate over another's (OS4). The pointer's
         // cursor is the theme's while the key is held (`State::shown_cursor`).
         let front = lifted.into_iter();
-        let rest = space.elements().rev().filter(|window| Some(*window) != lifted);
+        let rest = space
+            .elements()
+            .rev()
+            .filter(|window| Some(*window) != lifted);
         for window in front.chain(rest) {
             if let Some(located) = space.element_geometry(window) {
-                window_plate(renderer, &mut elements, window, located, shift(window), place);
+                window_plate(
+                    renderer,
+                    &mut elements,
+                    window,
+                    located,
+                    shift(window),
+                    place,
+                );
             }
         }
         for (window, located, by) in slide.iter().flat_map(|shown| shown.leaving.iter().rev()) {
@@ -1449,7 +1486,11 @@ where
     }
     layers(renderer, top, &mut elements);
     if let Some(place) = &places {
-        for window in space.elements().rev().filter(|window| Some(*window) != lifted) {
+        for window in space
+            .elements()
+            .rev()
+            .filter(|window| Some(*window) != lifted)
+        {
             let overlaps = space
                 .element_bbox(window)
                 .is_some_and(|bbox| place.output.overlaps(bbox));
@@ -1588,7 +1629,10 @@ mod tests {
     fn sides(shape: &Indicator, y: i32) -> (i32, i32) {
         let covered = |x| shape.coverage(x, y) >= 1.0;
         let left = (0..shape.pixels.w).take_while(|&x| covered(x)).count() as i32;
-        let right = (0..shape.pixels.w).rev().take_while(|&x| covered(x)).count() as i32;
+        let right = (0..shape.pixels.w)
+            .rev()
+            .take_while(|&x| covered(x))
+            .count() as i32;
         (left, right)
     }
 
@@ -1609,7 +1653,10 @@ mod tests {
     fn rows(shape: &Indicator, x: i32) -> (i32, i32) {
         let covered = |y| shape.coverage(x, y) >= 1.0;
         let top = (0..shape.pixels.h).take_while(|&y| covered(y)).count() as i32;
-        let bottom = (0..shape.pixels.h).rev().take_while(|&y| covered(y)).count() as i32;
+        let bottom = (0..shape.pixels.h)
+            .rev()
+            .take_while(|&y| covered(y))
+            .count() as i32;
         (top, bottom)
     }
 
@@ -1642,7 +1689,13 @@ mod tests {
             radius: [12; 4],
             scale,
         };
-        let ids = |pieces: Pieces| pieces.lines.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+        let ids = |pieces: Pieces| {
+            pieces
+                .lines
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>()
+        };
         let one = ids(kept.pieces(DIVIDER, shape(1.0), colour));
         let other = ids(kept.pieces(DIVIDER, shape(1.5), colour));
         assert_ne!(one, other);
@@ -1688,7 +1741,12 @@ mod tests {
     /// corners.
     #[test]
     fn the_pieces_cover_the_ring_once() {
-        let sizes = [((426, 303), 1.0), ((420, 297), 1.5), ((10, 300), 1.5), ((6, 6), 1.0)];
+        let sizes = [
+            ((426, 303), 1.0),
+            ((420, 297), 1.5),
+            ((10, 300), 1.5),
+            ((6, 6), 1.0),
+        ];
         for (size, scale) in sizes {
             let pixels = Size::<i32, Logical>::from(size)
                 .to_f64()
@@ -1734,7 +1792,10 @@ mod tests {
             radius: [15; 4],
             scale: 1.0,
         };
-        assert!(tiny.pieces().1.is_empty(), "no line between corners that meet");
+        assert!(
+            tiny.pieces().1.is_empty(),
+            "no line between corners that meet"
+        );
     }
 
     /// The bitmap's outer corner is empty, its arc is drawn, and its inner corner is empty.

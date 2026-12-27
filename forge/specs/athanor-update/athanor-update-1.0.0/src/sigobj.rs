@@ -108,14 +108,20 @@ fn claim_of(dir: &Path, layer: &Descriptor, keys: &[VerifyingKey]) -> Option<Cla
         return None;
     }
     let hex_digest = layer.digest.strip_prefix("sha256:")?;
-    if hex_digest.len() != 64 || !hex_digest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+    if hex_digest.len() != 64
+        || !hex_digest
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
         return None;
     }
     let blob = read_capped(&dir.join(hex_digest), MAX_PAYLOAD)?;
     if blob.len() as u64 != layer.size || hex::encode(Sha256::digest(&blob)) != hex_digest {
         return None;
     }
-    let der = base64::engine::general_purpose::STANDARD.decode(layer.annotations.get(SIGNATURE_ANNOTATION)?).ok()?;
+    let der = base64::engine::general_purpose::STANDARD
+        .decode(layer.annotations.get(SIGNATURE_ANNOTATION)?)
+        .ok()?;
     let signature = Signature::from_der(&der).ok()?;
     let backed = keys.iter().any(|key| key.verify(&blob, &signature).is_ok());
     let payload: Payload = serde_json::from_slice(&blob).ok()?;
@@ -135,9 +141,14 @@ fn claim_of(dir: &Path, layer: &Descriptor, keys: &[VerifyingKey]) -> Option<Cla
 /// # Errors
 /// The manifest is missing, oversized or not JSON with a `layers` list.
 pub fn claims(dir: &Path, keys: &[VerifyingKey]) -> Result<Vec<Claim>, Error> {
-    let manifest = read_capped(&dir.join("manifest.json"), MAX_MANIFEST).ok_or(Error::Unreadable)?;
+    let manifest =
+        read_capped(&dir.join("manifest.json"), MAX_MANIFEST).ok_or(Error::Unreadable)?;
     let manifest: Manifest = serde_json::from_slice(&manifest).map_err(|_| Error::Malformed)?;
-    Ok(manifest.layers.iter().filter_map(|layer| claim_of(dir, layer, keys)).collect())
+    Ok(manifest
+        .layers
+        .iter()
+        .filter_map(|layer| claim_of(dir, layer, keys))
+        .collect())
 }
 
 #[cfg(test)]
@@ -146,15 +157,22 @@ mod tests {
     use std::path::PathBuf;
 
     fn vectors(name: &str) -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors").join(name)
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/vectors")
+            .join(name)
     }
 
     fn key(file: &str) -> VerifyingKey {
-        load_key(&std::fs::read_to_string(vectors(file)).expect("key file")).expect("a P-256 public key")
+        load_key(&std::fs::read_to_string(vectors(file)).expect("key file"))
+            .expect("a P-256 public key")
     }
 
     fn backed(object: &str, keys: &[VerifyingKey]) -> Vec<Claim> {
-        claims(&vectors(object), keys).expect("readable object").into_iter().filter(|claim| claim.backed).collect()
+        claims(&vectors(object), keys)
+            .expect("readable object")
+            .into_iter()
+            .filter(|claim| claim.backed)
+            .collect()
     }
 
     #[test]
@@ -165,9 +183,15 @@ mod tests {
             let found = backed("real", &[key(file)]);
             assert_eq!(found.len(), 1, "{file}");
             assert_eq!(found[0].repository, "localhost:5000/spike/athanor-system");
-            assert_eq!(found[0].manifest_digest, "sha256:08d9f3ab2f3fd065175df48841e6434914170493578a3f59d6f6fc5dcdb971f9");
+            assert_eq!(
+                found[0].manifest_digest,
+                "sha256:08d9f3ab2f3fd065175df48841e6434914170493578a3f59d6f6fc5dcdb971f9"
+            );
         }
-        assert_eq!(backed("real", &[key("real/k1.pub"), key("real/k2.pub")]).len(), 2);
+        assert_eq!(
+            backed("real", &[key("real/k1.pub"), key("real/k2.pub")]).len(),
+            2
+        );
     }
 
     #[test]
@@ -180,11 +204,21 @@ mod tests {
 
     #[test]
     fn every_key_is_tried_against_every_layer() {
-        let digest = std::fs::read_to_string(vectors("made/image-digest")).expect("digest").trim().to_owned();
+        let digest = std::fs::read_to_string(vectors("made/image-digest"))
+            .expect("digest")
+            .trim()
+            .to_owned();
         for file in ["made/a.pub", "made/b.pub"] {
             let found = backed("made/good", &[key("real/k1.pub"), key(file)]);
             assert_eq!(found.len(), 1, "{file}");
-            assert_eq!(found[0], Claim { manifest_digest: digest.clone(), repository: "registry.example/owner/athanor-system".into(), backed: true });
+            assert_eq!(
+                found[0],
+                Claim {
+                    manifest_digest: digest.clone(),
+                    repository: "registry.example/owner/athanor-system".into(),
+                    backed: true
+                }
+            );
         }
     }
 
@@ -195,7 +229,11 @@ mod tests {
 
     #[test]
     fn a_blob_that_does_not_match_its_descriptor_is_no_claim_at_all() {
-        assert!(claims(&vectors("made/descriptor-mismatch"), &[key("made/a.pub")]).expect("readable").is_empty());
+        assert!(
+            claims(&vectors("made/descriptor-mismatch"), &[key("made/a.pub")])
+                .expect("readable")
+                .is_empty()
+        );
     }
 
     #[test]
@@ -218,25 +256,38 @@ mod tests {
 
     #[test]
     fn a_raw_signature_is_refused_because_only_der_is_read() {
-        assert!(claims(&vectors("made/raw-signature"), &[key("made/a.pub")]).expect("readable").is_empty());
+        assert!(claims(&vectors("made/raw-signature"), &[key("made/a.pub")])
+            .expect("readable")
+            .is_empty());
     }
 
     #[test]
     fn another_type_or_an_unknown_critical_member_is_refused_even_when_signed() {
         for object in ["made/wrong-type", "made/extra-field"] {
-            assert!(claims(&vectors(object), &[key("made/a.pub")]).expect("readable").is_empty(), "{object}");
+            assert!(
+                claims(&vectors(object), &[key("made/a.pub")])
+                    .expect("readable")
+                    .is_empty(),
+                "{object}"
+            );
         }
     }
 
     #[test]
     fn a_signature_made_for_another_repository_says_so() {
         let found = backed("made/other-repo", &[key("made/a.pub")]);
-        assert_eq!(found[0].repository, "registry.example/owner/athanor-system-nvidia");
+        assert_eq!(
+            found[0].repository,
+            "registry.example/owner/athanor-system-nvidia"
+        );
     }
 
     #[test]
     fn a_cosign_3_bundle_is_not_a_signature_object() {
-        assert_eq!(claims(&vectors("made/bundle"), &[key("made/a.pub")]), Err(Error::Malformed));
+        assert_eq!(
+            claims(&vectors("made/bundle"), &[key("made/a.pub")]),
+            Err(Error::Malformed)
+        );
         assert_eq!(claims(&vectors("made/absent"), &[]), Err(Error::Unreadable));
     }
 
@@ -244,7 +295,13 @@ mod tests {
     fn the_repository_is_the_reference_without_its_tag_or_digest() {
         assert_eq!(repository_of("localhost:5000/a/b:v1"), "localhost:5000/a/b");
         assert_eq!(repository_of("localhost:5000/a/b"), "localhost:5000/a/b");
-        assert_eq!(repository_of("registry.example/o/n@sha256:abc"), "registry.example/o/n");
-        assert_eq!(repository_of("registry.example/o/n:1@sha256:abc"), "registry.example/o/n");
+        assert_eq!(
+            repository_of("registry.example/o/n@sha256:abc"),
+            "registry.example/o/n"
+        );
+        assert_eq!(
+            repository_of("registry.example/o/n:1@sha256:abc"),
+            "registry.example/o/n"
+        );
     }
 }

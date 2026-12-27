@@ -130,7 +130,10 @@ mod tests {
 
     #[test]
     fn confirm_headset_while_locked_is_dropped_with_one_journal_line() {
-        assert_eq!(unlocked(Ok::<_, String>(false), "ConfirmHeadset(3)"), Ok(()));
+        assert_eq!(
+            unlocked(Ok::<_, String>(false), "ConfirmHeadset(3)"),
+            Ok(())
+        );
         assert_eq!(
             unlocked(Ok::<_, String>(true), "ConfirmHeadset(3)"),
             Err("the session is locked".into())

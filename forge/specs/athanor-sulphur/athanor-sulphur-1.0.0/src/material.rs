@@ -1196,7 +1196,10 @@ mod tests {
     /// A DRM backend on a primary node draws in software: no probe, M0 (#1462).
     #[test]
     fn only_a_render_node_is_probed() {
-        assert_eq!(render_only("renderD128", NodeType::Render), Some("renderD128"));
+        assert_eq!(
+            render_only("renderD128", NodeType::Render),
+            Some("renderD128")
+        );
         assert_eq!(render_only("card0", NodeType::Primary), None);
         assert_eq!(render_only("controlD64", NodeType::Control), None);
     }

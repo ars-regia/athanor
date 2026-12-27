@@ -36,7 +36,10 @@ impl PolkitSubject {
         let name: String = name.into();
         let mut details = HashMap::new();
         insert(&mut details, "name", Variant::from(name));
-        Self { kind: "system-bus-name".to_string(), details }
+        Self {
+            kind: "system-bus-name".to_string(),
+            details,
+        }
     }
 
     /// Subject for a caller identified by PID. `start-time` is mandatory on the wire; `0`
@@ -49,7 +52,10 @@ impl PolkitSubject {
         if let Some(uid) = uid {
             insert(&mut details, "uid", Variant::from(uid as i32));
         }
-        Self { kind: "unix-process".to_string(), details }
+        Self {
+            kind: "unix-process".to_string(),
+            details,
+        }
     }
 }
 
@@ -100,7 +106,13 @@ pub async fn check_polkit_auth_zbus(
     action_id: &str,
     allow_user_interaction: bool,
 ) -> zbus::Result<bool> {
-    check_subject(conn, &PolkitSubject::system_bus_name(sender), action_id, allow_user_interaction).await
+    check_subject(
+        conn,
+        &PolkitSubject::system_bus_name(sender),
+        action_id,
+        allow_user_interaction,
+    )
+    .await
 }
 
 /// Asks polkit, reached over `system_conn`, whether `subject` may perform `action_id`.
@@ -114,7 +126,11 @@ pub async fn check_subject(
     allow_user_interaction: bool,
 ) -> zbus::Result<bool> {
     let proxy = PolicyKitAuthorityProxy::new(system_conn).await?;
-    let flags = if allow_user_interaction { ALLOW_USER_INTERACTION } else { 0 };
+    let flags = if allow_user_interaction {
+        ALLOW_USER_INTERACTION
+    } else {
+        0
+    };
     let result = proxy
         .check_authorization(subject, action_id, &HashMap::new(), flags, "")
         .await?;
@@ -128,9 +144,15 @@ pub async fn check_subject(
 /// # Errors
 /// `sender` is not a valid bus name, the bus driver call failed (e.g. the caller already
 /// disconnected), or the driver reported no PID for it.
-pub async fn unix_process_subject(bus: &zbus::Connection, sender: &str) -> zbus::Result<PolkitSubject> {
+pub async fn unix_process_subject(
+    bus: &zbus::Connection,
+    sender: &str,
+) -> zbus::Result<PolkitSubject> {
     let name = BusName::try_from(sender)?;
-    let creds = zbus::fdo::DBusProxy::new(bus).await?.get_connection_credentials(name).await?;
+    let creds = zbus::fdo::DBusProxy::new(bus)
+        .await?
+        .get_connection_credentials(name)
+        .await?;
     let pid = creds
         .process_id()
         .ok_or_else(|| zbus::Error::Failure(format!("bus driver reports no PID for {sender}")))?;
@@ -150,7 +172,10 @@ mod tests {
     #[test]
     fn wire_signatures_match_polkit() {
         assert_eq!(PolkitSubject::SIGNATURE.to_string(), "(sa{sv})");
-        assert_eq!(PolkitAuthorizationResult::SIGNATURE.to_string(), "(bba{ss})");
+        assert_eq!(
+            PolkitAuthorizationResult::SIGNATURE.to_string(),
+            "(bba{ss})"
+        );
     }
 
     #[test]

@@ -49,12 +49,24 @@ impl Client {
             let mut state = self.inner.state.borrow_mut();
             let state = &mut *state;
             let (registry, qh) = (&self.inner.registry, &self.inner.qh);
-            let sources = bound(&mut state.globals.capture.outputs.sources, registry, qh, 1..=1)
-                .ok_or(Error::Unavailable("ext_output_image_capture_source_manager_v1"))?;
+            let sources = bound(
+                &mut state.globals.capture.outputs.sources,
+                registry,
+                qh,
+                1..=1,
+            )
+            .ok_or(Error::Unavailable(
+                "ext_output_image_capture_source_manager_v1",
+            ))?;
             let manager = bound(&mut state.globals.capture.image_copy, registry, qh, 1..=1)
                 .ok_or(Error::Unavailable("ext_image_copy_capture_manager_v1"))?;
-            let xdg_outputs = bound(&mut state.globals.capture.outputs.xdg_outputs, registry, qh, 1..=3)
-                .ok_or(Error::Unavailable("zxdg_output_manager_v1"))?;
+            let xdg_outputs = bound(
+                &mut state.globals.capture.outputs.xdg_outputs,
+                registry,
+                qh,
+                1..=3,
+            )
+            .ok_or(Error::Unavailable("zxdg_output_manager_v1"))?;
             if state.globals.shm.is_none() {
                 return Err(Error::Unavailable("wl_shm"));
             }
@@ -85,10 +97,13 @@ impl Client {
             .into_iter()
             .map(|answer| {
                 let taken = answer?;
-                let ((x, y), (width, height)) = taken
-                    .position
-                    .zip(taken.logical_size)
-                    .ok_or(Error::Capture("the output's place in the layout is unknown"))?;
+                let ((x, y), (width, height)) =
+                    taken
+                        .position
+                        .zip(taken.logical_size)
+                        .ok_or(Error::Capture(
+                            "the output's place in the layout is unknown",
+                        ))?;
                 Ok(OutputPicture {
                     x,
                     y,
@@ -111,7 +126,9 @@ impl Dispatch<ZxdgOutputV1, u64> for State {
         _: &Connection,
         _: &QueueHandle<State>,
     ) {
-        let Some(pending) = state.captures.get_mut(id) else { return };
+        let Some(pending) = state.captures.get_mut(id) else {
+            return;
+        };
         match event {
             zxdg_output_v1::Event::LogicalPosition { x, y } => pending.position = Some((x, y)),
             zxdg_output_v1::Event::LogicalSize { width, height } => {

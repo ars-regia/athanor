@@ -26,8 +26,12 @@ pub fn running_summary() -> String {
 }
 
 pub fn running_body(version: &str, date: &str) -> String {
-    tr_with("Version {version} of {date} is now running.", "version", version)
-        .replace("{date}", date)
+    tr_with(
+        "Version {version} of {date} is now running.",
+        "version",
+        version,
+    )
+    .replace("{date}", date)
 }
 
 pub fn go_back() -> String {
@@ -82,7 +86,12 @@ pub fn format_time(seconds: i64) -> String {
     else {
         return String::new();
     };
-    format!("{} {}, {}", time.day(), month_name(time.month()), time.strftime("%H:%M"))
+    format!(
+        "{} {}, {}",
+        time.day(),
+        month_name(time.month()),
+        time.strftime("%H:%M")
+    )
 }
 
 /// The flat (identifier, label, ...) action list a notice is sent with.
@@ -106,11 +115,17 @@ mod tests {
         assert_eq!(restart(), "Restart to update");
         assert_eq!(postpone(), "Postpone");
         assert!(postponed_until("14:30").contains("14:30"));
-        assert_eq!(running_body("1.0", "2026-10-28"), "Version 1.0 of 2026-10-28 is now running.");
+        assert_eq!(
+            running_body("1.0", "2026-10-28"),
+            "Version 1.0 of 2026-10-28 is now running."
+        );
         let local = jiff::Timestamp::from_second(1_790_604_800)
             .expect("in range")
             .to_zoned_datetime(jiff::tz::TimeZone::system());
         let (day, hour) = (local.day(), local.strftime("%H:%M"));
-        assert_eq!(format_time(1_790_604_800), format!("{day} September, {hour}"));
+        assert_eq!(
+            format_time(1_790_604_800),
+            format!("{day} September, {hour}")
+        );
     }
 }

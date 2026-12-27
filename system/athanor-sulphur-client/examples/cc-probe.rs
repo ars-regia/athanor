@@ -112,9 +112,15 @@ async fn step(
             let seconds: u64 = arg()?.parse().map_err(|err| error(&err))?;
             glib::timeout_future(Duration::from_secs(seconds)).await;
         }
-        "activate" => actions.activate(by_app_id(&arg()?)?).map_err(|e| error(&e))?,
-        "minimize" => actions.minimize(by_app_id(&arg()?)?).map_err(|e| error(&e))?,
-        "unminimize" => actions.unminimize(by_app_id(&arg()?)?).map_err(|e| error(&e))?,
+        "activate" => actions
+            .activate(by_app_id(&arg()?)?)
+            .map_err(|e| error(&e))?,
+        "minimize" => actions
+            .minimize(by_app_id(&arg()?)?)
+            .map_err(|e| error(&e))?,
+        "unminimize" => actions
+            .unminimize(by_app_id(&arg()?)?)
+            .map_err(|e| error(&e))?,
         "close" => actions.close(by_app_id(&arg()?)?).map_err(|e| error(&e))?,
         "react" => {
             // A handler that reads and acts from inside the callback (re-entrancy).
@@ -131,13 +137,19 @@ async fn step(
             });
         }
         "tiling" => {
-            let tiling = if on(&arg()?)? { Tiling::Tiled } else { Tiling::Floating };
+            let tiling = if on(&arg()?)? {
+                Tiling::Tiled
+            } else {
+                Tiling::Floating
+            };
             let active = client
                 .workspaces()
                 .into_iter()
                 .find(|w| w.active)
                 .ok_or("no active workspace")?;
-            client.set_tiling(active.id, tiling).map_err(|e| error(&e))?;
+            client
+                .set_tiling(active.id, tiling)
+                .map_err(|e| error(&e))?;
         }
         "group" => {
             let group = arg()?.parse().map_err(|err| error(&err))?;
@@ -153,7 +165,9 @@ async fn step(
                 "tritanopia" => ScreenFilter::Tritanopia,
                 other => return Err(format!("no filter named {other}")),
             };
-            client.set_screen_filter(false, filter).map_err(|e| error(&e))?;
+            client
+                .set_screen_filter(false, filter)
+                .map_err(|e| error(&e))?;
         }
         "launch" => {
             let id = arg()?;
@@ -209,7 +223,9 @@ fn main() -> ExitCode {
     glib::spawn_future_local({
         let (main_loop, result) = (main_loop.clone(), result.clone());
         async move {
-            let mut steps = std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()).skip(1);
+            let mut steps = std::env::args_os()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .skip(1);
             let mut draining = false;
             while let Some(verb) = steps.next() {
                 if verb == "drain" {

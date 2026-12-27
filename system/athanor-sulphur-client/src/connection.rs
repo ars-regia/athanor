@@ -30,8 +30,8 @@ use wayland_client::protocol::{wl_keyboard, wl_output, wl_registry, wl_seat};
 use wayland_client::{
     event_created_child, Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
 };
-use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
-    ext_foreign_toplevel_handle_v1::{self, ExtForeignToplevelHandleV1},
+use wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::{
+    self, ExtForeignToplevelHandleV1,
 };
 use wayland_protocols::ext::workspace::v1::client::{
     ext_workspace_group_handle_v1::{self, ExtWorkspaceGroupHandleV1},
@@ -56,8 +56,8 @@ use crate::protocols::toplevel_info::client::{
     zcosmic_toplevel_info_v1::{self, ZcosmicToplevelInfoV1},
 };
 use crate::protocols::toplevel_management::client::zcosmic_toplevel_manager_v1::ZcosmicToplevelManagerV1;
-use crate::protocols::toplevel_state::client::{
-    athanor_toplevel_state_v1::{self, AthanorToplevelStateV1},
+use crate::protocols::toplevel_state::client::athanor_toplevel_state_v1::{
+    self, AthanorToplevelStateV1,
 };
 use crate::protocols::workspace_v2::client::{
     zcosmic_workspace_handle_v2::{self, TilingState, ZcosmicWorkspaceHandleV2},
@@ -250,8 +250,14 @@ impl Client {
     /// In the compositor's order per output: by output, then by ext-workspace-v1's
     /// `coordinates`, else in the order of creation (doc_overview.md OV3).
     pub fn workspaces(&self) -> Vec<Workspace> {
-        let mut workspaces: Vec<Workspace> =
-            self.inner.state.borrow().workspaces.values().cloned().collect();
+        let mut workspaces: Vec<Workspace> = self
+            .inner
+            .state
+            .borrow()
+            .workspaces
+            .values()
+            .cloned()
+            .collect();
         // Stable: workspaces without coordinates keep the order of creation.
         workspaces.sort_by(|a, b| (&a.output, &a.coordinates).cmp(&(&b.output, &b.coordinates)));
         workspaces
@@ -299,7 +305,9 @@ impl Client {
         // The watch first, so that a change written while the store is read is not missed.
         match store.clone().follow(changed) {
             Ok(Some(monitor)) => *self.inner.store.borrow_mut() = Some(monitor),
-            Ok(None) => tracing::info!("no user configuration: the keyboard layouts are not followed"),
+            Ok(None) => {
+                tracing::info!("no user configuration: the keyboard layouts are not followed")
+            }
             Err(err) => tracing::warn!("the keyboard layouts are not followed: {err}"),
         }
         let names = store.names();
@@ -783,7 +791,6 @@ mod queue_source {
     }
 }
 
-
 #[derive(Default)]
 pub(crate) struct Globals {
     /// The toplevel list and the window state, bound at the first watch of the windows.
@@ -927,7 +934,11 @@ impl State {
     pub(crate) fn wl_outputs(&self) -> Vec<wl_output::WlOutput> {
         let mut names: Vec<_> = self.outputs.keys().copied().collect();
         names.sort_unstable();
-        names.iter().filter_map(|name| self.outputs.get(name)).cloned().collect()
+        names
+            .iter()
+            .filter_map(|name| self.outputs.get(name))
+            .cloned()
+            .collect()
     }
 
     fn outputs(&self) -> Vec<Output> {
@@ -1209,9 +1220,9 @@ impl OutputMode {
         use wl_output::Transform;
         let (width, height) = self.size;
         let (width, height) = match self.transform {
-            Some(Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270) => {
-                (height, width)
-            }
+            Some(
+                Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270,
+            ) => (height, width),
             _ => (width, height),
         };
         let scale = self.scale.max(1);

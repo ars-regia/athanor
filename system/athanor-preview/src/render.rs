@@ -72,7 +72,10 @@ const COMMON: [&str; 13] = [
 /// PDFs: poppler runs in the helper itself, outside bubblewrap, so the unit alone confines
 /// it: no namespaces, no mount or privileged calls, a handful of tasks (2 measured).
 fn properties(kind: Kind) -> Vec<String> {
-    let mut properties: Vec<String> = COMMON.iter().map(|property| (*property).to_owned()).collect();
+    let mut properties: Vec<String> = COMMON
+        .iter()
+        .map(|property| (*property).to_owned())
+        .collect();
     match kind {
         Kind::Image => {
             // The cores of the machine, not the launcher's affinity or quota: the loader's
@@ -90,7 +93,10 @@ fn properties(kind: Kind) -> Vec<String> {
             // daemon's socket is the one filesystem socket outside /run (bus sockets and the
             // runtime directory are under the hidden /run). Denying connect, bind, listen
             // and accept instead was tried: bubblewrap then exits with status 1.
-            properties.push("InaccessiblePaths=-/nix/var/nix/daemon-socket -/var/nix/var/nix/daemon-socket".to_owned());
+            properties.push(
+                "InaccessiblePaths=-/nix/var/nix/daemon-socket -/var/nix/var/nix/daemon-socket"
+                    .to_owned(),
+            );
             properties.push(format!("TasksMax={}", 32 + 4 * cores));
         }
         Kind::Pdf => {
@@ -125,9 +131,16 @@ fn argv(kind: Kind, side: u32, unit: &str) -> Vec<String> {
         Kind::Image => "image",
         Kind::Pdf => "pdf",
     };
-    let mut argv: Vec<String> = ["systemd-run", "--user", "--pipe", "--quiet", "--wait", "--collect"]
-        .map(str::to_owned)
-        .to_vec();
+    let mut argv: Vec<String> = [
+        "systemd-run",
+        "--user",
+        "--pipe",
+        "--quiet",
+        "--wait",
+        "--collect",
+    ]
+    .map(str::to_owned)
+    .to_vec();
     argv.push(format!("--unit={unit}"));
     for property in properties(kind) {
         argv.push("-p".to_owned());
@@ -148,14 +161,29 @@ static UNITS: AtomicU64 = AtomicU64::new(0);
 /// Runs the helper in its own unit and returns its bitmap. When `cancellable` fires or the
 /// deadline passes, the unit is stopped, not only systemd-run: the caller may start the
 /// next decode once this returns.
-pub async fn render(file: File, kind: Kind, side: u32, cancellable: &gio::Cancellable) -> Result<Picture, RenderError> {
-    let unit = format!("athanor-preview-{}-{}", std::process::id(), UNITS.fetch_add(1, Ordering::Relaxed));
-    let launcher = gio::SubprocessLauncher::new(gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_PIPE);
+pub async fn render(
+    file: File,
+    kind: Kind,
+    side: u32,
+    cancellable: &gio::Cancellable,
+) -> Result<Picture, RenderError> {
+    let unit = format!(
+        "athanor-preview-{}-{}",
+        std::process::id(),
+        UNITS.fetch_add(1, Ordering::Relaxed)
+    );
+    let launcher = gio::SubprocessLauncher::new(
+        gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_PIPE,
+    );
     launcher.take_stdin_fd(Some(OwnedFd::from(file)));
     let argv = argv(kind, side.clamp(1, MAX_SIDE), &unit);
     let argv: Vec<&std::ffi::OsStr> = argv.iter().map(std::ffi::OsStr::new).collect();
     let process = launcher.spawn(&argv).map_err(RenderError::Spawn)?;
-    let answer = gio::CancellableFuture::new(glib::future_with_timeout(DEADLINE, collect(&process)), cancellable.clone()).await;
+    let answer = gio::CancellableFuture::new(
+        glib::future_with_timeout(DEADLINE, collect(&process)),
+        cancellable.clone(),
+    )
+    .await;
     let answer = match answer {
         Ok(Ok(Ok(answer))) => answer,
         Ok(Ok(Err(err))) => {
@@ -172,7 +200,11 @@ pub async fn render(file: File, kind: Kind, side: u32, cancellable: &gio::Cancel
         }
     };
     let (width, height, rgba) = decode(&answer)?;
-    Ok(Picture { width, height, rgba: glib::Bytes::from(rgba) })
+    Ok(Picture {
+        width,
+        height,
+        rgba: glib::Bytes::from(rgba),
+    })
 }
 
 /// How long a stop is retried.
@@ -191,7 +223,14 @@ async fn stop(process: &gio::Subprocess, unit: &str) {
     let name = format!("{unit}.service");
     let started = std::time::Instant::now();
     loop {
-        match systemctl_stop(&name, STOP_BUDGET.saturating_sub(started.elapsed()).max(Duration::from_millis(1))).await {
+        match systemctl_stop(
+            &name,
+            STOP_BUDGET
+                .saturating_sub(started.elapsed())
+                .max(Duration::from_millis(1)),
+        )
+        .await
+        {
             Ok(true) => break,
             Ok(false) if process.identifier().is_some() && started.elapsed() < STOP_BUDGET => {
                 glib::timeout_future(Duration::from_millis(50)).await;
@@ -232,7 +271,9 @@ async fn systemctl_stop(name: &str, budget: Duration) -> Result<bool, String> {
 /// drained meanwhile, so a helper that writes much there cannot block on a full pipe; a
 /// failed helper's is logged, the last STDERR_KEEP bytes of it and cleaned.
 async fn collect(process: &gio::Subprocess) -> Result<Vec<u8>, RenderError> {
-    let stdout = process.stdout_pipe().ok_or(RenderError::Malformed("no output"))?;
+    let stdout = process
+        .stdout_pipe()
+        .ok_or(RenderError::Malformed("no output"))?;
     let said = process
         .stderr_pipe()
         .map(|stderr| glib::MainContext::ref_thread_default().spawn_local(drain(stderr)));
@@ -251,11 +292,18 @@ async fn collect(process: &gio::Subprocess) -> Result<Vec<u8>, RenderError> {
     if !process.is_successful() {
         if let Some(handle) = said {
             if let Ok(bytes) = handle.await {
-                tracing::warn!("the decoder said: {}", line(&String::from_utf8_lossy(&bytes), STDERR_KEEP));
+                tracing::warn!(
+                    "the decoder said: {}",
+                    line(&String::from_utf8_lossy(&bytes), STDERR_KEEP)
+                );
             }
         }
         // -1: systemd-run itself was killed by a signal.
-        let status = if process.has_exited() { process.exit_status() } else { -1 };
+        let status = if process.has_exited() {
+            process.exit_status()
+        } else {
+            -1
+        };
         return Err(RenderError::Failed(status));
     }
     Ok(buffer)
@@ -286,7 +334,9 @@ async fn drain(stderr: gio::InputStream) -> Vec<u8> {
 
 /// The size and pixels of an ATPV1 frame, or why it is refused.
 pub fn decode(bytes: &[u8]) -> Result<(u32, u32, &[u8]), RenderError> {
-    let rest = bytes.strip_prefix(MAGIC).ok_or(RenderError::Malformed("not ATPV1"))?;
+    let rest = bytes
+        .strip_prefix(MAGIC)
+        .ok_or(RenderError::Malformed("not ATPV1"))?;
     let (Some(width), Some(height)) = (rest.get(0..4), rest.get(4..8)) else {
         return Err(RenderError::Malformed("no size"));
     };
@@ -297,7 +347,9 @@ pub fn decode(bytes: &[u8]) -> Result<(u32, u32, &[u8]), RenderError> {
     }
     let pixels = &rest[8..];
     if pixels.len() != width as usize * height as usize * 4 {
-        return Err(RenderError::Malformed("a length that does not match the size"));
+        return Err(RenderError::Malformed(
+            "a length that does not match the size",
+        ));
     }
     Ok((width, height, pixels))
 }
@@ -307,7 +359,13 @@ mod tests {
     use super::*;
 
     fn frame(width: u32, height: u32, pixels: usize) -> Vec<u8> {
-        [b"ATPV1".to_vec(), width.to_le_bytes().to_vec(), height.to_le_bytes().to_vec(), vec![7; pixels * 4]].concat()
+        [
+            b"ATPV1".to_vec(),
+            width.to_le_bytes().to_vec(),
+            height.to_le_bytes().to_vec(),
+            vec![7; pixels * 4],
+        ]
+        .concat()
     }
 
     #[test]
@@ -324,7 +382,10 @@ mod tests {
             ] {
                 assert!(argv.iter().any(|a| a == wanted), "{kind:?} lacks {wanted}");
             }
-            assert!(argv.iter().any(|a| a.starts_with("TasksMax=")), "{kind:?} has no task cap");
+            assert!(
+                argv.iter().any(|a| a.starts_with("TasksMax=")),
+                "{kind:?} has no task cap"
+            );
         }
     }
 
@@ -341,15 +402,26 @@ mod tests {
         glib::MainContext::default().block_on(async {
             // 1 MiB on standard error before the frame: far more than a pipe holds.
             let flood = "head -c 1048576 /dev/zero | tr '\\0' x >&2";
-            let answer = glib::future_with_timeout(Duration::from_secs(10), collect(&helper(&format!("{flood}; printf frame"))))
-                .await
-                .expect("the read did not block");
+            let answer = glib::future_with_timeout(
+                Duration::from_secs(10),
+                collect(&helper(&format!("{flood}; printf frame"))),
+            )
+            .await
+            .expect("the read did not block");
             assert_eq!(answer.unwrap(), b"frame");
-            let failed = glib::future_with_timeout(Duration::from_secs(10), collect(&helper(&format!("{flood}; printf end >&2; exit 3"))))
-                .await
-                .expect("the read did not block");
+            let failed = glib::future_with_timeout(
+                Duration::from_secs(10),
+                collect(&helper(&format!("{flood}; printf end >&2; exit 3"))),
+            )
+            .await
+            .expect("the read did not block");
             assert!(matches!(failed, Err(RenderError::Failed(3))));
-            let kept = drain(helper(&format!("{flood}; printf end >&2")).stderr_pipe().unwrap()).await;
+            let kept = drain(
+                helper(&format!("{flood}; printf end >&2"))
+                    .stderr_pipe()
+                    .unwrap(),
+            )
+            .await;
             assert_eq!(kept.len(), STDERR_KEEP);
             assert!(kept.ends_with(b"xxend"), "the last bytes are kept");
         });
@@ -371,11 +443,15 @@ mod tests {
         assert!(pdf.iter().any(|a| a == "SystemCallFilter=~@network-io"));
         assert!(pdf.iter().any(|a| a == "SystemCallErrorNumber=EPERM"));
         assert!(pdf.iter().any(|a| a == "RestrictAddressFamilies=AF_UNIX"));
-        assert!(pdf.iter().all(|a| !a.contains("@mount") && !a.contains("@privileged") && !a.contains("AF_NETLINK")));
+        assert!(pdf.iter().all(|a| !a.contains("@mount")
+            && !a.contains("@privileged")
+            && !a.contains("AF_NETLINK")));
         let image = argv(Kind::Image, 64, "u");
         assert!(image.iter().any(|a| a.contains("@mount @privileged")));
         assert!(image.iter().all(|a| a != "RestrictNamespaces=yes"));
-        assert!(image.iter().any(|a| a.starts_with("InaccessiblePaths=-/nix/var/nix/daemon-socket")));
+        assert!(image
+            .iter()
+            .any(|a| a.starts_with("InaccessiblePaths=-/nix/var/nix/daemon-socket")));
     }
 
     #[test]
@@ -387,29 +463,51 @@ mod tests {
 
     #[test]
     fn hostile_frames_are_refused_without_a_panic() {
-        let header = |w: u32, h: u32| [b"ATPV1".to_vec(), w.to_le_bytes().to_vec(), h.to_le_bytes().to_vec()].concat();
+        let header = |w: u32, h: u32| {
+            [
+                b"ATPV1".to_vec(),
+                w.to_le_bytes().to_vec(),
+                h.to_le_bytes().to_vec(),
+            ]
+            .concat()
+        };
         let cases: Vec<(&str, Vec<u8>)> = vec![
             ("empty", vec![]),
             ("magic only", b"ATPV1".to_vec()),
             ("truncated magic", b"ATPV".to_vec()),
             ("truncated size", b"ATPV1\x01\0\0".to_vec()),
-            ("no height", [b"ATPV1".to_vec(), 1_u32.to_le_bytes().to_vec()].concat()),
+            (
+                "no height",
+                [b"ATPV1".to_vec(), 1_u32.to_le_bytes().to_vec()].concat(),
+            ),
             ("header only", header(1, 1)),
             ("zero width", [header(0, 1), vec![0; 4]].concat()),
             ("zero height", [header(1, 0), vec![0; 4]].concat()),
             ("width 1025", [header(1025, 1), vec![0; 1025 * 4]].concat()),
             ("height 1025", [header(1, 1025), vec![0; 1025 * 4]].concat()),
-            ("u32::MAX squared", [header(u32::MAX, u32::MAX), vec![0; 16]].concat()),
+            (
+                "u32::MAX squared",
+                [header(u32::MAX, u32::MAX), vec![0; 16]].concat(),
+            ),
             ("trailing byte", [header(1, 1), vec![0; 5]].concat()),
-            ("trailing garbage", [header(2, 2), vec![0; 16], b"garbage".to_vec()].concat()),
+            (
+                "trailing garbage",
+                [header(2, 2), vec![0; 16], b"garbage".to_vec()].concat(),
+            ),
             ("one byte short", [header(2, 2), vec![0; 15]].concat()),
-            ("lowercase magic", [b"atpv1".to_vec(), vec![1, 0, 0, 0, 1, 0, 0, 0], vec![0; 4]].concat()),
+            (
+                "lowercase magic",
+                [b"atpv1".to_vec(), vec![1, 0, 0, 0, 1, 0, 0, 0], vec![0; 4]].concat(),
+            ),
         ];
         for (name, bytes) in cases {
             assert!(decode(&bytes).is_err(), "{name} was accepted");
         }
         let largest = [header(1024, 1024), vec![0; 1024 * 1024 * 4]].concat();
-        assert_eq!(decode(&largest).map(|(w, h, p)| (w, h, p.len())).ok(), Some((1024, 1024, 1024 * 1024 * 4)));
+        assert_eq!(
+            decode(&largest).map(|(w, h, p)| (w, h, p.len())).ok(),
+            Some((1024, 1024, 1024 * 1024 * 4))
+        );
         let smallest = [header(1, 1), vec![0; 4]].concat();
         assert!(decode(&smallest).is_ok());
     }
@@ -419,7 +517,13 @@ mod tests {
         assert!(decode(&frame(2, 3, 5)).is_err(), "short");
         assert!(decode(&frame(2, 3, 7)).is_err(), "long");
         assert!(decode(&frame(0, 3, 0)).is_err(), "empty");
-        assert!(decode(&frame(2048, 1, 2048)).is_err(), "wider than the helper draws");
-        assert!(decode(b"ATPV2\x01\0\0\0\x01\0\0\0\0\0\0\0").is_err(), "another format");
+        assert!(
+            decode(&frame(2048, 1, 2048)).is_err(),
+            "wider than the helper draws"
+        );
+        assert!(
+            decode(b"ATPV2\x01\0\0\0\x01\0\0\0\0\0\0\0").is_err(),
+            "another format"
+        );
     }
 }

@@ -68,14 +68,23 @@ impl App {
         Ok(())
     }
 
-    fn act(&mut self, shell: &mut Shell, surface: SurfaceId, item: &'static str, act: Act) -> Result<(), String> {
+    fn act(
+        &mut self,
+        shell: &mut Shell,
+        surface: SurfaceId,
+        item: &'static str,
+        act: Act,
+    ) -> Result<(), String> {
         let first = self.items.first() == Some(&item);
         self.items.retain(|&i| i != item);
         match act {
             Act::Connect if first => {
                 self.items.push(item);
                 let mut ui = self.build()?;
-                let used = self.buttons.iter().find(|&&(_, i, a)| (i, a) == (item, act));
+                let used = self
+                    .buttons
+                    .iter()
+                    .find(|&&(_, i, a)| (i, a) == (item, act));
                 ui.set_focus(used.map(|&(button, ..)| button));
                 if let Some(shown) = shell.ui_mut(surface) {
                     *shown = ui;
@@ -103,7 +112,11 @@ impl Application for App {
         let role = Role::Window {
             app_id: "athanor-sal-gallery".into(),
         };
-        self.window.take().map(|ui| (ui, role)).into_iter().collect()
+        self.window
+            .take()
+            .map(|ui| (ui, role))
+            .into_iter()
+            .collect()
     }
 
     fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event) {
@@ -131,7 +144,8 @@ mod tests {
     #[test]
     fn the_focus_follows_the_item_that_moves_and_leaves_the_one_that_goes() -> Result<(), String> {
         for lang in ["en", "it"] {
-            let options = Options::parse(["--refill", "--lang", lang].map(String::from).into_iter())?;
+            let options =
+                Options::parse(["--refill", "--lang", lang].map(String::from).into_iter())?;
             assert!(options.refill);
             let mut app = App::new(options)?;
             let mut ui = app.window.take().ok_or("no window")?;

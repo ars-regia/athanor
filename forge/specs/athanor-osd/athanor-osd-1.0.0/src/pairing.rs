@@ -191,7 +191,11 @@ mod tests {
         let second = ask(&relay, 2).await;
         assert_eq!(second.await, Ok(false));
         relay.answers.send((2, true)).await.unwrap();
-        relay.requests.send(Request::Withdraw(1, Reason::Failed)).await.unwrap();
+        relay
+            .requests
+            .send(Request::Withdraw(1, Reason::Failed))
+            .await
+            .unwrap();
         assert_eq!(relay.views.recv().await.unwrap(), None);
         assert!(first.await.is_err(), "withdrawn: dropped, a no");
     }
@@ -201,7 +205,11 @@ mod tests {
         let mut relay = relayed();
         let mut answer = ask(&relay, 7).await;
         assert!(relay.views.recv().await.unwrap().is_some());
-        relay.requests.send(Request::Withdraw(6, Reason::Cancelled)).await.unwrap();
+        relay
+            .requests
+            .send(Request::Withdraw(6, Reason::Cancelled))
+            .await
+            .unwrap();
         relay.answers.send((7, false)).await.unwrap();
         assert_eq!(relay.views.recv().await.unwrap(), None);
         assert_eq!(answer.try_recv(), Ok(false));

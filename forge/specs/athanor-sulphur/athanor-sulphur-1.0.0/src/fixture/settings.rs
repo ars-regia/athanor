@@ -35,7 +35,10 @@ fn idle(run: &mut Running) {
 }
 
 fn mouse_speed(state: &State) -> Option<f64> {
-    state.input_settings().resolve(Class::Mouse, "a mouse").speed
+    state
+        .input_settings()
+        .resolve(Class::Mouse, "a mouse")
+        .speed
 }
 
 /// A change is followed without a restart; a malformed or too large file leaves the last good
@@ -256,9 +259,21 @@ fn bindings_toml_is_followed_live() {
     until(&mut run, "the user's bindings", |state| {
         state.user_bindings.command(1) == Some("foot")
     });
-    acts(&mut window, &mut run, &super_t, Some(Action::Spawn(1)), "Super+t");
+    acts(
+        &mut window,
+        &mut run,
+        &super_t,
+        Some(Action::Spawn(1)),
+        "Super+t",
+    );
     assert_eq!(job(), Some(Job::Shell("foot".to_owned())));
-    acts(&mut window, &mut run, &[KEY_MUTE], Some(Action::Spawn(0)), "mute");
+    acts(
+        &mut window,
+        &mut run,
+        &[KEY_MUTE],
+        Some(Action::Spawn(0)),
+        "mute",
+    );
     assert_eq!(job(), Some(Job::Shell("my-mute".to_owned())));
 
     write_raw(&file, "schema = 1\n[[binding]\n");
@@ -277,7 +292,11 @@ fn bindings_toml_is_followed_live() {
         Some(Action::Call(&MUTE)),
         "locked, mute",
     );
-    assert_eq!(job(), Some(Job::Call(&MUTE)), "the default, not the user's command");
+    assert_eq!(
+        job(),
+        Some(Job::Call(&MUTE)),
+        "the default, not the user's command"
+    );
     reaches(&mut locker, &mut run, &super_t, "locked, Super+t");
     assert_eq!(job(), None);
 

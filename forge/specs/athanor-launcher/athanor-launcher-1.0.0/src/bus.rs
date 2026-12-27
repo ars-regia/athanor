@@ -5,7 +5,8 @@
 pub const NAME: &str = "os.athanor.Launcher1";
 pub const PATH: &str = "/os/athanor/Launcher1";
 
-const XML: &str = r#"<node><interface name="os.athanor.Launcher1"><method name="Show"/></interface></node>"#;
+const XML: &str =
+    r#"<node><interface name="os.athanor.Launcher1"><method name="Show"/></interface></node>"#;
 
 /// Owns the name and serves `Show`. `on_ready` runs once the name is ours, which is when a
 /// `Show` can arrive; losing the name ends the process, since nothing could reach it.
@@ -17,7 +18,9 @@ pub fn own(on_show: impl Fn() + 'static, on_ready: impl FnOnce() + 'static) -> g
         NAME,
         gio::BusNameOwnerFlags::NONE,
         move |connection, _| {
-            let interface = gio::DBusNodeInfo::for_xml(XML).ok().and_then(|node| node.lookup_interface(NAME));
+            let interface = gio::DBusNodeInfo::for_xml(XML)
+                .ok()
+                .and_then(|node| node.lookup_interface(NAME));
             let Some(interface) = interface else {
                 tracing::error!("the interface of {NAME} does not parse");
                 std::process::exit(1);

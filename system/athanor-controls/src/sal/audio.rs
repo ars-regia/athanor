@@ -228,7 +228,11 @@ impl Channel {
             }
         }
         let rows = rows(devices, default);
-        if !rows.iter().map(|row| &row.0).eq(self.shown.iter().map(|row| &row.0)) {
+        if !rows
+            .iter()
+            .map(|row| &row.0)
+            .eq(self.shown.iter().map(|row| &row.0))
+        {
             return true;
         }
         for ((_, button), (_, label, in_use)) in self.devices.iter().zip(&rows) {
@@ -895,7 +899,10 @@ mod tests {
 
     fn speakers_and_headset() -> AudioState {
         AudioState {
-            outputs: vec![device("speakers", 40.0, false), device("headset", 70.0, true)],
+            outputs: vec![
+                device("speakers", 40.0, false),
+                device("headset", 70.0, true),
+            ],
             inputs: vec![device("mic", 55.0, false)],
             default_output: Some("headset".into()),
             default_input: None,
@@ -986,7 +993,9 @@ mod tests {
             ui.set_focus(focus);
             assert_eq!(ui.focus(), focus);
             // A screen reader starts to speak: its voice is a new stream.
-            state.streams.push(stream(64, "speech-dispatcher-espeak-ng", 100.0, false));
+            state
+                .streams
+                .push(stream(64, "speech-dispatcher-espeak-ng", 100.0, false));
             publish(&page, state.clone());
             assert_eq!(page.turn(&mut ui), Turn::Updated);
             ui.layout();
@@ -997,7 +1006,11 @@ mod tests {
             assert_eq!(ui.focus(), focus, "and as it goes");
         }
         let rows = &page.ids.as_ref().expect("built").streams.rows;
-        assert_eq!(rows.len(), 2, "the row of the stream that left serves the next");
+        assert_eq!(
+            rows.len(),
+            2,
+            "the row of the stream that left serves the next"
+        );
         assert!(!ui.is_visible(rows[1].row));
 
         // A player that opens a new stream for its next track: the old one leaves as the new
@@ -1008,9 +1021,16 @@ mod tests {
         publish(&page, state);
         assert_eq!(page.turn(&mut ui), Turn::Updated);
         let rows = &page.ids.as_ref().expect("built").streams.rows;
-        assert!(!ui.is_visible(rows[0].row), "the row of the stream that left");
+        assert!(
+            !ui.is_visible(rows[0].row),
+            "the row of the stream that left"
+        );
         assert_ne!(ui.focus(), music);
-        assert_eq!(rows[1].index, Some(9), "the row hidden a turn before serves it");
+        assert_eq!(
+            rows[1].index,
+            Some(9),
+            "the row hidden a turn before serves it"
+        );
         assert!(ui.is_visible(rows[1].row));
     }
 
@@ -1031,7 +1051,10 @@ mod tests {
         state.streams.clear();
         publish(&page, state);
         assert_eq!(page.turn(&mut ui), Turn::Updated);
-        assert_eq!(page.ids.as_ref().expect("built").streams.rows[0].index, None);
+        assert_eq!(
+            page.ids.as_ref().expect("built").streams.rows[0].index,
+            None
+        );
         for event in [Event::Changed(slider), Event::Toggled(mute)] {
             assert!(!page.event(&mut ui, &event), "{event:?} is no one's");
         }
@@ -1066,7 +1089,9 @@ mod tests {
             old.set_focus(control);
             kept.push(page.focused(&old).expect("a control of the page"));
         }
-        state.streams.insert(0, stream(64, "speech-dispatcher-espeak-ng", 100.0, false));
+        state
+            .streams
+            .insert(0, stream(64, "speech-dispatcher-espeak-ng", 100.0, false));
         publish(&page, state);
         let mut new = Ui::new("Sound", Theme::default(), false);
         page.build(&mut new, Ui::ROOT, None, &Look::plain());
@@ -1119,12 +1144,19 @@ mod tests {
         ui.layout();
         let width = ui.widget(column).rect.w;
         for (_, row) in &ids.output.devices {
-            assert_eq!(ui.widget(*row).rect.w, width, "a device row across the page");
+            assert_eq!(
+                ui.widget(*row).rect.w,
+                width,
+                "a device row across the page"
+            );
         }
         let (first, last) = (ui.widget(media.previous).rect, ui.widget(media.next).rect);
         let media = ui.widget(media.column).rect;
         let middle = (first.x + last.x + last.w) / 2.0;
-        assert!((middle - (media.x + media.w / 2.0)).abs() < 0.5, "the controls centred");
+        assert!(
+            (middle - (media.x + media.w / 2.0)).abs() < 0.5,
+            "the controls centred"
+        );
     }
 
     /// The buttons act on the player, whatever it plays.
@@ -1171,14 +1203,21 @@ mod tests {
         let rect = |id| ui.widget(id).rect;
         let (output, input) = (rect(ids.output.section), rect(ids.input.section));
         let gap = input.y - (output.y + output.h);
-        assert_eq!(rect(media.column).y - (input.y + input.h), gap, "no room between");
+        assert_eq!(
+            rect(media.column).y - (input.y + input.h),
+            gap,
+            "no room between"
+        );
     }
 
     #[test]
     fn each_stream_has_its_volume_and_mute_and_a_new_one_takes_a_row_in_place() {
         let (mut page, mut received) = page();
         let mut state = AudioState {
-            streams: vec![stream(7, "Music", 60.0, false), stream(9, "Browser", 30.0, true)],
+            streams: vec![
+                stream(7, "Music", 60.0, false),
+                stream(9, "Browser", 30.0, true),
+            ],
             ..speakers_and_headset()
         };
         publish(&page, state.clone());
@@ -1194,7 +1233,9 @@ mod tests {
         assert!(ui.is_active(rows[1].mute));
         let (slider, mute) = (rows[0].slider, rows[1].mute);
 
-        let event = slider.and_then(|s| ui.set_value(s, 25.0)).expect("the slider moves");
+        let event = slider
+            .and_then(|s| ui.set_value(s, 25.0))
+            .expect("the slider moves");
         assert!(page.event(&mut ui, &event));
         assert_eq!(
             received.try_recv().ok(),
@@ -1262,7 +1303,10 @@ mod tests {
     #[test]
     fn the_page_shows_the_device_in_use_and_the_others_as_rows() {
         let (mut page, _) = page();
-        assert!(page.face().is_none(), "no device: the surface hides its button");
+        assert!(
+            page.face().is_none(),
+            "no device: the surface hides its button"
+        );
         publish(&page, speakers_and_headset());
         let mut ui = Ui::new("Sound", Theme::default(), false);
         page.build(&mut ui, Ui::ROOT, None, &Look::plain());
@@ -1276,8 +1320,16 @@ mod tests {
         assert_eq!(rows, ["SPEAKERS", "HEADSET, in use"]);
         assert!(ids.input.devices.is_empty(), "one input: no rows");
         assert_eq!(ids.input.slider.and_then(|s| ui.value(s)), Some(55.0));
-        assert!(ids.media.as_ref().is_some_and(|media| !ui.is_visible(media.column)), "no player");
-        assert_eq!(page.face().map(|f| f.icon), Some("audio-volume-muted-symbolic"));
+        assert!(
+            ids.media
+                .as_ref()
+                .is_some_and(|media| !ui.is_visible(media.column)),
+            "no player"
+        );
+        assert_eq!(
+            page.face().map(|f| f.icon),
+            Some("audio-volume-muted-symbolic")
+        );
 
         // A volume step changes the widgets; a device that leaves changes the rows.
         let mut state = speakers_and_headset();
@@ -1296,7 +1348,10 @@ mod tests {
     fn a_device_in_use_keeps_the_rows_and_a_device_that_moves_rebuilds_them() {
         let texts = |page: &Page, ui: &Ui| -> Vec<String> {
             let devices = page.ids.as_ref().map_or(&[][..], |ids| &ids.output.devices);
-            devices.iter().map(|(_, id)| label(ui, *id).to_owned()).collect()
+            devices
+                .iter()
+                .map(|(_, id)| label(ui, *id).to_owned())
+                .collect()
         };
         let build = |page: &mut Page| {
             let mut ui = Ui::new("Sound", Theme::default(), false);
@@ -1312,10 +1367,19 @@ mod tests {
         state.default_output = Some("speakers".into());
         state.outputs[1].label = "Headset".into();
         publish(&page, state.clone());
-        assert_eq!(page.turn(&mut ui), Turn::Updated, "only the rows' state changed");
+        assert_eq!(
+            page.turn(&mut ui),
+            Turn::Updated,
+            "only the rows' state changed"
+        );
         assert_eq!(texts(&page, &ui), ["SPEAKERS, in use", "Headset"]);
-        assert_eq!(page.ids.as_ref().map(|ids| ids.output.devices[1].1), headset);
-        let event = headset.and_then(|row| ui.activate(row)).expect("a row is clicked");
+        assert_eq!(
+            page.ids.as_ref().map(|ids| ids.output.devices[1].1),
+            headset
+        );
+        let event = headset
+            .and_then(|row| ui.activate(row))
+            .expect("a row is clicked");
         assert!(page.event(&mut ui, &event));
         assert!(matches!(
             received.try_recv(),
@@ -1351,7 +1415,11 @@ mod tests {
         let mut ui = Ui::new("Sound", Theme::default(), false);
         page.build(&mut ui, Ui::ROOT, None, &Look::plain());
         assert!(!page.changed(), "built on the last state");
-        assert_eq!(page.turn(&mut ui), Turn::Unchanged, "the bar woke before the follower ran");
+        assert_eq!(
+            page.turn(&mut ui),
+            Turn::Unchanged,
+            "the bar woke before the follower ran"
+        );
 
         state.default_output = Some("headset".into());
         publish(&page, state);
@@ -1381,10 +1449,13 @@ mod tests {
         let Some(ids) = &page.ids else {
             unreachable!("built");
         };
-        let (slider, mute, speakers) = (ids.output.slider, ids.output.mute, ids.output.devices[0].1);
+        let (slider, mute, speakers) =
+            (ids.output.slider, ids.output.mute, ids.output.devices[0].1);
         let note = ids.failure.note;
 
-        let event = slider.and_then(|s| ui.set_value(s, 25.0)).expect("the slider moves");
+        let event = slider
+            .and_then(|s| ui.set_value(s, 25.0))
+            .expect("the slider moves");
         assert!(page.event(&mut ui, &event));
         assert!(matches!(
             received.try_recv(),
@@ -1404,7 +1475,13 @@ mod tests {
         ));
 
         // The server refused: the switch goes back and the note shows.
-        publish(&page, AudioState { refused: 1, ..speakers_and_headset() });
+        publish(
+            &page,
+            AudioState {
+                refused: 1,
+                ..speakers_and_headset()
+            },
+        );
         assert_eq!(page.turn(&mut ui), Turn::Updated);
         assert!(ui.is_active(mute));
         assert!(ui.is_visible(note));

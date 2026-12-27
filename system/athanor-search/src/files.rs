@@ -57,11 +57,19 @@ pub struct Files {
 
 impl Files {
     pub fn new() -> Files {
-        Files { connection: RefCell::new(None), local: false, warned: Cell::new(false) }
+        Files {
+            connection: RefCell::new(None),
+            local: false,
+            warned: Cell::new(false),
+        }
     }
 
     pub fn with_connection(connection: tracker::SparqlConnection) -> Files {
-        Files { connection: RefCell::new(Some(connection)), local: true, warned: Cell::new(false) }
+        Files {
+            connection: RefCell::new(Some(connection)),
+            local: true,
+            warned: Cell::new(false),
+        }
     }
 
     /// The connection, after asking the bus on every search whether localsearch owns its
@@ -112,7 +120,13 @@ impl Files {
         self.search_within(DEADLINE, &query, usage, now).await
     }
 
-    async fn search_within(&self, deadline: Duration, query: &str, usage: &Usage, now: u64) -> Option<Answer> {
+    async fn search_within(
+        &self,
+        deadline: Duration,
+        query: &str,
+        usage: &Usage,
+        now: u64,
+    ) -> Option<Answer> {
         let work = async {
             let connection = self.connection().await?;
             // The progress question runs while the query does.
@@ -133,7 +147,10 @@ impl Files {
         };
         let (rows, indexing) = done?;
         match rows {
-            Ok(rows) => Some(Answer { hits: rows_to_hits(rows, query, &mut Ranker::new(query), usage, now), indexing }),
+            Ok(rows) => Some(Answer {
+                hits: rows_to_hits(rows, query, &mut Ranker::new(query), usage, now),
+                indexing,
+            }),
             Err(err) => {
                 self.lost(&err.to_string());
                 None
@@ -206,7 +223,10 @@ async fn name_has_owner(bus: Option<&gio::DBusConnection>) -> bool {
             1000,
         )
         .await;
-    matches!(reply.ok().and_then(|reply| reply.get::<(bool,)>()), Some((true,)))
+    matches!(
+        reply.ok().and_then(|reply| reply.get::<(bool,)>()),
+        Some((true,))
+    )
 }
 
 impl Default for Files {
@@ -220,14 +240,19 @@ fn bounded(value: Option<gio::glib::GString>, max: usize) -> Option<String> {
     value.map(|value| value.chars().take(max).collect())
 }
 
-async fn run(connection: &tracker::SparqlConnection, query: &str) -> Result<Vec<Row>, gio::glib::Error> {
+async fn run(
+    connection: &tracker::SparqlConnection,
+    query: &str,
+) -> Result<Vec<Row>, gio::glib::Error> {
     let statement = connection.query_statement(QUERY, None::<&gio::Cancellable>)?;
     statement.bind_string("name", query);
     statement.bind_string("match", query);
     let cursor = statement.execute_future().await?;
     let mut rows = Vec::new();
     while rows.len() < MAX_ROWS && cursor.next_future().await? {
-        let (Some(uri), Some(name)) = (cursor.string(0), cursor.string(1)) else { continue };
+        let (Some(uri), Some(name)) = (cursor.string(0), cursor.string(1)) else {
+            continue;
+        };
         if uri.len() > MAX_URI_BYTES {
             continue;
         }
@@ -245,7 +270,9 @@ async fn run(connection: &tracker::SparqlConnection, query: &str) -> Result<Vec<
 /// The miner reports progress below 1 while it indexes. A miner that does not answer is
 /// not indexing as far as the launcher can tell.
 async fn indexing() -> bool {
-    let Ok(bus) = gio::bus_get_future(gio::BusType::Session).await else { return false };
+    let Ok(bus) = gio::bus_get_future(gio::BusType::Session).await else {
+        return false;
+    };
     let reply = bus
         .call_future(
             Some(SERVICE),
@@ -272,12 +299,21 @@ fn is_file_uri(uri: &str) -> bool {
         w[0] == b'%'
             && matches!(u8::from_str_radix(std::str::from_utf8(&w[1..]).unwrap_or("zz"), 16), Ok(b) if b < 0x20 || b == 0x7f)
     });
-    uri.len() <= MAX_URI_BYTES && uri.starts_with("file:///") && !uri.chars().any(char::is_control) && !encoded_control
+    uri.len() <= MAX_URI_BYTES
+        && uri.starts_with("file:///")
+        && !uri.chars().any(char::is_control)
+        && !encoded_control
 }
 
 /// One row per file, its excerpt kept when it was also found by content; a name match
 /// ranks by LA3, a content-only match sits at the scattered tier.
-pub fn rows_to_hits(rows: Vec<Row>, query: &str, ranker: &mut Ranker, usage: &Usage, now: u64) -> Vec<Hit> {
+pub fn rows_to_hits(
+    rows: Vec<Row>,
+    query: &str,
+    ranker: &mut Ranker,
+    usage: &Usage,
+    now: u64,
+) -> Vec<Hit> {
     let mut merged: Vec<Row> = Vec::new();
     let mut seen: HashMap<String, usize> = HashMap::new();
     for row in rows {
@@ -314,7 +350,9 @@ pub fn rows_to_hits(rows: Vec<Row>, query: &str, ranker: &mut Ranker, usage: &Us
                 tier,
                 score: score.saturating_add(bonus),
                 learned,
-                action: Action::Open { uri: row.uri.clone() },
+                action: Action::Open {
+                    uri: row.uri.clone(),
+                },
                 key: row.uri,
             }
         })
@@ -327,7 +365,10 @@ pub fn rows_to_hits(rows: Vec<Row>, query: &str, ranker: &mut Ranker, usage: &Us
 
 /// The parent folder, with the home directory shown as `~`.
 fn folder(uri: &str) -> String {
-    let Some(parent) = gio::File::for_uri(uri).parent().and_then(|parent| parent.path()) else {
+    let Some(parent) = gio::File::for_uri(uri)
+        .parent()
+        .and_then(|parent| parent.path())
+    else {
         return String::new();
     };
     let home = gio::glib::home_dir();
@@ -344,7 +385,12 @@ mod tests {
     use super::*;
 
     fn row(uri: &str, name: &str, snippet: Option<&str>) -> Row {
-        Row { uri: uri.into(), name: name.into(), snippet: snippet.map(Into::into), modified: None }
+        Row {
+            uri: uri.into(),
+            name: name.into(),
+            snippet: snippet.map(Into::into),
+            modified: None,
+        }
     }
 
     #[test]
@@ -352,7 +398,11 @@ mod tests {
         let hits = rows_to_hits(
             vec![
                 row("file:///h/Relazione_Q3.odt", "Relazione_Q3.odt", None),
-                row("file:///h/Relazione_Q3.odt", "Relazione_Q3.odt", Some("la relazione finale")),
+                row(
+                    "file:///h/Relazione_Q3.odt",
+                    "Relazione_Q3.odt",
+                    Some("la relazione finale"),
+                ),
             ],
             "rel",
             &mut Ranker::new("rel"),
@@ -361,7 +411,12 @@ mod tests {
         );
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].subtitle, "la relazione finale");
-        assert_eq!(hits[0].action, Action::Open { uri: "file:///h/Relazione_Q3.odt".into() });
+        assert_eq!(
+            hits[0].action,
+            Action::Open {
+                uri: "file:///h/Relazione_Q3.odt".into()
+            }
+        );
         assert_eq!(hits[0].key, "file:///h/Relazione_Q3.odt");
     }
 
@@ -369,7 +424,11 @@ mod tests {
     fn a_content_match_ranks_below_a_name_match() {
         let hits = rows_to_hits(
             vec![
-                row("file:///h/verbale.pdf", "verbale.pdf", Some("la relazione finale")),
+                row(
+                    "file:///h/verbale.pdf",
+                    "verbale.pdf",
+                    Some("la relazione finale"),
+                ),
                 row("file:///h/Relazione_Q3.odt", "Relazione_Q3.odt", None),
             ],
             "rel",
@@ -386,7 +445,11 @@ mod tests {
     #[test]
     fn names_and_excerpts_are_plain_text_and_bounded() {
         let hits = rows_to_hits(
-            vec![row("file:///h/x", "Evil\u{202e}fdp.exe", Some(&"word ".repeat(1000)))],
+            vec![row(
+                "file:///h/x",
+                "Evil\u{202e}fdp.exe",
+                Some(&"word ".repeat(1000)),
+            )],
             "evil",
             &mut Ranker::new("evil"),
             &Usage::default(),
@@ -398,15 +461,34 @@ mod tests {
 
     #[test]
     fn at_most_twenty_files() {
-        let rows = (0..40).map(|i| row(&format!("file:///h/rel{i}"), &format!("rel{i}"), None)).collect();
-        assert_eq!(rows_to_hits(rows, "rel", &mut Ranker::new("rel"), &Usage::default(), 0).len(), MAX_HITS);
+        let rows = (0..40)
+            .map(|i| row(&format!("file:///h/rel{i}"), &format!("rel{i}"), None))
+            .collect();
+        assert_eq!(
+            rows_to_hits(rows, "rel", &mut Ranker::new("rel"), &Usage::default(), 0).len(),
+            MAX_HITS
+        );
     }
 
     #[test]
     fn the_best_name_match_survives_the_cut_even_when_older() {
-        let mut rows: Vec<Row> = (0..30).map(|i| row(&format!("file:///h/n{i}"), &format!("notes{i}"), Some("la relazione"))).collect();
+        let mut rows: Vec<Row> = (0..30)
+            .map(|i| {
+                row(
+                    &format!("file:///h/n{i}"),
+                    &format!("notes{i}"),
+                    Some("la relazione"),
+                )
+            })
+            .collect();
         rows.push(row("file:///h/Relazione", "Relazione", None));
-        let hits = rows_to_hits(rows, "relazione", &mut Ranker::new("relazione"), &Usage::default(), 0);
+        let hits = rows_to_hits(
+            rows,
+            "relazione",
+            &mut Ranker::new("relazione"),
+            &Usage::default(),
+            0,
+        );
         assert_eq!(hits.len(), MAX_HITS);
         assert_eq!(hits[0].title, "Relazione");
     }
@@ -436,7 +518,10 @@ mod tests {
             .with_thread_default(|| {
                 context.block_on(async {
                     let started = std::time::Instant::now();
-                    assert!(Files::new().search("rel", &Usage::default(), 0).await.is_none());
+                    assert!(Files::new()
+                        .search("rel", &Usage::default(), 0)
+                        .await
+                        .is_none());
                     assert!(started.elapsed() < Duration::from_secs(3));
                 })
             })
@@ -451,7 +536,8 @@ mod tests {
         context
             .with_thread_default(|| {
                 context.block_on(async {
-                    let ontology = tracker::functions::sparql_get_ontology_nepomuk().expect("ontology");
+                    let ontology =
+                        tracker::functions::sparql_get_ontology_nepomuk().expect("ontology");
                     let connection = tracker::SparqlConnection::new(
                         tracker::SparqlConnectionFlags::NONE,
                         None::<&gio::File>,
@@ -490,12 +576,16 @@ mod tests {
             &Usage::default(),
             0,
         );
-        assert_eq!(hits.iter().map(|h| h.title.as_str()).collect::<Vec<_>>(), ["rel-ok"]);
+        assert_eq!(
+            hits.iter().map(|h| h.title.as_str()).collect::<Vec<_>>(),
+            ["rel-ok"]
+        );
     }
 
     #[test]
     fn the_query_runs_against_a_nepomuk_store() {
-        let ontology = tracker::functions::sparql_get_ontology_nepomuk().expect("the Nepomuk ontology ships with tinysparql");
+        let ontology = tracker::functions::sparql_get_ontology_nepomuk()
+            .expect("the Nepomuk ontology ships with tinysparql");
         let connection = tracker::SparqlConnection::new(
             tracker::SparqlConnectionFlags::NONE,
             None::<&gio::File>,
@@ -509,9 +599,15 @@ mod tests {
                 context.block_on(async {
                     connection.update_future(FIXTURE).await.expect("fixture");
                     let files = Files::with_connection(connection.clone());
-                    let answer = files.search("rel", &Usage::default(), 0).await.expect("an answer");
+                    let answer = files
+                        .search("rel", &Usage::default(), 0)
+                        .await
+                        .expect("an answer");
                     let names: Vec<_> = answer.hits.iter().map(|h| h.title.as_str()).collect();
-                    assert!(names.contains(&"Relazione_Q3.odt") && names.contains(&"verbale.pdf"), "{names:?}");
+                    assert!(
+                        names.contains(&"Relazione_Q3.odt") && names.contains(&"verbale.pdf"),
+                        "{names:?}"
+                    );
                     assert!(!answer.indexing);
                 })
             })
@@ -522,7 +618,8 @@ mod tests {
     /// file name into an error, and a name is found without its accents.
     #[test]
     fn a_name_is_found_as_it_is_typed() {
-        let ontology = tracker::functions::sparql_get_ontology_nepomuk().expect("the Nepomuk ontology ships with tinysparql");
+        let ontology = tracker::functions::sparql_get_ontology_nepomuk()
+            .expect("the Nepomuk ontology ships with tinysparql");
         let connection = tracker::SparqlConnection::new(
             tracker::SparqlConnectionFlags::NONE,
             None::<&gio::File>,
@@ -550,9 +647,16 @@ mod tests {
                         let files = Files::with_connection(connection.clone());
                         let found = files.search(query, &Usage::default(), 0).await;
                         let names = found.map(|answer| {
-                            answer.hits.into_iter().map(|hit| hit.title).collect::<Vec<_>>()
+                            answer
+                                .hits
+                                .into_iter()
+                                .map(|hit| hit.title)
+                                .collect::<Vec<_>>()
                         });
-                        if !names.as_ref().is_some_and(|names| names.iter().any(|n| n == name)) {
+                        if !names
+                            .as_ref()
+                            .is_some_and(|names| names.iter().any(|n| n == name))
+                        {
                             failed.push(format!("{query:?}: {names:?}"));
                         }
                     }

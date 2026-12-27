@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
-use wayland_client::protocol::{wl_buffer, wl_shm, wl_shm_pool};
 use wayland_client::globals::GlobalList;
+use wayland_client::protocol::{wl_buffer, wl_shm, wl_shm_pool};
 use wayland_client::{delegate_noop, Connection, Dispatch, Proxy, QueueHandle, WEnum};
 use wayland_protocols::ext::image_capture_source::v1::client::{
     ext_foreign_toplevel_image_capture_source_manager_v1::ExtForeignToplevelImageCaptureSourceManagerV1,
@@ -204,7 +204,12 @@ fn shm_file(len: u32, dir: Option<&Path>) -> std::io::Result<File> {
     let path = dir.join(format!("capture-{}", unit::random()));
     // Shared memory, not state: a new file, unlinked at once.
     // nosemgrep: state-write-outside-atomic
-    let file = OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&path)?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)?;
     std::fs::remove_file(&path)?;
     file.set_len(u64::from(len))?;
     Ok(file)
@@ -294,10 +299,16 @@ impl Client {
         let (source, manager) = {
             let mut state = self.inner.state.borrow_mut();
             let state = &mut *state;
-            let toplevel = state.toplevels.get(&window).ok_or(Error::NoWindow)?.ext.clone();
+            let toplevel = state
+                .toplevels
+                .get(&window)
+                .ok_or(Error::NoWindow)?
+                .ext
+                .clone();
             let (registry, qh) = (&self.inner.registry, &self.inner.qh);
-            let sources = bound(&mut state.globals.capture.sources, registry, qh, 1..=1)
-                .ok_or(Error::Unavailable("ext_foreign_toplevel_image_capture_source_manager_v1"))?;
+            let sources = bound(&mut state.globals.capture.sources, registry, qh, 1..=1).ok_or(
+                Error::Unavailable("ext_foreign_toplevel_image_capture_source_manager_v1"),
+            )?;
             let manager = copy_manager(state, registry, qh)?;
             (sources.create_source(&toplevel, qh, ()), manager)
         };
@@ -370,12 +381,16 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, u64> for State {
     ) {
         let shm = state.globals.shm.clone();
         let dir = state.globals.capture.dir.clone();
-        let Some(pending) = state.captures.get_mut(id) else { return };
+        let Some(pending) = state.captures.get_mut(id) else {
+            return;
+        };
         match event {
             ext_image_copy_capture_session_v1::Event::BufferSize { width, height } => {
                 pending.size = Some((width, height));
             }
-            ext_image_copy_capture_session_v1::Event::ShmFormat { format: WEnum::Value(format) } => {
+            ext_image_copy_capture_session_v1::Event::ShmFormat {
+                format: WEnum::Value(format),
+            } => {
                 if rank(format) > pending.format.map_or(0, rank) {
                     pending.format = Some(format);
                 }
@@ -384,8 +399,12 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, u64> for State {
                 if pending.frame.is_some() {
                     return;
                 }
-                let (Some((width, height)), Some(format), Some(shm)) = (pending.size, pending.format, shm) else {
-                    pending.finish(Err(Error::Capture("no shared-memory format a picture can hold")));
+                let (Some((width, height)), Some(format), Some(shm)) =
+                    (pending.size, pending.format, shm)
+                else {
+                    pending.finish(Err(Error::Capture(
+                        "no shared-memory format a picture can hold",
+                    )));
                     return;
                 };
                 let Some((stride, len)) = layout(width, height) else {
@@ -402,13 +421,29 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, u64> for State {
                 };
                 // `layout` bounds every value below i32::MAX.
                 let pool = shm.create_pool(file.as_fd(), len as i32, qh, ());
-                let buffer = pool.create_buffer(0, width as i32, height as i32, stride as i32, format, qh, ());
+                let buffer = pool.create_buffer(
+                    0,
+                    width as i32,
+                    height as i32,
+                    stride as i32,
+                    format,
+                    qh,
+                    (),
+                );
                 let frame = session.create_frame(qh, *id);
                 frame.attach_buffer(&buffer);
                 frame.damage_buffer(0, 0, width as i32, height as i32);
                 frame.capture();
                 pending.frame = Some(frame);
-                pending.buffer = Some(Shm { file, pool, buffer, width, height, stride, len });
+                pending.buffer = Some(Shm {
+                    file,
+                    pool,
+                    buffer,
+                    width,
+                    height,
+                    stride,
+                    len,
+                });
             }
             ext_image_copy_capture_session_v1::Event::Stopped => {
                 pending.finish(Err(Error::Capture("the window or the output went away")));
@@ -427,7 +462,9 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, u64> for State {
         _: &Connection,
         _: &QueueHandle<State>,
     ) {
-        let Some(pending) = state.captures.get_mut(id) else { return };
+        let Some(pending) = state.captures.get_mut(id) else {
+            return;
+        };
         match event {
             ext_image_copy_capture_frame_v1::Event::Ready => {
                 let result = match (&pending.buffer, pending.format.and_then(pixel_format)) {
@@ -496,7 +533,10 @@ mod tests {
         client.watch_windows().expect("watch the windows");
         let bound = bound.lock().expect("lock").clone();
         assert!(bound.iter().any(|i| i == TOPLEVEL_LIST), "{bound:?}");
-        assert!(!OFFERED[1..].iter().any(|c| bound.iter().any(|i| i == c)), "{bound:?}");
+        assert!(
+            !OFFERED[1..].iter().any(|c| bound.iter().any(|i| i == c)),
+            "{bound:?}"
+        );
         drop(client);
     }
 
@@ -510,12 +550,22 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (connection, client, bound) = connect(OFFERED);
         client.watch_windows().expect("watch the windows");
-        let window = *client.inner.state.borrow().toplevels.keys().next().expect("a window");
+        let window = *client
+            .inner
+            .state
+            .borrow()
+            .toplevels
+            .keys()
+            .next()
+            .expect("a window");
         let mut context = std::task::Context::from_waker(std::task::Waker::noop());
         for _ in 0..2 {
             let mut capture = std::pin::pin!(client.capture_pixels(window));
             let answer = std::future::Future::poll(capture.as_mut(), &mut context);
-            assert!(matches!(answer, Poll::Ready(Err(Error::Unavailable("wl_shm")))), "{answer:?}");
+            assert!(
+                matches!(answer, Poll::Ready(Err(Error::Unavailable("wl_shm")))),
+                "{answer:?}"
+            );
         }
         for _ in 0..2 {
             client.window_actions().minimize(window).expect("minimize");
@@ -550,12 +600,20 @@ mod tests {
         ]);
         connection.roundtrip().expect("roundtrip");
         let at_connection = bound.lock().expect("lock").clone();
-        assert!(!OUTPUT_GLOBALS.iter().any(|g| at_connection.iter().any(|i| i == g)), "{at_connection:?}");
+        assert!(
+            !OUTPUT_GLOBALS
+                .iter()
+                .any(|g| at_connection.iter().any(|i| i == g)),
+            "{at_connection:?}"
+        );
         let mut context = std::task::Context::from_waker(std::task::Waker::noop());
         for _ in 0..2 {
             let mut capture = std::pin::pin!(client.capture_outputs());
             let answer = std::future::Future::poll(capture.as_mut(), &mut context);
-            assert!(matches!(answer, Poll::Ready(Err(Error::Unavailable("wl_shm")))), "{answer:?}");
+            assert!(
+                matches!(answer, Poll::Ready(Err(Error::Unavailable("wl_shm")))),
+                "{answer:?}"
+            );
         }
         connection.roundtrip().expect("roundtrip");
         let bound = bound.lock().expect("lock").clone();
@@ -564,11 +622,17 @@ mod tests {
         }
         drop(client);
 
-        let (_connection, client, _bound) = connect(&["wl_output", "ext_image_copy_capture_manager_v1"]);
+        let (_connection, client, _bound) =
+            connect(&["wl_output", "ext_image_copy_capture_manager_v1"]);
         let mut capture = std::pin::pin!(client.capture_outputs());
         let answer = std::future::Future::poll(capture.as_mut(), &mut context);
         assert!(
-            matches!(answer, Poll::Ready(Err(Error::Unavailable("ext_output_image_capture_source_manager_v1")))),
+            matches!(
+                answer,
+                Poll::Ready(Err(Error::Unavailable(
+                    "ext_output_image_capture_source_manager_v1"
+                )))
+            ),
             "{answer:?}"
         );
     }
@@ -578,11 +642,22 @@ mod tests {
         assert!(rank(wl_shm::Format::Argb8888) > rank(wl_shm::Format::Xrgb8888));
         assert!(rank(wl_shm::Format::Abgr8888) > rank(wl_shm::Format::Xbgr8888));
         assert_eq!(rank(wl_shm::Format::Rgb565), 0);
-        assert_eq!(pixel_format(wl_shm::Format::Argb8888), Some(PixelFormat::Argb8888));
+        assert_eq!(
+            pixel_format(wl_shm::Format::Argb8888),
+            Some(PixelFormat::Argb8888)
+        );
         assert_eq!(pixel_format(wl_shm::Format::Rgb565), None);
         // Every format ranked is one a picture holds.
-        for format in [wl_shm::Format::Argb8888, wl_shm::Format::Xrgb8888, wl_shm::Format::Abgr8888, wl_shm::Format::Xbgr8888] {
-            assert!(rank(format) > 0 && pixel_format(format).is_some(), "{format:?}");
+        for format in [
+            wl_shm::Format::Argb8888,
+            wl_shm::Format::Xrgb8888,
+            wl_shm::Format::Abgr8888,
+            wl_shm::Format::Xbgr8888,
+        ] {
+            assert!(
+                rank(format) > 0 && pixel_format(format).is_some(),
+                "{format:?}"
+            );
         }
     }
 

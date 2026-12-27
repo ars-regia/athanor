@@ -8,8 +8,8 @@ use std::os::fd::OwnedFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::rc::Rc;
 
-use gio::prelude::InputStreamExtManual;
 use gio::glib;
+use gio::prelude::InputStreamExtManual;
 
 use athanor_control_center::rfkill::{self, Event, Radios, EVENT_SIZE};
 
@@ -63,10 +63,17 @@ impl Rfkill {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             loop {
-                let bytes = match stream.read_future([0u8; EVENT_SIZE], glib::Priority::DEFAULT).await {
+                let bytes = match stream
+                    .read_future([0u8; EVENT_SIZE], glib::Priority::DEFAULT)
+                    .await
+                {
                     Ok((bytes, EVENT_SIZE)) => bytes,
                     Ok((_, read)) => {
-                        tracing::warn!(read, "a short read from {}; the tile stops following it", crate::RFKILL);
+                        tracing::warn!(
+                            read,
+                            "a short read from {}; the tile stops following it",
+                            crate::RFKILL
+                        );
                         return;
                     }
                     Err((_, err)) => {

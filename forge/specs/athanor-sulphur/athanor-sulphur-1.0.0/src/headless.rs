@@ -3,11 +3,11 @@
 //! GLES, and offers linux-dmabuf with its feedback and linux-drm-syncobj-v1 when the node can
 //! wait on a syncobj; without one, Pixman draws them on the CPU, which needs no device at all.
 
+use crate::a11y::Look;
 use crate::background_effect::Blurs;
 use crate::capture::{Pointer, Target};
-use crate::lock::Lock;
 use crate::input_method::PlacedPopup;
-use crate::a11y::Look;
+use crate::lock::Lock;
 use crate::look::{FilterElement, Filters};
 use crate::marks::Marks;
 use crate::output_management::{set_can_sync, Step};
@@ -763,8 +763,14 @@ mod tests {
         // The period as `udev.rs` computes it from the mode's refresh in mHz.
         let period = |refresh: i32| Some(Duration::from_secs_f64(1_000.0 / f64::from(refresh)));
         let slow = period(59_934).expect("a period");
-        assert!(!over_two_frames(slow * 2, Some(slow)), "two VBlanks at 59.934 Hz");
-        assert!(over_two_frames(slow * 3, Some(slow)), "three VBlanks at 59.934 Hz");
+        assert!(
+            !over_two_frames(slow * 2, Some(slow)),
+            "two VBlanks at 59.934 Hz"
+        );
+        assert!(
+            over_two_frames(slow * 3, Some(slow)),
+            "three VBlanks at 59.934 Hz"
+        );
         assert!(
             !over_two_frames(Duration::from_micros(33_400), period(60_000)),
             "two VBlanks at 60 Hz"
@@ -773,6 +779,9 @@ mod tests {
             over_two_frames(Duration::from_millis(21), period(144_000)),
             "three VBlanks at 144 Hz"
         );
-        assert!(!over_two_frames(Duration::from_secs(1), None), "on no output");
+        assert!(
+            !over_two_frames(Duration::from_secs(1), None),
+            "on no output"
+        );
     }
 }

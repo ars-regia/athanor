@@ -40,8 +40,7 @@ impl FakeTimedated {
 
 /// logind and timedated on `bus`, under their names.
 async fn system_services(bus: &Bus) -> Connection {
-    bus
-        .builder()
+    bus.builder()
         .serve_at("/org/freedesktop/login1", FakeLogind)
         .serve_at(
             "/org/freedesktop/timedate1",
@@ -137,7 +136,10 @@ async fn a_schedule_written_while_running_is_in_effect_within_a_second() {
     .expect("write");
     let deadline = std::time::Instant::now() + Duration::from_secs(1);
     while !dnd().await {
-        assert!(std::time::Instant::now() < deadline, "not in effect within a second");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "not in effect within a second"
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }

@@ -99,7 +99,13 @@ mod tests {
         let asked: Vec<_> = Action::ALL.into_iter().map(Action::osd_method).collect();
         assert_eq!(
             asked,
-            [None, Some("AskLogOut"), None, Some("AskRestart"), Some("AskPowerOff")]
+            [
+                None,
+                Some("AskLogOut"),
+                None,
+                Some("AskRestart"),
+                Some("AskPowerOff")
+            ]
         );
         for function in ["fn ask_log_out(", "fn ask_restart(", "fn ask_power_off("] {
             assert!(served.contains(function), "{function}");

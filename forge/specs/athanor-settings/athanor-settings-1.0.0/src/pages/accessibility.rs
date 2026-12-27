@@ -6,7 +6,6 @@
 //! #2134). High contrast goes through the apply function of doc_visual_language.md VL4, as the
 //! bar's row does, so that the compositor's outline follows it.
 
-
 use athanor_sal::{Event, Kind, Ui, WidgetId};
 use athanor_settings_core::writes::{handle, Value, KEY_DELAY};
 use athanor_style::appearance;

@@ -110,7 +110,10 @@ fn follow_filter(client: &Rc<Client>) -> Option<gio::Settings> {
         );
         return None;
     };
-    a11y_filter::migrate(&keys, athanor_sulphur_client::accessibility::cosmic_screen_filter);
+    a11y_filter::migrate(
+        &keys,
+        athanor_sulphur_client::accessibility::cosmic_screen_filter,
+    );
     let weak = Rc::downgrade(client);
     a11y_filter::follow(&keys, move |inverted, filter| {
         let sent = weak
@@ -295,9 +298,7 @@ impl Module for AccessModule {
             .as_ref()
             .and_then(|client| client.accessibility());
         if widget == widgets.high_contrast {
-            if let Err(err) =
-                appearance::apply(|choice| choice.high_contrast = on, theme::write)
-            {
+            if let Err(err) = appearance::apply(|choice| choice.high_contrast = on, theme::write) {
                 tracing::error!(error = %err, "cannot switch high contrast");
                 ui.set_active(widget, Appearance::read().high_contrast);
             }
@@ -333,12 +334,16 @@ impl Module for AccessModule {
             // each sends the other's state.
             if let Some((inverted, filter)) = widgets.screen_filter(ui) {
                 let client = self.client.as_ref();
-                let sent =
-                    a11y_filter::switch(self.filter_keys.as_ref(), inverted, filter, |on, filter| {
+                let sent = a11y_filter::switch(
+                    self.filter_keys.as_ref(),
+                    inverted,
+                    filter,
+                    |on, filter| {
                         client
                             .map_or(Ok(()), |client| client.set_screen_filter(on, filter))
                             .map_err(|err| err.to_string())
-                    });
+                    },
+                );
                 if let Err(err) = sent {
                     tracing::error!(error = %err, "cannot change the screen filter");
                     if let Some(state) = compositor {

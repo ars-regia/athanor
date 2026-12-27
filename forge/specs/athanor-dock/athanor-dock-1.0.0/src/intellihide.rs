@@ -109,13 +109,25 @@ mod tests {
         let (mut hide, mut reveal) = (Intellihide::default(), AutoHide::default());
         assert!(hide.answer(true), "a window covers it: hidden");
         assert_eq!(reveal.feed(Event::PointerIn), Timer::Start(REVEAL_DELAY));
-        assert!(!hide.revealed(reveal.shown()), "a pass over the strip shows nothing");
+        assert!(
+            !hide.revealed(reveal.shown()),
+            "a pass over the strip shows nothing"
+        );
         reveal.feed(Event::Timer);
-        assert!(hide.revealed(reveal.shown()) && hide.shown(), "after the rest it shows");
+        assert!(
+            hide.revealed(reveal.shown()) && hide.shown(),
+            "after the rest it shows"
+        );
         assert_eq!(reveal.feed(Event::PointerOut), Timer::Start(HIDE_DELAY));
-        assert!(!hide.revealed(reveal.shown()), "it stays for the delay after the pointer left");
+        assert!(
+            !hide.revealed(reveal.shown()),
+            "it stays for the delay after the pointer left"
+        );
         reveal.feed(Event::Timer);
-        assert!(hide.revealed(reveal.shown()) && !hide.shown(), "then it hides, still covered");
+        assert!(
+            hide.revealed(reveal.shown()) && !hide.shown(),
+            "then it hides, still covered"
+        );
 
         // Back on it before the delay runs out, it stays.
         reveal.feed(Event::PointerIn);
@@ -123,7 +135,10 @@ mod tests {
         hide.revealed(reveal.shown());
         reveal.feed(Event::PointerOut);
         assert_eq!(reveal.feed(Event::PointerIn), Timer::Cancel);
-        assert!(!hide.revealed(reveal.shown()) && hide.shown(), "kept while the pointer is on it");
+        assert!(
+            !hide.revealed(reveal.shown()) && hide.shown(),
+            "kept while the pointer is on it"
+        );
     }
 
     #[test]
@@ -131,7 +146,10 @@ mod tests {
         // Nothing but an answer moves it, so no time without input can hide it.
         let mut hide = Intellihide::default();
         assert!(hide.shown(), "drawn before the first answer");
-        assert!(!hide.answer(false), "the first answer, none, changes nothing");
+        assert!(
+            !hide.answer(false),
+            "the first answer, none, changes nothing"
+        );
         assert!(hide.shown());
     }
 
@@ -149,9 +167,15 @@ mod tests {
         // Locked, the compositor sends nothing: the state is the one before the lock.
         let mut hide = Intellihide::default();
         hide.answer(true);
-        assert!(!hide.answer(true), "unlocked under the same window: no fade");
+        assert!(
+            !hide.answer(true),
+            "unlocked under the same window: no fade"
+        );
         assert!(!hide.shown());
-        assert!(hide.answer(false), "the window left while locked: shown at unlock");
+        assert!(
+            hide.answer(false),
+            "the window left while locked: shown at unlock"
+        );
         assert!(hide.shown());
     }
 
@@ -162,8 +186,14 @@ mod tests {
         hide.answer(true);
         assert!(hide.keyboard(true), "the keyboard came: the dock fades in");
         assert!(hide.shown());
-        assert!(!hide.answer(true), "an answer while it holds the keyboard hides nothing");
-        assert!(hide.keyboard(false), "the keyboard left under the window: it fades out");
+        assert!(
+            !hide.answer(true),
+            "an answer while it holds the keyboard hides nothing"
+        );
+        assert!(
+            hide.keyboard(false),
+            "the keyboard left under the window: it fades out"
+        );
         assert!(!hide.shown());
     }
 
@@ -173,9 +203,15 @@ mod tests {
         hide.answer(true);
         hide.keyboard(true);
         assert!(!hide.menu(true));
-        assert!(!hide.keyboard(false), "the keyboard went to the menu: the dock stays");
+        assert!(
+            !hide.keyboard(false),
+            "the keyboard went to the menu: the dock stays"
+        );
         assert!(hide.shown());
-        assert!(hide.menu(false), "the menu closed elsewhere: the dock fades out");
+        assert!(
+            hide.menu(false),
+            "the menu closed elsewhere: the dock fades out"
+        );
         assert!(!hide.shown());
     }
 
@@ -196,7 +232,10 @@ mod tests {
     fn the_keyboard_on_a_shown_dock_changes_nothing() {
         let mut hide = Intellihide::default();
         assert!(!hide.keyboard(true));
-        assert!(!hide.answer(true), "covered while it holds the keyboard: it stays");
+        assert!(
+            !hide.answer(true),
+            "covered while it holds the keyboard: it stays"
+        );
         assert!(hide.shown());
         assert!(hide.keyboard(false), "and hides once the keyboard leaves");
     }

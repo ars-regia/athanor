@@ -103,7 +103,11 @@ mod tests {
             ui.layout();
             assert_eq!(ui.widget(panel).rect.w, 380.0, "a group fills by default");
             assert_eq!(ui.set_align(panel, [Align::End, Align::End]), Some(true));
-            assert_eq!(ui.set_align(panel, [Align::End, Align::End]), Some(false), "unchanged");
+            assert_eq!(
+                ui.set_align(panel, [Align::End, Align::End]),
+                Some(false),
+                "unchanged"
+            );
             ui.layout();
             let r = ui.widget(panel).rect;
             assert!(r.w < 380.0, "its own width");
@@ -113,7 +117,10 @@ mod tests {
             } else {
                 assert_eq!(r.x + r.w, 390.0);
             }
-            assert_eq!(ui.set_align(panel, [Align::Start, Align::Start]), Some(true));
+            assert_eq!(
+                ui.set_align(panel, [Align::Start, Align::Start]),
+                Some(true)
+            );
             ui.layout();
             let r = ui.widget(panel).rect;
             assert_eq!(r.y, 10.0);
@@ -132,14 +139,22 @@ mod tests {
         let island = ui.island(Ui::ROOT, true, [0.0; 4]);
         ui.add(island, Kind::Button("Wi-Fi".into()));
         ui.layout();
-        assert_eq!(ui.widget(island).rect.h, 280.0, "an island fills by default");
+        assert_eq!(
+            ui.widget(island).rect.h,
+            280.0,
+            "an island fills by default"
+        );
         for along in [Align::Start, Align::End] {
             assert_eq!(ui.set_align(island, [Align::End, along]), Some(true));
             ui.layout();
             let r = ui.widget(island).rect;
             assert!(r.h < 280.0, "{along:?}: its own height");
             assert_eq!(r.x + r.w, 390.0, "{along:?}");
-            let y = if along == Align::End { 290.0 - r.h } else { 10.0 };
+            let y = if along == Align::End {
+                290.0 - r.h
+            } else {
+                10.0
+            };
             assert_eq!(r.y, y, "{along:?}");
         }
     }
@@ -154,7 +169,11 @@ mod tests {
             let end = ui.add(alert, Kind::Button("Dismiss".into()));
             assert_eq!(ui.set_align(end, [Align::End, Align::Fill]), Some(true));
             ui.layout();
-            let (a, t, e) = (ui.widget(alert).rect, ui.widget(text).rect, ui.widget(end).rect);
+            let (a, t, e) = (
+                ui.widget(alert).rect,
+                ui.widget(text).rect,
+                ui.widget(end).rect,
+            );
             assert_eq!(e.y, t.y + t.h, "in order");
             assert!(e.w < a.w, "its own width");
             if rtl {
@@ -185,7 +204,10 @@ mod tests {
             assert_eq!(i.w, 200.0);
             let right = if rtl { i.x == 10.0 } else { i.x + i.w == 390.0 };
             assert!(right, "still at its end edge");
-            assert!(r.w > row_natural && r.x >= i.x && r.x + r.w <= i.x + i.w, "a row fills it");
+            assert!(
+                r.w > row_natural && r.x >= i.x && r.x + r.w <= i.x + i.w,
+                "a row fills it"
+            );
             // Less than its content needs changes nothing; no width is no least width.
             for width in [1.0, -5.0, f32::NAN, f32::INFINITY] {
                 ui.set_min_width(island, width);
@@ -206,7 +228,10 @@ mod tests {
         let again = ui.add(group, Kind::Button("Connect".into()));
         assert_ne!(again, button, "the slot's next widget");
         ui.layout();
-        assert!(ui.widget(again).rect.w < 400.0, "the slot's next widget is untouched");
+        assert!(
+            ui.widget(again).rect.w < 400.0,
+            "the slot's next widget is untouched"
+        );
     }
 
     #[test]
@@ -249,17 +274,26 @@ mod tests {
     }
 
     #[test]
-    fn only_a_column_or_a_group_reads_the_alignment_and_never_a_pictures() -> Result<(), crate::render::Error> {
+    fn only_a_column_or_a_group_reads_the_alignment_and_never_a_pictures(
+    ) -> Result<(), crate::render::Error> {
         let mut ui = Ui::new("Align", theme(), false);
         ui.add_title_bar();
         (ui.min_width, ui.min_height) = (400.0, 300.0);
-        let picture = ui.picture(Ui::ROOT, crate::Image::from_rgba8(1, 1, vec![0, 0, 0, 255])?, "");
+        let picture = ui.picture(
+            Ui::ROOT,
+            crate::Image::from_rgba8(1, 1, vec![0, 0, 0, 255])?,
+            "",
+        );
         let row = ui.add(Ui::ROOT, Kind::Row);
         let in_row = ui.add(row, Kind::Button("Cell".into()));
         let group = ui.add(Ui::ROOT, Kind::Group("Group".into()));
         let in_group = ui.add(group, Kind::Button("Item".into()));
         let ignored = [Align::End, Align::End];
-        assert_eq!(ui.set_align(Ui::ROOT, ignored), None, "the root has no column");
+        assert_eq!(
+            ui.set_align(Ui::ROOT, ignored),
+            None,
+            "the root has no column"
+        );
         assert_eq!(ui.set_align(picture, ignored), None, "a picture");
         assert_eq!(ui.set_align(in_row, ignored), None, "a row ignores it");
         let Some(bar) = ui.widget(Ui::ROOT).children.first().copied() else {
@@ -267,7 +301,11 @@ mod tests {
         };
         assert_eq!(ui.set_align(bar, ignored), None, "the title bar");
         assert_eq!(ui.set_align(in_group, ignored), Some(true));
-        assert_eq!(ui.set_align(row, ignored), Some(true), "the root is a column");
+        assert_eq!(
+            ui.set_align(row, ignored),
+            Some(true),
+            "the root is a column"
+        );
         ui.layout();
         let r = ui.widget(picture).rect;
         assert_eq!(r.w, 380.0, "a picture still fills its column");
@@ -298,7 +336,11 @@ mod tests {
         let done = ui.add(Ui::ROOT, Kind::Button("Done".into()));
         assert_eq!(ui.set_align(done, [Align::End, Align::End]), Some(true));
         ui.layout();
-        let (i, l, d) = (ui.widget(island).rect, ui.widget(label).rect, ui.widget(done).rect);
+        let (i, l, d) = (
+            ui.widget(island).rect,
+            ui.widget(label).rect,
+            ui.widget(done).rect,
+        );
         assert_eq!(d.y + d.h, 290.0, "the button at the bottom");
         assert_eq!(l.y, i.y + i.h + 6.0, "the label after the island");
         assert_eq!(l.y + l.h, d.y - 6.0, "the label a gap above the button");
@@ -324,11 +366,20 @@ mod tests {
             max_width_chars: std::num::NonZeroU32::new(10),
             lines: None,
         };
-        let filled = ui.add(Ui::ROOT, Kind::Label("A sentence long enough to wrap".into()));
-        let start = ui.add(Ui::ROOT, Kind::Label("A sentence long enough to wrap".into()));
+        let filled = ui.add(
+            Ui::ROOT,
+            Kind::Label("A sentence long enough to wrap".into()),
+        );
+        let start = ui.add(
+            Ui::ROOT,
+            Kind::Label("A sentence long enough to wrap".into()),
+        );
         assert!(ui.set_wrap(filled, Some(wrap.clone())));
         assert!(ui.set_wrap(start, Some(wrap)));
-        assert_eq!(ui.set_align(start, [Align::Start, Align::Start]), Some(true));
+        assert_eq!(
+            ui.set_align(start, [Align::Start, Align::Start]),
+            Some(true)
+        );
         ui.layout();
         let (f, s) = (ui.widget(filled).rect, ui.widget(start).rect);
         assert_eq!(f.w, 380.0, "the column's width inside its margins");
@@ -350,7 +401,10 @@ mod tests {
         ui.layout();
         let r: Vec<_> = ends.iter().map(|&id| ui.widget(id).rect).collect();
         assert_eq!(r[2].y + r[2].h, 290.0);
-        assert_eq!((r[1].y, r[2].y), (r[0].y + r[0].h + 6.0, r[1].y + r[1].h + 6.0));
+        assert_eq!(
+            (r[1].y, r[2].y),
+            (r[0].y + r[0].h + 6.0, r[1].y + r[1].h + 6.0)
+        );
         ui.set_visible(ends[1], false);
         ui.layout();
         let (one, three) = (ui.widget(ends[0]).rect, ui.widget(ends[2]).rect);
@@ -370,9 +424,17 @@ mod tests {
         let Some(bar) = ui.widget(Ui::ROOT).children.first().copied() else {
             unreachable!("the title bar is the root's first child");
         };
-        let (b, f, d) = (ui.widget(bar).rect, ui.widget(first).rect, ui.widget(done).rect);
+        let (b, f, d) = (
+            ui.widget(bar).rect,
+            ui.widget(first).rect,
+            ui.widget(done).rect,
+        );
         assert_eq!((b.x, b.y, b.w), (0.0, 0.0, 400.0), "the bar across the top");
         assert_eq!(f.y, b.h + 10.0, "the flow below it");
-        assert_eq!((d.y + d.h, d.x + d.w), (290.0, 390.0), "the button in the corner");
+        assert_eq!(
+            (d.y + d.h, d.x + d.w),
+            (290.0, 390.0),
+            "the button in the corner"
+        );
     }
 }

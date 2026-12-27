@@ -176,7 +176,9 @@ impl Osd {
 impl Osd {
     /// The shared state; a panic aborts the process, so a poisoned lock is never seen.
     fn admission(&self) -> MutexGuard<'_, Admission> {
-        self.admission.lock().unwrap_or_else(PoisonError::into_inner)
+        self.admission
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Admits the call by its sender's rate (OD4), and logs a new sender once.
@@ -201,8 +203,7 @@ impl Osd {
                 admission.checked.clear();
             }
             admission.checked.insert(sender.clone());
-            self.runtime
-                .spawn(log_caller(self.query.clone(), sender));
+            self.runtime.spawn(log_caller(self.query.clone(), sender));
         }
         Ok(())
     }
@@ -215,7 +216,10 @@ impl Osd {
         match queued {
             Queued::Yes | Queued::Dropped { first: false } => {}
             Queued::Dropped { first: true } => {
-                tracing::warn!(limit = KEYS, "the core is behind; keys are dropped until it catches up");
+                tracing::warn!(
+                    limit = KEYS,
+                    "the core is behind; keys are dropped until it catches up"
+                );
             }
             Queued::Closed => tracing::error!(?key, "the overlay's core stopped; the key is lost"),
         }
@@ -257,13 +261,20 @@ fn offer<T: Debug>(
     match asks.try_send((ask, answer)) {
         Ok(()) => Ok(answered),
         Err(TrySendError::Full((ask, _))) => {
-            tracing::warn!(?ask, limit = ASKS, "the core is behind; the dialog's call is refused");
+            tracing::warn!(
+                ?ask,
+                limit = ASKS,
+                "the core is behind; the dialog's call is refused"
+            );
             Err(fdo::Error::LimitsExceeded(
                 "the overlay is behind; the dialog was not asked".into(),
             ))
         }
         Err(TrySendError::Closed((ask, _))) => {
-            tracing::error!(?ask, "the overlay's core stopped; the dialog's call is refused");
+            tracing::error!(
+                ?ask,
+                "the overlay's core stopped; the dialog's call is refused"
+            );
             Err(fdo::Error::Failed("the overlay's core stopped".into()))
         }
     }
@@ -285,7 +296,9 @@ fn reply(answer: Result<Opened, oneshot::error::RecvError>) -> fdo::Result<()> {
 enum Queued {
     Yes,
     /// The queue is full; `first` when the key before was queued.
-    Dropped { first: bool },
+    Dropped {
+        first: bool,
+    },
     Closed,
 }
 
@@ -370,11 +383,19 @@ mod tests {
             .collect();
         assert_eq!(
             found,
-            [Queued::Yes, Queued::Yes, Queued::Dropped { first: true }, Queued::Dropped { first: false }]
+            [
+                Queued::Yes,
+                Queued::Yes,
+                Queued::Dropped { first: true },
+                Queued::Dropped { first: false }
+            ]
         );
         assert_eq!(rx.try_recv(), Ok(Key::VolumeUp));
         assert_eq!(queue(&keys, Key::VolumeDown, &mut full), Queued::Yes);
-        assert_eq!(queue(&keys, Key::VolumeDown, &mut full), Queued::Dropped { first: true });
+        assert_eq!(
+            queue(&keys, Key::VolumeDown, &mut full),
+            Queued::Dropped { first: true }
+        );
         drop(rx);
         assert_eq!(queue(&keys, Key::ToggleMute, &mut full), Queued::Closed);
     }
@@ -394,9 +415,7 @@ mod tests {
             panic!("the call reached no core");
         };
         assert_eq!(ask, Ask::PowerOff);
-        assert!(answer
-            .send(Err("the session is locked".into()))
-            .is_ok());
+        assert!(answer.send(Err("the session is locked".into())).is_ok());
         let Ok(answered) = answered else {
             panic!("the call was refused");
         };
@@ -453,6 +472,9 @@ mod tests {
         let (headsets, mut rx) = tokio::sync::mpsc::channel::<Headset>(1);
         let answered = offer(&headsets, 3);
         assert!(answered.is_ok());
-        assert!(matches!(rx.try_recv(), Ok((3, _))), "the card reaches the core");
+        assert!(
+            matches!(rx.try_recv(), Ok((3, _))),
+            "the card reaches the core"
+        );
     }
 }

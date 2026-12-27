@@ -22,8 +22,8 @@ use protocol::athanor_a11y_manager_v1::{
     self, ActiveState, Aid as WireAid, AthanorA11yManagerV1, Error, Filter, Modifier,
 };
 use smithay::desktop::{layer_map_for_output, WindowSurfaceType};
-use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::output::Output;
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::wayland_server::backend::ClientId;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Client, DataInit, DisplayHandle, New, Resource, WEnum};
@@ -689,19 +689,18 @@ impl State {
         if self.a11y.night_ticking {
             return;
         }
-        let timer = self.loop_handle.insert_source(
-            Timer::from_duration(RAMP_FRAME),
-            |_, _, state| {
-                state.request_redraw();
-                if !state.a11y.night.settled(Instant::now()) {
-                    return TimeoutAction::ToDuration(RAMP_FRAME);
-                }
-                state.a11y.night_ticking = false;
-                state.a11y.night.ramp = None;
-                state.night_settled();
-                TimeoutAction::Drop
-            },
-        );
+        let timer =
+            self.loop_handle
+                .insert_source(Timer::from_duration(RAMP_FRAME), |_, _, state| {
+                    state.request_redraw();
+                    if !state.a11y.night.settled(Instant::now()) {
+                        return TimeoutAction::ToDuration(RAMP_FRAME);
+                    }
+                    state.a11y.night_ticking = false;
+                    state.a11y.night.ramp = None;
+                    state.night_settled();
+                    TimeoutAction::Drop
+                });
         match timer {
             Ok(_) => self.a11y.night_ticking = true,
             Err(error) => {
@@ -814,8 +813,11 @@ impl Affine {
             _ => None,
         };
         let [red, green, blue] = warmth(kelvin);
-        let warm = (kelvin < NEUTRAL as f32)
-            .then_some([[red, 0.0, 0.0], [0.0, green, 0.0], [0.0, 0.0, blue]]);
+        let warm = (kelvin < NEUTRAL as f32).then_some([
+            [red, 0.0, 0.0],
+            [0.0, green, 0.0],
+            [0.0, 0.0, blue],
+        ]);
         let matrix = match (filter, warm) {
             (Some(filter), Some(warm)) => Some(product(filter, warm)),
             (filter, warm) => filter.or(warm),
@@ -965,12 +967,18 @@ mod tests {
         for kelvin in (WARMEST..NEUTRAL).step_by(500).rev() {
             let [red, green, blue] = warmth(kelvin as f32);
             assert_eq!(red, 1.0, "{kelvin} K");
-            assert!(green < last[1] && blue < last[2] && blue < green, "{kelvin} K");
+            assert!(
+                green < last[1] && blue < last[2] && blue < green,
+                "{kelvin} K"
+            );
             last = [red, green, blue];
             let pass = Affine::warmed(&none, kelvin as f32).expect("a pass");
             let white = pass.apply([255, 255, 255, 255]);
             assert_eq!(white[0], 255, "{kelvin} K");
-            assert!(white[1] < 255 && white[2] < white[1], "{kelvin} K: {white:?}");
+            assert!(
+                white[1] < 255 && white[2] < white[1],
+                "{kelvin} K: {white:?}"
+            );
         }
         assert_eq!(warmth(1000.0), warmth(WARMEST as f32), "clamped");
         let warmest = warmth(WARMEST as f32);
@@ -991,12 +999,21 @@ mod tests {
         let both = Affine::warmed(&screen(false, Some("Greyscale")), kelvin).expect("both");
         let white = [255, 255, 255, 255];
         let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 1);
-        assert!(near(both.apply(white), grey.apply(warm.apply(white))), "within rounding");
-        assert!(both.apply(white)[0] == both.apply(white)[2], "grey, not orange");
+        assert!(
+            near(both.apply(white), grey.apply(warm.apply(white))),
+            "within rounding"
+        );
+        assert!(
+            both.apply(white)[0] == both.apply(white)[2],
+            "grey, not orange"
+        );
         let inverted = Affine::warmed(&screen(true, None), kelvin).expect("inverted");
         let [r, g, b, a] = warm.apply(white);
         let expected = [255 - r, 255 - g, 255 - b, a];
-        assert!(near(inverted.apply(white), expected), "the warmed white, inverted");
+        assert!(
+            near(inverted.apply(white), expected),
+            "the warmed white, inverted"
+        );
     }
 
     /// A change is drawn over `RAMP`, from what was drawn when it was made.

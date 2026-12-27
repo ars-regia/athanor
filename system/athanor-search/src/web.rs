@@ -25,6 +25,8 @@ pub fn hit(query: &str) -> Option<Hit> {
         tier: Tier::Scattered,
         score: 0,
         learned: false,
-        action: Action::Web { url: format!("{ENGINE}{escaped}") },
+        action: Action::Web {
+            url: format!("{ENGINE}{escaped}"),
+        },
     })
 }

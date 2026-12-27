@@ -313,8 +313,14 @@ pub(crate) mod tests {
     }
 
     async fn read(conn: &Connection, namespace: &str, key: &str) -> zbus::Result<zbus::Message> {
-        conn.call_method(Some(PORTAL_NAME), PATH, Some(SETTINGS), "Read", &(namespace, key))
-            .await
+        conn.call_method(
+            Some(PORTAL_NAME),
+            PATH,
+            Some(SETTINGS),
+            "Read",
+            &(namespace, key),
+        )
+        .await
     }
 
     /// The whole path: a portal method on a bus, called by the frontend and by a stranger.
@@ -333,10 +339,21 @@ pub(crate) mod tests {
             "{refused}"
         );
         let refused = stranger
-            .call_method(Some(PORTAL_NAME), PATH, Some(SETTINGS), "ReadAll", &(Vec::<String>::new(),))
+            .call_method(
+                Some(PORTAL_NAME),
+                PATH,
+                Some(SETTINGS),
+                "ReadAll",
+                &(Vec::<String>::new(),),
+            )
             .await
             .expect_err("a stranger must be refused");
-        assert!(refused.to_string().contains("only org.freedesktop.portal.Desktop"), "{refused}");
+        assert!(
+            refused
+                .to_string()
+                .contains("only org.freedesktop.portal.Desktop"),
+            "{refused}"
+        );
 
         let reply = read(&frontend, "org.freedesktop.appearance", "color-scheme")
             .await
@@ -345,7 +362,13 @@ pub(crate) mod tests {
         assert_eq!(u32::try_from(value).expect("a u32"), 1);
 
         let reply = frontend
-            .call_method(Some(PORTAL_NAME), PATH, Some(SETTINGS), "ReadAll", &(vec!["org.freedesktop.*"],))
+            .call_method(
+                Some(PORTAL_NAME),
+                PATH,
+                Some(SETTINGS),
+                "ReadAll",
+                &(vec!["org.freedesktop.*"],),
+            )
             .await
             .expect("the frontend is answered");
         let all: HashMap<String, HashMap<String, OwnedVariant>> =
@@ -392,8 +415,13 @@ pub(crate) mod tests {
         let bus = Bus::start("missing");
         let _portal = portal(&bus, image(&bus).await).await;
         let frontend = bus.builder().name(NAME).build().await.expect("frontend");
-        for (namespace, key) in [("org.freedesktop.appearance", "missing"), ("org.example", "color-scheme")] {
-            let missing = read(&frontend, namespace, key).await.expect_err("not served");
+        for (namespace, key) in [
+            ("org.freedesktop.appearance", "missing"),
+            ("org.example", "color-scheme"),
+        ] {
+            let missing = read(&frontend, namespace, key)
+                .await
+                .expect_err("not served");
             assert!(
                 matches!(&missing, zbus::Error::MethodError(name, _, _) if name.as_str() == "org.freedesktop.portal.Error.NotFound"),
                 "{missing}"

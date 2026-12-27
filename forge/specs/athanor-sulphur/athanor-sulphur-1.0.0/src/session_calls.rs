@@ -429,7 +429,11 @@ fn work(requests: &Receiver<Request>, epoch: &AtomicU64, bus: &mut impl Bus) {
             Job::Call(call) => bus.call(call),
             Job::Run(command) => {
                 runs += 1;
-                bus.run(&unit_name(command.name, pid, runs), command.name, command.argv);
+                bus.run(
+                    &unit_name(command.name, pid, runs),
+                    command.name,
+                    command.argv,
+                );
             }
             Job::Shell(line) => {
                 runs = runs.wrapping_add(1);
@@ -565,7 +569,10 @@ mod tests {
     #[test]
     fn a_repeat_from_another_lock_epoch_is_not_coalesced() {
         let mute = |epoch| at(Job::Call(&MUTE), epoch);
-        assert_eq!(worked(vec![mute(0), mute(1)], 1, None), ["ToggleMute", "ToggleMute"]);
+        assert_eq!(
+            worked(vec![mute(0), mute(1)], 1, None),
+            ["ToggleMute", "ToggleMute"]
+        );
         assert_eq!(worked(vec![mute(1), mute(1)], 1, None), ["ToggleMute"]);
     }
 
@@ -674,7 +681,10 @@ mod tests {
                         .chain(std::iter::once(lower))
                 })
                 .collect();
-            assert_eq!(snake, function, "{call:?}: zbus names the method from the function");
+            assert_eq!(
+                snake, function,
+                "{call:?}: zbus names the method from the function"
+            );
         }
     }
 

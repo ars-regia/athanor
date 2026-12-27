@@ -50,7 +50,10 @@ fn texts(choice: Choice) -> (String, String) {
         Choice::Logind(Action::Suspend) => (tr("Suspend"), tr("Suspend now?")),
         Choice::Logind(Action::Reboot) => (tr("Restart"), tr("Restart now?")),
         Choice::Logind(Action::PowerOff) => (tr("Shut Down"), tr("Shut down now?")),
-        Choice::Update => (tr("Restart to update"), tr("Restart and install the update now?")),
+        Choice::Update => (
+            tr("Restart to update"),
+            tr("Restart and install the update now?"),
+        ),
     }
 }
 
@@ -211,7 +214,10 @@ impl Power {
 impl Module for Power {
     fn button(&mut self, cx: &mut Cx, ui: &mut Ui, group: WidgetId) -> Option<WidgetId> {
         let icon = "system-shutdown-symbolic";
-        Some(cx.icons.button(ui, group, icon, ICON, cx.scale, &tr("Power"), None))
+        Some(
+            cx.icons
+                .button(ui, group, icon, ICON, cx.scale, &tr("Power"), None),
+        )
     }
 
     fn open(&mut self, cx: &mut Cx) -> Option<Ui> {
@@ -318,7 +324,11 @@ mod tests {
         let mut calls = Calls::default();
         assert_eq!(calls.ask(), Some(0));
         calls.closed();
-        assert_eq!(calls.ask(), Some(1), "the new opening is not held by the old call");
+        assert_eq!(
+            calls.ask(),
+            Some(1),
+            "the new opening is not held by the old call"
+        );
         calls.answered(0, Action::LogOut, Asked::Refused);
         assert_eq!(calls.answer, None);
         assert_eq!(calls.ask(), None, "the new opening's own call is still out");
@@ -350,14 +360,23 @@ mod tests {
             ([true; 5], false),
         );
         let acts: Vec<Act> = menu.acts.iter().map(|(_, act)| *act).collect();
-        assert_eq!(acts, [Act::Cancel, Act::Run(Choice::Logind(Action::Reboot))]);
+        assert_eq!(
+            acts,
+            [Act::Cancel, Act::Run(Choice::Logind(Action::Reboot))]
+        );
         assert_eq!(ui.focus(), Some(menu.acts[0].0), "Cancel takes the focus");
         assert!(ui.len() > 3, "the question, the row and its two buttons");
     }
 
     #[test]
     fn a_row_asks_before_its_action_runs() {
-        let (_, menu) = build(Theme::default(), false, true, Page::Actions, ([true; 5], false));
+        let (_, menu) = build(
+            Theme::default(),
+            false,
+            true,
+            Page::Actions,
+            ([true; 5], false),
+        );
         assert!(menu.acts.iter().all(|(_, act)| matches!(act, Act::Ask(_))));
         assert_eq!(menu.acts.len(), Action::ALL.len());
     }
@@ -365,12 +384,20 @@ mod tests {
     #[test]
     fn restart_to_update_stands_after_restart_only_while_an_update_is_downloaded() {
         let rows = |update| {
-            let (_, menu) = build(Theme::default(), false, true, Page::Actions, ([true; 5], update));
+            let (_, menu) = build(
+                Theme::default(),
+                false,
+                true,
+                Page::Actions,
+                ([true; 5], update),
+            );
             menu.acts.iter().map(|(_, act)| *act).collect::<Vec<Act>>()
         };
         assert!(!rows(false).contains(&Act::Ask(Choice::Update)));
         let with = rows(true);
-        let restart = with.iter().position(|act| *act == Act::Ask(Choice::Logind(Action::Reboot)));
+        let restart = with
+            .iter()
+            .position(|act| *act == Act::Ask(Choice::Logind(Action::Reboot)));
         let update = with.iter().position(|act| *act == Act::Ask(Choice::Update));
         assert_eq!(update, restart.map(|at| at + 1));
     }

@@ -649,10 +649,16 @@ mod tests {
             path: PathBuf::new(),
             source,
         };
-        assert!(store_transient(&io(io::Error::from_raw_os_error(libc::EIO))));
-        assert!(store_transient(&Error::Locked { path: PathBuf::new() }));
+        assert!(store_transient(&io(io::Error::from_raw_os_error(
+            libc::EIO
+        ))));
+        assert!(store_transient(&Error::Locked {
+            path: PathBuf::new()
+        }));
         assert!(!store_transient(&io(io::ErrorKind::InvalidData.into())));
-        assert!(!store_transient(&Error::TooLarge { path: PathBuf::new() }));
+        assert!(!store_transient(&Error::TooLarge {
+            path: PathBuf::new()
+        }));
     }
 
     /// The reader each family's import reads its COSMIC sources with: a symbolic link to a
@@ -699,7 +705,10 @@ mod tests {
 
     fn outcome(store: &Store, family: &str) -> String {
         let table: Table = toml::from_str(&record(store.dir())).expect("the record");
-        table["families"][family].as_str().unwrap_or_default().to_owned()
+        table["families"][family]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
     }
 
     fn keyboard(store: &Store) -> Table {
@@ -715,7 +724,10 @@ mod tests {
     /// The bytes and the modification time of `path`.
     fn stamp(path: &Path) -> (Vec<u8>, std::time::SystemTime) {
         let meta = fs::metadata(path).expect("metadata");
-        (fs::read(path).expect("read"), meta.modified().expect("mtime"))
+        (
+            fs::read(path).expect("read"),
+            meta.modified().expect("mtime"),
+        )
     }
 
     /// Records of one, two and four layouts, as cosmic-settings writes them and in the rig's
@@ -792,7 +804,10 @@ mod tests {
             let (store, ran) = import(&dir);
             assert!(matches!(ran, Ok(Ran::Recorded)), "{text}");
             assert_eq!(outcome(&store, "keyboard"), "refused", "{text}");
-            assert!(!store.dir().join("keyboard/keyboard.toml").exists(), "{text}");
+            assert!(
+                !store.dir().join("keyboard/keyboard.toml").exists(),
+                "{text}"
+            );
             fs::remove_dir_all(dir).expect("cleanup");
         }
     }
@@ -845,7 +860,10 @@ mod tests {
         let (store, _) = import(&dir);
         assert_eq!(keyboard(&store)["layout"].as_str(), Some("it"));
         assert_eq!(stamp(&real), before);
-        assert!(fs::symlink_metadata(&key).expect("link").file_type().is_symlink());
+        assert!(fs::symlink_metadata(&key)
+            .expect("link")
+            .file_type()
+            .is_symlink());
         let fifo = scratch("import-keyboard-fifo");
         let key = comp(&fifo, "xkb_config", "");
         fs::remove_file(&key).expect("remove");

@@ -208,7 +208,13 @@ impl FocusTheme {
             factory.outline.colour,
             self.outline.colour,
         );
-        let hint = key(&mut table, "window_hint", parse_hint, None, self.window_hint);
+        let hint = key(
+            &mut table,
+            "window_hint",
+            parse_hint,
+            None,
+            self.window_hint,
+        );
         self.window_hint = hint;
         self.outline.colour = hint.unwrap_or(accent);
         self.outline.width = key(

@@ -759,9 +759,10 @@ mod tests {
         assert!(page.changed());
         assert_eq!(page.turn(&mut ui), Turn::Updated);
         assert!(ui.is_visible(ids(&page).failure.note));
-        page.service
-            .state
-            .replace(Some(state(vec![device("Keyboard", false), device("Mouse", false)])));
+        page.service.state.replace(Some(state(vec![
+            device("Keyboard", false),
+            device("Mouse", false),
+        ])));
         page.service.changed();
         assert_eq!(page.turn(&mut ui), Turn::Rebuild);
     }
@@ -775,8 +776,10 @@ mod tests {
             Kind::LabelledButton { label, text, .. } => (label.clone(), text.clone()),
             _ => unreachable!("a labelled button"),
         };
-        let (mut page, mut received) =
-            page(state(vec![device("Headphones", false), device("Keyboard", false)]));
+        let (mut page, mut received) = page(state(vec![
+            device("Headphones", false),
+            device("Keyboard", false),
+        ]));
         // The mouse's icon alone has an image: a row's image tells which icon it shows.
         let mut look = Look {
             icon: Box::new(|name| {
@@ -791,11 +794,16 @@ mod tests {
         let headphones = ids(&page).rows[0].0;
         let mut renamed = device("Keyboard", false);
         renamed.label = "Desk keyboard".to_owned();
-        page.service
-            .state
-            .replace(Some(state(vec![device("Headphones", true), renamed.clone()])));
+        page.service.state.replace(Some(state(vec![
+            device("Headphones", true),
+            renamed.clone(),
+        ])));
         page.service.changed();
-        assert_eq!(page.turn(&mut ui), Turn::Updated, "only the rows' state changed");
+        assert_eq!(
+            page.turn(&mut ui),
+            Turn::Updated,
+            "only the rows' state changed"
+        );
         assert_eq!(ids(&page).rows[0].0, headphones);
         let connected = tr_with("{device}, connected", "device", "Headphones");
         assert_eq!(shown(&ui, headphones), (connected.clone(), connected));
@@ -811,7 +819,10 @@ mod tests {
         ));
 
         let image = |ui: &Ui| {
-            matches!(&ui.widget(keyboard).kind, Kind::LabelledButton { image: Some(_), .. })
+            matches!(
+                &ui.widget(keyboard).kind,
+                Kind::LabelledButton { image: Some(_), .. }
+            )
         };
         assert!(!image(&ui));
         let mouse = Device {
@@ -822,14 +833,25 @@ mod tests {
             .state
             .replace(Some(state(vec![device("Headphones", true), mouse.clone()])));
         page.service.changed();
-        assert_eq!(page.turn(&mut ui), Turn::Updated, "only the row's icon changed");
+        assert_eq!(
+            page.turn(&mut ui),
+            Turn::Updated,
+            "only the row's icon changed"
+        );
         assert_eq!(ids(&page).rows[1].0, keyboard);
         assert!(image(&ui), "the mouse's icon, set in place");
 
         for (now, why) in [
-            (vec![mouse.clone(), device("Headphones", true)], "another order"),
             (
-                vec![mouse.clone(), device("Headphones", true), device("Speaker", false)],
+                vec![mouse.clone(), device("Headphones", true)],
+                "another order",
+            ),
+            (
+                vec![
+                    mouse.clone(),
+                    device("Headphones", true),
+                    device("Speaker", false),
+                ],
                 "a device came",
             ),
             (vec![device("Headphones", true)], "a device left"),
@@ -851,9 +873,10 @@ mod tests {
 
         // A refusal that comes with a device that came: the page built again shows it.
         page.service.failed();
-        page.service
-            .state
-            .replace(Some(state(vec![device("Keyboard", false), device("Mouse", false)])));
+        page.service.state.replace(Some(state(vec![
+            device("Keyboard", false),
+            device("Mouse", false),
+        ])));
         page.service.changed();
         assert_eq!(page.turn(&mut ui), Turn::Rebuild);
         let mut again = Ui::new("t", Theme::default(), false);
@@ -906,9 +929,10 @@ mod tests {
 
         // A refusal with a rebuild the popover closed before: nothing shown, nothing said.
         page.service.failed();
-        page.service
-            .state
-            .replace(Some(state(vec![device("Keyboard", false), device("Mouse", false)])));
+        page.service.state.replace(Some(state(vec![
+            device("Keyboard", false),
+            device("Mouse", false),
+        ])));
         page.service.changed();
         assert_eq!(page.turn(&mut fourth), Turn::Rebuild);
         page.dropped();
@@ -939,9 +963,10 @@ mod tests {
 
         // A refusal with a rebuild, then the page closes before it is built again.
         page.service.failed();
-        page.service
-            .state
-            .replace(Some(state(vec![device("Keyboard", false), device("Mouse", false)])));
+        page.service.state.replace(Some(state(vec![
+            device("Keyboard", false),
+            device("Mouse", false),
+        ])));
         page.service.changed();
         assert_eq!(page.turn(&mut next), Turn::Rebuild);
         page.closed(&mut next);
@@ -1084,7 +1109,10 @@ mod tests {
         let _page = Page::with(service.clone(), true);
         let mut answer = ask(&service, 3, agents::Kind::ConfirmPasskey, "Phone", "123456");
         service.request(Request::Withdraw(4, Reason::Cancelled));
-        assert!(service.prompt.borrow().is_some(), "another prompt's withdrawal");
+        assert!(
+            service.prompt.borrow().is_some(),
+            "another prompt's withdrawal"
+        );
         service.request(Request::Withdraw(3, Reason::DeviceGone));
         assert!(service.prompt.borrow().is_none());
         assert!(answer.try_recv().is_err(), "dropped: a no");

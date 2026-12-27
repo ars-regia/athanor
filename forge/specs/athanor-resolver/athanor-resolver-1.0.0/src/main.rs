@@ -234,7 +234,10 @@ mod tests {
     #[test]
     fn every_other_result_of_the_reload_job_is_a_failure() {
         for result in ["failed", "timeout", "canceled", "dependency", "skipped"] {
-            assert!(outcome(&[(OTHER, "done"), (JOB, result)]).is_err(), "{result}");
+            assert!(
+                outcome(&[(OTHER, "done"), (JOB, result)]).is_err(),
+                "{result}"
+            );
         }
     }
 

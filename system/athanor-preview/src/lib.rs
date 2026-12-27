@@ -22,11 +22,25 @@ const PICTURE_SIDE: u32 = 512;
 const FLATPAK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(1);
 
 pub enum Subject {
-    File { uri: String },
-    App { info: gio_unix::DesktopAppInfo },
-    Window { title: String, app: String, picture: Option<Picture> },
-    Calc { calc: Calc, rates_date: Option<String> },
-    Note { title: String, body: String },
+    File {
+        uri: String,
+    },
+    App {
+        info: gio_unix::DesktopAppInfo,
+    },
+    Window {
+        title: String,
+        app: String,
+        picture: Option<Picture>,
+    },
+    Calc {
+        calc: Calc,
+        rates_date: Option<String>,
+    },
+    Note {
+        title: String,
+        body: String,
+    },
 }
 
 /// A picture: `height` rows of `width` pixels of red, green, blue and alpha, the colour
@@ -158,10 +172,18 @@ impl Preview {
                 card.title = line(&calc.result, SUMMARY_CHARS);
                 card.body = line(&calc.expression, SUMMARY_CHARS);
                 if let Some(date) = rates_date {
-                    card.facts = tr_with("Exchange rates of {date}", "date", &line(&date, SUMMARY_CHARS));
+                    card.facts = tr_with(
+                        "Exchange rates of {date}",
+                        "date",
+                        &line(&date, SUMMARY_CHARS),
+                    );
                 }
             }),
-            Subject::Window { title, app, picture } => self.update(|card| {
+            Subject::Window {
+                title,
+                app,
+                picture,
+            } => self.update(|card| {
                 card.picture = picture.map(Rc::new);
                 card.title = line(&title, SUMMARY_CHARS);
                 card.body = line(&app, NAME_CHARS);
@@ -176,7 +198,11 @@ impl Preview {
 
     fn show_app(self: &Rc<Self>, info: &gio_unix::DesktopAppInfo, generation: u64) {
         let provenance = info.filename().map_or(origin::Provenance::User, |path| {
-            origin::provenance(&path, info.string("X-Flatpak").as_deref(), &glib::user_data_dir())
+            origin::provenance(
+                &path,
+                info.string("X-Flatpak").as_deref(),
+                &glib::user_data_dir(),
+            )
         });
         let facts = match &provenance {
             origin::Provenance::Flatpak(_) => String::new(),
@@ -189,17 +215,30 @@ impl Preview {
             card.body = lines(&info.description().unwrap_or_default(), BODY_CHARS);
             card.facts = facts;
         });
-        let origin::Provenance::Flatpak(app_id) = provenance else { return };
+        let origin::Provenance::Flatpak(app_id) = provenance else {
+            return;
+        };
         let this = Rc::clone(self);
         glib::spawn_future_local(async move {
             if this.generation.get() != generation {
                 return;
             }
             let origin = match gio::Subprocess::newv(
-                &["flatpak", "list", "--app", "--columns=application,origin,version"].map(std::ffi::OsStr::new),
+                &[
+                    "flatpak",
+                    "list",
+                    "--app",
+                    "--columns=application,origin,version",
+                ]
+                .map(std::ffi::OsStr::new),
                 gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE,
             ) {
-                Ok(process) => match glib::future_with_timeout(FLATPAK_DEADLINE, process.communicate_utf8_future(None)).await {
+                Ok(process) => match glib::future_with_timeout(
+                    FLATPAK_DEADLINE,
+                    process.communicate_utf8_future(None),
+                )
+                .await
+                {
                     Ok(Ok((Some(stdout), _))) => origin::flatpak_origin(&stdout, &app_id),
                     Ok(Ok((None, _))) => None,
                     Ok(Err(err)) => {
@@ -221,8 +260,18 @@ impl Preview {
                 return;
             }
             let text = match origin {
-                Some(origin::Origin { remote, version: Some(version) }) => format!("Flatpak · {} · {}", line(&remote, NAME_CHARS), line(&version, NAME_CHARS)),
-                Some(origin::Origin { remote, version: None }) => format!("Flatpak · {}", line(&remote, NAME_CHARS)),
+                Some(origin::Origin {
+                    remote,
+                    version: Some(version),
+                }) => format!(
+                    "Flatpak · {} · {}",
+                    line(&remote, NAME_CHARS),
+                    line(&version, NAME_CHARS)
+                ),
+                Some(origin::Origin {
+                    remote,
+                    version: None,
+                }) => format!("Flatpak · {}", line(&remote, NAME_CHARS)),
                 None => "Flatpak".to_owned(),
             };
             this.update(|card| card.facts = text);
@@ -232,7 +281,14 @@ impl Preview {
     async fn show_file(self: Rc<Self>, uri: String, generation: u64) {
         let file = gio::File::for_uri(&uri);
         let attributes = "standard::content-type,standard::display-name,standard::size,standard::icon,time::modified";
-        let info = match file.query_info_future(attributes, gio::FileQueryInfoFlags::NONE, glib::Priority::DEFAULT).await {
+        let info = match file
+            .query_info_future(
+                attributes,
+                gio::FileQueryInfoFlags::NONE,
+                glib::Priority::DEFAULT,
+            )
+            .await
+        {
             Ok(info) => info,
             Err(err) => {
                 tracing::warn!(uri, "the file cannot be described: {err}");
@@ -243,7 +299,11 @@ impl Preview {
             return;
         }
         // The card: shown at once, and kept when the content cannot be shown.
-        let folder = file.parent().and_then(|parent| parent.path()).map(|path| path.display().to_string()).unwrap_or_default();
+        let folder = file
+            .parent()
+            .and_then(|parent| parent.path())
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
         let modified = info
             .modification_date_time()
             .and_then(|time| time.to_local().ok())
@@ -252,7 +312,12 @@ impl Preview {
         self.update(|card| {
             card.icon = Some(themed(info.icon()));
             card.title = line(&info.display_name(), NAME_CHARS);
-            card.facts = [line(&folder, SUMMARY_CHARS), glib::format_size(info.size().max(0) as u64).to_string(), modified.to_string()].join(" · ");
+            card.facts = [
+                line(&folder, SUMMARY_CHARS),
+                glib::format_size(info.size().max(0) as u64).to_string(),
+                modified.to_string(),
+            ]
+            .join(" · ");
         });
 
         let Some(path) = file.path() else { return };
@@ -271,11 +336,18 @@ impl Preview {
         // launcher. O_NONBLOCK: a FIFO named like a document must not hang the worker.
         let opening = path.clone();
         let opened = gio::spawn_blocking(move || {
-            let opened = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&opening)?;
+            let opened = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&opening)?;
             if !opened.metadata()?.is_file() {
                 return Ok(None);
             }
-            let head = if decode.is_none() { Some(text::head(&opened)?) } else { None };
+            let head = if decode.is_none() {
+                Some(text::head(&opened)?)
+            } else {
+                None
+            };
             Ok::<_, std::io::Error>(Some((opened, head)))
         })
         .await;
@@ -299,7 +371,13 @@ impl Preview {
             return;
         };
         let side = self.picture_side();
-        *self.queued.borrow_mut() = Some(Job { file: opened, kind: decode, side, path, generation });
+        *self.queued.borrow_mut() = Some(Job {
+            file: opened,
+            kind: decode,
+            side,
+            path,
+            generation,
+        });
         self.pump();
     }
 
@@ -308,7 +386,9 @@ impl Preview {
         if self.inflight.get() {
             return;
         }
-        let Some(job) = self.queued.borrow_mut().take() else { return };
+        let Some(job) = self.queued.borrow_mut().take() else {
+            return;
+        };
         if job.generation != self.generation.get() {
             return;
         }
@@ -338,7 +418,9 @@ pub fn set_catalog(catalog: &'static athanor_i18n::Catalog) {
 }
 
 fn tr(msgid: &str) -> String {
-    CATALOG.get().map_or_else(|| msgid.to_owned(), |catalog| catalog.tr(msgid).to_string())
+    CATALOG
+        .get()
+        .map_or_else(|| msgid.to_owned(), |catalog| catalog.tr(msgid).to_string())
 }
 
 fn tr_with(msgid: &str, key: &str, value: &str) -> String {
@@ -356,20 +438,42 @@ mod tests {
             let seen = Rc::clone(&seen);
             move |card| seen.borrow_mut().push(card.clone())
         });
-        let picture = Picture { width: 1, height: 1, rgba: glib::Bytes::from_owned(vec![1u8, 2, 3, 255]) };
-        preview.show(Subject::Window { title: "Files".into(), app: "Nautilus".into(), picture: Some(picture.clone()) });
+        let picture = Picture {
+            width: 1,
+            height: 1,
+            rgba: glib::Bytes::from_owned(vec![1u8, 2, 3, 255]),
+        };
+        preview.show(Subject::Window {
+            title: "Files".into(),
+            app: "Nautilus".into(),
+            picture: Some(picture.clone()),
+        });
         let card = preview.card();
-        assert_eq!((card.title.as_str(), card.body.as_str(), card.facts.as_str()), ("Files", "Nautilus", ""));
+        assert_eq!(
+            (card.title.as_str(), card.body.as_str(), card.facts.as_str()),
+            ("Files", "Nautilus", "")
+        );
         assert_eq!(card.picture.as_deref(), Some(&picture));
-        preview.show(Subject::Note { title: "Note".into(), body: "One\ntwo".into() });
+        preview.show(Subject::Note {
+            title: "Note".into(),
+            body: "One\ntwo".into(),
+        });
         let card = preview.card();
-        assert!(card.picture.is_none() && card.icon.is_none(), "nothing of the window is left");
-        assert_eq!((card.title.as_str(), card.body.as_str()), ("Note", "One\ntwo"));
+        assert!(
+            card.picture.is_none() && card.icon.is_none(),
+            "nothing of the window is left"
+        );
+        assert_eq!(
+            (card.title.as_str(), card.body.as_str()),
+            ("Note", "One\ntwo")
+        );
         preview.clear();
         let seen = seen.borrow();
         // show: clear, then the subject, twice; then clear.
         assert_eq!(seen.len(), 5);
-        assert!(seen.last().is_some_and(|card| card.title.is_empty() && card.picture.is_none()));
+        assert!(seen
+            .last()
+            .is_some_and(|card| card.title.is_empty() && card.picture.is_none()));
     }
 
     #[test]
@@ -389,7 +493,10 @@ mod tests {
             }
         });
         preview.replace(Rc::downgrade(&pane));
-        pane.show(Subject::Note { title: "Note".into(), body: String::new() });
+        pane.show(Subject::Note {
+            title: "Note".into(),
+            body: String::new(),
+        });
         // show: clear, then the note, whose callback cleared it.
         assert_eq!(calls.get(), 3);
         assert!(pane.card().title.is_empty());
@@ -417,7 +524,8 @@ mod tests {
     fn only_a_themed_icon_is_shown() {
         let themed_icon: gio::Icon = gio::ThemedIcon::new("text-x-generic").upcast();
         assert!(themed(Some(themed_icon.clone())).equal(Some(&themed_icon)));
-        let file_icon: gio::Icon = gio::FileIcon::new(&gio::File::for_path("/nonexistent/x.png")).upcast();
+        let file_icon: gio::Icon =
+            gio::FileIcon::new(&gio::File::for_path("/nonexistent/x.png")).upcast();
         assert!(themed(Some(file_icon)).is::<gio::ThemedIcon>());
         assert!(themed(None).is::<gio::ThemedIcon>());
     }

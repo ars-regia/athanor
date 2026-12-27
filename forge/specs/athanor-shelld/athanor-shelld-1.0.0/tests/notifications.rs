@@ -72,7 +72,10 @@ async fn capabilities_and_server_information_are_the_specifications() {
         "persistence",
         "sound",
     ];
-    let declared: Vec<&str> = br4.into_iter().filter(|cap| !NOT_YET.contains(cap)).collect();
+    let declared: Vec<&str> = br4
+        .into_iter()
+        .filter(|cap| !NOT_YET.contains(cap))
+        .collect();
     assert_eq!(caps, declared);
     assert!(NOT_YET.iter().all(|cap| br4.contains(cap)), "{NOT_YET:?}");
     let info: (String, String, String, String) =
@@ -239,12 +242,17 @@ async fn only_a_transient_notification_closes_as_expired() {
     let (public, private) = (public(&client).await, private(&client).await);
     let kept = notify(&public, 0, "kept", "", &[], HashMap::new()).await;
     assert!(
-        private.call::<_, _, ()>("Close", &(kept, 1u32)).await.is_err(),
+        private
+            .call::<_, _, ()>("Close", &(kept, 1u32))
+            .await
+            .is_err(),
         "a notification without the transient hint does not expire"
     );
-    let (_, listed): (bool, Vec<WireNotification>) =
-        private.call("List", &()).await.expect("List");
-    assert!(listed.iter().any(|n| n.id == kept), "the refused close closed it");
+    let (_, listed): (bool, Vec<WireNotification>) = private.call("List", &()).await.expect("List");
+    assert!(
+        listed.iter().any(|n| n.id == kept),
+        "the refused close closed it"
+    );
     let hints = HashMap::from([("transient", Variant::from(true))]);
     let passing = notify(&public, 0, "passing", "", &[], hints).await;
     private

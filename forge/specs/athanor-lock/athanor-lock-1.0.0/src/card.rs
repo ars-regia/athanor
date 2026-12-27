@@ -16,10 +16,10 @@ use athanor_trust_state::Badge;
 
 use crate::account::{one_line, Account, NAME_CHARS};
 use crate::aids::{Aid, AIDS};
-use athanor_services::network::Reach;
 use crate::i18n::{tr, tr_with};
 use crate::logind::{Power, Status};
 use crate::look;
+use athanor_services::network::Reach;
 
 /// The icon theme the image ships for release 1.0, as the greeter's; the seal is ours, in
 /// hicolor, which every theme inherits.

@@ -94,12 +94,13 @@ impl Dispatch2<AthanorWorkspaceTilingManagerV1, State> for WorkspaceTilings {
                 // object is made all the same, as every new_id must be, and ends at once.
                 let workspace = workspace_of(&workspace);
                 // One live object per workspace and client bounds what each change walks.
-                let made = workspace.is_some() && state.workspace_tilings.iter().any(|kept| {
-                    kept.id().same_client_as(&manager.id())
-                        && kept
-                            .data::<TilingObject>()
-                            .is_some_and(|data| data.workspace == workspace)
-                });
+                let made = workspace.is_some()
+                    && state.workspace_tilings.iter().any(|kept| {
+                        kept.id().same_client_as(&manager.id())
+                            && kept
+                                .data::<TilingObject>()
+                                .is_some_and(|data| data.workspace == workspace)
+                    });
                 let object = data_init.init(id, TilingObject { workspace });
                 if made {
                     manager.post_error(

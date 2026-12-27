@@ -185,7 +185,10 @@ const NAMED: &[(&str, &str)] = &[("=", "equal"), ("-", "minus")];
 /// name in any case, a character by its name.
 fn split(keys: &str) -> (&str, String) {
     let (mods, key) = keys.rsplit_once('+').unwrap_or(("", keys));
-    let key = NAMED.iter().find(|(c, _)| *c == key).map_or(key, |(_, name)| name);
+    let key = NAMED
+        .iter()
+        .find(|(c, _)| *c == key)
+        .map_or(key, |(_, name)| name);
     (mods, key.to_ascii_lowercase())
 }
 
@@ -371,9 +374,7 @@ fn number(s: &mut Scanner<'_>) -> Result<i64, String> {
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(s.rest.len());
     let (digits, rest) = s.rest.split_at_checked(end).unwrap_or((s.rest, ""));
-    let n = digits
-        .parse()
-        .map_err(|_| "expected a number".to_owned())?;
+    let n = digits.parse().map_err(|_| "expected a number".to_owned())?;
     s.rest = rest;
     Ok(n)
 }

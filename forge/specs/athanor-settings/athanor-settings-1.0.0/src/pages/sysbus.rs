@@ -32,11 +32,9 @@ pub(crate) fn system(
 ) {
     match lent {
         Some(bus) => then(Ok(bus.clone())),
-        None => gio::bus_get(
-            gio::BusType::System,
-            gio::Cancellable::NONE,
-            move |bus| then(bus.map_err(|error| error.message().to_owned())),
-        ),
+        None => gio::bus_get(gio::BusType::System, gio::Cancellable::NONE, move |bus| {
+            then(bus.map_err(|error| error.message().to_owned()))
+        }),
     }
 }
 
@@ -47,11 +45,9 @@ pub(crate) fn session(
 ) {
     match lent {
         Some(bus) => then(Ok(bus.clone())),
-        None => gio::bus_get(
-            gio::BusType::Session,
-            gio::Cancellable::NONE,
-            move |bus| then(bus.map_err(|error| error.message().to_owned())),
-        ),
+        None => gio::bus_get(gio::BusType::Session, gio::Cancellable::NONE, move |bus| {
+            then(bus.map_err(|error| error.message().to_owned()))
+        }),
     }
 }
 
@@ -221,8 +217,12 @@ pub(crate) mod fake {
         {
             let (calls, deny, served) = (calls.clone(), deny.clone(), served.clone());
             let bad_locale = bad_locale.clone();
-            let (languages, locale, ntp, timezone) =
-                (languages.clone(), locale.clone(), ntp.clone(), timezone.clone());
+            let (languages, locale, ntp, timezone) = (
+                languages.clone(),
+                locale.clone(),
+                ntp.clone(),
+                timezone.clone(),
+            );
             server.connect_new_connection(move |_, connection| {
                 let objects = [
                     (ACCOUNTS_PATH.to_owned(), "org.freedesktop.Accounts"),
@@ -236,8 +236,12 @@ pub(crate) mod fake {
                     let (calls, deny, languages, user) =
                         (calls.clone(), deny.clone(), languages.clone(), user.clone());
                     let bad_locale = bad_locale.clone();
-                    let (languages_get, locale_get, ntp_get, timezone_get) =
-                        (languages.clone(), locale.clone(), ntp.clone(), timezone.clone());
+                    let (languages_get, locale_get, ntp_get, timezone_get) = (
+                        languages.clone(),
+                        locale.clone(),
+                        ntp.clone(),
+                        timezone.clone(),
+                    );
                     let (ntp_set, timezone_set, locale_set) =
                         (ntp.clone(), timezone.clone(), locale.clone());
                     connection

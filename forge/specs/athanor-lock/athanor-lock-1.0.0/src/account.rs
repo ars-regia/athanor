@@ -166,22 +166,43 @@ mod tests {
             assert!(name.ends_with('\u{2026}'));
         }
         let exact = "\u{4E2D}".repeat(NAME_CHARS / 2);
-        assert_eq!(Account::new(&exact, "ada").name, exact, "a name that fits is whole");
+        assert_eq!(
+            Account::new(&exact, "ada").name,
+            exact,
+            "a name that fits is whole"
+        );
     }
 
     #[test]
     fn zero_width_characters_are_not_shown() {
-        for blank in ["\u{200B}", "\u{3164}", "\u{2800}", "\u{FFA0}\u{180E}", "\u{206A}"] {
-            assert_eq!(Account::new(blank, "ada").name, "ada", "{blank:?}: nothing left to show");
+        for blank in [
+            "\u{200B}",
+            "\u{3164}",
+            "\u{2800}",
+            "\u{FFA0}\u{180E}",
+            "\u{206A}",
+        ] {
+            assert_eq!(
+                Account::new(blank, "ada").name,
+                "ada",
+                "{blank:?}: nothing left to show"
+            );
         }
-        assert_eq!(Account::new("A\u{00AD}d\u{FEFF}a\u{E0041}", "x").name, "Ada");
+        assert_eq!(
+            Account::new("A\u{00AD}d\u{FEFF}a\u{E0041}", "x").name,
+            "Ada"
+        );
     }
 
     #[test]
     fn controls_and_bidirectional_marks_are_not_shown() {
         let account = Account::new("\u{202E}Ada\u{200F}\nLove\u{2066}lace\u{7}", "ada");
         assert_eq!(account.name, "Ada Lovelace");
-        assert_eq!(Account::new("\u{202E}\u{2067}", "ada").name, "ada", "nothing left to show");
+        assert_eq!(
+            Account::new("\u{202E}\u{2067}", "ada").name,
+            "ada",
+            "nothing left to show"
+        );
         assert_eq!(Account::new("\u{202E}evil", "ada").initial, "E");
     }
 }

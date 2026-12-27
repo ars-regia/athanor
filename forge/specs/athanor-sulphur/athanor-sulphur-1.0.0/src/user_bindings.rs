@@ -390,7 +390,9 @@ pub(crate) fn parse(text: &str) -> Result<(UserBindings, Vec<String>), String> {
                 match row(entry, &replaced, &mut commands) {
                     Ok(Row::Bind(trigger, action)) => user.push((trigger, action)),
                     Ok(Row::Disable(trigger)) => disabled.push(trigger),
-                    Err(reason) => skipped.push(format!("binding {}: {reason}", at.saturating_add(1))),
+                    Err(reason) => {
+                        skipped.push(format!("binding {}: {reason}", at.saturating_add(1)))
+                    }
                 }
             }
         }
@@ -501,7 +503,10 @@ mod tests {
             .collect();
         let kept = |action: &Action| action.never_inhibited();
         for (trigger, action) in DEFAULTS.iter().filter(|(_, action)| kept(action)) {
-            assert!(listed.contains(trigger), "{trigger:?} {action:?} is not listed");
+            assert!(
+                listed.contains(trigger),
+                "{trigger:?} {action:?} is not listed"
+            );
         }
         copy.remove("protected");
         copy.remove("keyless_systems");
@@ -511,7 +516,12 @@ mod tests {
         let user = bindings.table().len() - DEFAULTS.len();
         assert_eq!(bindings.table()[..user], ours.collect::<Vec<_>>()[..]);
         assert_eq!(skipped.len(), DEFAULTS.len() - user, "{skipped:?}");
-        assert!(skipped.iter().all(|reason| reason.ends_with("a protected key")), "{skipped:?}");
+        assert!(
+            skipped
+                .iter()
+                .all(|reason| reason.ends_with("a protected key")),
+            "{skipped:?}"
+        );
     }
 
     #[test]

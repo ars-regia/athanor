@@ -273,9 +273,7 @@ fn write_in(store: &store::Store, evdev: &Path, settings: &XkbLayouts) -> Result
     {
         return Err(WriteError::RepeatDelay(settings.repeat_delay));
     }
-    if settings.repeat_rate != current.repeat_rate
-        && !REPEAT_RATE.contains(&settings.repeat_rate)
-    {
+    if settings.repeat_rate != current.repeat_rate && !REPEAT_RATE.contains(&settings.repeat_rate) {
         return Err(WriteError::RepeatRate(settings.repeat_rate));
     }
     let evdev = cosmic_config::read_limited(evdev, EVDEV_LIMIT)?;
@@ -287,8 +285,7 @@ fn write_in(store: &store::Store, evdev: &Path, settings: &XkbLayouts) -> Result
     {
         let known = offered.iter().find(|offer| offer.name == chosen.layout);
         let known = known.ok_or_else(|| WriteError::UnknownLayout(chosen.layout.clone()))?;
-        if !chosen.variant.is_empty() && !known.variants.iter().any(|v| v.name == chosen.variant)
-        {
+        if !chosen.variant.is_empty() && !known.variants.iter().any(|v| v.name == chosen.variant) {
             return Err(WriteError::UnknownVariant {
                 layout: chosen.layout.clone(),
                 variant: chosen.variant.clone(),
@@ -341,7 +338,10 @@ fn from_table(table: &Table) -> XkbLayouts {
         None => String::new(),
         Some(Value::String(text)) => text.clone(),
         Some(other) => {
-            tracing::warn!("keyboard.toml: {key} is a {}, not a string: skipped", other.type_str());
+            tracing::warn!(
+                "keyboard.toml: {key} is a {}, not a string: skipped",
+                other.type_str()
+            );
             String::new()
         }
     };
@@ -350,12 +350,18 @@ fn from_table(table: &Table) -> XkbLayouts {
         Some(Value::Integer(value)) => match u32::try_from(*value) {
             Ok(value) if i32::try_from(value).is_ok() => value,
             _ => {
-                tracing::warn!("keyboard.toml: {key} is not from 0 to {}: skipped", i32::MAX);
+                tracing::warn!(
+                    "keyboard.toml: {key} is not from 0 to {}: skipped",
+                    i32::MAX
+                );
                 default
             }
         },
         Some(other) => {
-            tracing::warn!("keyboard.toml: {key} is a {}, not an integer: skipped", other.type_str());
+            tracing::warn!(
+                "keyboard.toml: {key} is a {}, not an integer: skipped",
+                other.type_str()
+            );
             default
         }
     };
@@ -683,7 +689,6 @@ fn unquote(raw: &str) -> Option<String> {
     let (value, rest) = cosmic_config::string(raw.strip_prefix('"')?).ok()?;
     rest.is_empty().then_some(value)
 }
-
 
 /// The layouts of `evdev.xml` and their variants, as `description` finds them one by one.
 fn layouts_of(evdev: &str, catalog: &athanor_i18n::Catalog) -> Vec<AvailableLayout> {
@@ -1180,7 +1185,10 @@ pub(crate) mod tests {
         assert_eq!(table["repeat_delay"].as_integer(), Some(250));
         assert_eq!(table["repeat_rate"].as_integer(), Some(40));
         assert!(store.dir().ends_with("athanor/sulphur/keyboard"));
-        assert!(!root.join("user").exists(), "nothing of COSMIC's is written");
+        assert!(
+            !root.join("user").exists(),
+            "nothing of COSMIC's is written"
+        );
         assert_eq!(read_in(&store).expect("read"), Some(wanted.clone()));
         // Compose is cleared, another option stays.
         wanted.options = "grp:alt_shift_toggle,compose:caps".into();
@@ -1193,7 +1201,10 @@ pub(crate) mod tests {
         assert_eq!(wanted.compose(), Some("caps"));
         wanted.options.clear();
         write_in(&store, &evdev, &wanted).expect("write");
-        assert_eq!(read_in(&store).expect("read").map(|read| read.options), Some(String::new()));
+        assert_eq!(
+            read_in(&store).expect("read").map(|read| read.options),
+            Some(String::new())
+        );
     }
 
     /// The keys a write does not own, `rules`, `model` and a key or table of a newer image, keep
@@ -1336,7 +1347,10 @@ pub(crate) mod tests {
         let read = read_in(&store).expect("read").expect("a file");
         assert_eq!(read.layouts.len(), 4);
         assert_eq!(read.layouts[0], layout("us", "intl"));
-        assert_eq!((read.repeat_delay, read.repeat_rate), (DEFAULT_DELAY, DEFAULT_RATE));
+        assert_eq!(
+            (read.repeat_delay, read.repeat_rate),
+            (DEFAULT_DELAY, DEFAULT_RATE)
+        );
         seed(&store, "schema = 1\nlayout = 3\noptions = false\n");
         assert_eq!(read_in(&store).expect("read"), Some(XkbLayouts::default()));
         seed(&store, "schema = 2\n");

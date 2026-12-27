@@ -212,7 +212,10 @@ fn button(ui: &Ui, text: &str) -> Vec<WidgetId> {
 fn layout_removes(ui: &Ui) -> Vec<WidgetId> {
     button(ui, "Remove")
         .into_iter()
-        .filter(|&id| ui.description(id).is_some_and(|text| text.starts_with("Layout ")))
+        .filter(|&id| {
+            ui.description(id)
+                .is_some_and(|text| text.starts_with("Layout "))
+        })
         .collect()
 }
 
@@ -327,7 +330,11 @@ fn the_layouts_the_compose_key_and_the_repeat_are_written_through_the_client() {
     }
     let written = snapshot(&config);
     for field in ["rules", "model"] {
-        assert_eq!(lines(&written, field), lines(&seeded, field), "{field} keeps its bytes");
+        assert_eq!(
+            lines(&written, field),
+            lines(&seeded, field),
+            "{field} keeps its bytes"
+        );
     }
     assert!(!window.dirty.take(), "every write succeeded");
 
@@ -567,8 +574,7 @@ fn a_page_drawn_anew_keeps_the_focus_on_the_control_used() {
     let used = widgets(&ui)
         .into_iter()
         .find(|&id| {
-            matches!(ui.widget(id).kind, Kind::Shortcut(_))
-                && ui.description(id) == name.as_deref()
+            matches!(ui.widget(id).kind, Kind::Shortcut(_)) && ui.description(id) == name.as_deref()
         })
         .expect("its capture");
     ui.set_focus(Some(used));
@@ -669,7 +675,9 @@ fn absent_rows_have_no_node_and_an_unreadable_file_leaves_one_note() {
     let ui = window.draw(&mut page);
     let names: Vec<String> = labels(&ui);
     assert!(
-        !names.iter().any(|text| text.to_lowercase().starts_with("input sources")),
+        !names
+            .iter()
+            .any(|text| text.to_lowercase().starts_with("input sources")),
         "no row for the input sources: {names:?}"
     );
     assert!(has_label(&ui, |text| text == "Shortcuts"));
@@ -759,9 +767,15 @@ fn fake_localed(dir: &Path) -> FakeLocaled {
                         .message()
                         .flags()
                         .contains(gio::DBusMessageFlags::ALLOW_INTERACTIVE_AUTHORIZATION);
-                    calls
-                        .borrow_mut()
-                        .push((text(0), text(1), text(2), text(3), flag(4), flag(5), asks));
+                    calls.borrow_mut().push((
+                        text(0),
+                        text(1),
+                        text(2),
+                        text(3),
+                        flag(4),
+                        flag(5),
+                        asks,
+                    ));
                     if deny.get() {
                         invocation.return_dbus_error(
                             "org.freedesktop.DBus.Error.AccessDenied",
@@ -858,7 +872,9 @@ fn localed_is_called_once_per_click_with_the_layouts_the_page_holds() {
     let waiting = window.draw(&mut page);
     assert!(has_label(&waiting, |text| text == "Waiting for the system"));
     pump(|| !fake.calls.borrow().is_empty());
-    let ui = until(&window, &mut page, |ui| has_label(ui, |text| text == "Sent to the system"));
+    let ui = until(&window, &mut page, |ui| {
+        has_label(ui, |text| text == "Sent to the system")
+    });
     assert_eq!(
         *fake.calls.borrow(),
         [(
@@ -883,11 +899,19 @@ fn localed_is_called_once_per_click_with_the_layouts_the_page_holds() {
     })
     .expect("one layout");
     let ui = window.draw(&mut page);
-    assert!(!has_label(&ui, |text| text == "Sent to the system"), "{:?}", labels(&ui));
-    assert!(has_label(&ui, |text| text == "Use these layouts and options when you sign in"));
+    assert!(
+        !has_label(&ui, |text| text == "Sent to the system"),
+        "{:?}",
+        labels(&ui)
+    );
+    assert!(has_label(&ui, |text| text
+        == "Use these layouts and options when you sign in"));
     keyboard::write(&sent).expect("the layouts sent");
     let ui = window.draw(&mut page);
-    assert!(has_label(&ui, |text| text == "Sent to the system"), "the sent keymap again");
+    assert!(
+        has_label(&ui, |text| text == "Sent to the system"),
+        "the sent keymap again"
+    );
 
     // A refusal is shown on the row and changes nothing else.
     fake.deny.set(true);
@@ -900,7 +924,8 @@ fn localed_is_called_once_per_click_with_the_layouts_the_page_holds() {
     });
     // The reason as localed gave it, without the remote error's name in front.
     assert!(
-        has_label(&ui, |text| text == "Not saved: Interactive authentication required."),
+        has_label(&ui, |text| text
+            == "Not saved: Interactive authentication required."),
         "{:?}",
         labels(&ui)
     );
@@ -988,7 +1013,8 @@ fn a_record_that_cannot_be_read_sends_nothing_and_leaves_no_refusal_once_it_can(
         "{:?}",
         labels(&ui)
     );
-    assert!(has_label(&ui, |text| text == "Use these layouts and options when you sign in"));
+    assert!(has_label(&ui, |text| text
+        == "Use these layouts and options when you sign in"));
     while glib::MainContext::default().iteration(false) {}
     assert!(fake.calls.borrow().is_empty(), "localed is not called");
 }

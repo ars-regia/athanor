@@ -136,11 +136,13 @@ where
             Refused::Unanswered(why) | Refused::Final(why) => why,
         })
     };
-    tokio::time::timeout(CHECK, check).await.unwrap_or_else(|_| {
-        Err(format!(
-            "the buses did not answer the whole check within {CHECK:?}"
-        ))
-    })
+    tokio::time::timeout(CHECK, check)
+        .await
+        .unwrap_or_else(|_| {
+            Err(format!(
+                "the buses did not answer the whole check within {CHECK:?}"
+            ))
+        })
 }
 
 /// One attempt of the check, on new connections from `session` and `system`, each question
@@ -209,7 +211,9 @@ async fn answered<T>(
         .await
         .unwrap_or_else(|_| {
             unanswered.store(true, Ordering::Relaxed);
-            Err(format!("the buses did not answer a question within {ASK:?}"))
+            Err(format!(
+                "the buses did not answer a question within {ASK:?}"
+            ))
         })
 }
 
@@ -258,7 +262,11 @@ impl<Q: Property> Questions for Bounded<'_, Q> {
         manager: Manager<'_>,
         pidfd: BorrowedFd<'_>,
     ) -> Result<(OwnedObjectPath, String), String> {
-        answered(self.unanswered, self.questions.unit_by_pidfd(manager, pidfd)).await
+        answered(
+            self.unanswered,
+            self.questions.unit_by_pidfd(manager, pidfd),
+        )
+        .await
     }
 
     async fn main_pid(&self, manager: Manager<'_>, path: &OwnedObjectPath) -> Result<u32, String> {
@@ -286,7 +294,13 @@ async fn admit(questions: &impl Questions, job: &Job) -> Result<(), String> {
         .to_str()
         .ok_or("the executable's path is not UTF-8")?;
     let pid = u32::try_from(job.peer.pid).map_err(|e| e.to_string())?;
-    bus_caller::admit_pidfd(questions, job.peer.pidfd.as_fd(), pid, Service { unit, exec }).await
+    bus_caller::admit_pidfd(
+        questions,
+        job.peer.pidfd.as_fd(),
+        pid,
+        Service { unit, exec },
+    )
+    .await
 }
 
 // Test-only code comes last: `verify.py panics` stops reading a file where it begins.
@@ -295,8 +309,8 @@ mod tests {
     use super::*;
     use crate::identity::{Grants, Identity, Privilege};
     use smithay::reexports::calloop::EventLoop;
-    use std::sync::mpsc::TrySendError;
     use std::sync::atomic::AtomicUsize;
+    use std::sync::mpsc::TrySendError;
     use std::sync::{Arc, Barrier};
     use std::time::{Duration, Instant};
     use zbus::OwnedObjectPath;
@@ -438,7 +452,8 @@ mod tests {
         fn credentials(
             &self,
             _peer: &str,
-        ) -> impl std::future::Future<Output = Result<bus_caller::Credentials, String>> + Send {
+        ) -> impl std::future::Future<Output = Result<bus_caller::Credentials, String>> + Send
+        {
             std::future::ready(Ok(bus_caller::Credentials {
                 uid: Some(nix::unistd::getuid().as_raw()),
                 pid: Some(self.pid),
@@ -496,7 +511,20 @@ mod tests {
                 "ExecStart" => zbus::Variant::from(
                     unit.exec_start
                         .into_iter()
-                        .map(|exec| (exec, Vec::<String>::new(), false, 0u64, 0u64, 0u64, 0u64, 0u32, 0i32, 0i32))
+                        .map(|exec| {
+                            (
+                                exec,
+                                Vec::<String>::new(),
+                                false,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u32,
+                                0i32,
+                                0i32,
+                            )
+                        })
                         .collect::<Vec<_>>(),
                 ),
                 "FragmentPath" => zbus::Variant::from(unit.fragment_path),
@@ -511,7 +539,13 @@ mod tests {
     fn systemd(job: &Job) -> Systemd {
         Systemd {
             fragment: "/usr/lib/systemd/user/athanor-bar.service".to_owned(),
-            exec: job.peer.identity.executable.to_str().expect("UTF-8").to_owned(),
+            exec: job
+                .peer
+                .identity
+                .executable
+                .to_str()
+                .expect("UTF-8")
+                .to_owned(),
             pid: u32::try_from(job.peer.pid).expect("pid"),
             pidfd: job.peer.pidfd.try_clone().expect("pidfd"),
         }
@@ -554,12 +588,20 @@ mod tests {
             self.systemd.unit_by_pidfd(manager, pidfd).await
         }
 
-        async fn main_pid(&self, manager: Manager<'_>, path: &OwnedObjectPath) -> Result<u32, String> {
+        async fn main_pid(
+            &self,
+            manager: Manager<'_>,
+            path: &OwnedObjectPath,
+        ) -> Result<u32, String> {
             self.ask("main_pid").await;
             self.systemd.main_pid(manager, path).await
         }
 
-        async fn unit(&self, _manager: Manager<'_>, _path: &OwnedObjectPath) -> Result<Unit, String> {
+        async fn unit(
+            &self,
+            _manager: Manager<'_>,
+            _path: &OwnedObjectPath,
+        ) -> Result<Unit, String> {
             Err("the check asks a unit's properties one at a time".into())
         }
     }
@@ -653,7 +695,13 @@ mod tests {
         let (job, _client) = job(vec![Privilege::TopLayers]);
         let systemd = |fragment: &str| Systemd {
             fragment: fragment.to_owned(),
-            exec: job.peer.identity.executable.to_str().expect("UTF-8").to_owned(),
+            exec: job
+                .peer
+                .identity
+                .executable
+                .to_str()
+                .expect("UTF-8")
+                .to_owned(),
             pid: u32::try_from(job.peer.pid).expect("pid"),
             pidfd: job.peer.pidfd.try_clone().expect("pidfd"),
         };
@@ -662,9 +710,9 @@ mod tests {
         let home = systemd("/home/user/.config/systemd/user/athanor-bar.service");
         let refused = zbus::block_on(admit(&home, &job));
         assert!(
-            refused
-                .as_ref()
-                .is_err_and(|why| why.contains("is defined by") && why.contains("/.config/systemd/user/")),
+            refused.as_ref().is_err_and(
+                |why| why.contains("is defined by") && why.contains("/.config/systemd/user/")
+            ),
             "{refused:?}"
         );
     }
@@ -720,7 +768,11 @@ mod tests {
         let elapsed = started.elapsed();
         assert!(elapsed >= ASK * 4, "{elapsed:?}");
         assert!(elapsed < CHECK * 2, "{elapsed:?}");
-        assert_eq!(attempts.load(Ordering::Relaxed), 4, "each check is asked twice");
+        assert_eq!(
+            attempts.load(Ordering::Relaxed),
+            4,
+            "each check is asked twice"
+        );
         for verdict in &verdicts {
             assert!(
                 verdict
@@ -751,9 +803,9 @@ mod tests {
             &job,
         );
         assert!(
-            refused
-                .as_ref()
-                .is_err_and(|why| why.contains("the session bus") && !why.contains("did not answer")),
+            refused.as_ref().is_err_and(
+                |why| why.contains("the session bus") && !why.contains("did not answer")
+            ),
             "{refused:?}"
         );
         assert_eq!(attempts, 1);

@@ -4,7 +4,7 @@
 use super::full_screen::{enter, window};
 use super::marks::{at, clear_the_fixture, frame, paint};
 use super::*;
-use crate::workspace::slide::{DURATION, advance, right_to_left, running, under_way};
+use crate::workspace::slide::{advance, right_to_left, running, under_way, DURATION};
 use crate::workspace::WorkspaceId;
 
 /// Where the window of the first workspace stands, and the one of the second.
@@ -237,7 +237,10 @@ fn a_popup_slides_with_its_window() {
     let half = frame(&mut run);
     advance(DURATION);
     let green = at(&frame(&mut run), middle.x, middle.y);
-    assert!(!background(&green), "the popup is drawn at its place once over");
+    assert!(
+        !background(&green),
+        "the popup is drawn at its place once over"
+    );
     assert_eq!(
         at(&half, middle.x + 640, middle.y),
         green,

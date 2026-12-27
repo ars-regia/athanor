@@ -355,14 +355,23 @@ fn a_larger_client_lifts_nothing_on_the_next_output() {
     assert_eq!(geometry(&run, &window).size, (width, height).into());
     let picture = run.state.capture(1).expect("a frame");
     let pixels = picture.as_chunks::<4>().0;
-    assert!(pixels.contains(&PAINT), "the client reaches the next output");
+    assert!(
+        pixels.contains(&PAINT),
+        "the client reaches the next output"
+    );
     let black = pixels.iter().filter(|pixel| **pixel == BLACK);
     assert!(black.count() < 16, "no black over the next output");
     let (second, area) = second_output(&run);
     let lifted = |output| crate::marks::lifted(Some(&window), &run.state.space, output).is_some();
     let first = run.state.space.outputs().find(|output| **output != second);
-    assert!(lifted(first.expect("the first output")), "above the top layer of its own output");
-    assert!(area.overlaps(geometry(&run, &window)), "the client reaches the next output");
+    assert!(
+        lifted(first.expect("the first output")),
+        "above the top layer of its own output"
+    );
+    assert!(
+        area.overlaps(geometry(&run, &window)),
+        "the client reaches the next output"
+    );
     assert!(!lifted(&second), "and stands above nothing there");
     run.stop();
 }
@@ -547,10 +556,17 @@ fn a_full_screen_window_that_hides_leaves_nothing_behind() {
     // The focus raised the fixture's window; a launcher holding the keyboard would not have.
     run.state.space.raise_element(&hidden, false);
     assert_ne!(at(&frame(&mut run), 45, 45), PAINT, "it hid");
-    assert_ne!(at(&frame(&mut run), 45, 45), BLACK, "the fixture's window shows");
+    assert_ne!(
+        at(&frame(&mut run), 45, 45),
+        BLACK,
+        "the fixture's window shows"
+    );
     assert_eq!(client_under(&run, 5.0, 5.0), shelf.id, "the bar");
     let (x, y) = (f64::from(geometry(&run, &fixture).loc.x + 5), 45.0);
-    assert!(run.state.under((x, y).into()).is_some(), "the fixture's window");
+    assert!(
+        run.state.under((x, y).into()).is_some(),
+        "the fixture's window"
+    );
     run.stop();
 }
 
@@ -703,9 +719,14 @@ fn a_dialog_stays_above_its_full_screen_window() {
     local.roundtrip(&mut run);
 
     let inside = geometry(&run, &dialog).loc + Point::from((5, 5));
-    assert_ne!(at(&frame(&mut run), inside.x, inside.y), PAINT, "the dialog shows");
+    assert_ne!(
+        at(&frame(&mut run), inside.x, inside.y),
+        PAINT,
+        "the dialog shows"
+    );
     let under = run.state.under(inside.to_f64());
-    let reached = under.is_some_and(|(under, _)| matches!(under, Under::Window(at) if at == dialog));
+    let reached =
+        under.is_some_and(|(under, _)| matches!(under, Under::Window(at) if at == dialog));
     assert!(reached, "the pointer reaches it");
     run.stop();
 }
@@ -780,7 +801,8 @@ fn a_focus_change_tells_the_client_under_the_pointer_nothing() {
     let named = other.output(1);
     enter(&mut run, &mut other, &toplevel, Some(&named));
     let inside = geometry(&run, &under).loc + Point::from((5, 5));
-    run.state.pointer_to(inside.to_f64(), smithay::backend::input::InputTime::now());
+    run.state
+        .pointer_to(inside.to_f64(), smithay::backend::input::InputTime::now());
     pointed.roundtrip(&mut run);
     let heard = pointed.client.pointer_motions;
 
@@ -804,7 +826,12 @@ fn the_client_under_the_pointer_hears_nothing_of_another_window() {
     run.state.space.relocate_element(&elsewhere, area.loc);
     let named = other.output(1);
     enter(&mut run, &mut other, &toplevel, Some(&named));
-    let location = run.state.space.element_geometry(&under).expect("mapped").loc;
+    let location = run
+        .state
+        .space
+        .element_geometry(&under)
+        .expect("mapped")
+        .loc;
     let inside = (location.x + 5, location.y + 5);
     run.state.pointer_to(
         Point::<i32, Logical>::from(inside).to_f64(),
@@ -860,7 +887,8 @@ fn a_move_reaches_the_client_on_a_popup_of_the_window() {
         .next()
         .expect("the popup");
     let on_popup = geometry(&run, &window).loc + offset + Point::from((WIDTH / 2, HEIGHT / 2));
-    run.state.pointer_to(on_popup.to_f64(), smithay::backend::input::InputTime::now());
+    run.state
+        .pointer_to(on_popup.to_f64(), smithay::backend::input::InputTime::now());
     local.roundtrip(&mut run);
     let heard = local.client.pointer_motions;
 

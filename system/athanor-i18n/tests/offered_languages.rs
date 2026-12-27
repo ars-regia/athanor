@@ -3,14 +3,18 @@
 
 use athanor_i18n::{offered_from, parse_linguas};
 
-const LOCALES: &str = "C\nC.utf8\nPOSIX\nde_DE.utf8\nen_US.utf8\nit_IT.utf8\nit_IT\nfr_FR.iso88591\nfr_FR.utf8\n";
+const LOCALES: &str =
+    "C\nC.utf8\nPOSIX\nde_DE.utf8\nen_US.utf8\nit_IT.utf8\nit_IT\nfr_FR.iso88591\nfr_FR.utf8\n";
 
 #[test]
 fn complete_languages_come_first_and_the_rest_are_partial() {
     let shipped = parse_linguas("# the shipped languages\nen\nit\n\n");
     assert_eq!(shipped, ["en", "it"]);
     let offered = offered_from(LOCALES, &shipped);
-    let names: Vec<_> = offered.iter().map(|o| (o.locale.as_str(), o.complete)).collect();
+    let names: Vec<_> = offered
+        .iter()
+        .map(|o| (o.locale.as_str(), o.complete))
+        .collect();
     assert_eq!(
         names,
         [

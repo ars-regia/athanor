@@ -13,16 +13,28 @@ pub type Scopes = BTreeMap<String, Vec<PathBuf>>;
 
 #[must_use]
 pub fn scopes(policy_json: &[u8]) -> Scopes {
-    let Ok(policy) = serde_json::from_slice::<serde_json::Value>(policy_json) else { return Scopes::new() };
-    let Some(docker) = policy["transports"]["docker"].as_object() else { return Scopes::new() };
+    let Ok(policy) = serde_json::from_slice::<serde_json::Value>(policy_json) else {
+        return Scopes::new();
+    };
+    let Some(docker) = policy["transports"]["docker"].as_object() else {
+        return Scopes::new();
+    };
     let mut found = Scopes::new();
     for (scope, requirements) in docker {
-        let Some(requirements) = requirements.as_array().filter(|list| !list.is_empty()) else { continue };
-        let strict = requirements.iter().all(|req| req["type"] == "sigstoreSigned" && req["signedIdentity"]["type"] == "matchRepository");
+        let Some(requirements) = requirements.as_array().filter(|list| !list.is_empty()) else {
+            continue;
+        };
+        let strict = requirements.iter().all(|req| {
+            req["type"] == "sigstoreSigned" && req["signedIdentity"]["type"] == "matchRepository"
+        });
         if scope.is_empty() || !strict {
             continue;
         }
-        let keys = requirements.iter().flat_map(|req| req["keyPaths"].as_array().cloned().unwrap_or_default()).filter_map(|path| path.as_str().map(PathBuf::from)).collect();
+        let keys = requirements
+            .iter()
+            .flat_map(|req| req["keyPaths"].as_array().cloned().unwrap_or_default())
+            .filter_map(|path| path.as_str().map(PathBuf::from))
+            .collect();
         found.insert(scope.clone(), keys);
     }
     found
@@ -67,13 +79,21 @@ fn sha256_hex(bytes: &[u8]) -> String {
 #[must_use]
 pub fn in_force(paths: &PolicyPaths) -> InForce {
     let etc = std::fs::read(&paths.etc_policy).unwrap_or_default();
-    let same = |etc_file: &Path, shipped_name: &str| match (std::fs::read(etc_file), std::fs::read(paths.shipped.join(shipped_name))) {
+    let same = |etc_file: &Path, shipped_name: &str| match (
+        std::fs::read(etc_file),
+        std::fs::read(paths.shipped.join(shipped_name)),
+    ) {
         (Ok(a), Ok(b)) => !a.is_empty() && a == b,
         _ => false,
     };
-    let shipped = same(&paths.etc_policy, "policy.json") && same(&paths.etc_registries, "registries.d/athanor.yaml");
+    let shipped = same(&paths.etc_policy, "policy.json")
+        && same(&paths.etc_registries, "registries.d/athanor.yaml");
     InForce {
-        info: Policy { path: paths.etc_policy.display().to_string(), sha256: sha256_hex(&etc), shipped },
+        info: Policy {
+            path: paths.etc_policy.display().to_string(),
+            sha256: sha256_hex(&etc),
+            shipped,
+        },
         scopes: scopes(&etc),
     }
 }
@@ -91,7 +111,10 @@ mod tests {
     #[test]
     fn only_strict_repository_scopes_are_ours_and_they_carry_their_keys() {
         let found = scopes(SHIPPED.as_bytes());
-        assert_eq!(found.keys().collect::<Vec<_>>(), ["registry.example/owner/athanor-system"]);
+        assert_eq!(
+            found.keys().collect::<Vec<_>>(),
+            ["registry.example/owner/athanor-system"]
+        );
         assert_eq!(found["registry.example/owner/athanor-system"].len(), 2);
         assert!(scopes(br#"{"default":[{"type":"insecureAcceptAnything"}]}"#).is_empty());
         assert!(scopes(b"not json").is_empty());
@@ -99,23 +122,40 @@ mod tests {
 
     #[test]
     fn a_local_file_or_a_missing_registries_entry_is_not_the_shipped_policy() {
-        let dir = std::env::temp_dir().join(format!("athanor-update-policy-{}", std::process::id()));
-        let paths = PolicyPaths { etc_policy: dir.join("etc/policy.json"), etc_registries: dir.join("etc/registries.d/athanor.yaml"), shipped: dir.join("usr") };
+        let dir =
+            std::env::temp_dir().join(format!("athanor-update-policy-{}", std::process::id()));
+        let paths = PolicyPaths {
+            etc_policy: dir.join("etc/policy.json"),
+            etc_registries: dir.join("etc/registries.d/athanor.yaml"),
+            shipped: dir.join("usr"),
+        };
         for sub in ["etc/registries.d", "usr/registries.d"] {
             std::fs::create_dir_all(dir.join(sub)).expect("mkdir");
         }
         std::fs::write(dir.join("usr/policy.json"), SHIPPED).expect("write");
         std::fs::write(dir.join("usr/registries.d/athanor.yaml"), "docker: {}\n").expect("write");
-        std::os::unix::fs::symlink(dir.join("usr/policy.json"), &paths.etc_policy).expect("symlink");
-        assert!(!in_force(&paths).info.shipped, "the registries.d entry is missing");
+        std::os::unix::fs::symlink(dir.join("usr/policy.json"), &paths.etc_policy)
+            .expect("symlink");
+        assert!(
+            !in_force(&paths).info.shipped,
+            "the registries.d entry is missing"
+        );
 
-        std::os::unix::fs::symlink(dir.join("usr/registries.d/athanor.yaml"), &paths.etc_registries).expect("symlink");
+        std::os::unix::fs::symlink(
+            dir.join("usr/registries.d/athanor.yaml"),
+            &paths.etc_registries,
+        )
+        .expect("symlink");
         let linked = in_force(&paths);
         assert!(linked.info.shipped);
         assert_eq!(linked.scopes.len(), 1);
 
         std::fs::remove_file(&paths.etc_policy).expect("unlink");
-        std::fs::write(&paths.etc_policy, r#"{"default":[{"type":"insecureAcceptAnything"}]}"#).expect("write");
+        std::fs::write(
+            &paths.etc_policy,
+            r#"{"default":[{"type":"insecureAcceptAnything"}]}"#,
+        )
+        .expect("write");
         let shadowed = in_force(&paths);
         assert!(!shadowed.info.shipped && shadowed.scopes.is_empty());
         assert_ne!(shadowed.info.sha256, linked.info.sha256);

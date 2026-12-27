@@ -153,7 +153,9 @@ impl Ui {
         // The root's margin stays around the scroll, which shows one item at least however short
         // the bound, even past it; a bound of 0 or less, or not finite, is none.
         let margins = 2.0 * self.theme.margin;
-        let item = items.first().map_or(0.0, |&(first, _)| menu.widget(first).rect.h);
+        let item = items
+            .first()
+            .map_or(0.0, |&(first, _)| menu.widget(first).rect.h);
         match max_height.filter(|&max| max.is_finite() && max > 0.0 && height > max) {
             Some(max) => Some(build(Some((max - margins).max(item)))),
             None => Some((menu, items)),
@@ -304,7 +306,10 @@ mod tests {
                 unreachable!("a drop-down with items opens a menu");
             };
             let first = menu.widget(Ui::ROOT).children[0];
-            assert!(matches!(menu.widget(first).kind, Kind::Menu), "{none}: no scroll");
+            assert!(
+                matches!(menu.widget(first).kind, Kind::Menu),
+                "{none}: no scroll"
+            );
         }
         let Some((mut menu, items)) = ui.drop_down_menu(players, Some(1.0)) else {
             unreachable!("a drop-down with items opens a menu");
@@ -313,10 +318,16 @@ mod tests {
         let scroll = menu.widget(Ui::ROOT).children[0];
         let (view, item) = (menu.widget(scroll).rect.h, menu.widget(items[0].0).rect.h);
         assert!(item > 0.0);
-        assert!(view >= item, "a viewport of {view} shows an item {item} high");
+        assert!(
+            view >= item,
+            "a viewport of {view} shows an item {item} high"
+        );
         let margins = 2.0 * menu.theme.margin;
         let (_, high) = menu.layout();
-        assert!(high >= item + margins, "{high}: the one-item floor wins over the bound of 1");
+        assert!(
+            high >= item + margins,
+            "{high}: the one-item floor wins over the bound of 1"
+        );
     }
 
     #[test]
@@ -324,7 +335,10 @@ mod tests {
         let mut ui = Ui::new("t", Theme::default(), false);
         let players = ui.drop_down(Ui::ROOT, "Media player", &[], 3);
         assert_eq!(ui.chosen(players), None);
-        assert!(ui.drop_down_menu(players, None).is_none(), "nothing to offer");
+        assert!(
+            ui.drop_down_menu(players, None).is_none(),
+            "nothing to offer"
+        );
         assert!(ui.set_drop_down(players, &["Firefox", "Spotify"], 7));
         assert_eq!(ui.chosen(players), Some(1), "the last one");
         assert!(!ui.set_drop_down(players, &["Firefox", "Spotify"], 1));

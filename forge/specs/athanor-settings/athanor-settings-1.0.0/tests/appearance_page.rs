@@ -91,7 +91,10 @@ fn private_session() -> Session {
             .expect("HOME or XDG_CONFIG_HOME is set")
             .join("user"),
     );
-    let dir = std::env::temp_dir().join(format!("athanor-settings-appearance-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "athanor-settings-appearance-{}",
+        std::process::id()
+    ));
     let _stale = std::fs::remove_dir_all(&dir);
     let schemas = dir.join("schemas");
     std::fs::create_dir_all(&schemas).expect("mkdir");
@@ -263,7 +266,6 @@ fn written() -> BTreeSet<String> {
     keys
 }
 
-
 /// Toggles switch `title` to `on` as a click does, and hands the page its event.
 fn toggle(window: &Window, page: &mut dyn Page, ui: &mut Ui, title: &str, on: bool) {
     let id = switch(ui, title);
@@ -292,7 +294,10 @@ fn dconf_read(path: &str) -> String {
         .args(["read", path])
         .output()
         .expect("dconf on PATH");
-    String::from_utf8(output.stdout).expect("UTF-8").trim().to_owned()
+    String::from_utf8(output.stdout)
+        .expect("UTF-8")
+        .trim()
+        .to_owned()
 }
 
 /// Sets `path` as another tool would.
@@ -338,19 +343,34 @@ fn the_pages_write_the_keys_of_se13_and_no_others() {
         written(),
         BTreeSet::from(["org.gnome.desktop.interface color-scheme".to_owned()])
     );
-    assert_eq!(dconf_read("/org/gnome/desktop/interface/color-scheme"), "'prefer-dark'");
+    assert_eq!(
+        dconf_read("/org/gnome/desktop/interface/color-scheme"),
+        "'prefer-dark'"
+    );
     toggle(&window, page.as_mut(), &mut ui, "High contrast", true);
-    assert_eq!(dconf_read("/org/gnome/desktop/a11y/interface/high-contrast"), "true");
+    assert_eq!(
+        dconf_read("/org/gnome/desktop/a11y/interface/high-contrast"),
+        "true"
+    );
     // An accent picked while another tool left the mode on the wallpaper's sets the fixed mode.
     dconf_write("/org/athanor/desktop/appearance/accent-mode", "'wallpaper'");
-    dconf_write("/org/athanor/desktop/appearance/accent-computed", "'#336699'");
+    dconf_write(
+        "/org/athanor/desktop/appearance/accent-computed",
+        "'#336699'",
+    );
     let mut ui = window.draw(page.as_mut());
     let teal = tile(&ui, "Teal");
     let event = ui.select_row(teal).expect("the accent changed");
     page.event(&window.ctx(), &mut ui, &event);
     assert!(window.dirty.take(), "the page asks to be drawn again");
-    assert_eq!(dconf_read("/org/gnome/desktop/interface/accent-color"), "'teal'");
-    assert_eq!(dconf_read("/org/athanor/desktop/appearance/accent-mode"), "'fixed'");
+    assert_eq!(
+        dconf_read("/org/gnome/desktop/interface/accent-color"),
+        "'teal'"
+    );
+    assert_eq!(
+        dconf_read("/org/athanor/desktop/appearance/accent-mode"),
+        "'fixed'"
+    );
     let allowed: BTreeSet<String> = [
         "org.gnome.desktop.interface color-scheme",
         "org.gnome.desktop.interface accent-color",
@@ -363,7 +383,10 @@ fn the_pages_write_the_keys_of_se13_and_no_others() {
     let drawn = written();
     assert!(drawn.is_subset(&allowed), "only the keys of VL4: {drawn:?}");
     assert!(!drawn.iter().any(|key| key.contains("Cosmic")), "{drawn:?}");
-    assert_eq!(Appearance::read().accent, athanor_style::appearance::Accent::Teal);
+    assert_eq!(
+        Appearance::read().accent,
+        athanor_style::appearance::Accent::Teal
+    );
 
     // Wallpaper: the picture, for every output.
     let root = session.dir.join("backgrounds");
@@ -394,7 +417,10 @@ fn the_pages_write_the_keys_of_se13_and_no_others() {
     let mermaid = tile(&ui, "Mermaid light");
     let event = ui.select_row(mermaid).expect("the picture changed");
     page.event(&window.ctx(), &mut ui, &event);
-    assert_eq!(dconf_read("/org/athanor/desktop/background/same-on-all"), "true");
+    assert_eq!(
+        dconf_read("/org/athanor/desktop/background/same-on-all"),
+        "true"
+    );
     assert!(
         !written().iter().any(|key| key.ends_with("per-output")),
         "per-output is never written"

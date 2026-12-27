@@ -22,7 +22,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 #[derive(Parser)]
-#[command(name = "athanor-update", version, about = "Athanor system image updates and trust state")]
+#[command(
+    name = "athanor-update",
+    version,
+    about = "Athanor system image updates and trust state"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -62,7 +66,11 @@ enum RecoverStep {
 const ETC_KEYS: &str = "/etc/athanor/keys";
 
 fn now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(i64::MAX))
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
+        })
 }
 
 fn failed(what: &str, code: athanor_trust_state::ErrorCode) -> ExitCode {
@@ -97,7 +105,10 @@ fn main() -> ExitCode {
             Err(failure) => failed("the evaluation at shutdown", failure.code),
         },
         Command::Serve => {
-            let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+            let runtime = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
                 Ok(runtime) => runtime,
                 Err(err) => {
                     tracing::error!(%err, "cannot start the runtime");
@@ -118,7 +129,9 @@ fn main() -> ExitCode {
                 tracing::info!("migration: done");
                 return ExitCode::SUCCESS;
             }
-            let Ok(_lock) = store.lock() else { return ExitCode::FAILURE };
+            let Ok(_lock) = store.lock() else {
+                return ExitCode::FAILURE;
+            };
             let outcome = migrate::run(&ctx);
             if let Err(failure) = check::run(&ctx, true) {
                 return failed("publishing the state", failure.code);
@@ -132,7 +145,10 @@ fn main() -> ExitCode {
             }
         }
         Command::GoBack => {
-            let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+            let runtime = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
                 Ok(runtime) => runtime,
                 Err(err) => {
                     eprintln!("athanor-update: cannot start the runtime: {err}");
@@ -140,7 +156,9 @@ fn main() -> ExitCode {
                 }
             };
             let outcome = runtime.block_on(async {
-                let system = zbus::Connection::system().await.map_err(|err| format!("cannot reach the system bus: {err}"))?;
+                let system = zbus::Connection::system()
+                    .await
+                    .map_err(|err| format!("cannot reach the system bus: {err}"))?;
                 goback::run(&system).await
             });
             match outcome {
@@ -157,7 +175,9 @@ fn main() -> ExitCode {
         Command::RecoverKey { step } => {
             let paths = policy::PolicyPaths::system();
             let result = match step {
-                RecoverStep::Begin { new_key } => recover::begin(&paths, Path::new(ETC_KEYS), &new_key),
+                RecoverStep::Begin { new_key } => {
+                    recover::begin(&paths, Path::new(ETC_KEYS), &new_key)
+                }
                 RecoverStep::Finish => recover::finish(&paths, Path::new(ETC_KEYS)),
             };
             match result {

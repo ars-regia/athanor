@@ -266,7 +266,12 @@ impl Page {
             .map(|state| state.vpns.clone())
             .unwrap_or_default()
             .into_iter()
-            .map(|vpn| (switch_row(ui, vpns, &vpn.label, vpn.link != Link::Idle), vpn))
+            .map(|vpn| {
+                (
+                    switch_row(ui, vpns, &vpn.label, vpn.link != Link::Idle),
+                    vpn,
+                )
+            })
             .collect();
         drop(state);
 
@@ -309,7 +314,11 @@ impl Page {
             let (device, wanted) = shape(state.as_ref());
             let vpns = state.as_ref().map_or(&[][..], |s| s.vpns.as_slice());
             if ids.device != device
-                || !ids.rows.iter().map(|(_, n)| &n.ssid).eq(wanted.iter().map(|(_, n)| &n.ssid))
+                || !ids
+                    .rows
+                    .iter()
+                    .map(|(_, n)| &n.ssid)
+                    .eq(wanted.iter().map(|(_, n)| &n.ssid))
                 || !ids
                     .vpn_rows
                     .iter()
@@ -385,10 +394,12 @@ impl Page {
         };
         match hit {
             Hit::Wifi(id) => {
-                self.service.send(NetworkCommand::Wireless(ui.is_active(id)));
+                self.service
+                    .send(NetworkCommand::Wireless(ui.is_active(id)));
             }
             Hit::Airplane(id) => {
-                self.service.send(NetworkCommand::Airplane(ui.is_active(id)));
+                self.service
+                    .send(NetworkCommand::Airplane(ui.is_active(id)));
             }
             Hit::Vpn(vpn, id) => self.service.switch_vpn(&vpn, ui.is_active(id)),
             Hit::Network(network, device) => self.pressed(&network, &device),
@@ -541,7 +552,9 @@ mod tests {
         };
         let mut ui = Ui::new("t", Theme::default(), false);
         page.build(&mut ui, Ui::ROOT, &mut look);
-        assert!(asked.borrow().contains(&"network-wireless-signal-excellent-symbolic"));
+        assert!(asked
+            .borrow()
+            .contains(&"network-wireless-signal-excellent-symbolic"));
         assert_eq!(asked.borrow().len(), 5, "each icon of a strength, once");
         let row = ids(&page).rows[0].0;
         assert!(matches!(
@@ -603,8 +616,10 @@ mod tests {
         saved.saved = Some("/conn/saved".to_owned());
         let mut up = network("Up", Security::Open);
         up.active = Some("/active/up".to_owned());
-        let (mut page, mut received, mut ui) =
-            page(state(vec![network("Cafe", Security::Open), saved, up], vec![]));
+        let (mut page, mut received, mut ui) = page(state(
+            vec![network("Cafe", Security::Open), saved, up],
+            vec![],
+        ));
         let rows: Vec<_> = ids(&page).rows.iter().map(|(row, _)| *row).collect();
         click(&mut page, &mut ui, rows[0]);
         assert!(matches!(
@@ -789,7 +804,10 @@ mod tests {
     fn the_switches_and_the_vpn_check_boxes_send_their_commands() {
         let (mut page, mut received, mut ui) = page(state(
             vec![],
-            vec![vpn("Office VPN", None), vpn("Home VPN", Some("/active/home"))],
+            vec![
+                vpn("Office VPN", None),
+                vpn("Home VPN", Some("/active/home")),
+            ],
         ));
         let (wifi, airplane, off, on) = {
             let ids = ids(&page);
@@ -797,10 +815,16 @@ mod tests {
             (ids.wifi, airplane, ids.vpn_rows[0].0, ids.vpn_rows[1].0)
         };
         click(&mut page, &mut ui, wifi);
-        assert!(matches!(received.try_recv(), Ok(NetworkCommand::Wireless(false))));
+        assert!(matches!(
+            received.try_recv(),
+            Ok(NetworkCommand::Wireless(false))
+        ));
         if let Some(airplane) = airplane {
             click(&mut page, &mut ui, airplane);
-            assert!(matches!(received.try_recv(), Ok(NetworkCommand::Airplane(true))));
+            assert!(matches!(
+                received.try_recv(),
+                Ok(NetworkCommand::Airplane(true))
+            ));
         }
         click(&mut page, &mut ui, off);
         assert!(matches!(
@@ -829,7 +853,9 @@ mod tests {
         let weak = "network-wireless-signal-weak-symbolic";
         let mut look = Look {
             icon: Box::new(move |name| {
-                (name == weak).then(|| Image::from_rgba8(1, 1, vec![0; 4]).ok()).flatten()
+                (name == weak)
+                    .then(|| Image::from_rgba8(1, 1, vec![0; 4]).ok())
+                    .flatten()
             }),
             ..Look::plain()
         };
@@ -837,23 +863,35 @@ mod tests {
         page.build(&mut ui, Ui::ROOT, &mut look);
         assert_eq!(page.turn(&mut ui), Turn::Unchanged);
         let (cafe, lab) = (ids(&page).rows[0].0, ids(&page).rows[1].0);
-        let image = |ui: &Ui| matches!(&ui.widget(cafe).kind, Kind::LabelledButton { image: Some(_), .. });
+        let image = |ui: &Ui| {
+            matches!(
+                &ui.widget(cafe).kind,
+                Kind::LabelledButton { image: Some(_), .. }
+            )
+        };
         assert!(!image(&ui));
 
         let mut stronger = network("Cafe", Security::Open);
         stronger.strength = 60;
-        page.service.state.replace(Some(both(stronger, network("Lab", Security::Open))));
+        page.service
+            .state
+            .replace(Some(both(stronger, network("Lab", Security::Open))));
         page.service.changed();
         assert_eq!(page.turn(&mut ui), Turn::Updated, "the same icon");
         let mut connected = network("Cafe", Security::Open);
         connected.strength = 20;
         connected.link = Link::Connected;
         connected.active = Some("/active/cafe".to_owned());
-        page.service
-            .state
-            .replace(Some(both(connected.clone(), network("Lab", Security::Other))));
+        page.service.state.replace(Some(both(
+            connected.clone(),
+            network("Lab", Security::Other),
+        )));
         page.service.changed();
-        assert_eq!(page.turn(&mut ui), Turn::Updated, "only the rows' state changed");
+        assert_eq!(
+            page.turn(&mut ui),
+            Turn::Updated,
+            "only the rows' state changed"
+        );
         assert_eq!((ids(&page).rows[0].0, ids(&page).rows[1].0), (cafe, lab));
         assert!(image(&ui), "the weak icon, set in place");
         let name = tr_with("{network}, connected", "network", "Cafe");
@@ -871,8 +909,14 @@ mod tests {
 
         let lab = network("Lab", Security::Open);
         for (now, why) in [
-            (vec![lab.clone(), connected.clone()], "the same networks in another order"),
-            (vec![lab.clone(), connected, network("New", Security::Open)], "a network came"),
+            (
+                vec![lab.clone(), connected.clone()],
+                "the same networks in another order",
+            ),
+            (
+                vec![lab.clone(), connected, network("New", Security::Open)],
+                "a network came",
+            ),
             (vec![lab], "a network left"),
         ] {
             page.service.state.replace(Some(state(now, vec![])));
@@ -893,12 +937,20 @@ mod tests {
         let (mut page, mut received, mut ui) = page(state(vec![], vec![vpn("Office VPN", None)]));
         let row = ids(&page).vpn_rows[0].0;
         click(&mut page, &mut ui, row);
-        assert!(matches!(received.try_recv(), Ok(NetworkCommand::Activate { .. })));
-        page.service
-            .state
-            .replace(Some(state(vec![], vec![vpn("Office VPN", Some("/active/office"))])));
+        assert!(matches!(
+            received.try_recv(),
+            Ok(NetworkCommand::Activate { .. })
+        ));
+        page.service.state.replace(Some(state(
+            vec![],
+            vec![vpn("Office VPN", Some("/active/office"))],
+        )));
         page.service.changed();
-        assert_eq!(page.turn(&mut ui), Turn::Updated, "only the VPN's link changed");
+        assert_eq!(
+            page.turn(&mut ui),
+            Turn::Updated,
+            "only the VPN's link changed"
+        );
         assert!(ui.is_active(row));
         // The switch turns off the active connection the update brought.
         click(&mut page, &mut ui, row);
@@ -906,7 +958,9 @@ mod tests {
             received.try_recv(),
             Ok(NetworkCommand::Deactivate(active)) if active == "/active/office"
         ));
-        page.service.state.replace(Some(state(vec![], vec![vpn("Office VPN", None)])));
+        page.service
+            .state
+            .replace(Some(state(vec![], vec![vpn("Office VPN", None)])));
         page.service.changed();
         assert_eq!(page.turn(&mut ui), Turn::Updated);
         assert!(!ui.is_active(row));
@@ -922,18 +976,23 @@ mod tests {
     fn vpns_in_another_order_or_with_another_name_rebuild_the_rows() {
         let office = vpn("Office VPN", None);
         let home = vpn("Home VPN", None);
-        let (mut page, _received, mut ui) =
-            page(state(vec![], vec![home.clone(), office.clone()]));
+        let (mut page, _received, mut ui) = page(state(vec![], vec![home.clone(), office.clone()]));
         page.service
             .state
             .replace(Some(state(vec![], vec![office.clone(), home.clone()])));
         page.service.changed();
-        assert_eq!(page.turn(&mut ui), Turn::Rebuild, "the same VPNs in another order");
+        assert_eq!(
+            page.turn(&mut ui),
+            Turn::Rebuild,
+            "the same VPNs in another order"
+        );
         let renamed = Vpn {
             label: "Office".to_owned(),
             ..office
         };
-        page.service.state.replace(Some(state(vec![], vec![home, renamed])));
+        page.service
+            .state
+            .replace(Some(state(vec![], vec![home, renamed])));
         page.service.changed();
         assert_eq!(page.turn(&mut ui), Turn::Rebuild, "a VPN renamed in place");
     }

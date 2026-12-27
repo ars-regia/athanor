@@ -673,7 +673,11 @@ fn the_night_light_tile_shows_the_state_and_a_press_writes_until_alone() {
         assert!(!ui.is_active(tile));
 
         press(&mut panel, &mut ui, tile);
-        assert_eq!(settings.int64("until"), 0, "the second press gives the schedule back");
+        assert_eq!(
+            settings.int64("until"),
+            0,
+            "the second press gives the schedule back"
+        );
         panel.turn(&mut ui, &mut icons);
         assert_eq!(subtitle(&ui, tile), "On");
     });

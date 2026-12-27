@@ -24,7 +24,12 @@ pub enum Refusal {
 /// invisible format characters before it do not count, so a pasted U+FEFF or U+200E cannot
 /// send a command to the web entry.
 fn line(query: &str) -> Option<&str> {
-    Some(query.trim_start_matches(|c: char| c.is_whitespace() || is_format(c)).strip_prefix('>')?.trim())
+    Some(
+        query
+            .trim_start_matches(|c: char| c.is_whitespace() || is_format(c))
+            .strip_prefix('>')?
+            .trim(),
+    )
 }
 
 /// Unicode general category Cf (format characters), as of Unicode 16.
@@ -68,7 +73,10 @@ fn argv(line: &str) -> Result<Vec<String>, Refusal> {
         return Err(Refusal::Hidden);
     }
     let words = gio::glib::shell_parse_argv(line).map_err(|_| Refusal::Quoting)?;
-    words.into_iter().map(|word| word.into_string().map_err(|_| Refusal::Quoting)).collect()
+    words
+        .into_iter()
+        .map(|word| word.into_string().map_err(|_| Refusal::Quoting))
+        .collect()
 }
 
 /// The words of the command after `>`, quoted as a shell would; `None` when the query
@@ -113,13 +121,24 @@ mod tests {
         assert_eq!(refusal(" >  "), Some(Refusal::Empty));
         assert_eq!(refusal(">\u{200B}"), Some(Refusal::Hidden));
         assert_eq!(refusal("> ls\u{200B}"), Some(Refusal::Hidden));
-        assert_eq!(refusal(&format!(">{}", "a".repeat(text::TITLE_CHARS + 1))), Some(Refusal::TooLong));
-        assert!(hit("ls").is_none() && hit("x>").is_none(), "no prefix, no command");
+        assert_eq!(
+            refusal(&format!(">{}", "a".repeat(text::TITLE_CHARS + 1))),
+            Some(Refusal::TooLong)
+        );
+        assert!(
+            hit("ls").is_none() && hit("x>").is_none(),
+            "no prefix, no command"
+        );
     }
 
     #[test]
     fn format_characters_before_the_prefix_do_not_hide_it() {
-        for query in ["\u{FEFF}>ls", "\u{200E}>ls", " \u{200B}\u{2060} >ls", "\u{E0001}>ls"] {
+        for query in [
+            "\u{FEFF}>ls",
+            "\u{200E}>ls",
+            " \u{200B}\u{2060} >ls",
+            "\u{E0001}>ls",
+        ] {
             assert_eq!(parse(query), Some(vec!["ls".to_owned()]), "{query:?}");
         }
         assert_eq!(refusal("\u{FEFF}>\"unclosed"), Some(Refusal::Quoting));

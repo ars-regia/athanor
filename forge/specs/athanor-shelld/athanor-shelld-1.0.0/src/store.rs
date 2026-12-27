@@ -326,7 +326,10 @@ pub(crate) mod tests {
 
     #[test]
     fn timeouts_follow_the_specification_and_critical_waits() {
-        assert_eq!(timeout_ms(-1, Urgency::Normal, DEFAULT_TIMEOUT_MS), DEFAULT_TIMEOUT_MS);
+        assert_eq!(
+            timeout_ms(-1, Urgency::Normal, DEFAULT_TIMEOUT_MS),
+            DEFAULT_TIMEOUT_MS
+        );
         assert_eq!(timeout_ms(-1, Urgency::Low, 9000), 9000);
         assert_eq!(timeout_ms(0, Urgency::Normal, DEFAULT_TIMEOUT_MS), 0);
         assert_eq!(timeout_ms(1200, Urgency::Low, DEFAULT_TIMEOUT_MS), 1200);

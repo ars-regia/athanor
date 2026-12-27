@@ -71,7 +71,9 @@ impl Module for Audio {
     }
 
     fn kept_focus(&mut self) -> Option<WidgetId> {
-        self.kept.take().and_then(|focused| self.page.widget(&focused))
+        self.kept
+            .take()
+            .and_then(|focused| self.page.widget(&focused))
     }
 
     fn event(&mut self, _cx: &mut Cx, ui: &mut Ui, event: Event) -> Reply {
@@ -256,7 +258,11 @@ mod tests {
                 new.layout();
                 assert_eq!(audio.refresh(&mut cx, &mut new), Reply::Reopen, "it grew");
                 let fresh = open_page(&mut audio, &mut cx, None).expect("the popover");
-                assert_eq!(fresh.focus(), None, "nothing carried into a popover opened anew");
+                assert_eq!(
+                    fresh.focus(),
+                    None,
+                    "nothing carried into a popover opened anew"
+                );
                 assert_eq!(audio.kept_focus(), None, "the kept control is used once");
             })
             .expect("a new context is free to own");
