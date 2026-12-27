@@ -67,6 +67,7 @@ case "$1 $2" in
 "list-devices ") cat devices ;;
 "allow-device "*)
     [ ! -e refuse-allow ] || exit 1
+    [ ! -e hang-allow ] || exec sleep 30
     sed -i "s/^$2: block /$2: allow /" devices
     ;;
 *) exit 8 ;;
@@ -468,6 +469,38 @@ class Policy(unittest.TestCase):
                     (LOCKED, [(9, "block", held[0])]),
                 )
                 self.assertEqual(allowed, [9])
+
+    def test_an_allowance_that_does_not_end_keeps_the_keyboards(self):
+        self.module.TIMEOUT = 0.5
+        hang = self.work / "hang-allow"
+        steps = iter((hang.touch, lambda: None, hang.unlink, lambda: None))
+        plugged = iter(
+            (
+                [(7, "allow", KEYBOARD)],
+                [(9, "block", KEYBOARD)],
+                [(11, "block", KEYBOARD)],
+            )
+        )
+
+        def then():
+            next(steps)()
+            self.plug(*next(plugged))
+
+        self.plug((7, "allow", KEYBOARD))
+        _, seen, stderr = self.run_main(UNLOCKED, LOCKED, LOCKED, LOCKED, then=then)
+        self.assertEqual(len(seen), 4, stderr)
+        allowed = [line for line in self.log() if "allow-device" in line]
+        self.assertEqual(allowed, ["allow-device 9", "allow-device 11"])
+
+    def test_a_port_whose_number_only_begins_like_another_is_no_hub_of_it(self):
+        stick, keyboard = device("1-1", "08:06:50"), device("1-10", "03:01:01")
+        held = [(1, "allow", stick), (2, "allow", keyboard)]
+        allowed = self.replug(
+            (UNLOCKED, held),
+            (LOCKED, held),
+            (LOCKED, [(9, "block", stick), (2, "allow", keyboard)]),
+        )
+        self.assertEqual(allowed, [])
 
     def test_a_block_that_comes_after_the_allowance_does_not_last(self):
         # usbguard lists a device before it decides on it: its block can undo ours.

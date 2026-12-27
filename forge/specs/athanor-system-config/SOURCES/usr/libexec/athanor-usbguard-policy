@@ -103,8 +103,8 @@ def allow_again(kept, settled):
         elif target == "block" and rule in kept and number not in settled:
             try:
                 usbguard("allow-device", number)
-            except subprocess.CalledProcessError as error:
-                # It has left again: it is read again when it comes back.
+            except subprocess.SubprocessError as error:
+                # It has left again, or does not answer: it is read again when it comes back.
                 print(f"<4>{error!r}", file=sys.stderr, flush=True)
 
 
