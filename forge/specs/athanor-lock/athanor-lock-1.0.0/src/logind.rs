@@ -301,6 +301,12 @@ async fn run(
             End::Lost { sealing } => sealing,
             End::MainGone => return Ok(None),
         };
+        // An attempt that ended before this loss says nothing about now.
+        tokio::select! {
+            biased;
+            () = ended.notified() => {}
+            () = std::future::ready(()) => {}
+        }
         held.send_replace(None);
         eprintln!("<4>athanor-lock: the system bus is away");
         // What logind sent before the loss comes before it, in order (LP10).

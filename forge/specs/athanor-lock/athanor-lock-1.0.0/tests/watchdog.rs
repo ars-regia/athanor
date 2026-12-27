@@ -141,5 +141,19 @@ fn a_ping_needs_the_main_loops_answer() {
     while !matches!(lock.next(), Report::Ready { .. }) {}
     pings(&socket);
     answer_until_a_ping(&mut lock, &socket);
+
+    // The attempt that brought the bus back stands in for none of the next absence.
+    relay.close_all(Way::Silent);
+    while lock.next() != Report::Event(Event::BusLost) {}
+    let until = Instant::now() + PERIOD * 4;
+    while Instant::now() < until {
+        lock.answer_the_probes();
+        thread::sleep(PERIOD / 10);
+    }
+    assert_eq!(
+        pings(&socket),
+        0,
+        "WATCHDOG=1 for an attempt that ended before the loss"
+    );
     fs::remove_dir_all(&dir).expect("rmdir");
 }
