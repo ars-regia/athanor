@@ -224,7 +224,10 @@ mod tests {
                 panic!("round {round}: the name is not free");
             };
             let answered = outcome.recv_timeout(Duration::from_secs(10));
-            assert!(matches!(answered, Ok(Ok(()))), "round {round}: {answered:?}");
+            assert!(
+                matches!(answered, Ok(Ok(()))),
+                "round {round}: {answered:?}"
+            );
             first.release_name(ui::APP_ID)?;
         }
         Ok(())

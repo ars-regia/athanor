@@ -855,14 +855,25 @@ mod tests {
         let spoken = |harness: &mut Harness, page: &mut DateTime| {
             harness.ui.announce("-", athanor_sal::Priority::Polite);
             harness.draw(page);
-            harness.ui.announcement().map(|(text, _)| text.to_owned()).unwrap_or_default()
+            harness
+                .ui
+                .announcement()
+                .map(|(text, _)| text.to_owned())
+                .unwrap_or_default()
         };
         let state = page.state.clone();
         for visit in ["first", "second"] {
-            assert_eq!(spoken(&mut harness, &mut page), "-", "{visit}: nothing failed yet");
+            assert_eq!(
+                spoken(&mut harness, &mut page),
+                "-",
+                "{visit}: nothing failed yet"
+            );
             pump(|| state.borrow().unread.is_some());
             let said = spoken(&mut harness, &mut page);
-            assert!(said.starts_with("The time settings cannot be read: "), "{visit}: {said}");
+            assert!(
+                said.starts_with("The time settings cannot be read: "),
+                "{visit}: {said}"
+            );
             assert_eq!(spoken(&mut harness, &mut page), "-", "not at every redraw");
             page.leave();
         }

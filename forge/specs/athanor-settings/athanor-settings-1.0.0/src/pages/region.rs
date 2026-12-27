@@ -664,10 +664,13 @@ impl Page for Region {
         let body = row::column(ui, view);
 
         let failed = [
-            offered.as_ref().and_then(|listed| listed.as_ref().err()).map(|error| {
-                tracing::error!(%error, "the languages are not listed");
-                tr("The languages cannot be listed: {}").replacen("{}", error, 1)
-            }),
+            offered
+                .as_ref()
+                .and_then(|listed| listed.as_ref().err())
+                .map(|error| {
+                    tracing::error!(%error, "the languages are not listed");
+                    tr("The languages cannot be listed: {}").replacen("{}", error, 1)
+                }),
             unread.map(|error| {
                 tr("The language settings cannot be read: {}").replacen("{}", &error, 1)
             }),
@@ -1164,7 +1167,11 @@ territory | Uzbekistan
         let spoken = |harness: &mut Harness, page: &mut Region| {
             harness.ui.announce("-", athanor_sal::Priority::Polite);
             harness.draw(page);
-            harness.ui.announcement().map(|(text, _)| text.to_owned()).unwrap_or_default()
+            harness
+                .ui
+                .announcement()
+                .map(|(text, _)| text.to_owned())
+                .unwrap_or_default()
         };
         let state = page.state.clone();
         for visit in ["first", "second"] {
@@ -1173,7 +1180,10 @@ territory | Uzbekistan
             assert_eq!(said, "The languages cannot be listed: no locale", "{visit}");
             pump(|| state.borrow().unread.is_some());
             let said = spoken(&mut harness, &mut page);
-            assert!(said.starts_with("The language settings cannot be read: "), "{visit}: {said}");
+            assert!(
+                said.starts_with("The language settings cannot be read: "),
+                "{visit}: {said}"
+            );
             assert_eq!(spoken(&mut harness, &mut page), "-", "not at every redraw");
             page.leave();
         }
@@ -1198,7 +1208,10 @@ territory | Uzbekistan
         harness.draw(&mut page);
         let state = page.state.clone();
         pump(|| state.borrow().offered.is_some());
-        assert!(matches!(state.borrow().offered, Some(Ok(_))), "the languages are listed");
+        assert!(
+            matches!(state.borrow().offered, Some(Ok(_))),
+            "the languages are listed"
+        );
 
         page.leave();
         page.namer = || Ok([("x".to_owned(), "X".to_owned())].into());
