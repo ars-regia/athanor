@@ -62,10 +62,18 @@ struct Floating(Cell<Option<Rectangle<i32, Logical>>>);
 #[derive(Default)]
 struct Floated(Cell<bool>);
 
-/// Set on a window placed on a tiled workspace at 1 by 1, which D5 floats: the tile it takes as
-/// it grows is a new one.
+/// Set on a window of a tiled workspace that floats at 1 by 1 (D5), placed so or shrunk to it:
+/// the tile it takes as it grows is a new one.
 #[derive(Default)]
 struct OnePixel(Cell<bool>);
+
+fn set_one_pixel(window: &Window, set: bool) {
+    window
+        .user_data()
+        .get_or_insert(OnePixel::default)
+        .0
+        .set(set);
+}
 
 fn floated(window: &Window) -> bool {
     window
@@ -960,7 +968,8 @@ impl State {
     }
 
     /// Takes every window of `id` the user can see into a new tree, the topmost first, each
-    /// beside the one before (D2), and out of the cascade (`handlers::moved`). A maximised or
+    /// beside the one before (D2), and out of the cascade (`handlers::moved`); one of 1 by 1
+    /// floats, as it would leave its tile at its next draw (D5). A maximised or
     /// full-screen window stays so, its tile what it returns to, and is sent nothing.
     fn tile(&mut self, id: WorkspaceId) {
         let Some(area) = self
@@ -974,7 +983,9 @@ impl State {
             .space
             .elements()
             .chain(self.parked.iter().map(|(window, _)| window))
-            .filter(|window| on(window) == Some(id) && shown(window))
+            .filter(|window| {
+                on(window) == Some(id) && shown(window) && !crate::handlers::one_pixel(window)
+            })
             .cloned()
             .collect();
         let mut tree = Tree::default();
@@ -983,6 +994,7 @@ impl State {
             let kept = window.user_data().get_or_insert(Floating::default);
             kept.0.set(Some(floating));
             set_floated(window, false);
+            set_one_pixel(window, false);
             crate::handlers::moved(window);
             tree.insert(window.clone(), area);
         }
@@ -1301,6 +1313,7 @@ impl State {
     /// tree, as `leave_tile` takes it out, and the layout's `restack` stands it above the tiles.
     pub(crate) fn float_tile(&mut self, window: &Window) {
         if self.is_tile(window) && crate::handlers::floats(window) {
+            set_one_pixel(window, crate::handlers::one_pixel(window));
             self.leave_tile(window);
         }
     }
@@ -1386,11 +1399,7 @@ impl State {
         };
         let floats = self.is_tiled(id) && crate::handlers::floats(window);
         if floats {
-            window
-                .user_data()
-                .get_or_insert(OnePixel::default)
-                .0
-                .set(crate::handlers::one_pixel(window));
+            set_one_pixel(window, crate::handlers::one_pixel(window));
             self.restack(Some(id));
         }
         if !self.is_tiled(id) || floats {

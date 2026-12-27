@@ -1667,6 +1667,44 @@ fn a_tile_that_shrinks_to_one_pixel_leaves_its_tile() {
 
     assert_eq!(tiles(&run, pair.id), 2);
     assert_eq!(tiled_states(&pair.above), 4);
+
+    // Answered at 1 by 1 before it grows, so that 1 by 1 is where it stood floating.
+    pair.upper.draw_unasked(&mut run, 1, 1);
+    pair.upper.draw_at(&mut run, 1, 1);
+    pair.upper.draw_unasked(&mut run, 300, 200);
+    assert_eq!(tiles(&run, pair.id), 2);
+    let id = pair.id;
+    let answers = answer_all(&mut run, &mut [&mut pair.upper], |run| {
+        run.state.set_tiling(id, false)
+    });
+
+    assert_eq!((answers[0].0, answers[0].1), (0, 0), "its own size");
+    assert_eq!(geometry(&run, &pair.above), placed_new(&run, &pair.above));
+    run.stop();
+}
+
+/// The toggle gives no tile to a window of one pixel, which would leave it at its next draw; it
+/// takes one as it grows.
+#[test]
+fn the_toggle_leaves_a_window_of_one_pixel_floating() {
+    let mut run = Running::start(None);
+    without_the_fixture(&mut run);
+    let (_large, _, _) = window(&mut run);
+    let id = first_workspace(&run);
+    let mut small = Local::connect(&mut run, None);
+    let (surface, _toplevel) = small.unborn();
+    surface.commit();
+    small.draw_at(&mut run, 1, 1);
+    let window = small.server_window(&run, &surface);
+
+    run.state.set_tiling(id, true);
+
+    assert_eq!(tiles(&run, id), 1);
+    assert_eq!(tiled_states(&window), 0);
+
+    small.draw_unasked(&mut run, 300, 200);
+
+    assert_eq!(tiles(&run, id), 2);
     run.stop();
 }
 
