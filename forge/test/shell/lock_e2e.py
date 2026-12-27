@@ -1228,7 +1228,7 @@ def locked_without_the_bus(logind, lock, trace, helper, watchdog):
     bus.close()
     # The accessibility bus ends with the system bus, so what the helper reads after the return
     # says what the field held: the first text has left it before the second, or both arrive.
-    for at in (1, 50):
+    for at in (1, 60):
         time.sleep(max(0, closed + at - time.monotonic()))
         type_keys(PASSWORD)
         time.sleep(1)
