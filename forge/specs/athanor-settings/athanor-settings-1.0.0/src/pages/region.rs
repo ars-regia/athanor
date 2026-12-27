@@ -81,6 +81,10 @@ pub struct Region {
     bound: Bound<Control>,
     /// The locales each drop-down was drawn with, in order.
     choices: Vec<(Control, Vec<String>)>,
+    /// The failures, of the listing and of the reads, as drawn last: a new one is spoken.
+    failed: [Option<String>; 2],
+    /// Those to speak.
+    unsaid: Vec<String>,
 }
 
 /// The language and country of each locale as people call them, keyed by [`normalised`] name,
@@ -243,6 +247,8 @@ impl Region {
             started: false,
             bound: Bound::default(),
             choices: Vec::new(),
+            failed: [None, None],
+            unsaid: Vec::new(),
         }
     }
 
@@ -592,6 +598,7 @@ impl Page for Region {
     fn leave(&mut self) {
         self.bound.saved();
         self.started = false;
+        self.failed = [None, None];
         let mut state = self.state.borrow_mut();
         (state.unread, state.refused, state.saved) = (None, None, None);
         if matches!(state.offered, Some(Err(_))) {
@@ -601,6 +608,9 @@ impl Page for Region {
     }
 
     fn refusal(&mut self) -> Option<String> {
+        if !self.unsaid.is_empty() {
+            return Some(std::mem::take(&mut self.unsaid).join(" "));
+        }
         let text = self.bound.refusal()?;
         Some(match self.bound.error(Control::LogOut) {
             Some(error) => tr("Cannot log out: {}").replacen("{}", error, 1),
@@ -644,17 +654,24 @@ impl Page for Region {
         let view = ui.scroll(column, VIEW_HEIGHT);
         let body = row::column(ui, view);
 
-        if let Some(Err(error)) = &offered {
-            tracing::error!(%error, "the languages are not listed");
-            let text = tr("The languages cannot be listed: {}").replacen("{}", error, 1);
-            let label = ui.add(body, Kind::Label(text));
+        let failed = [
+            offered.as_ref().and_then(|listed| listed.as_ref().err()).map(|error| {
+                tracing::error!(%error, "the languages are not listed");
+                tr("The languages cannot be listed: {}").replacen("{}", error, 1)
+            }),
+            unread.map(|error| {
+                tr("The language settings cannot be read: {}").replacen("{}", &error, 1)
+            }),
+        ];
+        for (text, last) in failed.iter().zip(&self.failed) {
+            let Some(text) = text else { continue };
+            if last.as_ref() != Some(text) {
+                self.unsaid.push(text.clone());
+            }
+            let label = ui.add(body, Kind::Label(text.clone()));
             ctx.look.note(ui, label);
         }
-        if let Some(error) = unread {
-            let text = tr("The language settings cannot be read: {}").replacen("{}", &error, 1);
-            let label = ui.add(body, Kind::Label(text));
-            ctx.look.note(ui, label);
-        }
+        self.failed = failed;
 
         if let Some(languages) = &languages {
             let group = Self::group(ctx, ui, body, &tr("Language"));
@@ -1114,5 +1131,42 @@ territory | Uzbekistan
         assert!(!names.contains_key(&normalised("ca_ES.utf8@valencia")));
         assert!(!names.contains_key(&normalised("ca_ES.utf8@valenciano")));
         assert!(!names.contains_key(&normalised("ca_ES.utf8@vale")));
+    }
+
+    #[test]
+    fn a_failed_read_or_listing_is_spoken_once_and_again_when_it_fails_again() {
+        let private = testing::private(
+            "region-spoken",
+            &[("org.gnome.system.locale.gschema.xml", SCHEMA)],
+            "/",
+        );
+        let fake = start("region-spoken");
+        fake.deny.set(true);
+        let mut page = Region::new(
+            Some(fake.client.clone()),
+            Some(fake.client.clone()),
+            private.store(),
+            Some(offered()),
+        );
+        let failed = || Some(Err("no locale".to_owned()));
+        page.state.borrow_mut().offered = failed();
+        let mut harness = Harness::new();
+        // What a draw speaks, "-" for nothing.
+        let spoken = |harness: &mut Harness, page: &mut Region| {
+            harness.ui.announce("-", athanor_sal::Priority::Polite);
+            harness.draw(page);
+            harness.ui.announcement().map(|(text, _)| text.to_owned()).unwrap_or_default()
+        };
+        let state = page.state.clone();
+        for visit in ["first", "second"] {
+            state.borrow_mut().offered = failed();
+            let said = spoken(&mut harness, &mut page);
+            assert_eq!(said, "The languages cannot be listed: no locale", "{visit}");
+            pump(|| state.borrow().unread.is_some());
+            let said = spoken(&mut harness, &mut page);
+            assert!(said.starts_with("The language settings cannot be read: "), "{visit}: {said}");
+            assert_eq!(spoken(&mut harness, &mut page), "-", "not at every redraw");
+            page.leave();
+        }
     }
 }
