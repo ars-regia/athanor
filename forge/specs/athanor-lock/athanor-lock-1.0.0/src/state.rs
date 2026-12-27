@@ -65,6 +65,10 @@ pub enum Outcome {
     Unavailable,
     /// The stream ended before a verdict: the helper crashed or refused the connection (LP10).
     EndOfStream,
+    /// No password was judged: the helper refused before PAM asked for one, with no text of
+    /// PAM's, or the lock closed the connection as the bus went, before the field's text left it
+    /// (LP10).
+    Unjudged,
 }
 
 /// What the lock tells the user after an attempt that did not unlock (LP6, LP10).
@@ -74,6 +78,8 @@ pub enum Notice {
     Refused,
     /// "Authentication failed, try again".
     TryAgain,
+    /// "Unlocking is not available right now": no password was judged.
+    Unavailable,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -88,6 +94,12 @@ pub enum Event {
     InhibitorRefused,
     /// logind came back on the bus: it knows no `LockedHint` and no sleep in progress.
     LogindRestarted,
+    /// The system bus went, and logind with it (LP10).
+    BusLost,
+    /// The system bus and logind are back, on new connections (LP10).
+    BusBack,
+    /// The clocks show a sleep that logind could not announce, already over (LP4, LP10).
+    Slept,
     /// The compositor confirmed the lock (`Application::locked`).
     Locked,
     /// The compositor refused or ended the lock (`Application::finished`), after the driver's
@@ -139,6 +151,8 @@ pub enum Action {
     ClearField,
     FieldSensitive(bool),
     Show(Notice),
+    /// Takes `Notice::Unavailable` away, if it is the notice shown.
+    HideUnavailable,
     /// `Shell::fail`: the process ends non-zero.
     Fail(Fatal),
 }
@@ -167,6 +181,10 @@ pub struct Machine {
     /// The current lock was asked for before the first group report, which `recorded` takes
     /// (#2119). Never set while unlocked.
     pending: bool,
+    /// Between `BusLost` and `BusBack`: no attempt starts.
+    away: bool,
+    /// The bus went during the attempt in flight: its end without a verdict judged nothing.
+    cut: bool,
 }
 
 impl Machine {
@@ -185,6 +203,8 @@ impl Machine {
             group: None,
             recorded: None,
             pending: false,
+            away: false,
+            cut: false,
         };
         let mut out = vec![Action::TakeInhibitor];
         if locked_hint {
@@ -204,6 +224,11 @@ impl Machine {
         matches!(self.state, State::Locked | State::Authenticating)
     }
 
+    /// Whether the system bus is away (LP10).
+    pub fn is_away(&self) -> bool {
+        self.away
+    }
+
     /// Moves the machine on `event` and returns the actions the caller carries out.
     pub fn handle(&mut self, event: Event) -> Vec<Action> {
         let mut out = Vec::new();
@@ -211,17 +236,7 @@ impl Machine {
             Event::Lock => self.request_lock(&mut out),
             Event::PrepareForSleep(true) => {
                 self.sleeping = true;
-                // A password typed before the sleep, submitted or not, never opens the session
-                // after it.
-                let checking = self.state == State::Authenticating;
-                self.cancel(&mut out);
-                if self.state == State::Locked {
-                    out.push(Action::ClearField);
-                }
-                if checking {
-                    out.push(Action::FieldSensitive(true));
-                }
-                self.request_lock(&mut out);
+                self.lock_for_sleep(&mut out);
                 self.release_if_shown(&mut out);
             }
             Event::PrepareForSleep(false) => self.end_sleep(&mut out),
@@ -295,7 +310,14 @@ impl Machine {
                 }
             }
             Event::Submit => {
-                if self.state == State::Locked && !self.sleeping {
+                if self.state != State::Locked || self.sleeping {
+                    return out;
+                }
+                // The helper asks logind who is calling before it checks a password (LP8).
+                if self.away {
+                    out.push(Action::Show(Notice::Unavailable));
+                } else {
+                    self.cut = false;
                     self.attempt = self.attempt.wrapping_add(1);
                     self.state = State::Authenticating;
                     out.extend([
@@ -318,9 +340,45 @@ impl Machine {
                     self.recorded = Some(group);
                 }
             }
+            Event::BusLost => {
+                self.away = true;
+                self.cut = true;
+                // Nobody is left to announce the end of a sleep: a next one shows in the clocks.
+                if std::mem::take(&mut self.sleeping) && self.state == State::Locked {
+                    out.push(Action::ClearField);
+                }
+            }
+            Event::BusBack => {
+                self.away = false;
+                out.push(Action::HideUnavailable);
+                // An order to lock may have been lost meanwhile, so the session is locked
+                // whether one came or not (LP10).
+                self.request_lock(&mut out);
+                if !out.contains(&Action::SetLockedHint(true)) {
+                    self.hint = true;
+                    out.push(Action::SetLockedHint(true));
+                }
+                self.inhibitor = true;
+                out.push(Action::TakeInhibitor);
+            }
+            Event::Slept => self.lock_for_sleep(&mut out),
             Event::Fatal(fatal) => out.push(Action::Fail(fatal)),
         }
         out
+    }
+
+    /// A password typed before a sleep, submitted or not, never opens the session after it, and
+    /// the session is locked (LP4).
+    fn lock_for_sleep(&mut self, out: &mut Vec<Action>) {
+        let checking = self.state == State::Authenticating;
+        self.cancel(out);
+        if self.state == State::Locked {
+            out.push(Action::ClearField);
+        }
+        if checking {
+            out.push(Action::FieldSensitive(true));
+        }
+        self.request_lock(out);
     }
 
     /// The sleep is over, or the logind that announced it is gone: what was typed during it goes,
@@ -383,18 +441,18 @@ impl Machine {
         let notice = match outcome {
             Outcome::Success => return self.unlock(out),
             Outcome::Failure => Notice::Refused,
-            Outcome::Unavailable | Outcome::EndOfStream => Notice::TryAgain,
+            Outcome::Unavailable | Outcome::EndOfStream if !self.cut => Notice::TryAgain,
+            Outcome::Unavailable | Outcome::EndOfStream | Outcome::Unjudged => Notice::Unavailable,
         };
         // PAM's delay (`pam_faildelay`) runs before the helper sends its verdict, so the field
         // was insensitive for all of it; the screen holds this FieldSensitive(true) until 2 s
         // have passed since the submission, whatever PAM's delay was (LP6, amended 2026-11-25;
         // screen::FLOOR).
         self.state = State::Locked;
-        out.extend([
-            Action::ClearField,
-            Action::FieldSensitive(true),
-            Action::Show(notice),
-        ]);
+        if notice != Notice::Unavailable {
+            out.push(Action::ClearField);
+        }
+        out.extend([Action::FieldSensitive(true), Action::Show(notice)]);
     }
 
     /// The lock's own `unlock_and_destroy`: on the helper's `SUCCESS` and on logind's `Unlock`
@@ -725,6 +783,9 @@ mod tests {
                 Event::RetryDue,
                 Event::Group(0),
                 Event::Group(1),
+                Event::BusLost,
+                Event::BusBack,
+                Event::Slept,
                 Event::Fatal(Fatal::BusLost),
             ];
             for o in [
@@ -732,6 +793,7 @@ mod tests {
                 Outcome::Failure,
                 Outcome::Unavailable,
                 Outcome::EndOfStream,
+                Outcome::Unjudged,
             ] {
                 for attempt in [m.attempt, m.attempt.wrapping_sub(1)] {
                     events.push(Event::Outcome {
@@ -818,8 +880,8 @@ mod tests {
                         "{m:?} on {event:?}"
                     );
                     // Nothing typed before a sleep or during it stays in the field (LP4).
-                    let slept =
-                        event == Event::PrepareForSleep(true) || (m.sleeping && !after.sleeping);
+                    let slept = matches!(event, Event::PrepareForSleep(true) | Event::Slept)
+                        || (m.sleeping && !after.sleeping);
                     if slept && m.is_locked() {
                         let clear = actions.iter().position(|a| *a == Action::ClearField);
                         assert!(
@@ -840,6 +902,29 @@ mod tests {
                             actions.contains(&Action::TakeInhibitor),
                             !m.inhibitor,
                             "{m:?} on {event:?}"
+                        );
+                    }
+                    // Without the bus no attempt starts, and no notice says that one failed for
+                    // want of a verdict (LP10).
+                    if after.away {
+                        assert!(
+                            !actions.iter().any(|a| matches!(
+                                a,
+                                Action::StartTransaction { .. } | Action::Show(Notice::TryAgain)
+                            )),
+                            "{m:?} on {event:?}: {actions:?}"
+                        );
+                    }
+                    // Its return leaves a lock held or asked for, the hint set and a new
+                    // inhibitor asked for, whatever came before (LP10).
+                    if event == Event::BusBack {
+                        assert!(
+                            !matches!(after.state, State::Unlocked | State::Unlocking)
+                                && !after.away
+                                && after.inhibitor
+                                && actions.contains(&Action::SetLockedHint(true))
+                                && actions.contains(&Action::TakeInhibitor),
+                            "{m:?} on {event:?}: {actions:?}"
                         );
                     }
                     if event == Event::LogindRestarted {
@@ -1120,6 +1205,175 @@ mod tests {
         assert_eq!(m.state(), State::Locked);
     }
 
+    /// Without the system bus: nothing is asked for and nothing ends, in any state.
+    #[test]
+    fn the_loss_of_the_bus_changes_no_lock() {
+        let (unlocked, _) = Machine::start(false);
+        let (locking, _) = Machine::start(true);
+        let mut waiting = locking.clone();
+        waiting.handle(Event::Finished);
+        let mut unlocking = locking.clone();
+        unlocking.handle(Event::Unlock);
+        for mut m in [
+            unlocked,
+            locking,
+            waiting,
+            unlocking,
+            locked(),
+            authenticating(),
+        ] {
+            let before = m.state();
+            assert_eq!(m.handle(Event::BusLost), vec![], "{before:?}");
+            assert_eq!(m.state(), before);
+            assert!(m.away);
+        }
+    }
+
+    #[test]
+    fn enter_without_the_bus_starts_nothing_and_keeps_the_text() {
+        let mut m = locked();
+        m.handle(Event::BusLost);
+        for _ in 0..2 {
+            assert_eq!(
+                m.handle(Event::Submit),
+                vec![Action::Show(Notice::Unavailable)]
+            );
+            assert_eq!(m.state(), State::Locked);
+        }
+        // Back, the notice goes, nothing is submitted by itself, and Enter checks the text.
+        assert_eq!(
+            m.handle(Event::BusBack),
+            vec![
+                Action::HideUnavailable,
+                Action::SetLockedHint(true),
+                Action::TakeInhibitor
+            ]
+        );
+        assert_eq!(
+            m.handle(Event::Submit),
+            vec![
+                Action::FieldSensitive(false),
+                Action::StartTransaction { attempt: 1 }
+            ]
+        );
+    }
+
+    #[test]
+    fn an_attempt_that_judged_nothing_keeps_the_text() {
+        for lost in [false, true] {
+            let mut m = authenticating();
+            if lost {
+                m.handle(Event::BusLost);
+            }
+            assert_eq!(
+                m.handle(outcome(&m, Outcome::Unjudged)),
+                vec![
+                    Action::FieldSensitive(true),
+                    Action::Show(Notice::Unavailable)
+                ]
+            );
+            assert_eq!(m.state(), State::Locked);
+        }
+    }
+
+    #[test]
+    fn an_end_without_a_verdict_after_the_loss_judged_nothing() {
+        for back in [false, true] {
+            let mut m = authenticating();
+            m.handle(Event::BusLost);
+            if back {
+                m.handle(Event::BusBack);
+            }
+            assert_eq!(
+                m.handle(outcome(&m, Outcome::EndOfStream)),
+                vec![
+                    Action::FieldSensitive(true),
+                    Action::Show(Notice::Unavailable)
+                ]
+            );
+        }
+        // The next attempt, with the bus there, is judged as any other.
+        let mut m = authenticating();
+        m.handle(Event::BusLost);
+        m.handle(outcome(&m, Outcome::EndOfStream));
+        m.handle(Event::BusBack);
+        m.handle(Event::Submit);
+        assert!(m
+            .handle(outcome(&m, Outcome::EndOfStream))
+            .contains(&Action::Show(Notice::TryAgain)));
+    }
+
+    /// The helper had checked with logind who asks before it took the password (LP8, LP10).
+    #[test]
+    fn a_verdict_after_the_loss_counts() {
+        let mut m = authenticating();
+        m.handle(Event::BusLost);
+        assert!(m
+            .handle(outcome(&m, Outcome::Failure))
+            .contains(&Action::Show(Notice::Refused)));
+        let mut m = authenticating();
+        m.handle(Event::BusLost);
+        assert!(unlocks(&m.handle(outcome(&m, Outcome::Success))));
+        // And the return locks again, however recent that unlock.
+        assert_eq!(
+            m.handle(Event::BusBack),
+            vec![
+                Action::HideUnavailable,
+                Action::SetLockedHint(true),
+                Action::Lock,
+                Action::TakeInhibitor
+            ]
+        );
+    }
+
+    #[test]
+    fn the_return_of_the_bus_cancels_a_kept_unlock() {
+        let (mut m, _) = Machine::start(true);
+        m.handle(Event::Unlock);
+        m.handle(Event::BusLost);
+        m.handle(Event::BusBack);
+        assert!(!unlocks(&m.handle(Event::Locked)));
+        assert_eq!(m.state(), State::Locked);
+    }
+
+    #[test]
+    fn a_sleep_announced_before_the_loss_is_over() {
+        let mut m = locked();
+        m.handle(Event::PrepareForSleep(true));
+        assert_eq!(m.handle(Event::BusLost), vec![Action::ClearField]);
+        // What is typed from now on is kept, and is not refused for the sleep.
+        assert_eq!(
+            m.handle(Event::Submit),
+            vec![Action::Show(Notice::Unavailable)]
+        );
+    }
+
+    #[test]
+    fn a_sleep_the_clocks_show_clears_the_field_and_locks() {
+        let mut m = locked();
+        assert_eq!(m.handle(Event::Slept), vec![Action::ClearField]);
+        let mut m = authenticating();
+        let cancelled = outcome(&m, Outcome::Success);
+        assert_eq!(
+            m.handle(Event::Slept),
+            vec![
+                Action::CancelTransaction,
+                Action::ClearField,
+                Action::FieldSensitive(true)
+            ]
+        );
+        assert_eq!(m.handle(cancelled), vec![], "its verdict opens nothing");
+        let (mut m, _) = Machine::start(false);
+        assert_eq!(
+            m.handle(Event::Slept),
+            vec![Action::SetLockedHint(true), Action::Lock]
+        );
+        // The sleep is over: a password is checked as before.
+        m.handle(Event::Locked);
+        m.handle(Event::Submit);
+        assert_eq!(m.state(), State::Authenticating);
+    }
+
     #[test]
     fn a_failure_is_refused_and_the_field_clears() {
         let mut m = authenticating();
@@ -1265,6 +1519,9 @@ mod tests {
                 | Event::Submit
                 | Event::InhibitorRefused
                 | Event::LogindRestarted
+                | Event::BusLost
+                | Event::BusBack
+                | Event::Slept
                 | Event::RetryDue => {}
                 Event::PrepareForSleep(b) => {
                     let _: bool = b;
@@ -1291,6 +1548,7 @@ mod tests {
                 | Action::ReleaseInhibitor
                 | Action::CancelRetry
                 | Action::CancelTransaction
+                | Action::HideUnavailable
                 | Action::ClearField => {}
                 Action::SetLockedHint(b) | Action::FieldSensitive(b) => {
                     let _: bool = b;
@@ -1325,10 +1583,13 @@ mod tests {
                 group,
                 recorded,
                 pending,
+                away,
+                cut,
             } = m;
             let _: (&State, &bool, &bool, &bool) = (state, hint, sleeping, inhibitor);
             let _: (&BTreeSet<Surface>, &BTreeSet<Surface>, &u32) = (surfaces, presented, attempt);
             let _: (&Option<u32>, &Option<u32>, &bool) = (group, recorded, pending);
+            let _: (&bool, &bool) = (away, cut);
         }
         fn copy<T: Copy>() {}
         copy::<Event>();

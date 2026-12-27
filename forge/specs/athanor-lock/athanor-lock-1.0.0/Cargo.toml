@@ -33,8 +33,9 @@ calloop = { workspace = true }
 gio = { workspace = true }
 # The time and the date in the thread's time locale, as the greeter and the bar format them (LP6).
 glib = { workspace = true }
-# prctl(PR_SET_DUMPABLE) and RLIMIT_CORE (LP15); the passwd entry of the name (LP6).
-nix = { workspace = true, features = ["process", "resource", "user"] }
+# prctl(PR_SET_DUMPABLE) and RLIMIT_CORE (LP15); the passwd entry of the name (LP6); the clocks
+# that show a sleep (LP10).
+nix = { workspace = true, features = ["process", "resource", "time", "user"] }
 tokio = { workspace = true, features = ["full"] }
 # athanor_keyboard_group_manager_v1, bound on Sal's connection for the chip and the restore
 # (LP14), generated from athanor-sulphur-client's description.
@@ -43,7 +44,11 @@ wayland-scanner = { workspace = true }
 zbus = { workspace = true }
 
 [dev-dependencies]
+# The tests' relay to the bus, which hands the inhibitor's descriptor on.
+nix = { workspace = true, features = ["socket", "uio"] }
 serde_json = { workspace = true }
+# The waits between two attempts to reach logind, on a paused clock.
+tokio = { workspace = true, features = ["full", "test-util"] }
 
 # The one-thread check needs a process whose only thread is the test's: libtest runs each test
 # on a thread of its own, so this binary has no harness.

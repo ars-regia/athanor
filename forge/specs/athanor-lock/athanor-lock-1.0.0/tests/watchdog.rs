@@ -1,5 +1,5 @@
 //! The manager's watchdog (doc_session.md, SN6): `WATCHDOG=1` reaches `$NOTIFY_SOCKET` only
-//! while the main loop answers the logind thread's probes. The real logind thread runs against
+//! while the main loop answers the logind thread's probes, with the bus or without it. The real logind thread runs against
 //! a fake logind on a private `dbus-daemon`; the test is the main loop.
 //!
 //! `NOTIFY_SOCKET` and `WATCHDOG_USEC` are the process's: this binary has one test, which sets
@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 
 use athanor_lock::logind::{Call, Report};
-use common::{Bus, Fake, Lock, Setup, WAIT};
+use athanor_lock::state::Event;
+use common::{Bus, Fake, Lock, Relay, Setup, Way, WAIT};
 
 /// The manager's timeout, and the ping's period, a third of it.
 const TIMEOUT: Duration = Duration::from_millis(900);
@@ -69,7 +70,8 @@ fn a_ping_needs_the_main_loops_answer() {
 
     let bus = Bus::start();
     let _fake = Fake::start(&bus, Setup::default());
-    let mut lock = Lock::start(&bus);
+    let relay = Relay::start(&bus);
+    let mut lock = Lock::at(&relay.address);
     for _ in 0..3 {
         answer_until_a_ping(&mut lock, &socket);
     }
@@ -97,6 +99,47 @@ fn a_ping_needs_the_main_loops_answer() {
     );
 
     // The main loop turns again.
+    answer_until_a_ping(&mut lock, &socket);
+
+    // Without the bus, attempts that end stand in for its answer (LP10).
+    relay.close_all(Way::Closed);
+    while lock.next() != Report::Event(Event::BusLost) {}
+    pings(&socket);
+    for _ in 0..3 {
+        answer_until_a_ping(&mut lock, &socket);
+    }
+
+    // The main loop's answer is needed all the same.
+    thread::sleep(PERIOD);
+    pings(&socket);
+    thread::sleep(PERIOD * 3);
+    assert_eq!(
+        pings(&socket),
+        0,
+        "WATCHDOG=1 without the bus and with a main loop that does not answer"
+    );
+
+    // So is the end of an attempt.
+    let before = relay.count();
+    relay.close_all(Way::Silent);
+    let deadline = Instant::now() + WAIT;
+    while relay.count() == before {
+        assert!(Instant::now() < deadline, "no attempt");
+        thread::sleep(PERIOD / 10);
+    }
+    let until = Instant::now() + PERIOD * 4;
+    let mut late = 0;
+    while Instant::now() < until {
+        // What an attempt that ended before this one still allows is one ping.
+        lock.answer_the_probes();
+        late += pings(&socket);
+        thread::sleep(PERIOD / 10);
+    }
+    assert!(late <= 1, "{late} WATCHDOG=1 during one attempt");
+
+    relay.close_all(Way::Open);
+    while !matches!(lock.next(), Report::Ready { .. }) {}
+    pings(&socket);
     answer_until_a_ping(&mut lock, &socket);
     fs::remove_dir_all(&dir).expect("rmdir");
 }

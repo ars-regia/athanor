@@ -2,16 +2,21 @@
 //! loop's side of the logind thread, a calloop loop woken by the thread's ping.
 
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, IoSlice, IoSliceMut};
+use std::net::Shutdown;
+use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{env, fs, process};
 
 use athanor_lock::logind::{self, Call, Report};
 use calloop::EventLoop;
+use nix::sys::socket::{recvmsg, sendmsg, ControlMessage, ControlMessageOwned, MsgFlags};
 use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 use zbus::OwnedObjectPath;
@@ -87,6 +92,156 @@ impl Drop for Bus {
         self.daemon.wait().ok();
         fs::remove_dir_all(&self.dir).ok();
     }
+}
+
+/// What a [`Relay`] does with a new connection.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[allow(dead_code)] // each test binary compiles this module
+pub enum Way {
+    #[default]
+    Open,
+    /// Closed as soon as it comes.
+    Closed,
+    /// Kept, and never answered.
+    Silent,
+}
+
+#[derive(Default)]
+struct Taken {
+    way: Way,
+    /// The client's end of every connection kept, in the order they came.
+    clients: Vec<UnixStream>,
+}
+
+/// A way to the bus that a test can close, one connection or all, and open again.
+#[allow(dead_code)] // each test binary compiles this module
+pub struct Relay {
+    pub address: String,
+    taken: Arc<Mutex<Taken>>,
+    /// How many connections reach the bus now.
+    open: Arc<AtomicUsize>,
+}
+
+#[allow(dead_code)] // each test binary compiles this module
+impl Relay {
+    pub fn start(bus: &Bus) -> Relay {
+        let path = bus.dir.join("relay");
+        let listener = UnixListener::bind(&path).expect("bind the relay");
+        let relay = Relay {
+            address: format!("unix:path={}", path.display()),
+            taken: Arc::default(),
+            open: Arc::default(),
+        };
+        let (taken, open, bus) = (relay.taken.clone(), relay.open.clone(), bus.dir.join("bus"));
+        std::thread::spawn(move || {
+            for client in listener.incoming() {
+                let client = client.expect("accept");
+                let mut taken = taken.lock().expect("taken");
+                if taken.way == Way::Closed {
+                    continue;
+                }
+                taken.clients.push(client.try_clone().expect("clone"));
+                if taken.way == Way::Silent {
+                    continue;
+                }
+                let server = UnixStream::connect(&bus).expect("connect to the bus");
+                open.fetch_add(1, Ordering::SeqCst);
+                let from = client.try_clone().expect("clone");
+                let to = server.try_clone().expect("clone");
+                let open = open.clone();
+                std::thread::spawn(move || {
+                    hand_on(&from, &to);
+                    open.fetch_sub(1, Ordering::SeqCst);
+                });
+                std::thread::spawn(move || hand_on(&server, &client));
+            }
+        });
+        relay
+    }
+
+    /// How many connections it kept, the ones closed since among them.
+    pub fn count(&self) -> usize {
+        self.taken.lock().expect("taken").clients.len()
+    }
+
+    /// Waits until `count` connections reach the bus.
+    pub fn wait_open(&self, count: usize) {
+        let deadline = Instant::now() + WAIT;
+        while self.open.load(Ordering::SeqCst) != count {
+            assert!(Instant::now() < deadline, "not {count} open connections");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Closes the connection that came as number `index`, from 0.
+    pub fn close_one(&self, index: usize) {
+        // One closed already is as the test wants it.
+        self.taken.lock().expect("taken").clients[index]
+            .shutdown(Shutdown::Both)
+            .ok();
+    }
+
+    /// Closes every connection; the next ones go as `way` says.
+    pub fn close_all(&self, way: Way) {
+        let mut taken = self.taken.lock().expect("taken");
+        taken.way = way;
+        for client in &taken.clients {
+            client.shutdown(Shutdown::Both).ok();
+        }
+    }
+}
+
+/// Copies bytes and descriptors from one stream to the other until either ends, then closes both.
+#[allow(dead_code)] // each test binary compiles this module
+fn hand_on(from: &UnixStream, to: &UnixStream) {
+    let mut bytes = vec![0u8; 65536];
+    let mut space = nix::cmsg_space!([RawFd; 8]);
+    loop {
+        let mut held: Vec<RawFd> = Vec::new();
+        let read = {
+            let mut into = [IoSliceMut::new(&mut bytes)];
+            let flags = MsgFlags::MSG_CMSG_CLOEXEC;
+            let Ok(message) = recvmsg::<()>(from.as_raw_fd(), &mut into, Some(&mut space), flags)
+            else {
+                break;
+            };
+            for control in message.cmsgs().expect("control messages") {
+                if let ControlMessageOwned::ScmRights(received) = control {
+                    held.extend(received);
+                }
+            }
+            message.bytes
+        };
+        let sent = send(to, &bytes[..read], &held);
+        for descriptor in held {
+            nix::unistd::close(descriptor).expect("close the relay's copy");
+        }
+        if read == 0 || !sent {
+            break;
+        }
+    }
+    // Either may be closed already.
+    from.shutdown(Shutdown::Both).ok();
+    to.shutdown(Shutdown::Both).ok();
+}
+
+/// Sends all of `bytes`, `held` with the first of them; false once the stream has ended.
+#[allow(dead_code)] // each test binary compiles this module
+fn send(to: &UnixStream, mut bytes: &[u8], held: &[RawFd]) -> bool {
+    let mut rights = vec![ControlMessage::ScmRights(held)];
+    if held.is_empty() {
+        rights.clear();
+    }
+    while !bytes.is_empty() {
+        let part = [IoSlice::new(bytes)];
+        let sent = sendmsg::<()>(to.as_raw_fd(), &part, &rights, MsgFlags::MSG_NOSIGNAL, None);
+        let Ok(sent) = sent else {
+            return false;
+        };
+        bytes = &bytes[sent..];
+        rights.clear();
+    }
+    true
 }
 
 /// What the fake logind was asked.
@@ -421,7 +576,13 @@ pub struct Lock {
 }
 
 impl Lock {
+    #[allow(dead_code)] // each test binary compiles this module
     pub fn start(bus: &Bus) -> Lock {
+        Lock::at(&bus.address)
+    }
+
+    /// As [`Lock::start`], on the bus at `address`.
+    pub fn at(address: &str) -> Lock {
         let (ping, source) = calloop::ping::make_ping().expect("ping");
         let event_loop = EventLoop::try_new().expect("event loop");
         event_loop
@@ -429,7 +590,7 @@ impl Lock {
             .insert_source(source, |_, _, woken: &mut bool| *woken = true)
             .expect("ping source");
         let (sender, reports) = channel();
-        let calls = logind::spawn(&bus.address, sender, ping).expect("logind thread");
+        let calls = logind::spawn(address, sender, ping).expect("logind thread");
         Lock {
             event_loop,
             reports,
@@ -454,6 +615,29 @@ impl Lock {
                 .expect("dispatch");
             if woken {
                 self.queue.extend(self.reports.try_iter());
+            }
+        }
+    }
+
+    /// Answers the probes that came, and waits for none.
+    #[allow(dead_code)] // each test binary compiles this module
+    pub fn answer_the_probes(&mut self) {
+        for report in self.queue.drain(..).chain(self.reports.try_iter()) {
+            if let Report::Probe(number) = report {
+                self.calls
+                    .send(Call::Alive(number))
+                    .expect("the logind thread runs");
+            }
+        }
+    }
+
+    /// The next report that is not the battery's and the network's.
+    #[allow(dead_code)] // each test binary compiles this module
+    pub fn next_but_status(&mut self) -> Report {
+        loop {
+            match self.next() {
+                Report::Status(_) => {}
+                report => return report,
             }
         }
     }

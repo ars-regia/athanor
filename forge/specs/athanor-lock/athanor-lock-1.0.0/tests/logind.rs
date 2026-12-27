@@ -3,9 +3,13 @@
 
 mod common;
 
-use athanor_lock::logind::{Call, Report};
+use std::thread;
+use std::time::Duration;
+
+use athanor_lock::logind::{Call, Power, Report, Status};
 use athanor_lock::state::{Event, Fatal, Machine};
-use common::{Bus, Emit, Fake, Lock, Record, Refusal, Setup};
+use athanor_trust_state::Badge;
+use common::{Bus, Emit, Fake, Lock, Record, Refusal, Relay, Setup, Way};
 
 /// A lock whose logind thread found its session and reported it ready.
 fn ready(setup: Setup) -> (Bus, Fake, Lock, Report) {
@@ -14,6 +18,17 @@ fn ready(setup: Setup) -> (Bus, Fake, Lock, Report) {
     let mut lock = Lock::start(&bus);
     let report = lock.next();
     (bus, fake, lock, report)
+}
+
+/// As [`ready`], on a way to the bus that the test can close.
+fn ready_through_a_relay() -> (Bus, Fake, Relay, Lock) {
+    let bus = Bus::start();
+    let fake = Fake::start(&bus, Setup::default());
+    let relay = Relay::start(&bus);
+    let mut lock = Lock::at(&relay.address);
+    assert!(matches!(lock.next_but_status(), Report::Ready { .. }));
+    assert_eq!(relay.count(), 4, "query, watch, trust and status");
+    (bus, fake, relay, lock)
 }
 
 fn refused(setup: Setup) {
@@ -203,12 +218,177 @@ fn the_sleep_inhibitor_is_taken_in_delay_mode_and_released_by_closing_it() {
 }
 
 #[test]
-fn a_lost_bus_is_fatal() {
+fn a_lost_bus_ends_nothing() {
     let (mut bus, _fake, mut lock, report) = ready(Setup::default());
     assert!(matches!(report, Report::Ready { .. }));
     bus.kill();
-    assert_eq!(lock.next(), Report::Event(Event::Fatal(Fatal::BusLost)));
-    assert_eq!(lock.next(), Report::Event(Event::Fatal(Fatal::LogindEnded)));
+    assert_eq!(lock.next_but_status(), Report::Event(Event::BusLost));
+    // The thread still answers.
+    lock.call(Call::AskSeal);
+    assert_eq!(lock.next_but_status(), Report::Seal(Badge::Attention));
+}
+
+/// Either of the two that the lock cannot do without; all four are then opened anew.
+#[test]
+fn the_calls_or_the_signals_connection_closed_alone_is_the_loss_of_the_bus() {
+    for index in [0, 1] {
+        let (_bus, fake, relay, mut lock) = ready_through_a_relay();
+        relay.close_one(index);
+        assert_eq!(
+            lock.next_but_status(),
+            Report::Event(Event::BusLost),
+            "connection {index}"
+        );
+        assert!(matches!(lock.next_but_status(), Report::Ready { .. }));
+        assert_eq!(relay.count(), 8, "connection {index}");
+        relay.wait_open(4);
+        fake.emit(Emit::Lock);
+        assert_eq!(lock.next_but_status(), Report::Event(Event::Lock));
+    }
+}
+
+#[test]
+fn the_seals_connection_closed_alone_is_a_seal_without_an_answer() {
+    let (_bus, fake, relay, mut lock) = ready_through_a_relay();
+    relay.close_one(2);
+    relay.wait_open(3);
+    lock.call(Call::AskSeal);
+    assert_eq!(lock.next_but_status(), Report::Seal(Badge::Attention));
+    fake.emit(Emit::Lock);
+    assert_eq!(lock.next_but_status(), Report::Event(Event::Lock));
+    assert_eq!(relay.count(), 4);
+}
+
+#[test]
+fn the_status_connection_closed_alone_hides_the_battery_and_the_network() {
+    let (_bus, fake, relay, mut lock) = ready_through_a_relay();
+    relay.close_one(3);
+    assert_eq!(lock.next(), Report::Status(Status::default()));
+    fake.emit(Emit::Lock);
+    assert_eq!(lock.next_but_status(), Report::Event(Event::Lock));
+    assert_eq!(relay.count(), 4);
+}
+
+/// LP10: logind's state is read again, and the new inhibitor is taken before the old one closes.
+/// What logind said meanwhile is not run late.
+#[test]
+fn the_return_reads_logind_again_and_changes_the_inhibitor_in_order() {
+    let (_bus, fake, relay, mut lock) = ready_through_a_relay();
+    lock.call(Call::TakeInhibitor);
+    assert!(matches!(fake.record(), Record::Inhibit(_)));
+    assert_eq!(lock.next_but_status(), Report::Inhibiting);
+
+    relay.close_all(Way::Closed);
+    assert_eq!(lock.next_but_status(), Report::Event(Event::BusLost));
+    fake.emit(Emit::Lock);
+    fake.emit(Emit::PrepareForSleep(true));
+    thread::sleep(Duration::from_millis(500));
+    assert!(
+        fake.records.try_recv().is_err(),
+        "the inhibitor is held while the bus is away"
+    );
+
+    relay.close_all(Way::Open);
+    assert_eq!(
+        lock.next_but_status(),
+        Report::Ready {
+            locked_hint: false,
+            preparing_for_sleep: true
+        }
+    );
+    lock.call(Call::SetLockedHint(true));
+    lock.call(Call::TakeInhibitor);
+    assert_eq!(lock.next_but_status(), Report::Inhibiting);
+    assert_eq!(fake.record(), Record::SetLockedHint(true));
+    assert!(matches!(fake.record(), Record::Inhibit(_)));
+    assert_eq!(fake.record(), Record::Released);
+    assert!(fake.records.try_recv().is_err());
+}
+
+#[test]
+fn the_signals_before_the_loss_come_before_it_in_their_order() {
+    let (_bus, fake, relay, mut lock) = ready_through_a_relay();
+    let order = [
+        (Emit::Lock, Event::Lock),
+        (Emit::Unlock, Event::Unlock),
+        (Emit::PrepareForSleep(true), Event::PrepareForSleep(true)),
+        (Emit::PrepareForSleep(false), Event::PrepareForSleep(false)),
+    ];
+    for (signal, _) in order.iter().cycle().take(100) {
+        fake.emit(*signal);
+    }
+    let mut got = vec![lock.next_but_status()];
+    relay.close_one(0);
+    loop {
+        match lock.next_but_status() {
+            Report::Event(Event::BusLost) => break,
+            report => got.push(report),
+        }
+    }
+    let sent: Vec<Report> = order
+        .iter()
+        .cycle()
+        .take(got.len())
+        .map(|(_, event)| Report::Event(*event))
+        .collect();
+    assert_eq!(got, sent);
+    assert!(
+        matches!(lock.next_but_status(), Report::Ready { .. }),
+        "a signal from before the loss came after it"
+    );
+}
+
+/// LP10: a call that fails because the bus went is not a refusal of logind.
+#[test]
+fn a_call_made_as_the_bus_goes_is_the_loss() {
+    for call in [Call::SetLockedHint(true), Call::TakeInhibitor] {
+        let (_bus, _fake, relay, mut lock) = ready_through_a_relay();
+        relay.close_all(Way::Closed);
+        lock.call(call);
+        assert_eq!(
+            lock.next_but_status(),
+            Report::Event(Event::BusLost),
+            "{call:?}"
+        );
+        relay.close_all(Way::Open);
+        assert!(matches!(lock.next_but_status(), Report::Ready { .. }));
+    }
+}
+
+#[test]
+fn a_power_action_without_the_bus_is_refused() {
+    let (_bus, _fake, relay, mut lock) = ready_through_a_relay();
+    relay.close_all(Way::Closed);
+    assert_eq!(lock.next_but_status(), Report::Event(Event::BusLost));
+    lock.call(Call::Power(Power::Suspend));
+    assert_eq!(lock.next_but_status(), Report::PowerRefused(Power::Suspend));
+    relay.close_all(Way::Open);
+    assert!(matches!(lock.next_but_status(), Report::Ready { .. }));
+}
+
+#[test]
+fn the_question_about_the_bus_is_answered_by_the_bus_or_by_its_loss() {
+    let (_bus, _fake, relay, mut lock) = ready_through_a_relay();
+    lock.call(Call::AskBus);
+    assert_eq!(lock.next_but_status(), Report::BusHeld);
+    relay.close_all(Way::Closed);
+    lock.call(Call::AskBus);
+    assert_eq!(lock.next_but_status(), Report::Event(Event::BusLost));
+    relay.close_all(Way::Open);
+    assert!(matches!(lock.next_but_status(), Report::Ready { .. }));
+}
+
+#[test]
+fn the_end_of_the_main_loop_ends_the_thread_without_the_bus_too() {
+    let (_bus, _fake, relay, mut lock) = ready_through_a_relay();
+    relay.close_all(Way::Closed);
+    assert_eq!(lock.next_but_status(), Report::Event(Event::BusLost));
+    let (calls, _) = tokio::sync::mpsc::unbounded_channel();
+    drop(std::mem::replace(&mut lock.calls, calls));
+    assert_eq!(
+        lock.next_but_status(),
+        Report::Event(Event::Fatal(Fatal::LogindEnded))
+    );
 }
 
 #[test]
