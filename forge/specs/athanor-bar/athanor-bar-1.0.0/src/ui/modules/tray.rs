@@ -34,7 +34,7 @@ const REFETCH_GAP: Duration = Duration::from_millis(250);
 const WANTED_PX: u32 = 32;
 /// The waits before the watcher's list, or an item's properties, are asked for again after a
 /// failure: an application registers its item before it is ready to answer for it. After the
-/// last one, an item is read at its next signal and the list at the watcher's next start.
+/// last one, an item is read at its next signal.
 const RETRIES: [Duration; 5] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
@@ -270,46 +270,38 @@ impl Host {
                 me.upgrade()
                     .filter(|host| host.generation.get() == generation)
             };
-            let mut delays = RETRIES.into_iter();
-            let reply = loop {
-                let reply = connection
-                    .call_future(
+            let parameters = (WATCHER, "RegisteredStatusNotifierItems").to_variant();
+            // A watcher that left is not asked again: its successor starts a new generation.
+            let reply = super::ask_until(
+                "the tray watcher's list of items",
+                || {
+                    connection.call_future(
                         Some(&owner),
                         WATCHER_PATH,
                         PROPERTIES,
                         "Get",
-                        Some(&(WATCHER, "RegisteredStatusNotifierItems").to_variant()),
+                        Some(&parameters),
                         None,
                         gio::DBusCallFlags::NONE,
                         TIMEOUT_MS,
                     )
-                    .await;
-                match (&reply, delays.next()) {
-                    (Err(_), Some(delay)) => glib::timeout_future(delay).await,
-                    _ => break reply,
-                }
-                // A watcher that left is not asked again: its successor starts a new generation.
-                if current().is_none() {
-                    return;
-                }
-            };
-            let Some(host) = current() else {
+                },
+                || current().is_some(),
+                glib::timeout_future,
+            )
+            .await;
+            let (Some(host), Some(reply)) = (current(), reply) else {
                 return;
             };
-            match reply {
-                Ok(reply) => {
-                    let ids = reply
-                        .try_child_value(0)
-                        .and_then(|boxed| boxed.as_variant())
-                        .and_then(|ids| ids.get::<Vec<String>>())
-                        .unwrap_or_default();
-                    for id in ids.iter().take(MAX_ITEMS) {
-                        host.add(id);
-                    }
-                    host.changed();
-                }
-                Err(err) => tracing::warn!(error = %err, "the tray watcher did not list its items"),
+            let ids = reply
+                .try_child_value(0)
+                .and_then(|boxed| boxed.as_variant())
+                .and_then(|ids| ids.get::<Vec<String>>())
+                .unwrap_or_default();
+            for id in ids.iter().take(MAX_ITEMS) {
+                host.add(id);
             }
+            host.changed();
         });
     }
 
@@ -777,6 +769,7 @@ fn add_entries(ui: &mut Ui, menu: WidgetId, entries: &[Entry], acts: &mut Vec<(W
             acts.push((widget, item.id));
             widget
         };
+        ui.set_key(widget, item.id);
         if !item.enabled {
             ui.set_sensitive(widget, false);
         }
@@ -816,8 +809,9 @@ impl Module for Tray {
         ui.set_horizontal(tray, true);
         let row = ui.inline(tray, [0.0, 0.0]);
         let items = self.host.visible();
-        for (_, item) in &items {
-            item_button(cx, ui, row, item);
+        for (id, item) in &items {
+            let button = item_button(cx, ui, row, item);
+            ui.set_key(button, id);
         }
         ui.set_visible(tray, !items.is_empty());
         self.drawn = items.into_iter().map(|(id, _)| id).collect();
@@ -981,6 +975,27 @@ mod tests {
             ],
             submenus: vec![6],
         }
+    }
+
+    /// A menu that changes while open keeps the focus on the same entry, told by its dbusmenu
+    /// id, also when an entry with its label comes above it.
+    #[test]
+    fn a_menu_drawn_again_keeps_the_focus_on_its_entry() {
+        let menu = |layout: &Layout| build(Theme::default(), false, true, "Test item", layout);
+        let entry = |acts: &[(WidgetId, i32)], id: i32| {
+            let found = acts.iter().find(|(_, of)| *of == id);
+            found.map(|(entry, _)| *entry)
+        };
+        let (mut before, old) = menu(&layout());
+        before.set_key(Ui::ROOT, "Test item");
+        before.set_focus(entry(&old, 1));
+        let mut changed = layout();
+        changed
+            .entries
+            .insert(0, Entry::Item(row(9, "Open window", Toggle::None)));
+        let (mut after, new) = menu(&changed);
+        after.carry(&before);
+        assert_eq!(after.focus(), entry(&new, 1));
     }
 
     #[test]

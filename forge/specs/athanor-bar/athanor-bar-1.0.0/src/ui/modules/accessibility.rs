@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use athanor_bar::i18n::tr;
+use athanor_bar::i18n::{tr, tr_with};
 use athanor_bar::{a11y_filter, magnifier, night_light, reduced_motion, screen_reader};
 use athanor_sal::{Event, Kind, Ui, WidgetId};
 use athanor_style::appearance::{self, Appearance};
@@ -52,6 +52,8 @@ struct AccessModule {
     night_light: Option<night_light::Relay>,
     /// The open menu's widgets.
     open: Option<Widgets>,
+    /// The last change the open menu could not make, in words.
+    failed: Option<String>,
 }
 
 pub fn new(start: &Start) -> Option<Box<dyn Module>> {
@@ -95,6 +97,7 @@ pub fn new(start: &Start) -> Option<Box<dyn Module>> {
         filter_keys,
         night_light,
         open: None,
+        failed: None,
     }))
 }
 
@@ -167,6 +170,8 @@ struct State<'a> {
     reader: Option<&'a gio::Settings>,
     compositor: Option<Accessibility>,
     offer: Option<athanor_sulphur_client::KeyboardAid>,
+    /// The last change the menu could not make, in words.
+    failed: Option<String>,
 }
 
 /// The menu: high contrast, the screen reader with its key, the magnifier, inverted colours
@@ -179,6 +184,8 @@ fn menu(cx: &Cx, state: &State) -> (Ui, Widgets) {
         &tr("High contrast"),
         Appearance::read().high_contrast,
     );
+    // Keys, so that a press or a held Space follows its control to the menu drawn again.
+    ui.set_key(high_contrast, "high-contrast");
     let reader = state
         .reader
         .map(|key| ui.switch(frame, &tr("Screen reader"), key.boolean(screen_reader::KEY)));
@@ -199,6 +206,20 @@ fn menu(cx: &Cx, state: &State) -> (Ui, Widgets) {
         ui.add(row, Kind::Label(aids::offer_text(aid)));
         ui.add(row, Kind::Button(tr("Turn on")))
     });
+    if let Some(message) = &state.failed {
+        let label = ui.add(frame, Kind::Label(message.clone()));
+        look::note(&mut ui, label);
+        ui.announce(message, athanor_sal::Priority::Polite);
+    }
+    let switches = [(reader, "reader"), (magnifier, "magnifier"), (inverted, "inverted")];
+    for (widget, key) in switches.into_iter().chain([(accept, "accept")]) {
+        if let Some(widget) = widget {
+            ui.set_key(widget, key);
+        }
+    }
+    for (radio, filter) in &filters {
+        ui.set_key(*radio, filter_label(*filter));
+    }
     let widgets = Widgets {
         high_contrast,
         reader,
@@ -235,6 +256,14 @@ impl Widgets {
             .iter()
             .find(|(radio, _)| ui.is_active(*radio))
             .map(|(_, filter)| (inverted, *filter))
+    }
+}
+
+impl AccessModule {
+    /// Keeps what could not be changed, for the menu drawn again with the switches as they are.
+    fn not_changed(&mut self, name: &str) -> Reply {
+        self.failed = Some(tr_with("“{name}” could not be changed.", "name", name));
+        Reply::Reopen
     }
 }
 
@@ -277,6 +306,7 @@ impl Module for AccessModule {
                 .as_ref()
                 .and_then(|client| client.accessibility()),
             offer: self.aids.offer(),
+            failed: self.failed.clone(),
         };
         let (ui, widgets) = menu(cx, &state);
         self.open = Some(widgets);
@@ -293,20 +323,16 @@ impl Module for AccessModule {
             return Reply::Stay;
         };
         let on = ui.is_active(widget);
-        let compositor = self
-            .client
-            .as_ref()
-            .and_then(|client| client.accessibility());
         if widget == widgets.high_contrast {
             if let Err(err) = appearance::apply(|choice| choice.high_contrast = on, theme::write) {
                 tracing::error!(error = %err, "cannot switch high contrast");
-                ui.set_active(widget, Appearance::read().high_contrast);
+                return self.not_changed(&tr("High contrast"));
             }
         } else if Some(widget) == widgets.reader {
             if let Some(key) = &self.reader_key {
                 if let Err(err) = key.set_boolean(screen_reader::KEY, on) {
                     tracing::error!(error = %err, "cannot switch the screen reader");
-                    ui.set_active(widget, key.boolean(screen_reader::KEY));
+                    return self.not_changed(&tr("Screen reader"));
                 }
             }
         } else if Some(widget) == widgets.magnifier {
@@ -318,10 +344,7 @@ impl Module for AccessModule {
             });
             if let Err(err) = sent {
                 tracing::error!(error = %err, "cannot switch the magnifier");
-                // Show the compositor's state again.
-                if let Some(state) = compositor {
-                    widgets.show(ui, state);
-                }
+                return self.not_changed(&tr("Magnifier"));
             }
         } else if Some(widget) == widgets.accept {
             self.aids.accept();
@@ -346,9 +369,7 @@ impl Module for AccessModule {
                 );
                 if let Err(err) = sent {
                     tracing::error!(error = %err, "cannot change the screen filter");
-                    if let Some(state) = compositor {
-                        widgets.show(ui, state);
-                    }
+                    return self.not_changed(&tr("Colour filter"));
                 }
             }
         }
@@ -368,6 +389,7 @@ impl Module for AccessModule {
 
     fn closed(&mut self) {
         self.open = None;
+        self.failed = None;
     }
 
     fn heard(&mut self, event: &Compositor) -> Option<String> {
@@ -399,6 +421,7 @@ mod tests {
             reader: None,
             compositor: None,
             offer: None,
+            failed: None,
         };
         let (_, widgets) = menu(&cx, &empty);
         assert!(widgets.magnifier.is_none() && widgets.filters.is_empty());
@@ -412,6 +435,7 @@ mod tests {
             reader: None,
             compositor: Some(state),
             offer: Some(KeyboardAid::Sticky),
+            failed: None,
         };
         let (ui, widgets) = menu(&cx, &full);
         assert_eq!(widgets.filters.len(), FILTERS.len());
@@ -419,6 +443,68 @@ mod tests {
         assert_eq!(
             widgets.screen_filter(&ui),
             Some((true, ScreenFilter::Tritanopia))
+        );
+    }
+
+    /// Whether a label under `id` says `text`.
+    fn says(ui: &Ui, id: WidgetId, text: &str) -> bool {
+        matches!(&ui.widget(id).kind, Kind::Label(label) if label == text)
+            || ui.widget(id).children.iter().any(|&c| says(ui, c, text))
+    }
+
+    /// The menu keeps the focus when it is drawn again.
+    #[test]
+    fn the_menu_drawn_again_keeps_the_focus() {
+        let mut icons = Icons::new("Adwaita", Theme::default().text);
+        let theme = Theme::default();
+        let cx = Cx {
+            icons: &mut icons,
+            theme: &theme,
+            secondary: theme.text,
+            rtl: false,
+            top: true,
+            scale: 1,
+            connector: None,
+        };
+        let state = State {
+            reader: None,
+            compositor: Some(Accessibility::default()),
+            offer: None,
+            failed: None,
+        };
+        let (mut before, old) = menu(&cx, &state);
+        before.set_focus(old.inverted);
+        let (mut after, new) = menu(&cx, &state);
+        after.carry(&before);
+        assert_eq!(after.focus(), new.inverted);
+    }
+
+    /// A change the menu could not make is said on a line, which a screen reader reads.
+    #[test]
+    fn the_menu_says_the_change_it_could_not_make() {
+        let mut icons = Icons::new("Adwaita", Theme::default().text);
+        let theme = Theme::default();
+        let cx = Cx {
+            icons: &mut icons,
+            theme: &theme,
+            secondary: theme.text,
+            rtl: false,
+            top: true,
+            scale: 1,
+            connector: None,
+        };
+        let failed = "“Magnifier” could not be changed.";
+        let state = State {
+            reader: None,
+            compositor: None,
+            offer: None,
+            failed: Some(failed.to_owned()),
+        };
+        let (after, _) = menu(&cx, &state);
+        assert!(says(&after, Ui::ROOT, failed), "the line");
+        assert_eq!(
+            after.announcement(),
+            Some((failed, athanor_sal::Priority::Polite))
         );
     }
 }

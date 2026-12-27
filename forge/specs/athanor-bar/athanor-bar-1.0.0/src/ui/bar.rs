@@ -108,23 +108,12 @@ enum Act {
     ControlCenter,
 }
 
-/// Puts `ui` in the place of `current`, a bar drawn before, with the focus on `kept` and the
-/// press under way: a rebuild put off while a popover was open runs at the press that closes it.
-fn replace(current: &mut Ui, mut ui: Ui, kept: Option<WidgetId>) {
-    ui.menu_bar = true;
-    ui.carry_focus(current, kept);
-    ui.carry_press(current);
-    *current = ui;
-}
-
-/// The widget of `acts` that does what `focused` did among `old`.
-fn same_act(
-    old: &[(WidgetId, Act)],
-    focused: WidgetId,
-    acts: &[(WidgetId, Act)],
-) -> Option<WidgetId> {
-    let act = old.iter().find(|(w, _)| *w == focused)?.1;
-    acts.iter().find(|(_, a)| *a == act).map(|(w, _)| *w)
+/// Says which control each button of `acts` is, so that the bar drawn again keeps the focus
+/// and a press under way on it.
+fn identify(ui: &mut Ui, acts: &[(WidgetId, Act)]) {
+    for (widget, act) in acts {
+        ui.set_key(*widget, format!("{act:?}"));
+    }
 }
 
 /// One output's surface.
@@ -266,12 +255,26 @@ fn inside(layout: Layout) -> Side {
     }
 }
 
+/// Whether the control center can be started, as `ask` says once it answers.
+async fn control_center<E, A, P>(
+    ask: impl FnMut() -> A,
+    pause: impl FnMut(Duration) -> P,
+) -> Option<bool>
+where
+    E: std::fmt::Display,
+    A: std::future::Future<Output = Result<bool, E>>,
+    P: std::future::Future<Output = ()>,
+{
+    let what = "the session bus about the control center";
+    modules::ask_until(what, ask, || true, pause).await
+}
+
 /// Asks the session bus whether the control center can be started (CC1): its button shows
 /// only then.
 fn ask_control_center(queue: &Queue) {
     let queue = queue.clone();
     glib::spawn_future_local(async move {
-        let activatable = async {
+        let ask = || async {
             let bus = gio::bus_get_future(gio::BusType::Session).await?;
             let reply = bus::call(
                 &bus,
@@ -288,13 +291,9 @@ fn ask_control_center(queue: &Queue) {
                     .get::<(Vec<String>,)>()
                     .is_some_and(|(names,)| names.iter().any(|name| name == NAME)),
             )
-        }
-        .await;
-        match activatable {
-            Ok(present) => queue.borrow_mut().push(Change::ControlCenter(present)),
-            Err(err) => {
-                tracing::warn!(error = %err, "cannot tell whether the control center is installed; its button stays hidden")
-            }
+        };
+        if let Some(present) = control_center(ask, glib::timeout_future).await {
+            queue.borrow_mut().push(Change::ControlCenter(present));
         }
     });
 }
@@ -340,9 +339,11 @@ fn toggle_control_center() {
             bus::call(&bus, NAME, PATH, NAME, "Toggle", None, bus::TIMEOUT_MS).await
         }
         .await;
-        if let Err(err) = result {
-            tracing::error!(error = %err, "the control center did not toggle");
-        }
+        modules::reported(
+            result,
+            tr("The control center did not open"),
+            modules::notify_failed,
+        );
     });
 }
 
@@ -493,7 +494,7 @@ impl Bar {
                 }
                 // The running line under an active entry, whatever the panel edge, as
                 // `button.bar-button.running.active`.
-                out.row = Some(Row::build(
+                let row = Row::build(
                     ui,
                     group,
                     states,
@@ -501,7 +502,13 @@ impl Bar {
                     row::ENTRY_ICON,
                     scale,
                     Side::Bottom,
-                ));
+                );
+                for button in ui.widget(group).children.clone() {
+                    if let Some((entry, _)) = row.entry(button) {
+                        ui.set_key(button, ("app", &entry.app_id));
+                    }
+                }
+                out.row = Some(row);
                 true
             }
             Module::ControlCenter => {
@@ -593,19 +600,13 @@ impl Bar {
         if let Err(err) = shell.set_layer(id, &options) {
             tracing::error!(error = %err, "cannot place the bar surface");
         }
-        let Some(current) = shell.ui_mut(id) else {
+        // Focus and a press under way stay on the control of the same action, or on the same
+        // running app's button: a rebuild would otherwise lose them.
+        identify(&mut ui, &out.acts);
+        ui.menu_bar = true;
+        if shell.replace_ui(id, ui).is_none() {
             return;
-        };
-        // The focus stays on the control of the same action, or on the same running app's
-        // button: a rebuild while the user tabs along the bar would send it back to the start.
-        let kept = current
-            .focus()
-            .zip(self.outs.get(&id))
-            .and_then(|(focused, old)| {
-                same_act(&old.acts, focused, &out.acts)
-                    .or_else(|| out.row.as_ref()?.same_entry(old.row.as_ref()?, focused))
-            });
-        replace(current, ui, kept);
+        }
         self.outs.insert(id, out);
     }
 
@@ -1494,26 +1495,42 @@ mod tests {
     }
 
     /// A bar drawn again between a press and its release, as when the press closes a popover,
-    /// clicks the button pressed, and is still a menu bar (#2176).
+    /// clicks the button pressed (#2176), wherever the rebuild put it.
     #[test]
-    fn a_rebuilt_bar_keeps_the_click_under_way() {
-        let bar = |names: &[&str]| {
+    fn a_bar_drawn_again_keeps_the_click_on_the_same_action() {
+        let bar = |modules: &[Module]| {
             let mut ui = Ui::new("Bar", Theme::default(), false);
-            let mut last = Ui::ROOT;
-            for name in names {
-                last = ui.add(Ui::ROOT, Kind::Button((*name).into()));
+            let mut acts = Vec::new();
+            for &module in modules {
+                let button = ui.add(Ui::ROOT, Kind::Button(module.id().into()));
+                acts.push((button, Act::Popover(module)));
             }
+            identify(&mut ui, &acts);
             ui.layout();
+            let last = acts.last().expect("a button").0;
             let r = ui.widget(last).rect;
             (ui, last, (r.x + r.w / 2.0, r.y + r.h / 2.0))
         };
-        let (mut current, _, (x, y)) = bar(&["Sound"]);
-        current.pointer_press(x, y, PointerButton::Primary);
-        let (rebuilt, sound, (x, y)) = bar(&["Tiling", "Sound"]);
-        replace(&mut current, rebuilt, Some(sound));
-        assert!(current.menu_bar);
-        let released = current.pointer_release(x, y, PointerButton::Primary);
-        assert_eq!(released, Some(Event::Clicked(sound)));
+        let (mut before, _, (x, y)) = bar(&[Module::Power]);
+        before.pointer_press(x, y, PointerButton::Primary);
+        let (mut after, power, (x, y)) = bar(&[Module::Tiling, Module::Power]);
+        after.carry(&before);
+        let released = after.pointer_release(x, y, PointerButton::Primary);
+        assert_eq!(released, Some(Event::Clicked(power)));
+    }
+
+    /// The question is asked again until the bus answers, and once it did no more.
+    #[test]
+    fn the_control_center_is_asked_about_until_the_bus_answers() {
+        let calls = std::cell::Cell::new(0);
+        let present = gio::glib::MainContext::new().block_on(control_center(
+            || {
+                calls.set(calls.get() + 1);
+                std::future::ready((calls.get() > 3).then_some(true).ok_or("no reply"))
+            },
+            |_| std::future::ready(()),
+        ));
+        assert_eq!((present, calls.get()), (Some(true), 4));
     }
 
     #[test]
@@ -1560,29 +1577,6 @@ mod tests {
         let mut held = closing(false);
         held.pressed(Some((bar, 9)), true);
         assert!(!held.clicked(bar, Some((bar, 9))), "the click closes it");
-    }
-
-    #[test]
-    fn a_rebuilt_bar_keeps_the_focus_on_the_control_of_the_same_action() {
-        let mut ui = Ui::new("Bar", Theme::default(), false);
-        let [a, b, c] =
-            ["Clock", "Power", "Tiling"].map(|n| ui.add(Ui::ROOT, Kind::Button(n.into())));
-        let old = [
-            (a, Act::Popover(Module::Clock)),
-            (b, Act::Popover(Module::Power)),
-        ];
-        // The rebuilt surface has a button before them, which moves their widgets.
-        let new = [
-            (a, Act::Popover(Module::Tiling)),
-            (b, Act::Popover(Module::Clock)),
-            (c, Act::Popover(Module::Power)),
-        ];
-        assert_eq!(same_act(&old, b, &new), Some(c));
-        assert_eq!(
-            same_act(&old, c, &new),
-            None,
-            "a widget with no action keeps none"
-        );
     }
 
     /// A rebuilt bar is laid out across its configured width before a popover can open from

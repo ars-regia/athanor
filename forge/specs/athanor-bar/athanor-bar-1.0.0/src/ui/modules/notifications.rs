@@ -32,7 +32,7 @@ use athanor_sulphur_client::{Client, WindowState};
 use gio::{glib, prelude::*};
 use gio_unix::DesktopAppInfo;
 
-use super::{Around, Cx, Module, Reply, Start, Wake, Wakeup, ICON};
+use super::{Around, Asking, Cx, Module, Reply, Start, Wake, Wakeup, ICON};
 use crate::ui::look;
 
 const NAME: &str = "org.freedesktop.Notifications";
@@ -40,7 +40,6 @@ use athanor_bus_api::notifications1::{INTERFACE, PATH};
 const TIMEOUT_MS: i32 = 5000;
 /// A `List` that failed for another reason than a refusal (a slow daemon at session start)
 /// is asked once more after this.
-const LIST_RETRY: Duration = Duration::from_secs(2);
 /// A `ReportFullscreen` that failed is sent again after `REPORT_RETRY`, and from the
 /// `REPORT_TRIES`th failure in a row after `REPORT_SLOW_RETRY`: never to stop, since the daemon
 /// may still hold the silence of a window that has closed.
@@ -79,8 +78,6 @@ enum State {
     Absent,
     /// `List` is in flight; signals are queued.
     Listing,
-    /// The daemon refused the bar: not in `athanor-bar.service` (BR1).
-    Refused,
     Live,
 }
 
@@ -142,8 +139,10 @@ struct Service {
     subscription: RefCell<Option<gio::SignalSubscription>>,
     /// Bumped on every owner change: a `List` reply from a previous owner is dropped.
     generation: Cell<u64>,
-    /// The one `List` retry for this owner is spent.
-    retried: Cell<bool>,
+    /// The waits between the calls of `List` while the daemon does not answer.
+    asking: Asking,
+    /// The last change the daemon refused, in words, until the list closes.
+    failed: RefCell<Option<String>>,
     early: RefCell<VecDeque<(String, glib::Variant)>>,
     held: RefCell<Held>,
     /// Bumped whenever `held` changes: the cards drawn from it are drawn again.
@@ -214,7 +213,8 @@ impl Service {
                 peer: RefCell::new(None),
                 subscription: RefCell::new(None),
                 generation: Cell::new(0),
-                retried: Cell::new(false),
+                asking: Asking::default(),
+                failed: RefCell::default(),
                 early: RefCell::new(VecDeque::new()),
                 held: RefCell::new(Held::default()),
                 revision: Cell::new(0),
@@ -356,23 +356,12 @@ impl Service {
     fn listed(&self, reply: Result<glib::Variant, glib::Error>) {
         let reply = match reply {
             Ok(reply) => reply,
-            Err(err) if err.matches(gio::DBusError::AccessDenied) => {
-                tracing::error!(
-                    "athanor-shelld refused the bar's List; notifications stay hidden (is the bar running in athanor-bar.service?)"
-                );
-                self.stop(State::Refused);
-                return;
-            }
             Err(err) => {
-                if self.retried.replace(true) {
-                    tracing::warn!(error = %err, "athanor-shelld did not list its notifications twice; they stay hidden");
-                    self.stop(State::Absent);
-                    return;
-                }
-                // Still Listing: the signals that arrive meanwhile queue as before.
-                tracing::info!(error = %err, "athanor-shelld did not list its notifications; asking once more");
+                // Still Listing: the signals that arrive meanwhile queue as before. A refusal is
+                // asked again too, as the daemon refuses also when systemd is slow to say who asks.
+                let delay = self.asking.missed("athanor-shelld's List", &err);
                 let (me, generation) = (self.me.clone(), self.generation.get());
-                glib::timeout_add_local_once(LIST_RETRY, move || {
+                glib::timeout_add_local_once(delay, move || {
                     if let Some(service) = me.upgrade() {
                         if service.generation.get() == generation {
                             service.list();
@@ -382,6 +371,7 @@ impl Service {
                 return;
             }
         };
+        self.asking.answered("athanor-shelld's List");
         let Some((dnd, list)) = decode_list(&reply) else {
             tracing::error!(
                 reply_type = reply.type_().as_str(),
@@ -429,7 +419,7 @@ impl Service {
                 self.ensure_ticking();
                 self.changed();
             }
-            State::Absent | State::Refused => {}
+            State::Absent => {}
         }
     }
 
@@ -494,6 +484,35 @@ impl Service {
         }
     }
 
+    /// The daemon refused `method`: a notification closed here already, `closing`, with whether
+    /// its popup showed, comes back, and the list says what did not happen.
+    fn refused(&self, method: &'static str, closing: Option<(Notice, bool)>) {
+        if let Some((notice, popup)) = closing {
+            // shortcut: it returns as the newest; keep its place if that ever matters.
+            if popup {
+                let critical = notice.critical();
+                self.popups
+                    .borrow_mut()
+                    .show(notice.id, notice.popup_ms_left, critical);
+            }
+            for id in self.held.borrow_mut().arrived(notice) {
+                self.popups.borrow_mut().remove(id);
+            }
+            self.bump();
+        }
+        let message = match method {
+            "Close" => Some(tr("The notification could not be closed.")),
+            "InvokeAction" => Some(tr("The action did not run.")),
+            "SetDoNotDisturb" => Some(tr("Do not disturb could not be changed.")),
+            _ => None,
+        };
+        if let Some(message) = message {
+            self.failed.replace(Some(message));
+            self.bump();
+        }
+        self.changed();
+    }
+
     fn closed(&self, id: u32) {
         if self.held.borrow_mut().closed(id) {
             self.bump();
@@ -555,7 +574,7 @@ impl Service {
             Ok(reply) => done(service, &reply),
             Err(err) => {
                 tracing::warn!(error = %err, method, "athanor-shelld did not accept the call");
-                service.changed();
+                service.refused(method, None);
             }
         });
     }
@@ -602,7 +621,20 @@ impl Service {
     /// Closes `id` here at once and asks the daemon to close it; its `Closed` then finds
     /// nothing to remove. The caller redraws.
     fn close(&self, id: u32, reason: u32) {
-        self.call("Close", (id, reason).to_variant());
+        // Only what the person dismissed comes back: a transient one that expired is gone.
+        let restore = (reason == DISMISSED)
+            .then(|| self.held.borrow().get(id).cloned())
+            .flatten();
+        let popup = self.popups.borrow().visible().contains(&id);
+        self.call_ended("Close", (id, reason).to_variant(), move |service, reply| {
+            if let Err(err) = reply {
+                tracing::warn!(error = %err, "athanor-shelld did not close the notification");
+                // InvalidArgs: the daemon does not hold it any more.
+                let restore = restore.filter(|_| !err.matches(gio::DBusError::InvalidArgs));
+                service.refused("Close", restore.map(|notice| (notice, popup)));
+                service.ensure_ticking();
+            }
+        });
         self.closed(id);
     }
 
@@ -738,7 +770,8 @@ impl Service {
 
     fn reset(&self) {
         self.generation.set(self.generation.get().wrapping_add(1));
-        self.retried.set(false);
+        self.asking.reset();
+        self.failed.take();
         self.report.take();
         self.subscription.take();
         self.peer.take();
@@ -1155,6 +1188,11 @@ fn build_list(
     let separator = ui.add(content, Kind::Separator);
     ui.set_fill(separator, true);
     let switch = ui.switch(content, &tr("Do not disturb"), service.dnd.get());
+    if let Some(message) = service.failed.borrow().as_deref() {
+        let label = ui.add(content, Kind::Label(message.into()));
+        ui.set_text_style(label, style.note.clone());
+        ui.announce(message, athanor_sal::Priority::Polite);
+    }
     let list = List {
         acts,
         scroll: viewport,
@@ -1182,6 +1220,21 @@ struct Shown {
     theme: Theme,
     top: bool,
     rtl: bool,
+    /// The output's: the icons are drawn for it.
+    scale: u16,
+}
+
+impl Shown {
+    fn new(ids: Vec<u32>, revision: u64, theme: Theme, top: bool, rtl: bool, scale: u16) -> Shown {
+        Shown {
+            scale,
+            ids,
+            revision,
+            theme,
+            top,
+            rtl,
+        }
+    }
 }
 
 /// The popups surface on the panel's edge, at its end corner: shown, it takes the pointer,
@@ -1387,6 +1440,7 @@ impl Module for Notifications {
 
     fn closed(&mut self) {
         self.list = None;
+        self.service.failed.take();
     }
 
     fn activation_token(&mut self, token: Option<String>) {
@@ -1417,12 +1471,10 @@ impl Module for Notifications {
         let target = self.target(&names);
         let plan = place(&mut self.placed, &visible, &names, target, covered.as_ref());
         for ((output, scale), ids) in outputs.into_iter().zip(plan) {
-            let shown = (!ids.is_empty()).then(|| Shown {
-                ids,
-                revision: self.service.revision.get(),
-                theme: around.theme.clone(),
-                top: around.top,
-                rtl: around.rtl,
+            let shown = (!ids.is_empty()).then(|| {
+                let revision = self.service.revision.get();
+                let theme = around.theme.clone();
+                Shown::new(ids, revision, theme, around.top, around.rtl, scale)
             });
             let open = self.windows.get(&output).map(|window| window.id);
             if open.is_none() && shown.is_none()
@@ -1440,8 +1492,9 @@ impl Module for Notifications {
             let layer = options(around.top, around.rtl, shown.is_some());
             let id = match open {
                 Some(id) => {
-                    if let Some(drawn) = shell.ui_mut(id) {
-                        *drawn = ui;
+                    if shell.replace_ui(id, ui).is_none() {
+                        tracing::error!(output, "the notification popups' surface is gone");
+                        continue;
                     }
                     if let Err(err) = shell.set_layer(id, &layer) {
                         tracing::error!(error = %err, output, "cannot place the notification popups");
@@ -1693,7 +1746,7 @@ mod tests {
         followed.expect("the thread's context");
     }
 
-    /// SH1: a daemon that refuses the bar's `List` leaves no button, and is not asked again.
+    /// SH1: a daemon that refuses the bar's `List` shows no button.
     #[test]
     fn a_refused_list_hides_the_button() {
         let context = glib::MainContext::new();
@@ -1703,11 +1756,78 @@ mod tests {
             assert!(service.face().is_some());
             service.state.set(State::Listing);
             service.listed(Err(glib::Error::new(gio::DBusError::AccessDenied, "")));
-            assert_eq!(service.state.get(), State::Refused);
             assert!(service.face().is_none());
-            assert!(!service.retried.get());
         });
         refused.expect("the thread's context");
+    }
+
+    /// A daemon that fails, is slow or refuses when the bar starts is asked until it answers.
+    #[test]
+    fn a_list_that_failed_is_asked_again_until_it_answers() {
+        live(|service, _| {
+            service.state.set(State::Listing);
+            for error in [
+                gio::DBusError::NoReply,
+                gio::DBusError::NoReply,
+                gio::DBusError::AccessDenied,
+            ] {
+                service.listed(Err(glib::Error::new(error, "")));
+                assert!(service.state.get() == State::Listing, "{error:?}");
+                assert!(service.face().is_none());
+            }
+            let list = "(false, @a(usssa(ss)ybbsssuuayuu) [])";
+            service.listed(Ok(glib::Variant::parse(None, list).expect("a list")));
+            assert!(service.face().is_some());
+        });
+    }
+
+    #[test]
+    fn a_refused_close_brings_the_notification_back() {
+        live(|service, _| {
+            let mut shown = notice(1, "");
+            shown.popup_ms_left = 5000;
+            service.arrived(shown.clone());
+            service.close(1, DISMISSED);
+            assert!(service.held.borrow().get(1).is_none(), "gone at once");
+            service.refused("Close", Some((shown, true)));
+            assert!(service.held.borrow().get(1).is_some(), "back");
+            assert_eq!(service.popups.borrow().visible(), [1]);
+        });
+    }
+
+    /// The popups drawn again for a new notice keep the click under way on a card's Close.
+    #[test]
+    fn a_notification_arriving_during_a_click_leaves_it_under_way() {
+        lists(|list| {
+            let close = |list: &List| {
+                let mut buttons = list.acts.buttons.iter();
+                let found = buttons.find(|(_, act)| matches!(act, Act::Close(1)));
+                found.map(|(button, _)| *button).expect("a Close")
+            };
+            let centre = |ui: &Ui, id| {
+                let r = ui.widget(id).rect;
+                (r.x + r.w / 2.0, r.y + r.h / 2.0)
+            };
+            let (mut before, old) = list(&[1], "");
+            before.set_key(Ui::ROOT, "notifications");
+            before.layout();
+            let (x, y) = centre(&before, close(&old));
+            before.pointer_press(x, y, athanor_sal::PointerButton::Primary);
+            let (mut after, new) = list(&[1, 2], "");
+            after.set_key(Ui::ROOT, "notifications");
+            after.layout();
+            after.carry(&before);
+            let (x, y) = centre(&after, close(&new));
+            let released = after.pointer_release(x, y, athanor_sal::PointerButton::Primary);
+            assert_eq!(released, Some(Event::Clicked(close(&new))));
+        });
+    }
+
+    #[test]
+    fn a_popup_is_drawn_again_at_another_scale() {
+        let at = |scale| Shown::new(vec![1], 0, Theme::default(), true, false, scale);
+        assert!(at(1) == at(1));
+        assert!(at(1) != at(2));
     }
 
     /// NC6's trigger: one window both fullscreen and activated, never of a compositor whose
