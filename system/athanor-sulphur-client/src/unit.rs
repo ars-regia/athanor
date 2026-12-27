@@ -12,6 +12,14 @@ use crate::launch::LaunchError;
 
 /// systemd's `UNIT_NAME_MAX`.
 const NAME_MAX: usize = 255;
+/// What systemd sets for a passed descriptor. The application never reads them, and a program run
+/// in a terminal that inherits them, as podman, takes one of its own descriptors for the passed one.
+const LISTEN: [&str; 4] = [
+    "LISTEN_FDS",
+    "LISTEN_PID",
+    "LISTEN_PIDFDID",
+    "LISTEN_FDNAMES",
+];
 
 const SYSTEMD: &str = "org.freedesktop.systemd1";
 const MANAGER: &str = "org.freedesktop.systemd1.Manager";
@@ -75,7 +83,8 @@ pub(crate) struct Unit {
 impl Unit {
     /// The parameters of `StartTransientUnit`. With `pass_fd`, the first descriptor of the
     /// call's descriptor list reaches the service through `ExtraFileDescriptors`; the
-    /// manager holds it until the unit stops. An empty `argv` is refused.
+    /// manager holds it until the unit stops, and the service is not told of it (`LISTEN`).
+    /// An empty `argv` is refused.
     pub(crate) fn parameters(&self, pass_fd: bool) -> Result<Variant, glib::Error> {
         let (program, _) = self.argv.split_first().ok_or_else(|| {
             glib::Error::new(
@@ -107,6 +116,7 @@ impl Unit {
                 "ExtraFileDescriptors",
                 vec![(Handle(0), "wayland-context")].to_variant(),
             ));
+            properties.push(("UnsetEnvironment", LISTEN.to_variant()));
         }
         let aux: Vec<(&str, Vec<(&str, Variant)>)> = Vec::new();
         Ok((self.name.as_str(), "fail", properties, aux).to_variant())
@@ -255,6 +265,12 @@ mod tests {
         );
         assert!(
             text.contains("('ExtraFileDescriptors', <[(handle 0, 'wayland-context')]>)"),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "('UnsetEnvironment', <['LISTEN_FDS', 'LISTEN_PID', 'LISTEN_PIDFDID', 'LISTEN_FDNAMES']>)"
+            ),
             "{text}"
         );
         assert!(
