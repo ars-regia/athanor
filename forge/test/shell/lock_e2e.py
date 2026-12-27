@@ -123,6 +123,8 @@ REFUSAL = "The account is locked due to 5 failed logins. (10 minutes left to unl
 # How long the scene keeps the bus away, in seconds: longer than the unit's WatchdogSec, and
 # less than 30 s after the second Enter of locked_without_the_bus.
 AWAY = 65
+# The time a text that nobody submits has in the field (LP8).
+TYPED = 120
 # Where the nested scene, 1280 by 800, shows the card's notice: under the field.
 NOTICE = "320x130+480+490"
 MANAGER = "zwp_virtual_keyboard_manager_v1"
@@ -1093,6 +1095,17 @@ def passwords(logind, lock, trace, helper):
         )
 
     until("the field did not take input again after the refusal", field_takes_input)
+
+    type_keys("leftalone", end="")
+    time.sleep(TYPED + 5)
+    type_keys("")
+    time.sleep(2)
+    if helper.connections != 1 or lock.poll() is not None or len(live(trace)) != OUTPUTS:
+        fail(
+            f"a text left {TYPED} s in the field: {helper.connections} connections to the "
+            f"helper, which read {helper.passwords}, or the lock did not stay"
+        )
+    note(f"a text left {TYPED} s in the field: gone, and Enter submitted nothing")
 
     def time_showing():
         return any(

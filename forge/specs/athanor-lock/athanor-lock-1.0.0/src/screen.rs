@@ -82,6 +82,9 @@ pub const ATTEMPT_LIMIT: Duration = Duration::from_secs(310);
 /// How long a text stays in the field after the Enter that could not submit it, or after a later
 /// key that changed it (LP10).
 const KEPT: Duration = Duration::from_secs(30);
+/// How long a text that nobody submits stays in the field after the last key that changed it, or
+/// after the Enter that started an attempt (LP8).
+const TYPED: Duration = Duration::from_secs(120);
 /// How often the clocks are read for a sleep while the system bus is away.
 const LOOK: Duration = Duration::from_secs(1);
 /// The most the difference between the clocks may grow without a sleep: two reads are not one.
@@ -372,8 +375,10 @@ pub struct Screen<S> {
     look: Option<Instant>,
     /// When Enter was last pressed on a text.
     entered: Instant,
-    /// When a text that Enter could not submit leaves the field.
+    /// When the text leaves the field.
     kept: Option<Instant>,
+    /// Enter could not submit the text in the field, which then has [`KEPT`] and not [`TYPED`].
+    refused: bool,
     /// The attempt that ended without a verdict, until the logind thread says whether the bus
     /// went: the end of the helper can be seen before the loss that caused it.
     unjudged: Option<u32>,
@@ -430,6 +435,7 @@ impl<S: Copy + Eq> Screen<S> {
             look: None,
             entered: Instant::now(),
             kept: None,
+            refused: false,
             unjudged: None,
             failed: false,
         }
@@ -567,8 +573,8 @@ impl<S: Copy + Eq> Screen<S> {
         }
     }
 
-    /// A key changed the field's text (`Event::Edited`): a text that Enter could not submit
-    /// starts its time again, and an empty field has none (LP10).
+    /// A key changed the field's text (`Event::Edited`): its time starts again, and an empty
+    /// field has none (LP8, LP10).
     pub fn edited<C: Compositor<Surface = S>>(
         &mut self,
         shell: &mut C,
@@ -576,16 +582,18 @@ impl<S: Copy + Eq> Screen<S> {
         widget: WidgetId,
     ) {
         self.expire(shell, Instant::now());
-        if self.kept.is_some() && self.field() == Some((surface, widget)) {
-            self.keep(shell, Instant::now());
+        if self.field() == Some((surface, widget)) {
+            self.keep(shell, Instant::now(), self.refused);
         }
     }
 
-    /// Bounds the text in the field to [`KEPT`] from `start`.
-    fn keep<C: Compositor<Surface = S>>(&mut self, shell: &C, start: Instant) {
-        self.kept = self
-            .holds_text(shell)
-            .then(|| start.checked_add(KEPT).unwrap_or(start));
+    /// Bounds the text in the field from `start`: to [`KEPT`] once Enter was `refused`, to
+    /// [`TYPED`] before.
+    fn keep<C: Compositor<Surface = S>>(&mut self, shell: &C, start: Instant, refused: bool) {
+        let holds = self.holds_text(shell);
+        self.refused = refused && holds;
+        let time = if refused { KEPT } else { TYPED };
+        self.kept = holds.then(|| start.checked_add(time).unwrap_or(start));
     }
 
     /// Whether readiness was decided, and how: `Some(true)` once `READY=1` was sent.
@@ -912,6 +920,7 @@ impl<S: Copy + Eq> Screen<S> {
             self.opener = None;
             // The text went with its field.
             self.kept = None;
+            self.refused = false;
             let first = self.shown.first().map(|s| s.surface);
             if let Some(to) = self.under_pointer.or(first) {
                 self.give_card(shell, to);
@@ -949,6 +958,7 @@ impl<S: Copy + Eq> Screen<S> {
         self.asking = None;
         self.opener = None;
         self.kept = None;
+        self.refused = false;
         // The next lock's field takes input only once that lock holds.
         self.sensitive = false;
         self.held = false;
@@ -1199,6 +1209,10 @@ impl<S: Copy + Eq> Screen<S> {
                 let past = "the attempt's timing is past the clock's range";
                 self.floor = Some(now.checked_add(FLOOR).ok_or(past)?);
                 self.deadline = Some(now.checked_add(ATTEMPT_LIMIT).ok_or(past)?);
+                // Nor does an attempt give more time to a text that Enter could not submit.
+                if !self.refused {
+                    self.keep(shell, self.entered, false);
+                }
                 self.start(shell, attempt);
             }
             Action::CancelTransaction => {
@@ -1229,8 +1243,8 @@ impl<S: Copy + Eq> Screen<S> {
             Action::Show(Notice::Unavailable) => {
                 self.show_notice(shell, &tr("Unlocking is not available right now"));
                 // Enter again on the same text gives it no more time (LP10).
-                if self.kept.is_none() {
-                    self.keep(shell, self.entered);
+                if !self.refused {
+                    self.keep(shell, self.entered, true);
                 }
             }
             Action::HideUnavailable => {
@@ -1339,6 +1353,7 @@ impl<S: Copy + Eq> Screen<S> {
 
     fn clear_field<C: Compositor<Surface = S>>(&mut self, shell: &mut C) {
         self.kept = None;
+        self.refused = false;
         if let Some((surface, id)) = self.field() {
             if let Some(ui) = shell.ui_mut(surface) {
                 ui.set_field_text(id, "");
@@ -3104,8 +3119,6 @@ mod tests {
     fn a_key_in_the_field_gives_its_text_the_whole_time_again() {
         let mut rig = Rig::locked(unreachable());
         rig.report(lost());
-        edit(&mut rig, "hunter");
-        assert_eq!(rig.screen.kept, None, "never submitted");
         rig.type_and_submit("hunter");
         pass(&mut rig, KEPT - Duration::from_secs(1));
         edit(&mut rig, "hunter2");
@@ -3123,14 +3136,96 @@ mod tests {
     }
 
     #[test]
-    fn a_text_emptied_by_hand_ends_the_time_of_the_next_one() {
+    fn a_text_nobody_submits_leaves_the_field_two_minutes_after_the_last_change() {
+        for by_a_turn in [true, false] {
+            let (socket, listener) = listening();
+            let mut rig = Rig::locked(socket);
+            edit(&mut rig, "hunter");
+            pass(&mut rig, TYPED - Duration::from_secs(1));
+            edit(&mut rig, "hunter2");
+            pass(&mut rig, TYPED - Duration::from_secs(1));
+            assert_eq!(typed(&rig), "hunter2");
+            if by_a_turn {
+                pass(&mut rig, Duration::from_secs(1));
+                assert_eq!(typed(&rig), "");
+            } else {
+                // Enter comes before the turn that is due.
+                rig.screen.kept = rig.screen.kept.and_then(|at| at.checked_sub(TYPED));
+            }
+            enter(&mut rig);
+            assert_eq!(typed(&rig), "");
+            assert!(listener.accept().is_err(), "nothing to submit");
+            assert_eq!(rig.notice(), "");
+        }
+    }
+
+    #[test]
+    fn a_text_typed_two_minutes_ago_less_one_second_still_opens_the_session() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        edit(&mut rig, "hunter2");
+        pass(&mut rig, TYPED - Duration::from_secs(1));
+        enter(&mut rig);
+        let (mut stream, _) = listener.accept().expect("an attempt");
+        stream
+            .write_all(b"PAM_PROMPT_ECHO_OFF Password: \nSUCCESS\n")
+            .expect("answers");
+        rig.until_answered();
+        assert_eq!(rig.shell.unlocks, 1);
+    }
+
+    /// The Enter that starts an attempt gives the text its time again, and no more than that: a
+    /// helper that asks later gets nothing (LP8).
+    #[test]
+    fn a_text_the_helper_does_not_ask_for_goes_two_minutes_after_enter() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        edit(&mut rig, "hunter2");
+        pass(&mut rig, TYPED - Duration::from_secs(1));
+        enter(&mut rig);
+        let (mut stream, _) = listener.accept().expect("an attempt");
+        pass(&mut rig, TYPED - Duration::from_secs(1));
+        assert_eq!(typed(&rig), "hunter2");
+        pass(&mut rig, Duration::from_secs(1));
+        assert_eq!(typed(&rig), "");
+        stream
+            .write_all(b"PAM_PROMPT_ECHO_OFF Password: \nSUCCESS\n")
+            .expect("asks");
+        rig.until_answered();
+        rig.report(Report::BusHeld);
+        assert_eq!(rig.shell.unlocks, 0);
+        assert_eq!(rig.notice(), TRY_AGAIN);
+    }
+
+    /// The 30 s of LP10 replace the two minutes for a text that Enter could not submit.
+    #[test]
+    fn a_typed_text_enter_could_not_submit_has_thirty_seconds() {
         let mut rig = Rig::locked(unreachable());
+        rig.report(lost());
+        edit(&mut rig, "hunter2");
+        enter(&mut rig);
+        pass(&mut rig, KEPT - Duration::from_secs(1));
+        assert_eq!(typed(&rig), "hunter2");
+        pass(&mut rig, Duration::from_secs(1));
+        assert_eq!(typed(&rig), "");
+    }
+
+    #[test]
+    fn a_text_emptied_by_hand_leaves_the_next_one_two_minutes() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
         rig.report(lost());
         rig.type_and_submit("hunter2");
         edit(&mut rig, "");
         assert_eq!(rig.screen.kept, None);
-        edit(&mut rig, "h");
-        assert_eq!(rig.screen.kept, None, "never submitted");
+        edit(&mut rig, "hunter2");
+        pass(&mut rig, TYPED - Duration::from_secs(1));
+        assert_eq!(typed(&rig), "hunter2", "never submitted");
+        pass(&mut rig, Duration::from_secs(1));
+        assert_eq!(typed(&rig), "");
+        rig.report(ready(true));
+        enter(&mut rig);
+        assert!(listener.accept().is_err(), "nothing to submit");
     }
 
     #[test]
