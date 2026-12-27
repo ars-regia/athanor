@@ -165,6 +165,10 @@ pub struct DateTime {
     state: Rc<RefCell<State>>,
     started: bool,
     bound: Bound<Control>,
+    /// The failure to read as drawn last: a new one is spoken.
+    failed: Option<String>,
+    /// The one to speak.
+    unsaid: Option<String>,
 }
 
 /// The page, on the system bus and the default GSettings.
@@ -182,6 +186,8 @@ impl DateTime {
             state: Rc::default(),
             started: false,
             bound: Bound::default(),
+            failed: None,
+            unsaid: None,
         }
     }
 
@@ -417,6 +423,10 @@ impl DateTime {
 }
 
 impl Page for DateTime {
+    fn refusal(&mut self) -> Option<String> {
+        self.unsaid.take().or_else(|| self.bound.refusal())
+    }
+
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
         self.bound.clear_controls();
         if !self.started {
@@ -446,8 +456,13 @@ impl Page for DateTime {
         ctx.look.title(ui, title);
         let view = ui.scroll(column, VIEW_HEIGHT);
         let body = row::column(ui, view);
-        if let Some(error) = unread {
-            let text = tr("The time settings cannot be read: {}").replacen("{}", &error, 1);
+        let failed = unread
+            .map(|error| tr("The time settings cannot be read: {}").replacen("{}", &error, 1));
+        if failed != self.failed {
+            self.unsaid.clone_from(&failed);
+            self.failed.clone_from(&failed);
+        }
+        if let Some(text) = failed {
             let label = ui.add(body, Kind::Label(text));
             ctx.look.note(ui, label);
         }
@@ -563,9 +578,11 @@ impl Page for DateTime {
 
     /// Forgets what was chosen and not sent; the next visit reads timedated again.
     fn leave(&mut self) {
+        self.bound.saved();
         let mut state = self.state.borrow_mut();
         state.chosen = (None, None);
         state.unread = None;
+        self.failed = None;
         self.started = false;
     }
 }
@@ -821,5 +838,44 @@ mod tests {
         let weeks = handle::<bool>(PAGE, CALENDAR, "show-weekdate").expect("key");
         assert_eq!(page.store.read(&format).as_deref(), Ok("12h"));
         assert_eq!(page.store.read(&weeks), Ok(true));
+    }
+
+    #[test]
+    fn a_failed_read_is_spoken_once_and_again_when_it_fails_again() {
+        let private = testing::private(
+            "datetime-spoken",
+            &[("datetime.gschema.xml", INTERFACE_SCHEMA)],
+            "/",
+        );
+        let fake = start("datetime-spoken");
+        fake.deny.set(true);
+        let mut page = DateTime::new(Some(fake.client.clone()), private.store());
+        let mut harness = Harness::new();
+        // What a draw speaks, "-" for nothing.
+        let spoken = |harness: &mut Harness, page: &mut DateTime| {
+            harness.ui.announce("-", athanor_sal::Priority::Polite);
+            harness.draw(page);
+            harness
+                .ui
+                .announcement()
+                .map(|(text, _)| text.to_owned())
+                .unwrap_or_default()
+        };
+        let state = page.state.clone();
+        for visit in ["first", "second"] {
+            assert_eq!(
+                spoken(&mut harness, &mut page),
+                "-",
+                "{visit}: nothing failed yet"
+            );
+            pump(|| state.borrow().unread.is_some());
+            let said = spoken(&mut harness, &mut page);
+            assert!(
+                said.starts_with("The time settings cannot be read: "),
+                "{visit}: {said}"
+            );
+            assert_eq!(spoken(&mut harness, &mut page), "-", "not at every redraw");
+            page.leave();
+        }
     }
 }

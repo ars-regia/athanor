@@ -3,9 +3,11 @@
 //! others, and each value is checked against the table before it is written. A schema or a key
 //! that is not installed is refused here, before GLib, which aborts the process on either.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fmt;
 
-use athanor_settings_core::writes::{Handle, Invalid, Value};
+use athanor_settings_core::writes::{Handle, Invalid, Value, TABLE};
 use gio::prelude::*;
 use glib::variant::{FromVariant, StaticVariantType, ToVariant};
 
@@ -46,7 +48,34 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// The value of each key, by schema and name.
+type Seen = HashMap<(&'static str, &'static str), glib::Variant>;
+
+thread_local! {
+    /// Each key as Settings last wrote it or was told of it, so that the watch does not take a
+    /// write of Settings' own, which GSettings tells of as of any other, for another program's.
+    static SEEN: RefCell<Seen> = RefCell::default();
+}
+
+/// Records `value` as the key's. Whether it differs from the one recorded.
+fn see(schema: &'static str, key: &'static str, value: glib::Variant) -> bool {
+    SEEN.with_borrow_mut(|seen| seen.insert((schema, key), value.clone()) != Some(value))
+}
+
+/// Forgets the key's value, which a write did not make.
+fn forget(schema: &'static str, key: &'static str) {
+    SEEN.with_borrow_mut(|seen| seen.remove(&(schema, key)));
+}
+
+/// A watch over the table's keys, which lasts as long as this does.
+#[derive(Default)]
+pub struct Watched {
+    /// The objects GSettings tells of the changes: held, never read.
+    _keys: Vec<gio::Settings>,
+}
+
 /// The schemas and the backend keys are read from and written to.
+#[derive(Clone)]
 pub struct Store {
     source: Option<gio::SettingsSchemaSource>,
     /// `None` for the default backend, dconf's.
@@ -89,6 +118,39 @@ impl Store {
         Ok(settings())
     }
 
+    /// Watches every key of the table that is installed, and calls `changed` with its page when
+    /// it takes a value Settings did not write. The watch lasts as long as what is returned. A
+    /// key that is not installed is skipped.
+    pub fn watch(&self, changed: impl Fn(&'static str) + Clone + 'static) -> Watched {
+        let mut watched = Vec::new();
+        for entry in TABLE.iter().flat_map(|page| page.iter()) {
+            let schema = self
+                .source
+                .as_ref()
+                .and_then(|source| source.lookup(entry.schema, true))
+                .filter(|schema| schema.path().is_some() && schema.has_key(entry.key));
+            let Some(schema) = schema else {
+                tracing::info!(
+                    schema = entry.schema,
+                    key = entry.key,
+                    "not installed, so not watched"
+                );
+                continue;
+            };
+            let settings = gio::Settings::new_full(&schema, self.backend.as_ref(), None::<&str>);
+            let told = changed.clone();
+            settings.connect_changed(Some(entry.key), move |settings, key| {
+                if see(entry.schema, entry.key, settings.value(key)) {
+                    told(entry.page);
+                }
+            });
+            // GSettings tells of a key's changes once the key has been read.
+            see(entry.schema, entry.key, settings.value(entry.key));
+            watched.push(settings);
+        }
+        Watched { _keys: watched }
+    }
+
     /// The value of the key of `handle`.
     pub fn read<T: FromVariant + StaticVariantType>(&self, handle: &Handle<T>) -> Result<T, Error> {
         let settings = self.open(handle)?;
@@ -117,12 +179,16 @@ impl Store {
                 key: handle.key(),
             });
         }
-        settings
-            .set_value(handle.key(), &value.to_variant())
-            .map_err(|_| Error::Rejected {
+        let value = value.to_variant();
+        // Seen before it is written: GSettings tells the watch of it from within the write.
+        see(handle.schema(), handle.key(), value.clone());
+        settings.set_value(handle.key(), &value).map_err(|_| {
+            forget(handle.schema(), handle.key());
+            Error::Rejected {
                 schema: handle.schema(),
                 key: handle.key(),
-            })?;
+            }
+        })?;
         // `g_settings_sync`: every pending write of the default backend, dconf's. A backend of
         // this store's own, the keyfile of SE25 and of the tests, writes before it returns.
         gio::Settings::sync();
@@ -157,6 +223,12 @@ pub(crate) mod testing {
         glib::MainContext::new()
             .with_thread_default(make)
             .expect("a new context is free to own")
+    }
+
+    /// A write that does not pass through [`Store::write`], as another program's does not.
+    pub fn elsewhere(store: &Store, handle: &Handle<u32>, value: u32) {
+        let settings = store.open(handle).expect("installed");
+        settings.set_uint(handle.key(), value).expect("written");
     }
 
     /// The backend that writes the keys beneath `root` to `keyfile`.
@@ -228,10 +300,8 @@ pub(crate) mod testing {
     /// The directory, with the keyfile at `keyfile`, the schema files and whatever else the
     /// test puts there.
     pub fn private(name: &str, schemas: &[(&str, &str)], root: &str) -> Private {
-        let dir = std::env::temp_dir().join(format!(
-            "athanor-settings-{name}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("athanor-settings-{name}-{}", std::process::id()));
         let _stale = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("mkdir");
         for (file, text) in schemas {
@@ -370,11 +440,42 @@ mod tests {
         assert_eq!(store.read(&per_output), Ok(BTreeMap::new()), "the default");
         let map = BTreeMap::from([
             ("DP-1".to_owned(), "hearth".to_owned()),
-            ("HDMI-A-1".to_owned(), "/usr/share/backgrounds/a.png".to_owned()),
+            (
+                "HDMI-A-1".to_owned(),
+                "/usr/share/backgrounds/a.png".to_owned(),
+            ),
         ]);
         store.write(&per_output, map.clone()).expect("written");
         assert_eq!(store.read(&per_output), Ok(map.clone()));
-        assert_eq!(private.store().read(&per_output), Ok(map), "from the keyfile");
+        assert_eq!(
+            private.store().read(&per_output),
+            Ok(map),
+            "from the keyfile"
+        );
+    }
+
+    #[test]
+    fn the_watch_tells_of_a_value_written_elsewhere_and_of_none_of_its_own() {
+        crate::pages::test_harness::on_context(|context| {
+            let (store, _, _dir) = store("watch");
+            let blank = handle::<u32>("power", IDLE, "blank-after").expect("in the table");
+            let told = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let tell = told.clone();
+            let _watched = store.watch(move |page| tell.borrow_mut().push(page));
+            let settle = || while context.iteration(false) {};
+            // As a drag writes: one value after another, before any turn.
+            store.write(&blank, 600).expect("written");
+            store.write(&blank, 900).expect("written");
+            settle();
+            assert!(told.borrow().is_empty(), "{:?}", told.borrow());
+            testing::elsewhere(&store, &blank, 300);
+            settle();
+            assert_eq!(*told.borrow(), ["power"]);
+            // Back to the value Settings wrote last: another program's change all the same.
+            testing::elsewhere(&store, &blank, 900);
+            settle();
+            assert_eq!(*told.borrow(), ["power", "power"]);
+        });
     }
 
     #[test]

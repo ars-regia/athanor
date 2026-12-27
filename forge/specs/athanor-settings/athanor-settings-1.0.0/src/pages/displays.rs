@@ -109,6 +109,7 @@ impl Model {
             Ok(outputs) => outputs,
             Err(error) => {
                 tracing::warn!(%error, "no outputs: the Displays page lists none");
+                self.lazy.set(true);
                 return;
             }
         };
@@ -269,8 +270,12 @@ pub struct Keeper {
     file: Option<PathBuf>,
     clock: Rc<dyn Fn() -> u64>,
     pending: Option<Pending>,
+    /// How many trials began: the page focuses Revert once for each.
+    trials: u64,
     /// What the page says of the last revert, if it did not go as asked.
     said: Option<String>,
+    /// `said` until it is spoken.
+    unsaid: Option<String>,
 }
 
 impl Keeper {
@@ -292,7 +297,9 @@ impl Keeper {
             file,
             clock,
             pending,
+            trials: 0,
             said: None,
+            unsaid: None,
         }
     }
 
@@ -325,6 +332,7 @@ impl Keeper {
         let outcome = self.model.apply(next);
         if outcome == Ok(Outcome::Applied) {
             self.pending = Some(pending);
+            self.trials = self.trials.wrapping_add(1);
         } else {
             self.keep_file();
         }
@@ -393,6 +401,7 @@ impl Keeper {
         let Some(previous) = Configuration::parse(previous) else {
             tracing::warn!("the previous display configuration does not parse");
             self.said = Some(tr("The previous settings could not be restored"));
+            self.unsaid.clone_from(&self.said);
             return;
         };
         let mut applied = self.model.apply(&previous);
@@ -421,6 +430,7 @@ impl Keeper {
                 )
             }
         };
+        self.unsaid.clone_from(&self.said);
     }
 
     /// Each head at its preferred mode, scale 1 and no rotation, applied once: what the page
@@ -504,10 +514,14 @@ pub struct Displays {
     seen: u64,
     /// The countdown's label, updated each second without a rebuild.
     countdown: Option<WidgetId>,
+    /// The trial whose question took the focus, while the page is shown.
+    asked: Option<u64>,
     /// The numbers are shown.
     identifying: bool,
     /// What the last change came to, on the row of its output.
     note: Option<(String, String)>,
+    /// The note's text until it is spoken.
+    unsaid: Option<String>,
     /// Starts the countdown of a trial: [`count_down`], which the tests, run with no main
     /// context of their own, replace by turns of their clock.
     arm: fn(&Rc<RefCell<Keeper>>),
@@ -525,8 +539,10 @@ impl Displays {
             arranged: Vec::new(),
             seen: 0,
             countdown: None,
+            asked: None,
             identifying: false,
             note: None,
+            unsaid: None,
             arm: count_down,
         }
     }
@@ -546,7 +562,7 @@ impl Displays {
     /// output on is refused before it is sent.
     fn apply(&mut self, name: &str, next: Configuration) {
         if !next.heads.iter().any(|head| head.enabled) {
-            self.note = Some((name.to_owned(), tr("At least one display stays on")));
+            self.refuse(name, tr("At least one display stays on"));
             return;
         }
         let previous = Configuration::of(&self.drawn);
@@ -560,13 +576,20 @@ impl Displays {
         } else {
             self.model.apply(&next)
         };
-        self.note = match outcome {
-            Ok(Outcome::Applied) => None,
-            Ok(Outcome::Failed) => Some(tr("Not applied: the display refused it")),
-            Ok(Outcome::Cancelled) => Some(tr("Not applied: the displays changed meanwhile")),
-            Err(error) => Some(tr("Not applied: {error}").replace("{error}", &error)),
+        match outcome {
+            Ok(Outcome::Applied) => self.note = None,
+            Ok(Outcome::Failed) => self.refuse(name, tr("Not applied: the display refused it")),
+            Ok(Outcome::Cancelled) => {
+                self.refuse(name, tr("Not applied: the displays changed meanwhile"));
+            }
+            Err(error) => self.refuse(name, tr("Not applied: {error}").replace("{error}", &error)),
         }
-        .map(|said| (name.to_owned(), said));
+    }
+
+    /// Notes on the output `name` why its change does not hold, to be shown and spoken.
+    fn refuse(&mut self, name: &str, said: String) {
+        self.unsaid = Some(said.clone());
+        self.note = Some((name.to_owned(), said));
     }
 
     /// The configuration drawn, with `change` made to the head `name`.
@@ -747,10 +770,15 @@ fn mode_at(head: &Head, width: i32, height: i32) -> Option<(i32, i32, i32)> {
 }
 
 fn hertz(refresh_mhz: i32) -> String {
+    hertz_with(refresh_mhz, athanor_i18n::decimal_point())
+}
+
+fn hertz_with(refresh_mhz: i32, point: char) -> String {
     if refresh_mhz <= 0 {
         return tr("Automatic");
     }
-    format!("{:.2} Hz", f64::from(refresh_mhz) / 1000.0)
+    let hertz = format!("{:.2}", f64::from(refresh_mhz) / 1000.0);
+    format!("{} Hz", hertz.replace('.', point.encode_utf8(&mut [0; 4])))
 }
 
 fn percent(scale: f64) -> String {
@@ -838,6 +866,12 @@ fn rect(head: &Head, label: String) -> Option<OutputRect> {
 }
 
 impl Page for Displays {
+    fn refusal(&mut self) -> Option<String> {
+        self.unsaid
+            .take()
+            .or_else(|| self.keeper.borrow_mut().unsaid.take())
+    }
+
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
         self.controls.clear();
         self.countdown = None;
@@ -866,8 +900,12 @@ impl Page for Displays {
             let keep = ui.add(buttons, Kind::Button(tr("Keep")));
             self.push(revert, Control::Revert);
             self.push(keep, Control::Keep);
-            ui.layout();
-            ui.set_focus(Some(revert));
+            // Only a new trial takes the focus: drawn again, it stays where the person put it.
+            let trial = self.keeper.borrow().trials;
+            if self.asked.replace(trial) != Some(trial) {
+                ui.layout();
+                ui.set_focus(Some(revert));
+            }
         }
         if let Some(said) = self.keeper.borrow().said.clone() {
             let note = ui.add(body, Kind::Label(said));
@@ -1058,7 +1096,32 @@ impl Page for Displays {
         }
     }
 
+    fn section(&self, id: &str) -> Option<WidgetId> {
+        let mode = |(_, control): &&(WidgetId, Control)| matches!(control, Control::Resolution(_));
+        // While a trial waits, the focus stays on Revert, so that Enter cancels it (SE12).
+        let revert = |(_, control): &&(WidgetId, Control)| matches!(control, Control::Revert);
+        (id == "mode")
+            .then(|| {
+                let revert = self.controls.iter().find(revert);
+                revert.or_else(|| self.controls.iter().find(mode))
+            })
+            .flatten()
+            .map(|&(widget, _)| widget)
+    }
+
     fn leave(&mut self) {
+        // What was said goes with the page; an error still to be spoken is kept.
+        if self.unsaid.is_none() {
+            self.note = None;
+        }
+        let mut keeper = self.keeper.borrow_mut();
+        if keeper.unsaid.is_none() {
+            keeper.said = None;
+        }
+        drop(keeper);
+        // A question the page comes back to appears again, and takes the focus.
+        self.countdown = None;
+        self.asked = None;
         if self.identifying {
             self.identifying = false;
             self.osd.identify(false);
@@ -1363,6 +1426,10 @@ mod tests {
             rig.fake.borrow_mut().answers.push_back(outcome);
             rig.harness.choose(&mut rig.page, "Refresh rate", 1);
             assert!(rig.harness.labels().contains(&said.to_owned()));
+            assert_eq!(
+                rig.harness.ui.announcement().map(|(text, _)| text),
+                Some(said)
+            );
             let shown = rig.harness.ui.chosen(rig.harness.drop_down("Refresh rate"));
             assert_eq!(shown, Some(0), "the control shows what holds");
             assert!(!rig.page.keeper.borrow().waiting());
@@ -1370,23 +1437,22 @@ mod tests {
         }
     }
 
-    /// A drawing gives the focus to Revert, so the first one passes it to a second window, whose
-    /// own is taken away: it passes by the same match as the accessible objects.
+    /// The question takes the focus to Revert when it appears, and a drawing after that leaves
+    /// the focus where the person put it.
     #[test]
     fn a_second_less_leaves_revert_and_keep_the_same() {
         let mut rig = rig("same-buttons", vec![head("eDP-1", 0)], false);
         rig.harness.choose(&mut rig.page, "Resolution", 1);
-        for label in ["Revert", "Keep"] {
+        let revert = button(&rig.harness.ui, "Revert");
+        assert_eq!(rig.harness.ui.focus(), revert, "the question asks");
+        for label in ["Keep", "Revert"] {
             let was = rig.harness.labels();
             let focus = button(&rig.harness.ui, label);
             rig.harness.ui.set_focus(focus);
             assert!(focus.is_some() && rig.harness.ui.focus() == focus);
             rig.clock.set(rig.clock.get() + 1_000);
-            let before = std::mem::replace(&mut rig.harness, Harness::new());
             rig.harness.draw(&mut rig.page);
             assert_ne!(rig.harness.labels(), was, "another second");
-            rig.harness.ui.set_focus(None);
-            rig.harness.ui.carry(&before.ui);
             let now = button(&rig.harness.ui, label);
             assert_eq!(rig.harness.ui.focus(), now, "{label}");
         }
@@ -1434,6 +1500,12 @@ mod tests {
             rig.fake.borrow_mut().heads = heads;
             rig.harness.draw(&mut rig.page);
         }
+    }
+
+    #[test]
+    fn a_refresh_rate_takes_the_locales_decimal_point() {
+        assert_eq!(hertz_with(59_940, ','), "59,94 Hz");
+        assert_eq!(hertz_with(60_000, '.'), "60.00 Hz");
     }
 
     #[test]
@@ -1614,6 +1686,48 @@ mod tests {
         assert!(!rig.file.exists());
     }
 
+    /// The focus goes to Revert once for each trial (SE12): a second one takes it again from
+    /// the menu that began it, and a redraw of the same trial leaves it where the person put it.
+    #[test]
+    fn each_trial_focuses_revert_once() {
+        let mut rig = rig("trial-focus", vec![head("eDP-1", 0)], false);
+        rig.harness.choose(&mut rig.page, "Resolution", 1);
+        rig.redraw();
+        let revert = |rig: &Rig| button(&rig.harness.ui, "Revert");
+        assert_eq!(rig.harness.ui.focus(), revert(&rig), "the first trial");
+
+        let keep = button(&rig.harness.ui, "Keep");
+        rig.harness.ui.set_focus(keep);
+        rig.harness.draw(&mut rig.page);
+        let keep = button(&rig.harness.ui, "Keep");
+        assert_eq!(rig.harness.ui.focus(), keep, "the same trial drawn again");
+
+        let scale = rig
+            .page
+            .controls
+            .iter()
+            .find(|(_, control)| matches!(control, Control::Scale(_)))
+            .map(|(id, _)| *id);
+        rig.harness.ui.set_focus(scale);
+        assert_eq!(rig.harness.ui.focus(), scale);
+        rig.harness.choose(&mut rig.page, "Scale", 2);
+        rig.redraw();
+        assert_eq!(rig.harness.ui.focus(), revert(&rig), "a second trial");
+    }
+
+    #[test]
+    fn the_page_come_back_to_while_a_trial_waits_focuses_revert() {
+        let mut rig = rig("trial-return", vec![head("eDP-1", 0)], false);
+        rig.harness.choose(&mut rig.page, "Resolution", 1);
+        rig.redraw();
+        let keep = button(&rig.harness.ui, "Keep");
+        rig.harness.ui.set_focus(keep);
+        rig.page.leave();
+        rig.harness.draw(&mut rig.page);
+        let revert = button(&rig.harness.ui, "Revert");
+        assert!(revert.is_some() && rig.harness.ui.focus() == revert);
+    }
+
     /// A stale serial is tried once more; an apply refused before anything is sent changes
     /// nothing and is said; neither resets the heads to their preferred modes.
     #[test]
@@ -1643,6 +1757,10 @@ mod tests {
         );
         let said = "The previous settings could not be restored: eDP-1 is not a head";
         assert!(rig.harness.labels().contains(&said.to_owned()));
+        assert_eq!(
+            rig.harness.ui.announcement().map(|(text, _)| text),
+            Some(said)
+        );
     }
 
     /// A head enabled from off is placed right of the enabled ones, not at the origin they
@@ -1698,6 +1816,53 @@ mod tests {
         let said =
             "The previous settings could not be restored: each display is at its preferred mode";
         assert!(rig.harness.labels().contains(&said.to_owned()));
+        assert_eq!(
+            rig.harness.ui.announcement().map(|(text, _)| text),
+            Some(said)
+        );
+    }
+
+    /// An error that was said goes when the page is left.
+    #[test]
+    fn leaving_forgets_what_was_said() {
+        let mut rig = rig("leave-said", vec![head("eDP-1", 0)], false);
+        rig.fake.borrow_mut().answers.push_back(Outcome::Failed);
+        rig.harness.choose(&mut rig.page, "Refresh rate", 1);
+        let refused = "Not applied: the display refused it".to_owned();
+        assert!(rig.harness.labels().contains(&refused));
+        rig.page.leave();
+        rig.harness.draw(&mut rig.page);
+        assert!(!rig.harness.labels().contains(&refused));
+
+        rig.harness.choose(&mut rig.page, "Resolution", 1);
+        rig.fake.borrow_mut().answers.push_back(Outcome::Failed);
+        rig.click("Revert");
+        let reverted =
+            "The previous settings could not be restored: each display is at its preferred mode"
+                .to_owned();
+        assert!(rig.harness.labels().contains(&reverted));
+        rig.page.leave();
+        rig.harness.draw(&mut rig.page);
+        assert!(!rig.harness.labels().contains(&reverted));
+    }
+
+    /// An error not yet spoken is kept: here the countdown's revert fails with no turn of the
+    /// page in between.
+    #[test]
+    fn leaving_keeps_an_error_not_yet_spoken() {
+        let mut rig = rig("leave-unsaid", vec![head("eDP-1", 0)], false);
+        rig.harness.choose(&mut rig.page, "Resolution", 1);
+        rig.fake.borrow_mut().answers.push_back(Outcome::Failed);
+        rig.page.keeper.borrow_mut().tick(Some(Answer::Revert));
+        rig.page.leave();
+        rig.harness.draw(&mut rig.page);
+        let said =
+            "The previous settings could not be restored: each display is at its preferred mode";
+        assert!(rig.harness.labels().contains(&said.to_owned()));
+        assert_eq!(
+            rig.harness.ui.announcement().map(|(text, _)| text),
+            Some(said)
+        );
     }
 
     /// Settings keeps no output file: the state, configuration and data homes stand for the
@@ -1766,5 +1931,36 @@ mod tests {
 
     fn rig_absent_osd() -> Rig {
         rig("identify-absent", vec![head("eDP-1", 0)], false)
+    }
+
+    /// M20f: the "mode" section starts at the first resolution.
+    #[test]
+    fn the_mode_section_starts_at_the_resolution() {
+        let rig = rig("section", vec![head("eDP-1", 0)], true);
+        let resolution = rig.harness.drop_down("Resolution");
+        assert_eq!(rig.page.section("mode"), Some(resolution));
+    }
+
+    /// While a trial waits, a section opened from the search leaves the focus on Revert (SE12).
+    #[test]
+    fn the_mode_section_of_a_waiting_trial_is_revert() {
+        let mut rig = rig("section-trial", vec![head("eDP-1", 0)], true);
+        rig.harness.choose(&mut rig.page, "Resolution", 1);
+        rig.redraw();
+        let revert = button(&rig.harness.ui, "Revert");
+        assert!(revert.is_some());
+        assert_eq!(rig.page.section("mode"), revert);
+    }
+
+    /// A connection that failed is tried again by the next reader.
+    #[test]
+    fn a_failed_connection_is_tried_again() {
+        let model = Rc::new(Model {
+            link: RefCell::new(None),
+            generation: Cell::new(0),
+            lazy: Cell::new(true),
+        });
+        assert!(model.heads().is_empty(), "no compositor in the test");
+        assert!(model.lazy.get());
     }
 }

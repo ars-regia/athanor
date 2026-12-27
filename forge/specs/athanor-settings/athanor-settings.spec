@@ -7,18 +7,23 @@ License:        GPL-3.0-or-later
 
 BuildRequires:  rust cargo gcc pkgconf-pkg-config glib2-devel fontconfig-devel libxkbcommon-devel gettext
 # Inter, the interface font; pci.ids, which names the graphics adapter on the About page; the
-# list of translated languages, which the Language page reads (doc_languages.md LN16).
-Requires:       athanor-calmo hwdata athanor-system-config
+# list of translated languages, which the Language page reads (doc_languages.md LN16), and
+# iso-codes, whose catalogs name the languages and countries there.
+Requires:       athanor-calmo hwdata athanor-system-config iso-codes
 
 %description
 Settings, drawn with Sal on Sulphur (doc_settings.md): one window with a searchable sidebar,
-a landing page with the user's and the device's cards, and the read-only About page, the one
-page this build draws; the other pages come in later steps of SE26. The window runs only in its user unit,
+a landing page with the user's and the device's cards, and the pages this build draws:
+Accessibility, Appearance, Desktop, Keyboard, Date and Time, Mouse and Touchpad, Wallpaper,
+About, Sound, Power, Displays, and Language and Region; the others come in later steps of
+SE26. The window runs only in its user unit,
 started by the session bus through os.athanor.Settings1.Show; the binary started anywhere
 else forwards its --show=<target> to that name and exits. A crash restarts the unit, which
-reopens the window at the page it showed; a window closed or a unit stopped reopens nothing. Confined with Landlock (no writes outside its
-runtime and cache directories, no TCP). Hidden from the launcher until cosmic-settings
-retires (SE23).
+reopens the window at the page it showed; a window closed or a unit stopped reopens nothing.
+Confined with Landlock: no TCP, and writes only to its runtime and cache directories, dconf's
+runtime directory, the bar's and the preference store's configuration directories, and the
+wallpaper copies in the user's backgrounds directory. Hidden from the launcher until
+cosmic-settings retires (SE23).
 
 %prep
 

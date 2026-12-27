@@ -10,7 +10,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use athanor_controls::sal::Turn;
 use athanor_sal::{Event, KeyModifiers, Kind, Shortcut, Ui, WidgetId};
 use athanor_settings_core::shortcuts::{
     bindings_from, check_new, check_remove, holder_name, identity, Binding, Combo, Refusal,
@@ -99,7 +98,11 @@ type Keymap = (String, String, String);
 fn keymap_of(xkb: &XkbLayouts) -> Keymap {
     let join =
         |part: fn(&Layout) -> &str| xkb.layouts.iter().map(part).collect::<Vec<_>>().join(",");
-    (join(|l| &l.layout), join(|l| &l.variant), xkb.options.clone())
+    (
+        join(|l| &l.layout),
+        join(|l| &l.variant),
+        xkb.options.clone(),
+    )
 }
 
 /// What localed answered the last call, for the keymap it was given: an answer is shown only
@@ -110,7 +113,8 @@ enum Sent {
     Idle,
     Waiting,
     Done(Keymap),
-    Refused(Keymap, String),
+    /// With its reason, and whether `refusal` has given it.
+    Refused(Keymap, String, bool),
 }
 
 /// A layout or a variant `evdev.xml` offers: the codes the record holds and the words.
@@ -153,9 +157,6 @@ pub struct Keyboard {
     /// The controls drawn, what each does, and the last write refused, shown on its row until
     /// the next write succeeds.
     bound: Bound<Control>,
-    /// The control that held the focus at the window's last turn. A write draws the page anew,
-    /// which focuses it again, so the focus and the view stay on its row, the refusal included.
-    focused: Option<Control>,
 }
 
 impl Keyboard {
@@ -171,7 +172,6 @@ impl Keyboard {
             listing: Vec::new(),
             bindings: Vec::new(),
             bound: Bound::default(),
-            focused: None,
         }
     }
 
@@ -275,6 +275,8 @@ impl Keyboard {
                 let remove = ui.add(controls, Kind::Button(tr("Remove")));
                 ui.set_fill(remove, true);
                 ui.set_description(remove, Some(&title));
+                // The title is the layout's place: the key keeps the focus on the same layout.
+                ui.set_key(remove, ("remove layout", &stored.layout, &stored.variant));
                 self.bound.push(remove, Control::RemoveLayout(at));
             }
         }
@@ -381,7 +383,7 @@ impl Keyboard {
         let note = match &*self.sent.borrow() {
             Sent::Waiting => tr("Waiting for the system"),
             Sent::Done(sent) if *sent == held => tr("Sent to the system"),
-            Sent::Refused(sent, error) if *sent == held => not_saved(error),
+            Sent::Refused(sent, error, _) if *sent == held => not_saved(error),
             _ => tr("Use these layouts and options when you sign in"),
         };
         let id = row::button(
@@ -436,6 +438,8 @@ impl Keyboard {
                 let remove = ui.add(controls, Kind::Button(tr("Remove")));
                 ui.set_fill(remove, true);
                 ui.set_description(remove, Some(&title));
+                // Two bindings may have one title: the focus stays with this one.
+                ui.set_key(remove, ("remove shortcut", identity(listed), listed.keys()));
                 self.bound.push(remove, Control::RemoveShortcut(at));
             }
         }
@@ -660,13 +664,29 @@ fn answered(
             tracing::error!(%error, "localed refused the system keyboard");
             // The reason alone, without GDBus's "GDBus.Error:<name>: " in front of it.
             gio::DBusError::strip_remote_error(&mut error);
-            Sent::Refused(keymap, error.message().to_owned())
+            Sent::Refused(keymap, error.message().to_owned(), false)
         }
     };
     dirty.notify();
 }
 
 impl Page for Keyboard {
+    fn refusal(&mut self) -> Option<String> {
+        self.bound.refusal().or_else(|| {
+            let mut sent = self.sent.borrow_mut();
+            let Sent::Refused(keymap, error, said @ false) = &mut *sent else {
+                return None;
+            };
+            if keyboard::read().is_ok_and(|xkb| keymap_of(&xkb) == *keymap) {
+                *said = true;
+                return Some(not_saved(error));
+            }
+            // The row no longer shows it, so it is never spoken.
+            *sent = Sent::Idle;
+            None
+        })
+    }
+
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
         self.bound.clear_controls();
         let title = ctx
@@ -696,29 +716,24 @@ impl Page for Keyboard {
             }
         }
         self.shortcuts(ctx, ui, body);
-        let kept = self.focused.take().and_then(|kept| self.bound.widget(kept));
-        if let Some(id) = kept {
-            // Placed first, so that the focus scrolls it into view, and its row with it: the
-            // refusal is the note under the row's title.
-            ui.layout();
-            ui.set_focus(Some(id));
-            let mut row = ui.widget(id).parent;
-            while let Some(at) = row.filter(|&at| !matches!(ui.widget(at).kind, Kind::Row)) {
-                row = ui.widget(at).parent;
-            }
-            if let Some(row) = row {
-                ui.reveal(row);
-            }
+        // A layout gives a page drawn anew its focus back. The row under it is then shown whole:
+        // the refusal of its write is the note under its title.
+        ui.layout();
+        let mut row = ui.focus();
+        while let Some(at) = row.filter(|&at| !matches!(ui.widget(at).kind, Kind::Row)) {
+            row = ui.widget(at).parent;
+        }
+        if let Some(row) = row {
+            ui.reveal(row);
         }
     }
 
-    fn turn(&mut self, _ctx: &Ctx, ui: &mut Ui) -> Turn {
-        self.focused = ui.focus().and_then(|focus| self.bound.find(focus));
-        Turn::Unchanged
-    }
-
     fn leave(&mut self) {
-        self.focused = None;
+        self.bound.saved();
+        let mut sent = self.sent.borrow_mut();
+        if matches!(*sent, Sent::Refused(_, _, true)) {
+            *sent = Sent::Idle;
+        }
     }
 
     fn event(&mut self, ctx: &Ctx, ui: &mut Ui, event: &Event) {
