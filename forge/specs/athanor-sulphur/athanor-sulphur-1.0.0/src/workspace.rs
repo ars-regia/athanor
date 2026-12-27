@@ -62,6 +62,11 @@ struct Floating(Cell<Option<Rectangle<i32, Logical>>>);
 #[derive(Default)]
 struct Floated(Cell<bool>);
 
+/// Set on a window placed on a tiled workspace at 1 by 1, which D5 floats: the tile it takes as
+/// it grows is a new one.
+#[derive(Default)]
+struct OnePixel(Cell<bool>);
+
 fn floated(window: &Window) -> bool {
     window
         .user_data()
@@ -1123,8 +1128,15 @@ impl State {
     /// D2 for `window`, on a tiled workspace, shown, in no tile yet and not one D5 floats: it
     /// splits the tile focused last, and with `behind` the next tile still splits that one. Where it stood is kept for
     /// the end of the tiling, unless it is kept already, and it leaves the cascade
-    /// (`handlers::moved`). The workspace, to lay out.
+    /// (`handlers::moved`). One that grew from 1 by 1 takes it as `tile_placed` gives a new
+    /// window its tile. The workspace, to lay out.
     fn enter_tile(&mut self, window: &Window, behind: bool) -> Option<WorkspaceId> {
+        let grew = shown(window)
+            && !crate::handlers::one_pixel(window)
+            && window
+                .user_data()
+                .get::<OnePixel>()
+                .is_some_and(|kept| kept.0.take());
         let id = on(window).filter(|id| self.is_tiled(*id))?;
         if !shown(window)
             || self.is_tile(window)
@@ -1136,6 +1148,10 @@ impl State {
         let area = self
             .output_of_workspace(id)
             .and_then(|output| self.window_area_on(&output))?;
+        if grew {
+            self.born_tiled(window, id);
+        }
+        let behind = behind || (grew && self.focused_window().as_ref() != Some(window));
         let floating = kept_before(window).unwrap_or_else(|| self.settled_geometry(window));
         let kept = window.user_data().get_or_insert(Floating::default);
         if kept.0.get().is_none() {
@@ -1149,6 +1165,30 @@ impl State {
             tree.insert(window.clone(), area);
         }
         Some(id)
+    }
+
+    /// `window` is to take its first tile on `id`: the other maximised windows there are restored
+    /// (D6), and it has no floating place to go back to (D7).
+    fn born_tiled(&mut self, window: &Window, id: WorkspaceId) {
+        let maximised: Vec<Window> = self
+            .space
+            .elements()
+            .filter(|other| {
+                *other != window
+                    && on(other) == Some(id)
+                    && crate::state::is_maximised(other)
+                    && !crate::state::is_full_screen(other)
+            })
+            .cloned()
+            .collect();
+        for other in &maximised {
+            self.restore(other);
+        }
+        window
+            .user_data()
+            .get_or_insert(Floating::default)
+            .0
+            .set(Some(Rectangle::default()));
     }
 
     /// Takes `window` out of the tree of `id`; its sibling takes its space (D3). False when that
@@ -1257,7 +1297,7 @@ impl State {
         }
     }
 
-    /// A tile that a change of its parent or its size limits makes one D5 floats: it leaves its
+    /// A tile that its parent, its size limits or its size make one D5 floats: it leaves its
     /// tree, as `leave_tile` takes it out, and the layout's `restack` stands it above the tiles.
     pub(crate) fn float_tile(&mut self, window: &Window) {
         if self.is_tile(window) && crate::handlers::floats(window) {
@@ -1346,6 +1386,11 @@ impl State {
         };
         let floats = self.is_tiled(id) && crate::handlers::floats(window);
         if floats {
+            window
+                .user_data()
+                .get_or_insert(OnePixel::default)
+                .0
+                .set(crate::handlers::one_pixel(window));
             self.restack(Some(id));
         }
         if !self.is_tiled(id) || floats {
@@ -1367,25 +1412,7 @@ impl State {
             }
             return;
         }
-        let maximised: Vec<Window> = self
-            .space
-            .elements()
-            .filter(|other| {
-                *other != window
-                    && on(other) == Some(id)
-                    && crate::state::is_maximised(other)
-                    && !crate::state::is_full_screen(other)
-            })
-            .cloned()
-            .collect();
-        for other in &maximised {
-            self.restore(other);
-        }
-        window
-            .user_data()
-            .get_or_insert(Floating::default)
-            .0
-            .set(Some(Rectangle::default()));
+        self.born_tiled(window, id);
         if self.enter_tile(window, !focused).is_none() {
             return;
         }

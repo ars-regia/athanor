@@ -211,9 +211,12 @@ pub(crate) fn floats(window: &Window) -> bool {
         return false;
     };
     let (min, max) = size_limits(toplevel);
-    toplevel.parent().is_some()
-        || (min != Size::default() && min == max)
-        || window.bbox().size == Size::from((1, 1))
+    toplevel.parent().is_some() || (min != Size::default() && min == max) || one_pixel(window)
+}
+
+/// Whether `window` draws 1 by 1 in all, its subsurfaces included.
+pub(crate) fn one_pixel(window: &Window) -> bool {
+    window.bbox().size == Size::from((1, 1))
 }
 
 /// A minimum and a maximum size; 0 on an axis is no limit.
@@ -289,7 +292,7 @@ impl CompositorHandler for State {
             }
             if let Some(window) = self.window_or_minimised(&root) {
                 window.on_commit();
-                if limits_changed(&window) {
+                if limits_changed(&window) || one_pixel(&window) {
                     self.float_tile(&window);
                 }
                 // Only a null buffer takes a placed window back to before its initial configure,

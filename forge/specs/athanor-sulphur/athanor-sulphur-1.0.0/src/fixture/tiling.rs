@@ -453,9 +453,15 @@ impl Local {
         self.pump(run, "the window is configured", |client, _| {
             client.configure.is_some()
         });
-        let (surface, xdg) = self.window.clone().expect("a window");
+        let (_, xdg) = self.window.clone().expect("a window");
         xdg.ack_configure(self.client.configure.take().expect("a configure"));
         self.client.toplevel_configure = None;
+        self.draw_unasked(run, width, height);
+    }
+
+    /// Draws a buffer of `width` by `height`, answering no configure.
+    fn draw_unasked(&mut self, run: &mut Running, width: i32, height: i32) {
+        let (surface, _) = self.window.clone().expect("a window");
         let shm: wl_shm::WlShm = self.bind(1);
         let (buffer, _) = self.buffer(&shm, width, height, [0, 0, 0, 255]);
         surface.attach(Some(&buffer), 0, 0);
@@ -1280,6 +1286,26 @@ fn a_dialog_floats_above_its_parent() {
     run.stop();
 }
 
+/// A dialog the toggle tiled keeps its tile as it draws: D5 is for new windows (D7).
+#[test]
+fn a_dialog_the_toggle_tiled_keeps_its_tile() {
+    let mut run = Running::start(None);
+    let mut pair = tiled_pair(&mut run);
+    let (surface, toplevel) = pair.upper.unborn();
+    toplevel.set_parent(Some(&pair.upper_toplevel));
+    surface.commit();
+    pair.upper.redraw(&mut run);
+    let dialog = pair.upper.server_window(&run, &surface);
+    run.state.set_tiling(pair.id, false);
+    run.state.set_tiling(pair.id, true);
+    assert!(run.state.is_tile(&dialog), "tiled by the toggle");
+
+    pair.upper.draw_unasked(&mut run, 300, 200);
+
+    assert!(run.state.is_tile(&dialog), "still a tile once it drew");
+    run.stop();
+}
+
 /// A dialog stays above the tiles when another tile is clicked: a tile never covers a window D5
 /// floats.
 #[test]
@@ -1576,6 +1602,71 @@ fn a_window_of_one_pixel_floats_until_it_grows() {
     surface.commit();
     small.draw_at(&mut run, 2, 2);
     assert_eq!(tiles(&run, pair.id), 4, "a tile at 2 by 2");
+    run.stop();
+}
+
+/// The tile a window of one pixel takes as it grows is a new tile: the maximised window of the
+/// workspace is restored (D6), the next tile splits the one with the keyboard (D2), and the
+/// window is placed as a new one when the tiling ends (D7).
+#[test]
+fn a_window_that_grew_from_one_pixel_is_a_new_tile() {
+    let mut run = Running::start(None);
+    let mut pair = tiled_pair(&mut run);
+    run.state.maximise(&pair.below);
+    pair.lower.redraw(&mut run);
+    run.state.focus(&pair.above);
+    let mut new = Local::connect(&mut run, None);
+    let (surface, _toplevel) = new.unborn();
+    surface.commit();
+    new.draw_at(&mut run, 1, 1);
+    new.draw_at(&mut run, 1, 1);
+    assert!(maximised(&pair.below), "no tile, so no restore");
+    assert!(keyboard_on(&run, &pair.above));
+
+    new.draw_unasked(&mut run, 300, 200);
+
+    let window = new.server_window(&run, &surface);
+    assert_eq!(tile_of(&run, pair.id, &window), rect(LEFT_BOTTOM));
+    assert!(!maximised(&pair.below), "restored by the new tile");
+    new.redraw(&mut run);
+    let mut next = Local::connect(&mut run, None);
+    let (surface, _toplevel) = next.unborn();
+    surface.commit();
+    next.redraw(&mut run);
+    assert_eq!(tiles(&run, pair.id), 4);
+    assert_eq!(
+        tile_of(&run, pair.id, &window),
+        rect(LEFT_BOTTOM),
+        "the next tile splits the one with the keyboard"
+    );
+
+    let id = pair.id;
+    let answers = answer_all(&mut run, &mut [&mut new], |run| {
+        run.state.set_tiling(id, false)
+    });
+
+    assert_eq!((answers[0].0, answers[0].1), (0, 0), "its own size");
+    assert_eq!(geometry(&run, &window), placed_new(&run, &window));
+    run.stop();
+}
+
+/// A tile that shrinks to one pixel leaves its tile, so that no window D5 floats holds one, and
+/// takes one again as it grows.
+#[test]
+fn a_tile_that_shrinks_to_one_pixel_leaves_its_tile() {
+    let mut run = Running::start(None);
+    let mut pair = tiled_pair(&mut run);
+
+    pair.upper.draw_unasked(&mut run, 1, 1);
+
+    assert_eq!(tiles(&run, pair.id), 1);
+    assert_eq!(tiled_states(&pair.above), 0);
+    assert_eq!(tile_of(&run, pair.id, &pair.below), rect(WHOLE));
+
+    pair.upper.draw_unasked(&mut run, 300, 200);
+
+    assert_eq!(tiles(&run, pair.id), 2);
+    assert_eq!(tiled_states(&pair.above), 4);
     run.stop();
 }
 
