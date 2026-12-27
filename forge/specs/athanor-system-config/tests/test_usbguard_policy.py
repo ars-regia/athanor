@@ -620,7 +620,9 @@ class Policy(unittest.TestCase):
             # A name with line breaks: the second line would pass for the keyboard, and the
             # others begin like a device.
             path = self.work / "devices"
-            path.write_text(f'8: block id 1:2 name "x\n9: block {KEYBOARD}\n3: block "\n')
+            path.write_text(
+                f'8: block id 1:2 name "x\n9: block {KEYBOARD}\n3: block "\n'
+            )
 
         states = [UNLOCKED, LOCKED, LOCKED]
         changes = iter((lambda: None, then))
