@@ -22,6 +22,7 @@ use zbus::proxy::MethodFlags;
 use zbus::{Array, ObjectPath, OwnedObjectPath, Variant};
 use zbus::{Connection, Message, Proxy};
 
+use crate::client::{Client, Next};
 use crate::mirror::{self, Source, TIMEOUT};
 use crate::props::{self, Objects, Props};
 use crate::retry;
@@ -477,9 +478,9 @@ pub enum NetworkCommand {
 }
 
 /// Starts the model on `handle`'s runtime. The state receiver holds `None` until
-/// NetworkManager is on the bus, and ends when the model does: without the system bus it never
-/// leaves `None`. Commands wait in an unbounded queue and run one at a time; a send fails only
-/// when the model has ended.
+/// NetworkManager is on the bus, and again while there is no system bus. Commands wait in an
+/// unbounded queue and run one at a time; one sent while the bus is gone is refused, and a send
+/// fails only when the model has ended.
 pub fn spawn(
     handle: &Handle,
     buses: Buses,
@@ -491,14 +492,25 @@ pub fn spawn(
     let (commands, command_rx) = mpsc::unbounded_channel();
     let model = handle.clone();
     handle.spawn(async move {
-        let connection = match buses.connection(Bus::System).await {
-            Ok(connection) => connection,
-            Err(err) => {
-                tracing::warn!(error = %err, "no system bus; the network module is hidden");
-                return;
+        let mut client = Client::new(buses, Bus::System, command_rx);
+        let mut refused: u32 = 0;
+        loop {
+            match client.connect().await {
+                Next::Connection(connection) => {
+                    if !run(&model, connection, &published, &mut client, &mut refused).await {
+                        return;
+                    }
+                    tracing::warn!("the system bus closed; the network module is hidden");
+                    published.send_replace(None);
+                }
+                // A question gets no answer: its reply is dropped with it.
+                Next::Refused(command) => {
+                    refused = refused.saturating_add(u32::from(counts(&command)));
+                }
+                Next::Away => {}
+                Next::Ended => return,
             }
-        };
-        run(&model, connection, published, command_rx).await;
+        }
     });
     (rx, commands)
 }
@@ -511,12 +523,14 @@ fn counts(command: &NetworkCommand) -> bool {
 /// A command being carried out.
 type Running = Pin<Box<dyn Future<Output = zbus::Result<()>> + Send>>;
 
+/// The model on one connection: whether it goes on with a new one, once this one closed.
 async fn run(
     handle: &Handle,
     connection: Connection,
-    published: watch::Sender<Option<NetworkState>>,
-    mut commands: mpsc::UnboundedReceiver<NetworkCommand>,
-) {
+    published: &watch::Sender<Option<NetworkState>>,
+    client: &mut Client<NetworkCommand>,
+    refused: &mut u32,
+) -> bool {
     let mut nm = mirror::spawn(handle, connection.clone(), NM, Source::Managed(NM_ROOT));
     // The reads of the profiles, for the current owner: dropping the set ends them.
     let mut reads: JoinSet<(String, Option<ConnectionInfo>)> = JoinSet::new();
@@ -531,16 +545,18 @@ async fn run(
     let mut waiting: VecDeque<NetworkCommand> = VecDeque::new();
     // Whether a failure counts as refused, and the call.
     let mut running: Option<(bool, Running)> = None;
-    let mut refused = 0;
     let mut seen = 0;
     loop {
-        // The mirror ends only after it has emptied itself, so its last state is published too.
-        let mut alive = true;
         tokio::select! {
-            changed = nm.changed() => alive = changed.is_ok(),
-            command = commands.recv() => match command {
+            changed = nm.changed() => if changed.is_err() {
+                let lost = waiting.iter().map(counts).chain(running.map(|(counts, _)| counts));
+                let lost = lost.fold(0, |lost: u32, counts| lost.saturating_add(u32::from(counts)));
+                *refused = refused.saturating_add(lost);
+                return true;
+            },
+            command = client.command() => match command {
                 Some(command) => waiting.push_back(command),
-                None => return,
+                None => return false,
             },
             Some(Ok((path, info))) = reads.join_next() => {
                 if let Some(info) = info {
@@ -557,7 +573,7 @@ async fn run(
                 if let Err(err) = result {
                     tracing::warn!(error = %err, "NetworkManager refused or did not answer");
                     if counts {
-                        refused += 1;
+                        *refused = refused.saturating_add(1);
                     }
                 }
             }
@@ -622,15 +638,15 @@ async fn run(
                 ));
             }
         }
-        let next = current.map(|state| NetworkState { refused, ..state });
+        let next = current.map(|state| NetworkState {
+            refused: *refused,
+            ..state
+        });
         published.send_if_modified(|state| {
             let changed = *state != next;
             *state = next;
             changed
         });
-        if !alive {
-            return;
-        }
     }
 }
 
@@ -1795,5 +1811,75 @@ mod tests {
                 .expect("the watcher is running");
             assert_eq!(shown, Some(expected), "State {state}");
         }
+    }
+
+    /// The model on buses it can open again, with NetworkManager's networks published.
+    async fn reopening() -> (
+        TestBus,
+        Connection,
+        Buses,
+        Shared,
+        States,
+        mpsc::UnboundedSender<NetworkCommand>,
+    ) {
+        let bus = TestBus::start();
+        let log = Shared::default();
+        let nm = serve(&bus, &log).await;
+        let buses = Buses::at(Handle::current(), &bus.address);
+        let (mut states, commands) = spawn(&Handle::current(), buses.clone());
+        wait_for(&mut states, |state| state.wifi.is_some()).await;
+        (bus, nm, buses, log, states, commands)
+    }
+
+    async fn gone(states: &mut States) {
+        tokio::time::timeout(testbus::WAIT, states.wait_for(Option::is_none))
+            .await
+            .expect("the network is hidden in time")
+            .expect("the model is running");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn network_shows_its_state_again_after_its_connection_closes() {
+        let (_bus, _nm, buses, log, mut states, commands) = reopening().await;
+        log.lock().unwrap().refuse_deactivate = true;
+        commands
+            .send(NetworkCommand::Deactivate(ACTIVE_PATH.into()))
+            .unwrap();
+        wait_for(&mut states, |state| state.refused == 1).await;
+        testbus::cut(&buses, Bus::System).await;
+        gone(&mut states).await;
+        let state = wait_for(&mut states, |state| {
+            state
+                .wifi
+                .as_ref()
+                .is_some_and(|wifi| wifi.networks.iter().any(|network| network.saved.is_some()))
+        })
+        .await;
+        assert_eq!(state.refused, 1, "the count never goes back");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_command_sent_without_a_bus_is_counted_and_never_sent_later() {
+        let (_bus, _nm, buses, log, mut states, commands) = reopening().await;
+        testbus::cut(&buses, Bus::System).await;
+        gone(&mut states).await;
+        commands.send(NetworkCommand::Wireless(false)).unwrap();
+        let (reply, details) = oneshot::channel();
+        commands
+            .send(NetworkCommand::Details(SAVED.into(), reply))
+            .unwrap();
+        assert!(details.await.is_err(), "answered at once, with nothing");
+        let state = wait_for(&mut states, |state| state.wifi.is_some()).await;
+        assert_eq!(state.refused, 1, "the switch, and not the question");
+        commands.send(NetworkCommand::Airplane(false)).unwrap();
+        until(&log, |log| {
+            log.calls.iter().any(|call| call == "WwanEnabled true")
+        })
+        .await;
+        let calls = log.lock().unwrap().calls.clone();
+        assert!(
+            !calls.contains(&"WirelessEnabled false".to_owned()),
+            "{calls:?}"
+        );
     }
 }

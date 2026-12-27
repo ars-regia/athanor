@@ -46,8 +46,8 @@ pub enum Input {
     Apps,
     /// The wait for the keyboard of the opening numbered so ended.
     Wait(u64),
-    /// The switcher cannot run: the loop ends with this error.
-    Fail(String),
+    /// The switcher's name is not served: the card closes.
+    Stop,
 }
 
 /// What the card knows of the keyboard (OV24).
@@ -78,6 +78,8 @@ pub struct Switcher {
     apps: Apps,
     shown: Option<Shown>,
     openings: u64,
+    /// The card is closed: the next turn ends the loop, whatever it is given.
+    stopping: bool,
 }
 
 impl Switcher {
@@ -118,6 +120,7 @@ impl Switcher {
             apps: Apps::installed(),
             shown: None,
             openings: 0,
+            stopping: false,
         }
     }
 
@@ -378,6 +381,9 @@ impl Application for Switcher {
     }
 
     fn turn(&mut self, shell: &mut Shell) {
+        if self.stopping {
+            return shell.quit();
+        }
         let inputs = std::mem::take(&mut *self.inputs.borrow_mut());
         for input in inputs {
             match input {
@@ -398,7 +404,15 @@ impl Application for Switcher {
                         self.cancel(shell, "the keyboard did not reach the card within 500 ms");
                     }
                 }
-                Input::Fail(error) => shell.fail(error.into()),
+                Input::Stop => {
+                    self.cancel(shell, "the switcher's name is not served");
+                    // Sal sends what a turn asked for as the next one begins, and the process
+                    // may outlive the loop: a card not closed by then keeps the keyboard.
+                    self.stopping = true;
+                    // The next turn must come at once, not with the next event.
+                    glib::idle_add_local_once(|| {});
+                    return;
+                }
             }
         }
         if self.client.is_closed() {

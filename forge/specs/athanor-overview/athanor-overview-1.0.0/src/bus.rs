@@ -18,11 +18,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use futures_util::StreamExt;
-
-use athanor_unit::logind::{self, counted, SessionProxy};
+use athanor_services::runtime::{Bus, Buses};
+use athanor_unit::logind::{self, counted};
 use tokio::sync::mpsc::{error::TrySendError, Sender};
-use tokio::sync::{Mutex, OnceCell};
+use tokio::sync::Mutex;
 use zbus::{connection, fdo, interface, Connection};
 
 /// The overview's bus name.
@@ -50,14 +49,13 @@ pub enum Call {
     ShowApplication(String),
 }
 
-/// The `LockedHint` of the user's display session, as athanor-switcher reads it, on a
-/// system-bus connection that serves nothing, connected at the first read. A connection that
-/// fails, or that a timeout drops while it is made, leaves `system` empty, and the next read
-/// connects again. A user with no display session has no lock to respect: not locked.
-async fn hint(system: &OnceCell<Connection>) -> zbus::Result<bool> {
-    let system = system.get_or_try_init(Connection::system).await?;
-    match logind::display_session(system).await? {
-        Some(path) => logind::locked_hint(system, path).await,
+/// The `LockedHint` of the user's display session, as athanor-switcher reads it, on the
+/// system-bus connection of `buses`, which serves nothing and is opened at the first read and
+/// again after it closed. A user with no display session has no lock to respect: not locked.
+async fn hint(buses: &Buses) -> zbus::Result<bool> {
+    let system = buses.connection(Bus::System).await?;
+    match logind::display_session(&system).await? {
+        Some(path) => logind::locked_hint(&system, path).await,
         None => Ok(false),
     }
 }
@@ -74,7 +72,7 @@ struct Overview {
     /// The queue was full at the last call: the drop was logged.
     full: AtomicBool,
     /// The system bus, for the lock state ([`hint`]).
-    system: OnceCell<Connection>,
+    buses: Buses,
     /// Held by a call from its arrival until it is answered: Tokio's mutex is fair, so calls are
     /// answered in the order they came, whatever each read of the lock state takes.
     turn: Mutex<()>,
@@ -108,7 +106,7 @@ impl Overview {
     /// read; a read that fails or does not come in time counts as locked, since the overview
     /// shows window titles and thumbnails ([`counted`]).
     async fn locked(&self) -> bool {
-        counted(tokio::time::timeout(ASK, hint(&self.system)).await.ok())
+        counted(tokio::time::timeout(ASK, hint(&self.buses)).await.ok())
     }
 
     /// Answers `call` in its turn, once `locked` is read.
@@ -165,73 +163,35 @@ pub enum Lock {
     Locked,
     /// `LockedHint` turned false: the overview may open again.
     Unlocked,
-    /// The watch cannot be kept: from then on no thumbnail outlives the opening it was taken
-    /// in, so that none can outlive a lock the overview did not see.
+    /// `LockedHint` cannot be watched now: until it is again, no thumbnail outlives the opening
+    /// it was taken in, so that none can outlive a lock the overview did not see.
     Unwatched,
 }
 
 impl Lock {
-    /// What a new value of `LockedHint` tells the surfaces.
-    pub fn from_hint(locked: bool) -> Lock {
-        if locked {
-            Lock::Locked
-        } else {
-            Lock::Unlocked
+    /// What a value of the watch tells the surfaces
+    /// (`athanor_services::logind::follow_locked`).
+    pub fn from_hint(locked: Option<bool>) -> Lock {
+        match locked {
+            Some(true) => Lock::Locked,
+            Some(false) => Lock::Unlocked,
+            None => Lock::Unwatched,
         }
     }
-}
-
-/// Watches the `LockedHint` of the user's display session on a system-bus connection of its
-/// own, and sends [`Lock::Locked`] or [`Lock::Unlocked`] each time it changes. A watch that
-/// cannot be set up, or that ends, is logged and sends [`Lock::Unwatched`].
-pub async fn watch_lock(locks: Sender<Lock>) {
-    let watched = async {
-        let system = Connection::system().await?;
-        let path = logind::display_session(&system)
-            .await?
-            .ok_or_else(|| zbus::Error::Failure("the user has no display session".into()))?;
-        // Cached, unlike `logind::session`: the changes come from the proxy's own stream.
-        let session = SessionProxy::builder(&system).path(path).build().await?;
-        let changes = session
-            .receive_locked_hint_changed()
-            .await
-            .then(|change| async move { change.get().await });
-        let now = session.locked_hint().await?;
-        forward(now, changes, &locks).await
-    };
-    if let Err(error) = watched.await {
-        tracing::warn!(%error, "the session's LockedHint is not watched; every hide drops the thumbnails, and only each call's own read refuses while locked");
-        if locks.send(Lock::Unwatched).await.is_err() {
-            tracing::debug!("the surfaces stopped before the lock's watch failed");
-        }
-    }
-}
-
-/// Sends what `LockedHint` means now, then at each of its `changes`, until the surfaces stop
-/// (`Ok`) or the changes end or fail (`Err`).
-async fn forward(
-    now: bool,
-    changes: impl futures_util::Stream<Item = zbus::Result<bool>>,
-    locks: &Sender<Lock>,
-) -> zbus::Result<()> {
-    let mut hints =
-        std::pin::pin!(futures_util::stream::once(async move { Ok(now) }).chain(changes));
-    while let Some(hint) = hints.next().await {
-        if locks.send(Lock::from_hint(hint?)).await.is_err() {
-            // The surfaces stopped, and the process ends with them.
-            return Ok(());
-        }
-    }
-    Err(zbus::Error::Failure("the watch of LockedHint ended".into()))
 }
 
 /// Serves `os.athanor.Overview1` and takes its name, which a second instance cannot
-/// (`zbus::Error::NameTaken`). The connection must live as long as the service.
-pub async fn serve(calls: Sender<Call>, grant: Result<(), String>) -> zbus::Result<Connection> {
+/// (`zbus::Error::NameTaken`). The connection must live as long as the service. The lock state
+/// is read on `buses`.
+pub async fn serve(
+    calls: Sender<Call>,
+    grant: Result<(), String>,
+    buses: Buses,
+) -> zbus::Result<Connection> {
     let overview = Overview {
         calls,
         full: AtomicBool::new(false),
-        system: OnceCell::new(),
+        buses,
         turn: Mutex::new(()),
         grant,
     };
@@ -254,36 +214,24 @@ mod tests {
         queued(CALLS, grant).0
     }
 
-    #[tokio::test]
-    async fn the_watch_sends_the_lock_state_it_starts_in_before_any_change() {
-        for (now, first) in [(true, Lock::Locked), (false, Lock::Unlocked)] {
-            let (locks, mut received) = tokio::sync::mpsc::channel(4);
-            let changes = futures_util::stream::iter([Ok(!now)]);
-            assert!(
-                forward(now, changes, &locks).await.is_err(),
-                "the changes ended"
-            );
-            assert_eq!(received.recv().await, Some(first), "{now}");
-            assert_eq!(received.recv().await, Some(Lock::from_hint(!now)));
-        }
-    }
-
     #[test]
-    fn the_hint_turning_false_unlocks() {
-        assert_eq!(Lock::from_hint(true), Lock::Locked);
-        assert_eq!(Lock::from_hint(false), Lock::Unlocked);
+    fn the_hint_turning_false_unlocks_and_an_unknown_one_is_unwatched() {
+        assert_eq!(Lock::from_hint(Some(true)), Lock::Locked);
+        assert_eq!(Lock::from_hint(Some(false)), Lock::Unlocked);
+        assert_eq!(Lock::from_hint(None), Lock::Unwatched);
     }
 
     fn queued(
         capacity: usize,
         grant: Result<(), String>,
     ) -> (Overview, tokio::sync::mpsc::Receiver<Call>) {
+        let runtime = athanor_services::runtime::Runtime::start().expect("a runtime");
         let (calls, rx) = tokio::sync::mpsc::channel(capacity);
         (
             Overview {
                 calls,
                 full: AtomicBool::new(false),
-                system: OnceCell::new(),
+                buses: Buses::new(runtime.handle().clone()),
                 turn: Mutex::new(()),
                 grant,
             },
@@ -431,5 +379,36 @@ mod tests {
             matches!(o.call(Call::Show, false), Err(fdo::Error::Failed(_))),
             "the surfaces stopped"
         );
+    }
+
+    /// The program's one connection of its own is the one that owns its name, which
+    /// `Buses::hold` watches; every other is asked of `Buses`, which opens a closed one again.
+    #[test]
+    fn no_connection_is_kept_unwatched() {
+        let kept = |line: &str| {
+            [
+                "OnceCell<Connection>",
+                "Connection::system",
+                "Connection::session",
+                "pending::<",
+            ]
+            .iter()
+            .any(|kept| line.contains(kept))
+        };
+        assert!(kept("    system: OnceCell<Connection>,"));
+        assert!(kept(
+            "            Ok(_connection) => std::future::pending::<()>().await,"
+        ));
+        let mut read = 0;
+        for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).expect("src") {
+            let path = entry.expect("an entry").path();
+            let text = std::fs::read_to_string(&path).expect("a source");
+            let code = text.split("#[cfg(test)]").next().unwrap_or_default();
+            for line in code.lines().filter(|l| !l.trim_start().starts_with("//")) {
+                assert!(!kept(line), "{}: {line}", path.display());
+                read += usize::from(line.contains("buses.hold("));
+            }
+        }
+        assert_eq!(read, 1, "the name's connection is held once");
     }
 }
