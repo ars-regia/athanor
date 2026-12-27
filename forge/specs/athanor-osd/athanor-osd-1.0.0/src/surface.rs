@@ -189,16 +189,16 @@ pub struct Osd {
     modes: Modes,
     core: Option<Sender<Compositor>>,
     /// Whether the overlay layer is this program's, asked before its bus name is taken, and
-    /// where the answer goes: what a person must see waits for it.
+    /// where it is said that the question is answered: what a person must see waits for it.
     probe: LayerProbe,
-    held: watch::Sender<bool>,
+    answered: watch::Sender<bool>,
 }
 
 impl Osd {
     /// The surfaces, fed by `inputs`; the compositor client's layout and touchpad events go to
     /// the keys' core through `compositor`, a dialog's answers through `answers` and the
     /// pairing prompt's through `pairing_answers`. The last pair is the question whether the
-    /// overlay layer is this program's, and who hears that it is.
+    /// overlay layer is this program's, and who hears whether it is answered.
     pub fn new(
         inputs: Rc<RefCell<Vec<Input>>>,
         client: Option<Client>,
@@ -206,7 +206,7 @@ impl Osd {
         answers: Sender<(u64, Answer)>,
         pairing_answers: Sender<(u32, bool)>,
         audio: UnboundedSender<AudioCommand>,
-        (probe, held): (LayerProbe, watch::Sender<bool>),
+        (probe, answered): (LayerProbe, watch::Sender<bool>),
     ) -> Osd {
         let appearance = Appearance::read();
         if let Some(client) = &client {
@@ -279,8 +279,15 @@ impl Osd {
             refused: HashSet::new(),
             modes: Modes::default(),
             probe,
-            held,
+            answered,
         }
+    }
+
+    /// Says whether the compositor's answer is still awaited, when that changed.
+    fn say_answered(&self) {
+        let now = self.probe.answered();
+        self.answered
+            .send_if_modified(|said| std::mem::replace(said, now) != now);
     }
 
     /// Shows the outputs' numbers, opening a surface on an output that has none, or hides them.
@@ -1041,6 +1048,7 @@ impl Application for Osd {
             self.client = None;
         }
         self.probe.turn(shell);
+        self.say_answered();
         let inputs = std::mem::take(&mut *self.inputs.borrow_mut());
         let mut calls = Vec::new();
         for input in inputs {
@@ -1108,7 +1116,7 @@ impl Application for Osd {
 
     fn drawn(&mut self, shell: &mut Shell, surface: SurfaceId) {
         if self.probe.drawn(shell, surface) {
-            self.held.send_replace(true);
+            self.say_answered();
         }
     }
 
@@ -1118,6 +1126,7 @@ impl Application for Osd {
 
     fn closed(&mut self, shell: &mut Shell, surface: SurfaceId) {
         self.probe.closed(shell, surface);
+        self.say_answered();
         self.surfaces.remove(&surface);
         if let Some(output) = self
             .numbers

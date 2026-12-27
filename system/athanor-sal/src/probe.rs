@@ -22,6 +22,8 @@ use crate::{LayerOptions, Rgba, Shell, SurfaceId, Theme, Ui};
 ///   names the missing permission ([`Shell::fail`]), and `on_ready` never runs, unless it had
 ///   without an output.
 ///
+/// [`answered`](Self::answered) is true after the first two, until the question is asked again.
+///
 /// `on_ready` runs once: it is where a program takes its bus name and tells systemd it is ready.
 pub struct LayerProbe {
     layer: Layer,
@@ -42,10 +44,19 @@ impl LayerProbe {
         }
     }
 
-    /// Whether the compositor accepted the surface.
+    /// Whether the compositor accepted the surface. It is a permission for the whole connection:
+    /// it stays true when every output leaves, and does not say that one is there now.
     #[must_use]
     pub fn held(&self) -> bool {
         self.asking.state == State::Held
+    }
+
+    /// Whether nothing is left to wait for: the compositor accepted the surface, or there is no
+    /// output to ask with. It is false again while the first output is asked about, and after a
+    /// refusal.
+    #[must_use]
+    pub fn answered(&self) -> bool {
+        self.asking.answered()
     }
 
     /// Opens the surface when it is time to, from [`Application::turn`](crate::Application::turn).
@@ -159,6 +170,10 @@ impl<S: Copy + PartialEq> Asking<S> {
         }
     }
 
+    fn answered(&self) -> bool {
+        matches!(self.state, State::Held | State::NoOutput)
+    }
+
     fn accepted(&mut self, surface: S) -> bool {
         let accepted = self.state == State::Asked(surface);
         if accepted {
@@ -218,7 +233,9 @@ mod tests {
         let mut asking = Asking::default();
         ask(&mut asking, 1, true);
         assert!(!asking.accepted(7), "another surface is no answer");
+        assert!(!asking.answered());
         assert!(asking.accepted(1));
+        assert!(asking.answered());
         assert_eq!(asking.state, State::Held);
         assert!(!asking.due(true));
         assert_eq!(asking.closed(1, true), Closed::Other);
@@ -230,9 +247,11 @@ mod tests {
         ask(&mut asking, 1, true);
         assert_eq!(asking.closed(7, true), Closed::Other);
         assert_eq!(asking.closed(1, true), Closed::Again);
+        assert!(!asking.answered(), "still open");
         ask(&mut asking, 2, true);
         assert_eq!(asking.closed(2, true), Closed::Refused);
         assert!(!asking.due(true), "a refusal is not asked again");
+        assert!(!asking.answered(), "nor is it an answer to go on with");
     }
 
     #[test]
@@ -242,8 +261,11 @@ mod tests {
         ask(&mut asking, 1, false);
         assert_eq!(asking.closed(1, false), Closed::NoOutput);
         assert!(!asking.due(false));
+        assert!(asking.answered(), "without an output nothing waits");
         ask(&mut asking, 2, true);
+        assert!(!asking.answered(), "asked again at the first output");
         assert!(asking.accepted(2));
+        assert!(asking.answered());
     }
 
     #[test]
