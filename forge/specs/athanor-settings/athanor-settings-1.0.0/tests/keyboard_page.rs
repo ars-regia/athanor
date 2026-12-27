@@ -604,6 +604,63 @@ fn a_page_drawn_anew_keeps_the_focus_on_the_control_used() {
     assert_eq!(capture(&ui), None, "a page shown again takes no focus");
 }
 
+/// The titles of the layouts are their places: the focus on a Remove stays with its layout
+/// when the places change, and a removed layout passes it to no other.
+#[test]
+fn the_focus_on_remove_follows_its_layout_and_passes_to_no_other() {
+    let (_serial, _config) = session();
+    let window = Window::new();
+    let write = |codes: &[&str]| {
+        keyboard::write(&XkbLayouts {
+            layouts: codes
+                .iter()
+                .map(|code| keyboard::Layout {
+                    layout: (*code).into(),
+                    variant: String::new(),
+                })
+                .collect(),
+            ..XkbLayouts::default()
+        })
+        .expect("the record");
+    };
+    let mut page = Keyboard::new(None);
+    let mut ui = Ui::new("Settings", window.look.theme.clone(), false);
+    let column = ui.add(Ui::ROOT, Kind::Column);
+    // As the window draws again after a turn.
+    let draw = |page: &mut Keyboard, ui: &mut Ui| {
+        page.turn(&window.ctx(), ui);
+        ui.remove_children(column);
+        page.draw(&window.ctx(), ui, column);
+        ui.layout();
+    };
+    let remove = |ui: &Ui, title: &str| {
+        layout_removes(ui)
+            .into_iter()
+            .find(|&id| ui.description(id) == Some(title))
+    };
+    write(&["us", "de", "fr"]);
+    draw(&mut page, &mut ui);
+    let german = remove(&ui, "Layout 2");
+    ui.set_focus(german);
+    assert!(german.is_some() && ui.focus() == german);
+
+    write(&["de", "fr"]);
+    draw(&mut page, &mut ui);
+    assert_eq!(
+        ui.focus(),
+        remove(&ui, "Layout 1"),
+        "it moved to the first place"
+    );
+
+    write(&["fr", "us"]);
+    draw(&mut page, &mut ui);
+    let focused = ui.focus();
+    assert!(
+        !layout_removes(&ui).iter().any(|&id| focused == Some(id)),
+        "the focus passed to the Remove of another layout"
+    );
+}
+
 #[test]
 fn absent_rows_have_no_node_and_an_unreadable_file_leaves_one_note() {
     let (_serial, config) = session();

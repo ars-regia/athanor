@@ -10,7 +10,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use athanor_controls::sal::Turn;
 use athanor_sal::{Event, KeyModifiers, Kind, Shortcut, Ui, WidgetId};
 use athanor_settings_core::shortcuts::{
     bindings_from, check_new, check_remove, holder_name, identity, Binding, Combo, Refusal,
@@ -99,7 +98,11 @@ type Keymap = (String, String, String);
 fn keymap_of(xkb: &XkbLayouts) -> Keymap {
     let join =
         |part: fn(&Layout) -> &str| xkb.layouts.iter().map(part).collect::<Vec<_>>().join(",");
-    (join(|l| &l.layout), join(|l| &l.variant), xkb.options.clone())
+    (
+        join(|l| &l.layout),
+        join(|l| &l.variant),
+        xkb.options.clone(),
+    )
 }
 
 /// What localed answered the last call, for the keymap it was given: an answer is shown only
@@ -154,9 +157,6 @@ pub struct Keyboard {
     /// The controls drawn, what each does, and the last write refused, shown on its row until
     /// the next write succeeds.
     bound: Bound<Control>,
-    /// The control that held the focus at the window's last turn. A write draws the page anew,
-    /// which focuses it again, so the focus and the view stay on its row, the refusal included.
-    focused: Option<Control>,
 }
 
 impl Keyboard {
@@ -172,7 +172,6 @@ impl Keyboard {
             listing: Vec::new(),
             bindings: Vec::new(),
             bound: Bound::default(),
-            focused: None,
         }
     }
 
@@ -276,6 +275,8 @@ impl Keyboard {
                 let remove = ui.add(controls, Kind::Button(tr("Remove")));
                 ui.set_fill(remove, true);
                 ui.set_description(remove, Some(&title));
+                // The title is the layout's place: the key keeps the focus on the same layout.
+                ui.set_key(remove, ("remove layout", &stored.layout, &stored.variant));
                 self.bound.push(remove, Control::RemoveLayout(at));
             }
         }
@@ -713,30 +714,20 @@ impl Page for Keyboard {
             }
         }
         self.shortcuts(ctx, ui, body);
-        let kept = self.focused.take().and_then(|kept| self.bound.widget(kept));
-        if let Some(id) = kept {
-            // Placed first, so that the focus scrolls it into view, and its row with it: the
-            // refusal is the note under the row's title.
-            ui.layout();
-            ui.set_focus(Some(id));
-            let mut row = ui.widget(id).parent;
-            while let Some(at) = row.filter(|&at| !matches!(ui.widget(at).kind, Kind::Row)) {
-                row = ui.widget(at).parent;
-            }
-            if let Some(row) = row {
-                ui.reveal(row);
-            }
+        // A layout gives a page drawn anew its focus back. The row under it is then shown whole:
+        // the refusal of its write is the note under its title.
+        ui.layout();
+        let mut row = ui.focus();
+        while let Some(at) = row.filter(|&at| !matches!(ui.widget(at).kind, Kind::Row)) {
+            row = ui.widget(at).parent;
         }
-    }
-
-    fn turn(&mut self, _ctx: &Ctx, ui: &mut Ui) -> Turn {
-        self.focused = ui.focus().and_then(|focus| self.bound.find(focus));
-        Turn::Unchanged
+        if let Some(row) = row {
+            ui.reveal(row);
+        }
     }
 
     fn leave(&mut self) {
         self.bound.saved();
-        self.focused = None;
         let mut sent = self.sent.borrow_mut();
         if matches!(*sent, Sent::Refused(_, _, true)) {
             *sent = Sent::Idle;
