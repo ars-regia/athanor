@@ -1096,8 +1096,15 @@ def passwords(logind, lock, trace, helper):
 
     until("the field did not take input again after the refusal", field_takes_input)
 
+    def length():
+        fields = collect(app, lambda node: node.get_role_name() == "password text")
+        return fields[0].get_character_count() if fields else None
+
     type_keys("leftalone", end="")
+    until("the field did not take the text to leave in it", lambda: length() == 9)
     time.sleep(TYPED + 5)
+    if length() != 0:
+        fail(f"a text left {TYPED} s in the field: it holds {length()} characters")
     type_keys("")
     time.sleep(2)
     if helper.connections != 1 or lock.poll() is not None or len(live(trace)) != OUTPUTS:
