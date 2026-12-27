@@ -109,26 +109,27 @@ enum Claim {
 /// so that a second chooser finds the first and leaves: two would both write the layout
 /// document. Without a session bus the chooser runs alone, as GApplication does.
 fn claim(raise: Raise, token: Option<&str>) -> zbus::Result<Claim> {
-    let bus = match session() {
+    let bus = match session(raise) {
         Ok(bus) => bus,
         Err(err) => {
             tracing::warn!(error = %err, "no session bus: another layout chooser may be open");
             return Ok(Claim::First(None));
         }
     };
-    claim_on(bus, raise, token)
+    claim_on(bus, token)
 }
 
 /// The session bus, each call bounded: a first chooser that hangs does not hang the next.
-fn session() -> zbus::Result<Connection> {
+/// `raise` is served from the connection's start, so that no call finds the name without the
+/// object, or before the connection listens for it.
+fn session(raise: Raise) -> zbus::Result<Connection> {
     zbus::blocking::connection::Builder::session()?
+        .serve_at(PATH, raise)?
         .method_timeout(Duration::from_secs(10))
         .build()
 }
 
-fn claim_on(bus: Connection, raise: Raise, token: Option<&str>) -> zbus::Result<Claim> {
-    // Served before the name is owned, so that no call finds the name without the object.
-    bus.object_server().at(PATH, raise)?;
+fn claim_on(bus: Connection, token: Option<&str>) -> zbus::Result<Claim> {
     // zbus answers a name another connection owns with NameTaken, not with Exists.
     match bus.request_name_with_flags(ui::APP_ID, RequestNameFlags::DoNotQueue.into()) {
         Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => {
@@ -158,8 +159,12 @@ mod tests {
         (Raise { sender, ping }, activations)
     }
 
+    fn first(raise: Raise) -> zbus::Result<Claim> {
+        claim_on(session(raise)?, None)
+    }
+
     fn second(token: Option<&str>) -> zbus::Result<Claim> {
-        claim_on(Connection::session()?, raise().0, token)
+        claim_on(session(raise().0)?, token)
     }
 
     // It needs a session bus of its own: `dbus-run-session -- cargo test -p
@@ -173,7 +178,7 @@ mod tests {
         hung.request_name(ui::APP_ID)?;
         let (done, outcome) = mpsc::channel();
         std::thread::spawn(move || {
-            let claim = session().and_then(|bus| claim_on(bus, raise().0, None));
+            let claim = first(raise().0);
             let _sent = done.send(claim.is_err());
         });
         let failed = outcome.recv_timeout(Duration::from_secs(20));
@@ -181,7 +186,7 @@ mod tests {
         hung.release_name(ui::APP_ID)?;
 
         let (raise, activations) = raise();
-        let Claim::First(Some(first)) = claim_on(Connection::session()?, raise, None)? else {
+        let Claim::First(Some(first)) = first(raise)? else {
             panic!("the first chooser does not own the name");
         };
         assert!(matches!(second(Some("token"))?, Claim::Taken));
@@ -191,6 +196,37 @@ mod tests {
         // As the first chooser's exit does, without waiting for the bus to see it disconnect.
         first.release_name(ui::APP_ID)?;
         assert!(matches!(second(None)?, Claim::First(Some(_))));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "needs a session bus"]
+    fn a_call_that_arrives_as_the_name_is_taken_is_answered() -> zbus::Result<()> {
+        for round in 0..300 {
+            let caller = zbus::blocking::connection::Builder::session()?
+                .method_timeout(Duration::from_secs(3))
+                .build()?;
+            let (done, outcome) = mpsc::channel();
+            // It calls until a chooser owns the name, and so arrives with it.
+            std::thread::spawn(move || loop {
+                let data = HashMap::<&str, Value<'_>>::new();
+                let interface = Some("org.freedesktop.Application");
+                match caller.call_method(Some(ui::APP_ID), PATH, interface, "Activate", &(data,)) {
+                    Err(zbus::Error::MethodError(name, _, _))
+                        if name.as_str() == "org.freedesktop.DBus.Error.ServiceUnknown" => {}
+                    reply => {
+                        let _sent = done.send(reply.map(drop));
+                        return;
+                    }
+                }
+            });
+            let Claim::First(Some(first)) = first(raise().0)? else {
+                panic!("round {round}: the name is not free");
+            };
+            let answered = outcome.recv_timeout(Duration::from_secs(10));
+            assert!(matches!(answered, Ok(Ok(()))), "round {round}: {answered:?}");
+            first.release_name(ui::APP_ID)?;
+        }
         Ok(())
     }
 }
