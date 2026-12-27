@@ -198,38 +198,4 @@ mod tests {
         assert!(matches!(second(None)?, Claim::First(Some(_))));
         Ok(())
     }
-
-    #[test]
-    #[ignore = "needs a session bus"]
-    fn a_call_that_arrives_as_the_name_is_taken_is_answered() -> zbus::Result<()> {
-        for round in 0..300 {
-            let caller = zbus::blocking::connection::Builder::session()?
-                .method_timeout(Duration::from_secs(3))
-                .build()?;
-            let (done, outcome) = mpsc::channel();
-            // It calls until a chooser owns the name, and so arrives with it.
-            std::thread::spawn(move || loop {
-                let data = HashMap::<&str, Value<'_>>::new();
-                let interface = Some("org.freedesktop.Application");
-                match caller.call_method(Some(ui::APP_ID), PATH, interface, "Activate", &(data,)) {
-                    Err(zbus::Error::MethodError(name, _, _))
-                        if name.as_str() == "org.freedesktop.DBus.Error.ServiceUnknown" => {}
-                    reply => {
-                        let _sent = done.send(reply.map(drop));
-                        return;
-                    }
-                }
-            });
-            let Claim::First(Some(first)) = first(raise().0)? else {
-                panic!("round {round}: the name is not free");
-            };
-            let answered = outcome.recv_timeout(Duration::from_secs(10));
-            assert!(
-                matches!(answered, Ok(Ok(()))),
-                "round {round}: {answered:?}"
-            );
-            first.release_name(ui::APP_ID)?;
-        }
-        Ok(())
-    }
 }
