@@ -137,11 +137,7 @@ KEYMAP = (
 TAB, SPACE, ESCAPE, LEFT_ALT, LEFT_META, LEFT_SHIFT = 15, 57, 1, 56, 125, 42
 CC_PROBE = "/out/bin/cc-probe"
 # What the status must never show (LP6): the lock reads the level and the manager's state only.
-SENTINEL_SSID, SENTINEL_VPN, SENTINEL_ADDRESS = (
-    "SENTINEL-SSID",
-    "SENTINEL-VPN",
-    "00:11:22:33:44:99",
-)
+SENTINEL_SSID, SENTINEL_VPN, SENTINEL_ADDRESS = "SENTINEL-SSID", "SENTINEL-VPN", "00:11:22:33:44:99"
 TIME_TO_EMPTY = 4321
 SENTINELS = (SENTINEL_SSID, SENTINEL_VPN, SENTINEL_ADDRESS, str(TIME_TO_EMPTY))
 # A sentinel anywhere, but the time to empty as a whole number: the trace's clock, such as
@@ -178,9 +174,7 @@ BUDGET_LOCKED = 120 * 10**6
 # The lock's cgroup in the rig (in-unit.sh): what the unit's MemoryMax= caps.
 CGROUP = Path("/sys/fs/cgroup/athanor-lock.service")
 # The lock's unit in the tree, whose MemoryMax= the measured memory.peak must stay under.
-UNIT = Path(
-    "/repo/forge/specs/athanor-lock/athanor-lock-1.0.0/data/athanor-lock.service"
-)
+UNIT = Path("/repo/forge/specs/athanor-lock/athanor-lock-1.0.0/data/athanor-lock.service")
 # A key of the session's schemas the lock never reads.
 UNREAD = ("org.gnome.desktop.interface", "cursor-size")
 # The two keys of each variant, as Settings writes them (athanor-style's variant_keys).
@@ -574,9 +568,7 @@ class SwayKeyboard:
 def type_keys(text, end="\n"):
     """Types `text`, then Return, on sway's virtual keyboard."""
     with SwayKeyboard() as keyboard:
-        keyboard.send(
-            *[(CODES[char], state) for char in text + end for state in (1, 0)]
-        )
+        keyboard.send(*[(CODES[char], state) for char in text + end for state in (1, 0)])
 
 
 def strokes(chords):
@@ -645,10 +637,8 @@ def set_variant(variant):
     gsettings("set", *CONTRAST, contrast)
     until(
         f"dconf does not hold {variant}",
-        lambda: (
-            (gsettings("get", *SCHEME), gsettings("get", *CONTRAST))
-            == (f"'{scheme}'", contrast)
-        ),
+        lambda: (gsettings("get", *SCHEME), gsettings("get", *CONTRAST))
+        == (f"'{scheme}'", contrast),
     )
 
 
@@ -699,10 +689,7 @@ def timing(logind, trace):
         else:
             size = str(24 + cycle % 2)
             gsettings("set", *UNREAD, size)
-            until(
-                "dconf does not hold the cursor size",
-                lambda: gsettings("get", *UNREAD) == size,
-            )
+            until("dconf does not hold the cursor size", lambda: gsettings("get", *UNREAD) == size)
         asked = stamp()
         logind.lock()
         until(f"cycle {cycle}: no locked", lambda: locks(trace) == cycle + 1)
@@ -710,10 +697,7 @@ def timing(logind, trace):
         if len(stamps) != cycle + 1:
             fail(f"cycle {cycle}: a locked line without its stamp")
         took.append((stamps[cycle] - asked) % WRAP / 1000)
-        until(
-            f"cycle {cycle}: not one lock surface on each output",
-            lambda: len(live(trace)) == OUTPUTS,
-        )
+        until(f"cycle {cycle}: not one lock surface on each output", lambda: len(live(trace)) == OUTPUTS)
         logind.unlock()
         until(
             f"cycle {cycle}: logind's Unlock did not unlock",
@@ -722,9 +706,7 @@ def timing(logind, trace):
         time.sleep(0.5)
     ranked = sorted(took)
     p95 = ranked[math.ceil(0.95 * len(ranked)) - 1]
-    note(
-        f"Lock to locked over {TIMING} cycles, ms: {', '.join(f'{t:.2f}' for t in took)}"
-    )
+    note(f"Lock to locked over {TIMING} cycles, ms: {', '.join(f'{t:.2f}' for t in took)}")
     note(f"95th percentile: {p95:.2f} ms")
     tag = os.environ.get("RIG_TAG", "lock-e2e")
     Path(f"/out/{tag}-timing.txt").write_text(
@@ -793,19 +775,14 @@ def memory(logind, trace, lock):
         for _ in range(MEMORY):
             logind.lock()
             until(f"cycle {cycle}: no locked", lambda: locks(trace) == cycle + 1)
-            until(
-                f"cycle {cycle}: not one lock surface on each output",
-                lambda: len(live(trace)) == OUTPUTS,
-            )
+            until(f"cycle {cycle}: not one lock surface on each output", lambda: len(live(trace)) == OUTPUTS)
             # The first frames are drawn and their buffers attached before the read.
             time.sleep(1)
             locked[variant].append(sample(lock.pid))
             logind.unlock()
             until(
                 f"cycle {cycle}: logind's Unlock did not unlock",
-                lambda: (
-                    unlocks(trace) == cycle + 1 and not live(trace) and not logind.hint
-                ),
+                lambda: unlocks(trace) == cycle + 1 and not live(trace) and not logind.hint,
             )
             time.sleep(0.5)
             rest.append(sample(lock.pid))
@@ -815,10 +792,7 @@ def memory(logind, trace, lock):
     if peak is not None:
         stat = dict(
             (key, int(value) / 2**20)
-            for key, value in (
-                line.split()
-                for line in (CGROUP / "memory.stat").read_text().splitlines()
-            )
+            for key, value in (line.split() for line in (CGROUP / "memory.stat").read_text().splitlines())
             if key in ("anon", "shmem", "file", "kernel")
         )
     rest_pss = max(entry["pss"] for entry in rest)
@@ -840,22 +814,16 @@ def memory(logind, trace, lock):
     if peak is None:
         problems.append("the lock's cgroup has no memory.peak")
     else:
-        note(
-            f"memory.peak of the lock's cgroup: {peak:.1f} MiB; memory.stat at the end, MiB: {stat}"
-        )
+        note(f"memory.peak of the lock's cgroup: {peak:.1f} MiB; memory.stat at the end, MiB: {stat}")
         note(f"the unit's MemoryMax=: {limit / 2**20:.1f} MiB")
         if peak * 2**20 > limit:
-            problems.append(
-                f"memory.peak {peak:.1f} MiB is over the unit's MemoryMax= of {limit / 2**20:.1f} MiB"
-            )
+            problems.append(f"memory.peak {peak:.1f} MiB is over the unit's MemoryMax= of {limit / 2**20:.1f} MiB")
     for what, value, budget in (
         ("at rest", rest_pss, BUDGET_REST),
         (f"locked on {OUTPUTS} outputs", locked_pss, BUDGET_LOCKED),
     ):
         if value * 2**20 > budget:
-            problems.append(
-                f"over LP15's budget: PSS {value * 2**20 / 10**6:.1f} MB {what}, budget {budget // 10**6} MB"
-            )
+            problems.append(f"over LP15's budget: PSS {value * 2**20 / 10**6:.1f} MB {what}, budget {budget // 10**6} MB")
     tag = os.environ.get("RIG_TAG", "lock-e2e")
     Path(f"/out/{tag}-memory.json").write_text(
         json.dumps(
@@ -901,10 +869,7 @@ class Fixtures:
         system_fixtures.SYSTEM_BUS = SYSTEM_BUS
         bus = system_fixtures.system_bus()
         tag = os.environ.get("RIG_TAG", "lock-e2e")
-        self.logs = [
-            Path(f"/out/{tag}-networkmanager.log"),
-            Path(f"/out/{tag}-upower.log"),
-        ]
+        self.logs = [Path(f"/out/{tag}-networkmanager.log"), Path(f"/out/{tag}-upower.log")]
         # No secret agent runs here, so the NetworkManager mock's log holds no secret.
         self.processes = [
             system_fixtures.networkmanager(bus, log=str(self.logs[0])),
@@ -913,35 +878,17 @@ class Fixtures:
 
         def mock(method, signature, args):
             return system_fixtures.call(
-                bus,
-                system_fixtures.NM,
-                system_fixtures.NM_MOCK_PATH,
-                system_fixtures.MOCK,
-                method,
-                signature,
-                args,
-                "(s)",
+                bus, system_fixtures.NM, system_fixtures.NM_MOCK_PATH, system_fixtures.MOCK,
+                method, signature, args, "(s)",
             )[0]
 
         wlan = mock("AddWiFiDevice", "(ssi)", ("wlan1", "wlan1", 100))
         point = mock(
             "AddAccessPoint",
             "(ssssuuuyu)",
-            (
-                wlan,
-                "sentinel",
-                SENTINEL_SSID,
-                SENTINEL_ADDRESS,
-                2,
-                2412,
-                54000,
-                90,
-                0x100,
-            ),
+            (wlan, "sentinel", SENTINEL_SSID, SENTINEL_ADDRESS, 2, 2412, 54000, 90, 0x100),
         )
-        held = mock(
-            "AddWiFiConnection", "(ssss)", (wlan, "sentinel", SENTINEL_SSID, "wpa-psk")
-        )
+        held = mock("AddWiFiConnection", "(ssss)", (wlan, "sentinel", SENTINEL_SSID, "wpa-psk"))
         mock("AddActiveConnection", "(assssu)", ([wlan], held, point, "sentinel", 2))
         vpn = GLib.Variant(
             "(a{sa{sv}})",
@@ -950,50 +897,24 @@ class Fixtures:
                     "connection": {
                         "id": GLib.Variant("s", SENTINEL_VPN),
                         "type": GLib.Variant("s", "vpn"),
-                        "uuid": GLib.Variant(
-                            "s", "5e471ae1-0000-4000-8000-000000000001"
-                        ),
+                        "uuid": GLib.Variant("s", "5e471ae1-0000-4000-8000-000000000001"),
                     },
                     "vpn": {
-                        "service-type": GLib.Variant(
-                            "s", "org.freedesktop.NetworkManager.openvpn"
-                        )
+                        "service-type": GLib.Variant("s", "org.freedesktop.NetworkManager.openvpn")
                     },
                 },
             ),
         )
         bus.call_sync(
-            system_fixtures.NM,
-            system_fixtures.NM_SETTINGS,
-            "org.freedesktop.NetworkManager.Settings",
-            "AddConnection",
-            vpn,
-            GLib.VariantType("(o)"),
-            Gio.DBusCallFlags.NONE,
-            5000,
-            None,
+            system_fixtures.NM, system_fixtures.NM_SETTINGS,
+            "org.freedesktop.NetworkManager.Settings", "AddConnection",
+            vpn, GLib.VariantType("(o)"), Gio.DBusCallFlags.NONE, 5000, None,
         )
         # Discharging at 72 %, with the sentinel's time to empty.
         system_fixtures.call(
-            bus,
-            system_fixtures.UPOWER,
-            "/org/freedesktop/UPower",
-            system_fixtures.MOCK,
-            "SetupDisplayDevice",
-            "(uuddddxxbsu)",
-            (
-                2,
-                2,
-                72.0,
-                36.0,
-                50.0,
-                10.0,
-                TIME_TO_EMPTY,
-                0,
-                True,
-                "battery-good-symbolic",
-                1,
-            ),
+            bus, system_fixtures.UPOWER, "/org/freedesktop/UPower", system_fixtures.MOCK,
+            "SetupDisplayDevice", "(uuddddxxbsu)",
+            (2, 2, 72.0, 36.0, 50.0, 10.0, TIME_TO_EMPTY, 0, True, "battery-good-symbolic", 1),
         )
         # The lock's calls are those logged from here on.
         self.start = [log.stat().st_size if log.exists() else 0 for log in self.logs]
@@ -1037,9 +958,7 @@ class GroupProbe:
             if line.startswith("{"):
                 self.lines.append(line.strip())
                 read = json.loads(line)
-                group = (read.get("event") or read.get("snapshot") or {}).get(
-                    "keyboard_group"
-                )
+                group = (read.get("event") or read.get("snapshot") or {}).get("keyboard_group")
                 if group is not None:
                     self.groups.append(group)
 
@@ -1082,9 +1001,7 @@ def status_and_privacy(app, Atspi, trace):
     logged = [line for line in lines(trace) if SENTINEL.search(line)]
     if shown or logged:
         fail(f"a sentinel reached the screen {shown} or the journal {logged}")
-    note(
-        "the status: Battery 72% and Connected, and no SSID, VPN, address or time left"
-    )
+    note("the status: Battery 72% and Connected, and no SSID, VPN, address or time left")
 
 
 def field_focused(app, Atspi):
@@ -1126,9 +1043,7 @@ def menu(app, Atspi):
     if large_text() != "1.0":
         fail(f"large text is {large_text()} before the row is switched")
     strokes([[TAB], [SPACE]])
-    until(
-        "the large-text row did not write 1.25 to dconf", lambda: large_text() == "1.25"
-    )
+    until("the large-text row did not write 1.25 to dconf", lambda: large_text() == "1.25")
     note("Tab and Space on the large-text row: gsettings reads 1.25 from dconf")
     strokes([[ESCAPE]])
     until(
@@ -1186,10 +1101,7 @@ def passwords(logind, lock, trace, helper):
         fail("the lock does not show the time before the screen shrinks")
     type_keys(PASSWORD[:3], end="")
     screen("320x180")
-    until(
-        "the card did not give up the time on a small screen",
-        lambda: not time_showing(),
-    )
+    until("the card did not give up the time on a small screen", lambda: not time_showing())
     if lock.poll() is not None or len(live(trace)) != OUTPUTS:
         fail("the lock did not survive a smaller screen")
     if not field_focused(app, Atspi):
@@ -1252,9 +1164,7 @@ def sleep_during_authentication(logind, lock, trace, helper):
         "the password typed after the sleep did not unlock",
         lambda: unlocks(trace) == opened + 1 and not live(trace) and not logind.hint,
     )
-    note(
-        "a sleep during the check of the right password: still locked; typed again: unlocked"
-    )
+    note("a sleep during the check of the right password: still locked; typed again: unlocked")
 
 
 def start_during_a_sleep(logind, trace):
@@ -1265,13 +1175,9 @@ def start_during_a_sleep(logind, trace):
     try:
         surfaces_on_every_output(lock, trace, "a start during a sleep")
         if locks(trace) != 1 or not logind.hint:
-            fail(
-                "a start during a sleep: the lock surfaces, but not locked or no LockedHint"
-            )
+            fail("a start during a sleep: the lock surfaces, but not locked or no LockedHint")
         if len(logind.called("Inhibit")) == asked or len(logind.inhibitors) != taken:
-            fail(
-                "the inhibitor was not refused during the sleep: the scene proves nothing"
-            )
+            fail("the inhibitor was not refused during the sleep: the scene proves nothing")
         logind.prepare_for_sleep(False)
         until(
             "the inhibitor was not taken after the sleep",
@@ -1284,10 +1190,7 @@ def start_during_a_sleep(logind, trace):
             "the inhibitor, refused then, was taken after it"
         )
         logind.unlock()
-        until(
-            "logind's Unlock did not unlock",
-            lambda: unlocks(trace) == 1 and not live(trace),
-        )
+        until("logind's Unlock did not unlock", lambda: unlocks(trace) == 1 and not live(trace))
     finally:
         lock.terminate()
         lock.wait(TIMEOUT)
@@ -1517,10 +1420,7 @@ def main():
             groups.at(1, "Tab to the chip and Space")
             note("the chip, reached by Tab and pressed with Space: group 1")
             strokes([[LEFT_SHIFT, TAB]])
-            until(
-                "Shift+Tab did not give the field the focus back",
-                lambda: field_focused(app, Atspi),
-            )
+            until("Shift+Tab did not give the field the focus back", lambda: field_focused(app, Atspi))
             passwords(logind, lock, first, helper)
             groups.at(0, "the right password")
             note("the right password restored group 0")
@@ -1536,22 +1436,16 @@ def main():
             logind.unlock()
             until(
                 "logind's Unlock after Super+Space did not unlock",
-                lambda: (
-                    sum(bool(UNLOCK.search(line)) for line in lines(first)) == 2
-                    and not live(first)
-                ),
+                lambda: sum(bool(UNLOCK.search(line)) for line in lines(first)) == 2
+                and not live(first),
             )
             groups.at(0, "logind's Unlock")
             note("Super+Space on the lock: group 1; logind's Unlock restored group 0")
             set_variant("hc-dark")
             logind.lock()
-            until(
-                "the Lock after gsettings set did not lock", lambda: locks(first) == 3
-            )
+            until("the Lock after gsettings set did not lock", lambda: locks(first) == 3)
             surfaces_on_every_output(lock, first, "the Lock after gsettings set")
-            note(
-                "gsettings set dark and high contrast while unlocked: the next Lock locked"
-            )
+            note("gsettings set dark and high contrast while unlocked: the next Lock locked")
             logind.unlock()
             until(
                 "logind's third Unlock did not unlock",
@@ -1563,9 +1457,7 @@ def main():
                     "with dconf-service stopped, the Lock did not reach locked",
                     lambda: locks(first) == 4,
                 )
-                surfaces_on_every_output(
-                    lock, first, "the Lock with dconf-service stopped"
-                )
+                surfaces_on_every_output(lock, first, "the Lock with dconf-service stopped")
             note("dconf-service stopped before the Lock: the lock still reached locked")
             logind.unlock()
             until(
@@ -1577,9 +1469,7 @@ def main():
             surfaces_on_every_output(lock, first, "the fifth Lock")
             sleep_during_authentication(logind, lock, first, helper)
             if calls := fixtures.control_calls():
-                fail(
-                    f"the lock called NetworkManager or UPower to change them: {calls}"
-                )
+                fail(f"the lock called NetworkManager or UPower to change them: {calls}")
             if any(SENTINEL.search(line) for line in lines(first)):
                 fail("a sentinel reached the lock's journal")
             if warned := [line for line in lines(first) if "dconf" in line.lower()]:
