@@ -35,26 +35,37 @@ fn the_lock_alone_decides_when_it_ends() {
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    // A second connection to a bus that is back ends nothing either.
+    // What asks for a bus that is back gets the connection the lock keeps, which ends nothing.
+    // This test lets go of its own first: GIO opens a new one when nobody holds the last.
+    let [session_bus, system_bus] = shared;
     relay.close_all(Way::Open);
     let deadline = Instant::now() + WAIT;
-    while !shared[0].is_closed() {
+    while !session_bus.is_closed() {
         assert!(Instant::now() < deadline, "the session bus closes");
         std::thread::sleep(Duration::from_millis(10));
     }
-    if let Ok(again) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
-        assert!(!again.exits_on_close(), "the bus that is back ends it");
-    }
+    drop(session_bus);
+    after_the_close();
+    let session_bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
+        .expect("the connection the lock keeps");
+    assert!(
+        !session_bus.exits_on_close(),
+        "the bus that is back ends it"
+    );
 
     session.kill();
     system.kill();
     let deadline = Instant::now() + WAIT;
-    while !shared.iter().all(gio::DBusConnection::is_closed) {
+    while !(session_bus.is_closed() && system_bus.is_closed()) {
         assert!(Instant::now() < deadline, "the connections close");
         glib::MainContext::default().iteration(false);
         std::thread::sleep(Duration::from_millis(10));
     }
-    // What the close still brings.
+    after_the_close();
+}
+
+/// Runs what a close still brings: GIO's own notice of it holds the connection until then.
+fn after_the_close() {
     let until = Instant::now() + Duration::from_millis(500);
     while Instant::now() < until {
         glib::MainContext::default().iteration(false);
