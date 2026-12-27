@@ -19,6 +19,7 @@ use calloop::EventLoop;
 use nix::sys::socket::{recvmsg, sendmsg, ControlMessage, ControlMessageOwned, MsgFlags};
 use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+use tokio::sync::Notify;
 use zbus::OwnedObjectPath;
 
 /// How long a test waits for anything.
@@ -251,6 +252,8 @@ pub enum Record {
     SetLockedHint(bool),
     /// The last copy of an inhibitor's descriptor was closed.
     Released,
+    /// The answer to `Emit::Settle`.
+    Settled,
 }
 
 /// What the fake logind does next: a signal it emits, or its own restart.
@@ -264,6 +267,8 @@ pub enum Emit {
     /// The fake gives its name up, and a new one takes it on a connection of its own, as a
     /// restarted logind does: another unique name, no hint and no sleep in progress.
     Restart,
+    /// Records `Record::Settled` once the bus has handed on every signal emitted before it.
+    Settle,
 }
 
 /// Why the fake logind refuses a call, by the error's name.
@@ -292,6 +297,8 @@ pub struct Setup {
     pub refuse_inhibit: Option<Refusal>,
     /// How many calls of `SetLockedHint` are refused before one is accepted.
     pub refuse_hints: u32,
+    /// `SetLockedHint` is recorded and answered once this is notified.
+    pub hold_hints: Option<Arc<Notify>>,
 }
 
 impl Default for Setup {
@@ -304,6 +311,7 @@ impl Default for Setup {
             preparing_for_sleep: false,
             refuse_inhibit: None,
             refuse_hints: 0,
+            hold_hints: None,
         }
     }
 }
@@ -365,6 +373,7 @@ struct Session {
     uid: u32,
     locked_hint: bool,
     refuse_hints: u32,
+    hold_hints: Option<Arc<Notify>>,
     records: Sender<Record>,
 }
 
@@ -388,10 +397,13 @@ impl Session {
         self.locked_hint
     }
 
-    fn set_locked_hint(&mut self, locked: bool) -> Result<(), Refusal> {
+    async fn set_locked_hint(&mut self, locked: bool) -> Result<(), Refusal> {
         self.records
             .send(Record::SetLockedHint(locked))
             .expect("record");
+        if let Some(hold) = &self.hold_hints {
+            hold.notified().await;
+        }
         if self.refuse_hints > 0 {
             self.refuse_hints -= 1;
             return Err(Refusal::AccessDenied("refused by the test".into()));
@@ -451,6 +463,7 @@ async fn serve(address: &str, setup: Setup, records: Sender<Record>) -> zbus::Co
                 },
                 locked_hint: setup.locked_hint,
                 refuse_hints: setup.refuse_hints,
+                hold_hints: setup.hold_hints,
                 records,
             },
         )
@@ -490,6 +503,12 @@ impl Fake {
                         Emit::Lock => signal(&connection, SESSION, "Session", "Lock", &()).await,
                         Emit::Unlock => {
                             signal(&connection, SESSION, "Session", "Unlock", &()).await
+                        }
+                        Emit::Settle => {
+                            let bus = zbus::fdo::DBusProxy::new(&connection).await;
+                            bus.expect("bus proxy").get_id().await.expect("an answer");
+                            records.send(Record::Settled).expect("record");
+                            Ok(())
                         }
                         Emit::Restart => {
                             let name = "org.freedesktop.login1";

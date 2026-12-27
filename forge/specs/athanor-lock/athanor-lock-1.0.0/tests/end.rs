@@ -35,6 +35,17 @@ fn the_lock_alone_decides_when_it_ends() {
         std::thread::sleep(Duration::from_millis(10));
     }
 
+    // A second connection to a bus that is back ends nothing either.
+    relay.close_all(Way::Open);
+    let deadline = Instant::now() + WAIT;
+    while !shared[0].is_closed() {
+        assert!(Instant::now() < deadline, "the session bus closes");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if let Ok(again) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+        assert!(!again.exits_on_close(), "the bus that is back ends it");
+    }
+
     session.kill();
     system.kill();
     let deadline = Instant::now() + WAIT;

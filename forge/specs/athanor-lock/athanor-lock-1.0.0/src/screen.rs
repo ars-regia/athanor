@@ -558,14 +558,9 @@ impl<S: Copy + Eq> Screen<S> {
         if self.is_away() {
             self.look_for_a_sleep(shell);
         }
-        if self.kept_until().is_some_and(|at| at <= now) {
+        if self.kept.is_some_and(|at| at <= now) {
             self.clear_field(shell);
         }
-    }
-
-    /// When the text in the field goes. Not while an attempt may still take it.
-    fn kept_until(&self) -> Option<Instant> {
-        self.kept.filter(|_| self.attempt.is_none())
     }
 
     /// A key changed the field's text (`Event::Edited`): a text that Enter could not submit
@@ -576,6 +571,7 @@ impl<S: Copy + Eq> Screen<S> {
         surface: S,
         widget: WidgetId,
     ) {
+        self.expire(shell, Instant::now());
         if self.kept.is_some() && self.field() == Some((surface, widget)) {
             self.keep(shell, Instant::now());
         }
@@ -1026,8 +1022,7 @@ impl<S: Copy + Eq> Screen<S> {
         }
         let floor = self.floor.filter(|_| self.held);
         let deadline = self.deadline.filter(|_| self.attempt.is_some());
-        let kept = self.kept_until();
-        let wake = [self.retry, self.tick, self.look, kept, floor, deadline]
+        let wake = [self.retry, self.tick, self.look, self.kept, floor, deadline]
             .into_iter()
             .flatten()
             .min();
@@ -2880,14 +2875,6 @@ mod tests {
         rig.report(ready(true));
         pass(&mut rig, KEPT - Duration::from_secs(1));
         enter(&mut rig);
-        // The time passes while the helper has yet to ask.
-        pass(&mut rig, Duration::from_secs(2));
-        assert_eq!(typed(&rig), "hunter2", "submitted in time");
-        let past = rig.screen.kept;
-        assert!(
-            past.is_some() && rig.screen.woken_at > past,
-            "no wake-up past"
-        );
         let (mut stream, _) = listener.accept().expect("an attempt");
         stream
             .write_all(b"PAM_PROMPT_ECHO_OFF Password: \nSUCCESS\n")
@@ -2895,6 +2882,46 @@ mod tests {
         rig.until_answered();
         assert_eq!(rig.screen.kept, None, "an Enter that submits ends it");
         assert_eq!(rig.shell.unlocks, 1);
+    }
+
+    /// The text goes at its time even while an attempt waits for the helper to ask, which then
+    /// finds an empty field and gets no answer (LP8, LP10).
+    #[test]
+    fn a_helper_that_asks_late_gets_no_text_past_its_time() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        rig.report(lost());
+        rig.type_and_submit("hunter2");
+        rig.report(ready(true));
+        pass(&mut rig, KEPT - Duration::from_secs(1));
+        enter(&mut rig);
+        let (mut stream, _) = listener.accept().expect("an attempt");
+        pass(&mut rig, Duration::from_millis(500));
+        assert_eq!(typed(&rig), "hunter2");
+        let end = rig.screen.kept.expect("an end");
+        assert!(rig.screen.woken_at.is_some_and(|at| at <= end));
+        pass(&mut rig, Duration::from_millis(500));
+        assert_eq!(typed(&rig), "");
+        stream
+            .write_all(b"PAM_PROMPT_ECHO_OFF Password: \nSUCCESS\n")
+            .expect("asks");
+        rig.until_answered();
+        rig.report(Report::BusHeld);
+        assert_eq!(rig.shell.unlocks, 0);
+        assert_eq!(rig.notice(), TRY_AGAIN);
+    }
+
+    /// A change of the text with no key before it, as an input method makes, renews no text
+    /// whose time has passed.
+    #[test]
+    fn a_change_past_the_time_renews_nothing() {
+        let mut rig = Rig::locked(unreachable());
+        rig.report(lost());
+        rig.type_and_submit("hunter2");
+        rig.screen.kept = rig.screen.kept.and_then(|at| at.checked_sub(KEPT));
+        edit(&mut rig, "hunter2x");
+        assert_eq!(typed(&rig), "");
+        assert_eq!(rig.screen.kept, None);
     }
 
     /// The 30 s run from the Enter that could not submit, or from a later key that changed the

@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -10,6 +11,7 @@ use athanor_lock::logind::{Call, Power, Report, Status};
 use athanor_lock::state::{Event, Fatal, Machine};
 use athanor_trust_state::Badge;
 use common::{Bus, Emit, Fake, Lock, Record, Refusal, Relay, Setup, Way};
+use tokio::sync::Notify;
 
 /// A lock whose logind thread found its session and reported it ready.
 fn ready(setup: Setup) -> (Bus, Fake, Lock, Report) {
@@ -307,30 +309,44 @@ fn the_return_reads_logind_again_and_changes_the_inhibitor_in_order() {
 
 #[test]
 fn the_signals_before_the_loss_come_before_it_in_their_order() {
-    let (_bus, fake, relay, mut lock) = ready_through_a_relay();
+    let bus = Bus::start();
+    let hold = Arc::new(Notify::new());
+    let fake = Fake::start(
+        &bus,
+        Setup {
+            hold_hints: Some(hold.clone()),
+            ..Setup::default()
+        },
+    );
+    let relay = Relay::start(&bus);
+    let mut lock = Lock::at(&relay.address);
+    assert!(matches!(lock.next_but_status(), Report::Ready { .. }));
+    // The thread waits for this answer, so the signals wait behind it until the loss.
+    lock.call(Call::SetLockedHint(true));
+    assert_eq!(fake.record(), Record::SetLockedHint(true));
     let order = [
         (Emit::Lock, Event::Lock),
         (Emit::Unlock, Event::Unlock),
         (Emit::PrepareForSleep(true), Event::PrepareForSleep(true)),
         (Emit::PrepareForSleep(false), Event::PrepareForSleep(false)),
     ];
-    for (signal, _) in order.iter().cycle().take(100) {
+    let sent = order.iter().cycle().take(20);
+    for (signal, _) in sent.clone() {
         fake.emit(*signal);
     }
-    let mut got = vec![lock.next_but_status()];
+    fake.emit(Emit::Settle);
+    assert_eq!(fake.record(), Record::Settled);
     relay.close_one(0);
+    // logind is free again for the return.
+    hold.notify_one();
+    let mut got = Vec::new();
     loop {
         match lock.next_but_status() {
             Report::Event(Event::BusLost) => break,
             report => got.push(report),
         }
     }
-    let sent: Vec<Report> = order
-        .iter()
-        .cycle()
-        .take(got.len())
-        .map(|(_, event)| Report::Event(*event))
-        .collect();
+    let sent: Vec<Report> = sent.map(|(_, event)| Report::Event(*event)).collect();
     assert_eq!(got, sent);
     assert!(
         matches!(lock.next_but_status(), Report::Ready { .. }),
