@@ -867,7 +867,8 @@ impl Page for Displays {
 
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
         self.controls.clear();
-        self.countdown = None;
+        // Whether the question to keep the settings was on the page as drawn last.
+        let asked = self.countdown.take().is_some();
         self.drawn = self.model.heads();
         self.seen = self.model.generation();
         let title = ctx
@@ -893,8 +894,11 @@ impl Page for Displays {
             let keep = ui.add(buttons, Kind::Button(tr("Keep")));
             self.push(revert, Control::Revert);
             self.push(keep, Control::Keep);
-            ui.layout();
-            ui.set_focus(Some(revert));
+            // Only a question that appears takes the focus: drawn again, it stays where it is.
+            if !asked {
+                ui.layout();
+                ui.set_focus(Some(revert));
+            }
         }
         if let Some(said) = self.keeper.borrow().said.clone() {
             let note = ui.add(body, Kind::Label(said));
@@ -1103,6 +1107,8 @@ impl Page for Displays {
             keeper.said = None;
         }
         drop(keeper);
+        // A question the page comes back to appears again.
+        self.countdown = None;
         if self.identifying {
             self.identifying = false;
             self.osd.identify(false);
@@ -1418,23 +1424,22 @@ mod tests {
         }
     }
 
-    /// A drawing gives the focus to Revert, so the first one passes it to a second window, whose
-    /// own is taken away: it passes by the same match as the accessible objects.
+    /// The question takes the focus to Revert when it appears, and a drawing after that leaves
+    /// the focus where the person put it.
     #[test]
     fn a_second_less_leaves_revert_and_keep_the_same() {
         let mut rig = rig("same-buttons", vec![head("eDP-1", 0)], false);
         rig.harness.choose(&mut rig.page, "Resolution", 1);
-        for label in ["Revert", "Keep"] {
+        let revert = button(&rig.harness.ui, "Revert");
+        assert_eq!(rig.harness.ui.focus(), revert, "the question asks");
+        for label in ["Keep", "Revert"] {
             let was = rig.harness.labels();
             let focus = button(&rig.harness.ui, label);
             rig.harness.ui.set_focus(focus);
             assert!(focus.is_some() && rig.harness.ui.focus() == focus);
             rig.clock.set(rig.clock.get() + 1_000);
-            let before = std::mem::replace(&mut rig.harness, Harness::new());
             rig.harness.draw(&mut rig.page);
             assert_ne!(rig.harness.labels(), was, "another second");
-            rig.harness.ui.set_focus(None);
-            rig.harness.ui.carry(&before.ui);
             let now = button(&rig.harness.ui, label);
             assert_eq!(rig.harness.ui.focus(), now, "{label}");
         }
