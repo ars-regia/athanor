@@ -1339,7 +1339,7 @@ impl State {
     /// keyboard, and stands there at once unless it asked to be maximised or full screen; it was
     /// born tiled. A window sent a tile in its initial configure that takes none, on a floating
     /// workspace since the toggle went off or one D5 floats since it set a parent or its size
-    /// limits, is sent D8's floating configure and placed at the size it answers with.
+    /// limits or drew 1 by 1, is sent D8's floating configure and placed at the size it answers with.
     pub(crate) fn tile_placed(&mut self, window: &Window, focused: bool) {
         let Some(id) = on(window) else {
             return;

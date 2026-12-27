@@ -202,7 +202,8 @@ pub(crate) fn shown(window: &Window) -> bool {
 }
 
 /// Whether `window` floats on a tiled workspace (D5, cosmic-comp's `layout::is_dialog`): it has
-/// a parent, or a minimum and a maximum size that are set and the same. The modal hint of
+/// a parent, or a minimum and a maximum size that are set and the same; or, not in the reference,
+/// it draws 1 by 1 in all, as the window wl-copy opens for the keyboard does. The modal hint of
 /// xdg-dialog-v1, the reference's third case, is not read here: decision 33 gives it the click of
 /// `focus_clicked` only.
 pub(crate) fn floats(window: &Window) -> bool {
@@ -210,7 +211,9 @@ pub(crate) fn floats(window: &Window) -> bool {
         return false;
     };
     let (min, max) = size_limits(toplevel);
-    toplevel.parent().is_some() || (min != Size::default() && min == max)
+    toplevel.parent().is_some()
+        || (min != Size::default() && min == max)
+        || window.bbox().size == Size::from((1, 1))
 }
 
 /// A minimum and a maximum size; 0 on an axis is no limit.

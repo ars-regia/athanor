@@ -1541,6 +1541,130 @@ fn a_window_that_floats_by_its_first_buffer_is_sent_no_tile() {
     run.stop();
 }
 
+/// A window that draws 1 by 1 in all takes no tile and the tiles stay as they were; it takes one
+/// once it grows (D5). One of 2 by 2 takes a tile at once.
+#[test]
+fn a_window_of_one_pixel_floats_until_it_grows() {
+    let mut run = Running::start(None);
+    let mut pair = tiled_pair(&mut run);
+    let mut new = Local::connect(&mut run, None);
+    let (surface, _toplevel) = new.unborn();
+    surface.commit();
+
+    new.draw_at(&mut run, 1, 1);
+
+    let window = new.server_window(&run, &surface);
+    assert_eq!(tiles(&run, pair.id), 2, "no tile at 1 by 1");
+    assert_eq!(tiled_states(&window), 0);
+    let tiles_top = level(&run, &pair.above).max(level(&run, &pair.below));
+    assert!(level(&run, &window) > tiles_top, "above the tiles");
+    assert!(!configured(&mut run, &mut pair.upper));
+    assert!(!configured(&mut run, &mut pair.lower));
+
+    new.draw_at(&mut run, 2, 1);
+
+    assert_eq!(tiles(&run, pair.id), 3, "a tile once it grew");
+    assert_eq!(tile_of(&run, pair.id, &window), rect(LEFT_BOTTOM));
+    let (width, height, _) = pair.upper.redraw(&mut run);
+    assert_eq!((width, height), (LEFT_TOP.2, LEFT_TOP.3));
+    let (width, height, _) = new.redraw(&mut run);
+    assert_eq!((width, height), (LEFT_BOTTOM.2, LEFT_BOTTOM.3));
+    assert_eq!(geometry(&run, &window), rect(LEFT_BOTTOM));
+
+    let mut small = Local::connect(&mut run, None);
+    let (surface, _toplevel) = small.unborn();
+    surface.commit();
+    small.draw_at(&mut run, 2, 2);
+    assert_eq!(tiles(&run, pair.id), 4, "a tile at 2 by 2");
+    run.stop();
+}
+
+/// The real wl-copy and wl-paste, run in a terminal on a workspace `tiled` or not, the terminal
+/// `full` screen or not: the window they open for the keyboard takes no tile (D5), the terminal
+/// keeps its size throughout, and has the keyboard back at the end.
+fn wl_clipboard_beside_a_terminal(tiled: bool, full: bool) {
+    let mut run = Running::start(None);
+    let (_, launcher) = fixture_window(&run);
+    let context = SecurityContext {
+        sandbox_engine: Some("os.athanor".into()),
+        app_id: Some("org.gnome.Ptyxis".into()),
+        instance_id: Some("78560abb".into()),
+        creator_client_id: launcher,
+    };
+    without_the_fixture(&mut run);
+    let (mut terminal, typed) = focused_window_in(&mut run, Some(context.clone()));
+    let id = first_workspace(&run);
+    run.state.set_tiling(id, tiled);
+    if full {
+        run.state.full_screen(&typed, None);
+    }
+    terminal.roundtrip(&mut run);
+    let sent = |window: &Window| {
+        let toplevel = window.toplevel().expect("a toplevel");
+        toplevel.with_pending_state(|state| state.size)
+    };
+    let before = sent(&typed);
+    match (tiled, full) {
+        (_, true) => assert_eq!(before, Some(rect(OUTPUT).size)),
+        (true, false) => assert_eq!(before, Some(rect(WHOLE).size)),
+        (false, false) => {}
+    }
+
+    for (program, argument) in [("wl-copy", "text"), ("wl-paste", "--no-newline")] {
+        let (server_end, client_end) = UnixStream::pair().expect("socket pair");
+        let data = run.state.admitted_state(&server_end, Some(context.clone()));
+        run.state
+            .display_handle
+            .insert_client(server_end, data)
+            .expect("client");
+        // The connection is the program's descriptor 3: std hands a child its first three only.
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "exec 3<&0 0</dev/null; exec \"$@\"", "sh"])
+            .args([program, argument])
+            .env("WAYLAND_SOCKET", "3")
+            .stdin(std::os::fd::OwnedFd::from(client_end))
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("the program starts");
+        let opened = std::cell::Cell::new(false);
+        terminal.pump(&mut run, program, |_, state| {
+            let new = state
+                .space
+                .elements()
+                .find(|window| **window != typed && crate::handlers::shown(window));
+            opened.set(opened.get() || new.is_some());
+            assert!(
+                !new.is_some_and(|window| state.is_tile(window)),
+                "{program}'s window took a tile"
+            );
+            assert_eq!(sent(&typed), before, "the terminal under {program}");
+            opened.get() && new.is_none()
+        });
+        assert!(child.wait().expect("status").success(), "{program} failed");
+        assert!(keyboard_on(&run, &typed), "the terminal has it back");
+    }
+    assert_eq!(crate::state::is_full_screen(&typed), full);
+    assert_eq!(tiles(&run, id), usize::from(tiled));
+    run.stop();
+}
+
+#[test]
+fn wl_clipboard_leaves_the_tile_of_the_terminal() {
+    wl_clipboard_beside_a_terminal(true, false);
+}
+
+#[test]
+fn wl_clipboard_leaves_a_floating_terminal() {
+    wl_clipboard_beside_a_terminal(false, false);
+}
+
+#[test]
+fn wl_clipboard_leaves_a_full_screen_terminal() {
+    for tiled in [false, true] {
+        wl_clipboard_beside_a_terminal(tiled, true);
+    }
+}
+
 /// A tile whose client draws smaller than its tile is resized from its tile: its right edge
 /// moves the split by what the pointer moved, not by the edge the client drew (D11).
 #[test]
