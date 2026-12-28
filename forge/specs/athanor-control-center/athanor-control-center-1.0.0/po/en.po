@@ -70,40 +70,40 @@ msgstr "Mute microphone"
 msgid "Applications"
 msgstr "Applications"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:456
+#: ../../../../system/athanor-controls/src/sal/audio.rs:458
 #, rust-format
 msgid "{application} volume"
 msgstr "{application} volume"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:457
+#: ../../../../system/athanor-controls/src/sal/audio.rs:459
 #, rust-format
 msgid "Mute {application}"
 msgstr "Mute {application}"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:464
+#: ../../../../system/athanor-controls/src/sal/audio.rs:466
 #, rust-format
 msgid "{device}, in use"
 msgstr "{device}, in use"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:552 src/media.rs:91
+#: ../../../../system/athanor-controls/src/sal/audio.rs:554 src/media.rs:91
 msgid "Next track"
 msgstr "Next track"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:552
-#: ../../../../system/athanor-controls/src/sal/audio.rs:873 src/media.rs:134
+#: ../../../../system/athanor-controls/src/sal/audio.rs:554
+#: ../../../../system/athanor-controls/src/sal/audio.rs:875 src/media.rs:134
 msgid "Pause"
 msgstr "Pause"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:552 src/media.rs:80
+#: ../../../../system/athanor-controls/src/sal/audio.rs:554 src/media.rs:80
 msgid "Previous track"
 msgstr "Previous track"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:873 src/media.rs:86
+#: ../../../../system/athanor-controls/src/sal/audio.rs:875 src/media.rs:86
 #: src/media.rs:136
 msgid "Play"
 msgstr "Play"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:1809
+#: ../../../../system/athanor-controls/src/sal/audio.rs:1811
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:1056
 #: ../../../../system/athanor-controls/src/sal/network.rs:874
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
