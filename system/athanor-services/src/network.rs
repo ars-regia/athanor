@@ -638,6 +638,10 @@ async fn run(
         }
         let current = state(&nm.borrow().objects, &connections);
         if running.is_none() {
+            // Not while a command runs: it turns the radios one at a time.
+            if let Some(state) = &current {
+                airplane::seen(adapters, state.airplane);
+            }
             if let Some(command) = waiting.pop_front() {
                 let context = Context {
                     connection: connection.clone(),
@@ -732,14 +736,8 @@ async fn command_of(context: &Context, command: NetworkCommand) -> zbus::Result<
     match command {
         NetworkCommand::Wireless(on) => context.set_manager("WirelessEnabled", on).await,
         NetworkCommand::Airplane(on) => {
-            if on {
-                airplane::starting(&context.connection, &context.adapters).await;
-            }
             let wireless = context.set_manager("WirelessEnabled", !on).await;
             let wwan = context.set_manager("WwanEnabled", !on).await;
-            if on && wireless.is_ok() && wwan.is_ok() {
-                airplane::started(&context.adapters);
-            }
             let bluetooth = airplane::bluetooth(&context.connection, &context.adapters, on).await;
             wireless.and(wwan).and(bluetooth)
         }

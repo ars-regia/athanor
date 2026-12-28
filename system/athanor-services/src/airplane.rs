@@ -12,20 +12,22 @@ use zbus::names::BusName;
 use zbus::{Connection, Variant};
 
 use crate::mirror::TIMEOUT;
-use crate::network::{failure, no_answer, NM, NM_PATH};
+use crate::network::{failure, no_answer};
 use crate::props::{self, Objects, OBJECT_MANAGER, PROPERTIES};
 
 const BLUEZ: &str = "org.bluez";
 const ADAPTER: &str = "org.bluez.Adapter1";
 
 /// The adapters that airplane mode turned off, to turn on again when it ends: one that the
-/// person had off already stays off.
+/// person had off already stays off. What the person does with an adapter afterwards is not
+/// followed: one turned on and off by hand while airplane mode is on, or after an airplane mode
+/// that a radio refused, is still turned on at the end.
 #[derive(Default)]
 pub(crate) struct TurnedOff {
     adapters: BTreeSet<String>,
-    /// NetworkManager's two radios went off with them. Without it airplane mode never started,
-    /// and the next command is the same one asked again.
-    started: bool,
+    /// Airplane mode was seen on since they went off. Until then it has not started, as when a
+    /// radio refused, and it cannot have ended.
+    active: bool,
 }
 
 pub(crate) type Adapters = Arc<Mutex<TurnedOff>>;
@@ -34,34 +36,16 @@ fn turned_off(adapters: &Adapters) -> MutexGuard<'_, TurnedOff> {
     adapters.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Before airplane mode turns any radio off: forgets the adapters of an earlier airplane mode
-/// that ended another way, as when a program turned Wi-Fi on. NetworkManager itself is asked,
-/// because the model may not have heard yet of the command before this one; without its answer
-/// nothing is forgotten.
-pub(crate) async fn starting(connection: &Connection, adapters: &Adapters) {
-    if !turned_off(adapters).started {
-        return;
+/// Whether airplane mode is on, as the model sees it between its commands: once it has ended,
+/// whoever ended it, there is nothing left to turn on. An end that falls entirely within one
+/// long command of the model is not seen.
+pub(crate) fn seen(adapters: &Adapters, airplane: bool) {
+    let mut turned_off = turned_off(adapters);
+    if airplane {
+        turned_off.active = true;
+    } else if turned_off.active {
+        *turned_off = TurnedOff::default();
     }
-    let call = connection.call_method(Some(NM), NM_PATH, Some(PROPERTIES), "GetAll", &(NM,));
-    let manager = match no_answer(timeout(TIMEOUT, call).await) {
-        Ok(reply) => props::get_all(&reply),
-        Err(err) => {
-            tracing::warn!(error = %err, "whether airplane mode is on is not known");
-            None
-        }
-    };
-    let on = |property: &str| {
-        let manager = manager.as_ref();
-        manager.and_then(|manager| props::get_bool(manager, property)) == Some(true)
-    };
-    if on("WirelessEnabled") || on("WwanEnabled") {
-        *turned_off(adapters) = TurnedOff::default();
-    }
-}
-
-/// NetworkManager's two radios are off: airplane mode has started.
-pub(crate) fn started(adapters: &Adapters) {
-    turned_off(adapters).started = true;
 }
 
 /// Turns the adapters off as airplane mode starts, and those of `adapters` on as it ends. Each is
@@ -73,16 +57,17 @@ pub(crate) async fn bluetooth(
     adapters: &Adapters,
     airplane: bool,
 ) -> zbus::Result<()> {
-    let to_restore = if airplane {
-        BTreeSet::new()
-    } else {
-        std::mem::take(&mut *turned_off(adapters)).adapters
-    };
-    if !airplane && to_restore.is_empty() {
+    if !airplane && turned_off(adapters).adapters.is_empty() {
         return Ok(());
     }
     let Some((owner, objects)) = no_answer(timeout(TIMEOUT, bluez(connection)).await)? else {
         return Ok(());
+    };
+    // Taken once BlueZ has answered: a bus that closed before leaves them for the next command.
+    let to_restore = if airplane {
+        BTreeSet::new()
+    } else {
+        std::mem::take(&mut *turned_off(adapters)).adapters
     };
     let mut outcome = Ok(());
     for (path, interfaces) in &objects {
@@ -164,6 +149,9 @@ mod tests {
         powered: [bool; 2],
         /// The property whose writes are refused.
         refuse: Option<&'static str>,
+        /// The next write of `WirelessEnabled` says that it was asked, waits for the release and
+        /// fails.
+        hold: Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
     }
 
     impl Radios {
@@ -224,7 +212,13 @@ mod tests {
             self.0.lock().unwrap().enabled(WIFI)
         }
         #[zbus(property)]
-        fn set_wireless_enabled(&mut self, on: bool) -> zbus::fdo::Result<()> {
+        async fn set_wireless_enabled(&mut self, on: bool) -> zbus::fdo::Result<()> {
+            let hold = self.0.lock().unwrap().hold.take();
+            if let Some((asked, released)) = hold {
+                asked.send(()).expect("the test waits for it");
+                released.await.expect("the test releases it");
+                return Err(zbus::fdo::Error::Failed("held".into()));
+            }
             let mut radios = self.0.lock().unwrap();
             radios.refused("WirelessEnabled")?;
             radios.tell(WIFI, on);
@@ -287,6 +281,7 @@ mod tests {
             wanted: [true; 2],
             powered: [true, false],
             refuse: None,
+            hold: None,
         }));
         let nm = bus
             .builder()
@@ -354,6 +349,16 @@ mod tests {
                 .expect("answered");
         }
 
+        /// The model's connection closes, and the model has noticed.
+        async fn cut(&mut self) {
+            testbus::cut(&self.buses, Bus::System).await;
+            let gone = self.states.wait_for(Option::is_none);
+            tokio::time::timeout(testbus::WAIT, gone)
+                .await
+                .expect("hidden in time")
+                .expect("the model is running");
+        }
+
         /// The control center's tile, and what NetworkManager says of it.
         async fn tile(&self, on: bool) {
             self.radios.lock().unwrap().tile(on);
@@ -405,12 +410,7 @@ mod tests {
         let mut rig = rig(true).await;
         rig.switch(true).await;
         rig.switch(true).await;
-        testbus::cut(&rig.buses, Bus::System).await;
-        let gone = rig.states.wait_for(Option::is_none);
-        tokio::time::timeout(testbus::WAIT, gone)
-            .await
-            .expect("hidden in time")
-            .expect("the model is running");
+        rig.cut().await;
         rig.state(|state| state.airplane).await;
         rig.switch(false).await;
         assert_eq!(rig.powered(), [true, false]);
@@ -434,6 +434,41 @@ mod tests {
         rig.switch(true).await;
         rig.switch(false).await;
         assert_eq!(rig.powered(), [false; 2]);
+    }
+
+    /// The same, when the person turns Wi-Fi off by itself: mobile broadband stayed off, so the
+    /// switch shows airplane mode again without a command for it.
+    #[tokio::test(flavor = "current_thread")]
+    async fn airplane_mode_that_came_back_by_itself_has_nothing_to_put_back() {
+        let mut rig = rig(true).await;
+        rig.switch(true).await;
+        rig.commands.send(NetworkCommand::Wireless(true)).unwrap();
+        rig.state(|state| !state.airplane).await;
+        rig.commands.send(NetworkCommand::Wireless(false)).unwrap();
+        rig.state(|state| state.airplane).await;
+        rig.switch(false).await;
+        assert_eq!(rig.working(), [true, true, false]);
+    }
+
+    /// The bus closes before NetworkManager answers: airplane mode is still on, and the next
+    /// command puts the adapter back.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_bus_that_closes_as_airplane_mode_ends_keeps_what_to_put_back() {
+        let mut rig = rig(true).await;
+        rig.switch(true).await;
+        let (asked, was_asked) = oneshot::channel();
+        let (release, released) = oneshot::channel();
+        rig.radios.lock().unwrap().hold = Some((asked, released));
+        rig.commands.send(NetworkCommand::Airplane(false)).unwrap();
+        tokio::time::timeout(testbus::WAIT, was_asked)
+            .await
+            .expect("asked in time")
+            .expect("NetworkManager is running");
+        rig.cut().await;
+        release.send(()).expect("the write is still held");
+        rig.state(|state| state.airplane).await;
+        rig.switch(false).await;
+        assert_eq!(rig.powered(), [true, false]);
     }
 
     /// Wi-Fi refuses, and the person asks again: the same airplane mode, whose adapter is put
