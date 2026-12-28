@@ -1,4 +1,4 @@
-"""Unit tests of what start_e2e.py and restart_e2e.py do when the bus tells them nothing
+"""Unit tests of start_e2e.py and restart_e2e.py
 (python3 -B -m unittest discover -s forge/test/shell/tests -v)."""
 
 import contextlib

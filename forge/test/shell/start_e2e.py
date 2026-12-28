@@ -10,8 +10,8 @@ fails.
 - As athanor-<program>.service, which the compositor's allow-list names: it is ready within 5 s,
   owns its name, asked for a layer and still runs, and the screen is as before.
 - As rig-<program>-ungranted.service, a unit with no line of the allow-list: it exits with an error
-  within 15 s, it never said that it was ready and never owned its name, and its log names the
-  permission it lacks.
+  within 15 s and never owned its name, its log names the permission it lacks and, where its unit
+  is Type=notify, it never said that it was ready.
 - Under sway with no output, since athanor-sulphur's headless backend always has one: it is ready
   within 5 s all the same, and asks for its layer once an output is there.
 - The OSD with no output still answers who asks it something: a power-off counts down unseen and is
