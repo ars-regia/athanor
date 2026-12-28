@@ -141,7 +141,11 @@ impl Store {
                 tracing::error!(error = %err, "the favourites were not changed");
                 self.failure.set(Some(match favorites::read(file) {
                     Ok(_) => Failure::Write,
-                    Err(_) => Failure::Read,
+                    Err(_) => {
+                        // As `reload` finds it: its next read does not tell this failure again.
+                        self.state.replace(State::Unavailable);
+                        Failure::Read
+                    }
                 }));
                 false
             }
@@ -320,6 +324,15 @@ mod tests {
         fs::write(&file, BROKEN).expect("break");
         store.reload();
         assert_eq!(store.take_failure(), Some(Failure::Read), "while running");
+
+        // Broken, and changed before the store has read it again.
+        favorites::save(&file, &ids(&[A])).expect("fix");
+        store.reload();
+        fs::write(&file, BROKEN).expect("break");
+        assert!(!store.change(|list| favorites::pinned(list, B)));
+        assert_eq!(store.take_failure(), Some(Failure::Read), "at a change");
+        store.reload();
+        assert_eq!(store.take_failure(), None, "told at the change");
     }
 
     #[test]
