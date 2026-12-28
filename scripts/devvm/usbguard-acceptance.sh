@@ -99,6 +99,7 @@ STAGE=
 PLUGGED=() # QEMU ids of the devices this run attached
 STARTED=() # transient units of the user manager this run started
 PLUGS=0
+WAS_LOCKED= # set when the session was locked before this run: the exit trap does not unlock it
 declare -A AT # the QEMU id of each plugged stick, by serial
 
 fail() { die "FAIL  $STAGE: $*"; }
@@ -792,7 +793,7 @@ stage_other() {
 # Each step runs; a failed one is reported and makes the run fail.
 cleanup() {
     local rc=0 id name
-    if [[ -n ${SESSION:-} ]] && locked; then guest_ssh loginctl unlock-session "$SESSION" || rc=1; fi
+    if [[ -n ${SESSION:-} && -z $WAS_LOCKED ]] && locked; then guest_ssh loginctl unlock-session "$SESSION" || rc=1; fi
     for id in "${PLUGGED[@]}"; do
         if attached "$id"; then monitor "device_del $id" > /dev/null || rc=1; fi
     done
@@ -834,6 +835,7 @@ if [[ ${STAGES[*]} != other && -z $SESSION ]]; then
     sign_in_user
     SESSION=$(user_session) || exit 1
 fi
+if [[ -n $SESSION ]] && locked; then WAS_LOCKED=1; fi
 for STAGE in "${STAGES[@]}"; do
     "stage_$STAGE"
 done
