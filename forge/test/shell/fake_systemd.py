@@ -299,6 +299,8 @@ class Manager:
             )
             return
         _program, argv, _ignore_failure = commands[0]
+        # As the manager does with `$$`; its expansion of `$NAME` is not modelled.
+        argv = [word.replace("$$", "$") for word in argv]
         environment = dict(os.environ)
         for pair in properties.get("Environment", []):
             key, _, value = pair.partition("=")

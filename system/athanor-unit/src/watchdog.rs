@@ -5,7 +5,9 @@
 //! proves nothing of another thread, so `athanor-idle` and the portal backend, whose GLib main
 //! loop runs on a thread of its own beside the Tokio thread that serves the bus, pass
 //! `spawn_with` a check that only an iteration of the GLib loop answers: a loop that never
-//! started, or that hangs, stops the pings.
+//! started, or that hangs, stops the pings. `athanor-lock` outlives the loss of its bus
+//! (doc_lock_and_prompts.md LP10), so it passes `spawn_check` a check of its own, which asks the
+//! bus while there is one.
 
 use std::convert::Infallible;
 use std::env;
@@ -36,6 +38,18 @@ where
     R: Future<Output = Result<(), E>> + Send + 'static,
     E: Display + Send + 'static,
 {
+    let connection = connection.clone();
+    spawn_check(move || both(roundtrip(connection.clone()), check()));
+}
+
+/// As `spawn`, with `check` alone before each ping: for `athanor-lock`, which outlives its
+/// connection, and whose check calls `roundtrip` itself on the one it has.
+pub fn spawn_check<C, R, E>(check: C)
+where
+    C: FnMut() -> R + Send + 'static,
+    R: Future<Output = Result<(), E>> + Send + 'static,
+    E: Display + Send + 'static,
+{
     if env::var_os("WATCHDOG_USEC").is_none() {
         return;
     }
@@ -50,10 +64,7 @@ where
         tracing::warn!("WATCHDOG_USEC is set and NOTIFY_SOCKET is not: no WATCHDOG=1");
         return;
     };
-    let connection = connection.clone();
-    tokio::spawn(serve(period, socket, move || {
-        both(roundtrip(connection.clone()), check())
-    }));
+    tokio::spawn(serve(period, socket, check));
     tracing::info!(
         ?period,
         "the manager's watchdog is pinged after each roundtrip on the bus"
@@ -62,7 +73,7 @@ where
 
 /// One call to the bus itself, not to another service, so that a peer that is down cannot make
 /// a healthy daemon fail (SN6).
-async fn roundtrip(connection: zbus::Connection) -> zbus::Result<()> {
+pub async fn roundtrip(connection: zbus::Connection) -> zbus::Result<()> {
     connection
         .call_method(
             Some("org.freedesktop.DBus"),

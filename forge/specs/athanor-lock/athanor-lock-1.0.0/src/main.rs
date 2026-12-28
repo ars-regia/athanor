@@ -5,7 +5,8 @@
 //! logind's `Lock` and before sleep, reading the user's variant again at each lock (LP14), and
 //! unlocks it through `athanor-unlockd` or on logind's `Unlock` (`athanor_lock::screen`). It ends
 //! non-zero on logind's fatal events, so the unit's restart brings it back, and locks again at
-//! start while the session's `LockedHint` is set (LP10). It tells systemd it is ready once it can
+//! start while the session's `LockedHint` is set; the loss of a bus does not end it, and at the
+//! return of the system bus it locks (LP10). It tells systemd it is ready once it can
 //! lock: its session found, the sleep inhibitor held and the session lock offered
 //! (`Screen::report`; doc_session.md, SN4).
 
@@ -17,6 +18,7 @@ use athanor_lock::account::Account;
 use athanor_lock::aids::Aids;
 use athanor_lock::card::Face;
 use athanor_lock::confine::confine;
+use athanor_lock::end;
 use athanor_lock::group::Group;
 use athanor_lock::logind::{self, Report};
 use athanor_lock::screen::{Compositor, Screen};
@@ -49,6 +51,8 @@ fn main() -> ExitCode {
         );
         return ExitCode::FAILURE;
     }
+    // After the confinement, which GIO's threads inherit, and before GSettings uses GIO.
+    end::decided_by_the_lock();
     // What the lock shows of its user: the variant, from `color-scheme` and `high-contrast`
     // alone, never the accent, read here and again at each lock (LP14, amended 2026-12-12), and
     // the name from the passwd entry, read once (LP6). After the confinement, which leaves reads
@@ -187,6 +191,10 @@ impl Application for Lock {
             athanor_sal::Event::Toggled(widget) => {
                 self.screen
                     .toggled(&mut Sal(shell, &mut self.group), surface, widget);
+            }
+            athanor_sal::Event::Edited(widget) => {
+                self.screen
+                    .edited(&mut Sal(shell, &mut self.group), surface, widget);
             }
             athanor_sal::Event::Resized { .. } => {
                 self.screen
