@@ -529,9 +529,17 @@ impl Keyboard {
         let row = (identity(listed), listed.keys().to_owned());
         match self.reassign(listed, shortcut) {
             Ok(written) => {
-                let held = self.rows.iter_mut().find(|held| **held == row);
-                if let (Some(keys), Some(held)) = (written, held) {
-                    held.1 = keys;
+                if let Some(keys) = written {
+                    // A removed binding of the action may still hold the new keys: the two
+                    // entries swap, so that none is there twice.
+                    let taken = (row.0.clone(), keys.clone());
+                    for held in &mut self.rows {
+                        if *held == row {
+                            held.1.clone_from(&keys);
+                        } else if *held == taken {
+                            held.1.clone_from(&row.1);
+                        }
+                    }
                 }
                 self.bound.saved();
             }
@@ -936,5 +944,49 @@ pub(crate) mod tests {
             assert_eq!(harness.ui.focus(), now, "capture: {capture}");
         }
         let _removed = std::fs::remove_dir_all(&dir);
+    }
+
+    // Three bindings close the window: Super+q is removed, and its keys, free again, are given
+    // to Alt+F4.
+    #[test]
+    fn a_binding_given_a_removed_ones_keys_keeps_the_focus() {
+        for capture in [true, false] {
+            let dir = std::env::temp_dir().join(format!(
+                "athanor-settings-keys-back-{}-{capture}",
+                std::process::id()
+            ));
+            let _stale = std::fs::remove_dir_all(&dir);
+            let mut page = Keyboard::new(None);
+            page.store = Ok(Store::at(dir.clone()));
+            let mut harness = Harness::new();
+            harness.draw(&mut page);
+            let row = |page: &Keyboard, keys: &str| {
+                page.listing
+                    .iter()
+                    .position(|listed| Combo::from_keys(listed.keys()) == Combo::from_keys(keys))
+                    .expect("the row")
+            };
+            let control = |at| match capture {
+                true => Control::Capture(at),
+                false => Control::RemoveShortcut(at),
+            };
+            let mut third = page.listing[row(&page, "Alt+F4")].binding.clone();
+            third.insert("keys".to_owned(), Value::String("Super+Ctrl+m".to_owned()));
+            shortcuts::bind(page.store.as_ref().expect("the store"), &third).expect("bound");
+            harness.draw(&mut page);
+            let at = row(&page, "Super+q");
+            page.remove(&harness.ctx(), at);
+            assert_eq!(page.refusal(), None, "Super+q is removed");
+            harness.draw(&mut page);
+            let at = row(&page, "Alt+F4");
+            let focused = page.bound.widget(control(at)).expect("the row's control");
+            harness.ui.set_focus(Some(focused));
+            page.assign(&harness.ctx(), at, &shortcut_of("Super+q"));
+            assert_eq!(page.refusal(), None, "Super+q is free");
+            harness.draw(&mut page);
+            let now = page.bound.widget(control(row(&page, "Super+q")));
+            assert_eq!(harness.ui.focus(), now, "capture: {capture}");
+            let _removed = std::fs::remove_dir_all(&dir);
+        }
     }
 }
