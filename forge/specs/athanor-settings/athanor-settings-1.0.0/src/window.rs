@@ -1414,7 +1414,9 @@ mod tests {
             ("mouse", Box::new(pages::mouse::tests::page("large-mouse"))),
             (
                 "keyboard",
-                Box::new(pages::keyboard::tests::page_on("large-keyboard")),
+                Box::new(pages::keyboard::tests::LongLayouts(
+                    pages::keyboard::tests::page_on("large-keyboard"),
+                )),
             ),
         ];
         on_context(|context| {

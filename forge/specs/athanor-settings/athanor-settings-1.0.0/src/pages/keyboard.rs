@@ -267,7 +267,8 @@ impl Keyboard {
             let title = tr("Layout {}").replacen("{}", &at.saturating_add(1).to_string(), 1);
             let note = self.bound.note(Control::Layout(at), String::new());
             let frame = row::row_frame(ui, group, ctx.look, &title, Some(&note));
-            let controls = Self::controls_cell(ctx, ui, frame, many);
+            let cell = row::drop_down_cell(ui, ctx.look, frame, &texts);
+            let controls = Self::controls_cell(ctx, ui, cell, many);
             let drop = ui.drop_down(controls, &title, &texts, chosen.unwrap_or_default());
             ui.set_fill(drop, true);
             self.bound.push(drop, Control::Layout(at));
@@ -881,6 +882,43 @@ pub(crate) mod tests {
         let mut page = Keyboard::new(None);
         page.store = Ok(Store::at(dir));
         page
+    }
+
+    /// The page with the layouts of a user who chose `evdev.xml`'s longest, alone and beside
+    /// another: the store the page reads them from is the session's, not a test's.
+    pub(crate) struct LongLayouts(pub Keyboard);
+
+    impl Page for LongLayouts {
+        fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
+            let long = "Portuguese (Brazil, IBM/Lenovo ThinkPad, no dead keys)";
+            self.0.offered = Some(vec![AvailableLayout {
+                name: "br".into(),
+                description: long.into(),
+                variants: Vec::new(),
+            }]);
+            self.0.draw(ctx, ui, column);
+            let view = ui.widget(column).children[1];
+            let body = ui.widget(view).children[0];
+            let layout = Layout {
+                layout: "br".into(),
+                variant: String::new(),
+            };
+            for count in [1, 2] {
+                let xkb = XkbLayouts {
+                    layouts: vec![layout.clone(); count],
+                    ..XkbLayouts::default()
+                };
+                self.0.layouts(ctx, ui, body, &xkb);
+            }
+        }
+
+        fn refusal(&mut self) -> Option<String> {
+            self.0.refusal()
+        }
+
+        fn leave(&mut self) {
+            self.0.leave();
+        }
     }
 
     #[test]
