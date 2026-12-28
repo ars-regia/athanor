@@ -328,12 +328,12 @@ def dock_granted():
             until(start.ready, 5),
             (start.said, start.log()[-2000:]),
         )
-        expect(
-            f"{case}: it asked for the probe of its permission and still runs",
-            PROBE in start.log() and start.process.poll() is None,
-            start.process.poll(),
-        )
-        if not drawn:
+        if drawn:
+            # The control: the pictures below would show a dock.
+            expect(
+                f"{case}: it is on the screen", until(lambda: picture() != before, 5)
+            )
+        else:
             shown = picture()
             # As in `granted`, it may draw a moment later.
             time.sleep(1)
@@ -343,6 +343,11 @@ def dock_granted():
                 shown == before and later == before,
                 f"unchanged when ready: {shown == before}, 1 s later: {later == before}",
             )
+        expect(
+            f"{case}: it asked for the probe of its permission and still runs",
+            PROBE in start.log() and start.process.poll() is None,
+            start.process.poll(),
+        )
         start.close()
 
 
