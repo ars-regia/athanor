@@ -4,7 +4,7 @@
 //! center's tile does not come here: it has the kernel block every radio (`/dev/rfkill`).
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tokio::time::timeout;
 use zbus::fdo::{self, DBusProxy};
@@ -12,7 +12,7 @@ use zbus::names::BusName;
 use zbus::{Connection, Variant};
 
 use crate::mirror::TIMEOUT;
-use crate::network::{failure, no_answer};
+use crate::network::{failure, no_answer, NM, NM_PATH};
 use crate::props::{self, Objects, OBJECT_MANAGER, PROPERTIES};
 
 const BLUEZ: &str = "org.bluez";
@@ -20,11 +20,54 @@ const ADAPTER: &str = "org.bluez.Adapter1";
 
 /// The adapters that airplane mode turned off, to turn on again when it ends: one that the
 /// person had off already stays off.
-pub(crate) type Adapters = Arc<Mutex<BTreeSet<String>>>;
+#[derive(Default)]
+pub(crate) struct TurnedOff {
+    adapters: BTreeSet<String>,
+    /// NetworkManager's two radios went off with them. Without it airplane mode never started,
+    /// and the next command is the same one asked again.
+    started: bool,
+}
+
+pub(crate) type Adapters = Arc<Mutex<TurnedOff>>;
+
+fn turned_off(adapters: &Adapters) -> MutexGuard<'_, TurnedOff> {
+    adapters.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Before airplane mode turns any radio off: forgets the adapters of an earlier airplane mode
+/// that ended another way, as when a program turned Wi-Fi on. NetworkManager itself is asked,
+/// because the model may not have heard yet of the command before this one; without its answer
+/// nothing is forgotten.
+pub(crate) async fn starting(connection: &Connection, adapters: &Adapters) {
+    if !turned_off(adapters).started {
+        return;
+    }
+    let call = connection.call_method(Some(NM), NM_PATH, Some(PROPERTIES), "GetAll", &(NM,));
+    let manager = match no_answer(timeout(TIMEOUT, call).await) {
+        Ok(reply) => props::get_all(&reply),
+        Err(err) => {
+            tracing::warn!(error = %err, "whether airplane mode is on is not known");
+            None
+        }
+    };
+    let on = |property: &str| {
+        let manager = manager.as_ref();
+        manager.and_then(|manager| props::get_bool(manager, property)) == Some(true)
+    };
+    if on("WirelessEnabled") || on("WwanEnabled") {
+        *turned_off(adapters) = TurnedOff::default();
+    }
+}
+
+/// NetworkManager's two radios are off: airplane mode has started.
+pub(crate) fn started(adapters: &Adapters) {
+    turned_off(adapters).started = true;
+}
 
 /// Turns the adapters off as airplane mode starts, and those of `adapters` on as it ends. Each is
 /// asked whatever the others answer, and the first failure is returned. A computer whose BlueZ
-/// is not running has no adapter to turn off.
+/// is not running has no adapter to turn off. An adapter that BlueZ does not turn on as airplane
+/// mode ends is not asked again: the failure is said, and the person turns it on.
 pub(crate) async fn bluetooth(
     connection: &Connection,
     adapters: &Adapters,
@@ -33,7 +76,7 @@ pub(crate) async fn bluetooth(
     let to_restore = if airplane {
         BTreeSet::new()
     } else {
-        std::mem::take(&mut *adapters.lock().unwrap_or_else(PoisonError::into_inner))
+        std::mem::take(&mut *turned_off(adapters)).adapters
     };
     if !airplane && to_restore.is_empty() {
         return Ok(());
@@ -60,8 +103,7 @@ pub(crate) async fn bluetooth(
         let result = no_answer(timeout(TIMEOUT, call).await).map(|_| ());
         // An adapter that has not answered yet may still turn off.
         if airplane && !matches!(result, Err(zbus::Error::MethodError(..))) {
-            let mut adapters = adapters.lock().unwrap_or_else(PoisonError::into_inner);
-            adapters.insert(path.clone());
+            turned_off(adapters).adapters.insert(path.clone());
         }
         if let Err(err) = &result {
             tracing::warn!(error = %err, path, "a Bluetooth adapter stays as it was");
@@ -378,6 +420,35 @@ mod tests {
         rig.switch(true).await;
         rig.switch(false).await;
         assert_eq!(rig.powered(), [false; 2]);
+    }
+
+    /// Airplane mode ends too when a program turns Wi-Fi on: what the person did with Bluetooth
+    /// since then stands the next time.
+    #[tokio::test(flavor = "current_thread")]
+    async fn airplane_mode_left_another_way_leaves_nothing_to_put_back() {
+        let mut rig = rig(true).await;
+        rig.switch(true).await;
+        rig.commands.send(NetworkCommand::Wireless(true)).unwrap();
+        rig.state(|state| !state.airplane).await;
+        assert_eq!(rig.powered(), [false; 2], "the person leaves it off");
+        rig.switch(true).await;
+        rig.switch(false).await;
+        assert_eq!(rig.powered(), [false; 2]);
+    }
+
+    /// Wi-Fi refuses, and the person asks again: the same airplane mode, whose adapter is put
+    /// back.
+    #[tokio::test(flavor = "current_thread")]
+    async fn airplane_mode_asked_again_after_a_refusal_keeps_what_to_put_back() {
+        let mut rig = rig(true).await;
+        rig.radios.lock().unwrap().refuse = Some("WirelessEnabled");
+        rig.switch(true).await;
+        rig.state(|state| state.refused == 1).await;
+        rig.radios.lock().unwrap().refuse = None;
+        rig.switch(true).await;
+        assert_eq!(rig.working(), [false; 3]);
+        rig.switch(false).await;
+        assert_eq!(rig.powered(), [true, false]);
     }
 
     #[tokio::test(flavor = "current_thread")]

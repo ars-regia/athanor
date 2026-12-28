@@ -732,8 +732,14 @@ async fn command_of(context: &Context, command: NetworkCommand) -> zbus::Result<
     match command {
         NetworkCommand::Wireless(on) => context.set_manager("WirelessEnabled", on).await,
         NetworkCommand::Airplane(on) => {
+            if on {
+                airplane::starting(&context.connection, &context.adapters).await;
+            }
             let wireless = context.set_manager("WirelessEnabled", !on).await;
             let wwan = context.set_manager("WwanEnabled", !on).await;
+            if on && wireless.is_ok() && wwan.is_ok() {
+                airplane::started(&context.adapters);
+            }
             let bluetooth = airplane::bluetooth(&context.connection, &context.adapters, on).await;
             wireless.and(wwan).and(bluetooth)
         }
