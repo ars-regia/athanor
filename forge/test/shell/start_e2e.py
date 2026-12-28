@@ -495,6 +495,7 @@ def dock_in_use():
         expect("dock: it shows its pinned application", False, start.log()[-2000:])
         start.close()
         server.terminate()
+        server.wait(timeout=10)
         return
 
     # The focus while an icon appears before its own: a place in the row would give Rig One.
@@ -697,6 +698,10 @@ def dock_in_use():
 
 
 def dock():
+    if not Path("/out/bin/athanor-sal-pointer").exists():
+        sys.exit(
+            "start_e2e.py: the dock's scene needs athanor-sal-pointer: run rig.sh build-toolkit-bins first"
+        )
     dock_granted()
     dock_refused("without the permission", "rig-dock-ungranted.service", REFUSED)
     dock_refused(
