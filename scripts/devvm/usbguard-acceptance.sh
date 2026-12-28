@@ -14,7 +14,8 @@
 # .scratch/usbguard-acceptance/; look at them. With nobody signed in, the run first signs the
 # VM's user in at the greeter, as `other` signs its account in, and fails if no session
 # appears. The exit trap
-# unplugs every device the run added and removes every rule naming its sticks.
+# unplugs every device the run added, removes every rule naming its sticks, and unlocks the
+# session, without its password, unless it was locked before the run.
 #
 #   image      5: usbguard and usbguard-dbus of one version-release; the preset's wants link
 #              and the dbus-org.usbguard.service alias; the drop-in in `systemctl cat`;
@@ -40,8 +41,9 @@
 #   lockedreplug a usb-kbd and the usb-hub it is on, allowed before the lock, are allowed again
 #              each time they come back while it is locked, by no rule; a mouse on that hub and
 #              a hub without a keyboard, allowed before the lock, stay blocked when they come
-#              back, and so do another keyboard, on the port of the first one too, and the first
-#              one on another port, or once root blocks it where it is
+#              back, and so do another keyboard, on the port of the first one too, the first one on
+#              another port, or once root blocks it where it is, a mouse with its serial number
+#              on its port, and a keyboard allowed and unplugged before the lock
 #   hub        10: the permanent rule behind a QEMU usb-hub (recorded)
 #   exposure   13, S6 (f): the measured exposure of usbguard-dbus.service, printed as MEASURED
 #              and failed above the 2.0 target; CapBnd zero and NoNewPrivs 1. The drop-in holds
@@ -485,7 +487,7 @@ comes_back() {
 }
 policy_service() { guest_ssh systemctl show -p MainPID --value athanor-usbguard-policy.service; }
 stage_lockedreplug() {
-    local hub kbd mouse empty other before turn serial id service
+    local hub kbd mouse empty other left before turn serial id service
     [[ -n $SESSION ]] || fail "no graphical session"
     unlocked || fail "the session is locked before the stage"
     for serial in "$SERIAL" "$SERIAL_LOCKED"; do
@@ -508,6 +510,13 @@ stage_lockedreplug() {
     for serial in "${SERIAL}M7" "${SERIAL}H8"; do
         wait_until 20 allowed "$serial" || fail "added unlocked, $serial is not allowed: $(device_line "$serial")"
     done
+    # Allowed, then gone before the lock: not a keyboard the lock found connected.
+    add_input usb-kbd "${SERIAL}K6" 4.2
+    left=$ADDED
+    wait_until 20 allowed "${SERIAL}K6" || fail "added unlocked, the second keyboard is not allowed: $(device_line "${SERIAL}K6")"
+    sleep 5
+    unplug_id "$left"
+    wait_until 20 gone "${SERIAL}K6" || fail "unplugged, the second keyboard is still listed: $(device_line "${SERIAL}K6")"
     evidence "before the lock: $(device_line "${SERIAL}K7")"
     guest_ssh loginctl lock-session "$SESSION"
     wait_until 15 locked || fail "no lock 15 s after loginctl lock-session"
@@ -532,6 +541,12 @@ stage_lockedreplug() {
     kbd=$ADDED
     comes_back "${SERIAL}K7" "back on its hub"
     evidence "after the hub: $(device_line "${SERIAL}K7")"
+    add_input usb-kbd "${SERIAL}K6" 4.2
+    left=$ADDED
+    wait_until 20 blocked "${SERIAL}K6" || fail "unplugged before the lock, the keyboard is not blocked: $(device_line "${SERIAL}K6")"
+    sleep 10
+    blocked "${SERIAL}K6" || fail "unplugged before the lock, the keyboard did not stay blocked: $(device_line "${SERIAL}K6")"
+    unplug_id "$left"
     add_input usb-kbd "${SERIAL}K8" 4.2
     other=$ADDED
     wait_until 20 blocked "${SERIAL}K8" || fail "another keyboard on the hub is not blocked: $(device_line "${SERIAL}K8")"
@@ -561,9 +576,16 @@ stage_lockedreplug() {
     for serial in "${SERIAL}K7" "${SERIAL}K9"; do
         blocked "$serial" || fail "with another port or serial, $serial did not stay blocked: $(device_line "$serial")"
     done
-    # The service still has its list: the devices above stayed blocked for what they are.
     for id in "$kbd" "$other"; do unplug_id "$id"; done
     wait_until 20 gone "${SERIAL}K7" || fail "unplugged, the keyboard is still listed: $(device_line "${SERIAL}K7")"
+    add_input usb-mouse "${SERIAL}K7" 4.1
+    other=$ADDED
+    wait_until 20 blocked "${SERIAL}K7" || fail "a mouse with the keyboard's serial is not blocked: $(device_line "${SERIAL}K7")"
+    sleep 10
+    blocked "${SERIAL}K7" || fail "a mouse with the keyboard's serial did not stay blocked: $(device_line "${SERIAL}K7")"
+    # The service still has its list: the devices above stayed blocked for what they are.
+    unplug_id "$other"
+    wait_until 20 gone "${SERIAL}K7" || fail "unplugged, the mouse is still listed: $(device_line "${SERIAL}K7")"
     add_input usb-kbd "${SERIAL}K7" 4.1
     kbd=$ADDED
     comes_back "${SERIAL}K7" "back on its own port"
@@ -793,7 +815,12 @@ stage_other() {
 # Each step runs; a failed one is reported and makes the run fail.
 cleanup() {
     local rc=0 id name
-    if [[ -n ${SESSION:-} && -z $WAS_LOCKED ]] && locked; then guest_ssh loginctl unlock-session "$SESSION" || rc=1; fi
+    if [[ -n ${SESSION:-} && -z $WAS_LOCKED ]] && ! unlocked; then
+        if ! guest_ssh loginctl unlock-session "$SESSION" || ! wait_until 15 unlocked; then
+            echo "FAIL  cleanup: the session is not unlocked" >&2
+            rc=1
+        fi
+    fi
     for id in "${PLUGGED[@]}"; do
         if attached "$id"; then monitor "device_del $id" > /dev/null || rc=1; fi
     done
