@@ -474,12 +474,18 @@ impl Service {
         let id = notice.id;
         let visible = self.popups.borrow().visible();
         self.drawn.borrow_mut().retain(|id| visible.contains(id));
+        // shortcut: a text that differs only in its digits is a progress, not read at each step;
+        // read the `value` hint instead once athanor-shelld passes it on.
+        let words = |of: &Notice| {
+            let text = format!("{}\n{}", title(of), of.body);
+            text.replace(|c: char| c.is_ascii_digit(), "")
+        };
         let changed = self.drawn.borrow().contains(&id)
             && self
                 .held
                 .borrow()
                 .get(id)
-                .is_some_and(|old| (title(old), &old.body) != (title(&notice), &notice.body));
+                .is_some_and(|old| words(old) != words(&notice));
         if changed {
             let text = format!("{}\n{}", title(&notice), notice.body);
             let mut replaced = self.replaced.borrow_mut();
@@ -2099,14 +2105,15 @@ mod tests {
                 };
                 assert_eq!(read("40%"), None, "a new popup is read as it appears");
                 assert_eq!(read("40%"), None, "the same text");
-                assert_eq!(read("41%").as_deref(), Some("A message\n41%"));
-                assert_eq!(read("41%"), None, "once");
+                assert_eq!(read("41%"), None, "a progress would be read at each step");
+                assert_eq!(read("Copied").as_deref(), Some("A message\nCopied"));
+                assert_eq!(read("Copied"), None, "once");
 
                 // Replaced before its popup was drawn, it is read as the popup appears.
                 service.popups.borrow_mut().clear();
-                service.arrived(shown("42%"));
-                assert_eq!(read("43%"), None, "a popup not drawn yet");
-                assert_eq!(read("44%").as_deref(), Some("A message\n44%"));
+                service.arrived(shown("One"));
+                assert_eq!(read("Two"), None, "a popup not drawn yet");
+                assert_eq!(read("Three").as_deref(), Some("A message\nThree"));
             });
         });
     }
