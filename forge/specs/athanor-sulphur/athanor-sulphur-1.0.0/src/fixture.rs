@@ -14778,6 +14778,8 @@ mod positions;
 #[cfg(test)]
 mod active_output;
 #[cfg(test)]
+mod menu_after_grab;
+#[cfg(test)]
 mod popup_grab;
 
 // LP11: a request for the password that comes back after the unlock.

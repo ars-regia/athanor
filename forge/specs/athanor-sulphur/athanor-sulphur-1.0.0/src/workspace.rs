@@ -688,6 +688,14 @@ impl State {
                 tracing::warn!(?error, "a popup could not be dismissed");
             }
         }
+        // The last popup grab may be of another root, whose popups stay open.
+        let grabbed = self
+            .popup_grab
+            .as_ref()
+            .and_then(|grab| grab.keyboard_grab_start_data().focus.as_ref());
+        if grabbed == Some(&root) {
+            self.close_grabbed_popups();
+        }
         if let Some(keyboard) = self.seat.get_keyboard() {
             let rooted =
                 keyboard.with_grab(|_, grab| grab.start_data().focus.as_ref() == Some(&root));

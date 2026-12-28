@@ -1,0 +1,480 @@
+//! A window's menu opened after the compositor took the keyboard from another client's open menu:
+//! at Super+Escape with no lock after it, at a lock, at a surface that takes the keyboard
+//! exclusively, and as its window is minimised. The first menu ends there, whatever its client
+//! does, and the second opens.
+
+use super::*;
+use wayland_client::backend::protocol::ProtocolError;
+
+/// What takes the keyboard from the first menu.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Taken {
+    /// Super+Escape, with no lock client to take the lock.
+    Escape,
+    /// A lock with no key, as at logind's Lock, then the unlock.
+    Lock,
+    /// A surface on the overlay layer that takes the keyboard exclusively, then closes.
+    Exclusive,
+    /// The first menu's window minimised.
+    Minimised,
+}
+
+impl Taken {
+    const ALL: [Self; 4] = [Self::Escape, Self::Lock, Self::Exclusive, Self::Minimised];
+}
+
+/// The first menu.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum First {
+    /// Its client closes it before the second opens, which is the control.
+    Closed,
+    /// Its client keeps it.
+    Open,
+    /// It has a menu of its own, which has the keyboard; its client keeps both.
+    Nested,
+    /// It suspends an input method's keyboard grab; its client keeps it.
+    OverInputMethod,
+    /// An input method asks for the keyboard while it is open; its client keeps it.
+    UnderInputMethod,
+}
+
+/// A popup's xdg_popup, xdg_surface and surface, on the client's side.
+type Popup = (
+    xdg_popup::XdgPopup,
+    xdg_surface::XdgSurface,
+    wl_surface::WlSurface,
+);
+
+/// Whether a menu has the keyboard.
+fn menu_has_keyboard(run: &Running) -> bool {
+    use smithay::desktop::PopupKeyboardGrab;
+    let keyboard = run.state.seat.get_keyboard().expect("a keyboard");
+    keyboard.with_grab(|_, grab| grab.is::<PopupKeyboardGrab<State>>()) == Some(true)
+}
+
+/// A client with a `wl_keyboard`, its window, and a menu of the window that has the keyboard.
+fn window_with_menu(run: &mut Running) -> (Local, WlSurface, Popup) {
+    *run.identity.lock().expect("identity") = (SH, BAR.1);
+    let mut client = Local::connect(run, None);
+    let seat: wl_seat::WlSeat = client.bind(1);
+    seat.get_keyboard(&client.queue.handle(), ());
+    let window = client.another(run, "first");
+    let server = client.server_window(run, &window.surface);
+    run.state.focus(&server);
+    let root = surface_of(&server);
+    let key = dock_key(run, &root);
+    let parent = PopupParent::Popup(&window.xdg);
+    let menu = open_popup(run, &mut client, parent, Some(key));
+    assert!(menu_has_keyboard(run), "the menu has the keyboard");
+    (client, root, menu)
+}
+
+/// A client granted the session lock, and the lock it asks for, in a request not sent yet.
+fn asked_lock(run: &mut Running) -> (Local, ext_session_lock_v1::ExtSessionLockV1) {
+    *run.identity.lock().expect("identity") = BAR;
+    *run.executable_file.lock().expect("file") = BAR_FILE;
+    let locker = Local::connect(run, None);
+    let locks: ext_session_lock_manager_v1::ExtSessionLockManagerV1 = locker.bind(1);
+    let lock = locks.lock(&locker.queue.handle(), ());
+    (locker, lock)
+}
+
+/// An exclusive surface on the overlay layer, mapped, of a client granted the layer shell.
+fn exclusive(
+    run: &mut Running,
+) -> (
+    Local,
+    zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+    wl_surface::WlSurface,
+) {
+    use zwlr_layer_surface_v1::KeyboardInteractivity;
+    let mut client = Local::control_center(run);
+    let compositor: wl_compositor::WlCompositor = client.bind(4);
+    let shell: zwlr_layer_shell_v1::ZwlrLayerShellV1 = client.bind(4);
+    let shm: wl_shm::WlShm = client.bind(1);
+    let qh = client.queue.handle();
+    let surface = compositor.create_surface(&qh, ());
+    let overlay = zwlr_layer_shell_v1::Layer::Overlay;
+    let layer = shell.get_layer_surface(&surface, None, overlay, "exclusive".into(), &qh, ());
+    layer.set_size(100, 100);
+    layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+    assert!(client.answer(run, &surface), "the surface is configured");
+    let (serial, _, _) = client.client.layer_configure.expect("a configure");
+    layer.ack_configure(serial);
+    let (buffer, _) = client.buffer(&shm, 100, 100, [0, 0, 0, 255]);
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    client.roundtrip(run);
+    (client, layer, surface)
+}
+
+/// Whether the last popup grab goes on.
+fn grab_goes_on(run: &Running) -> bool {
+    let grab = run.state.popup_grab.as_ref();
+    grab.is_some_and(|grab| !grab.has_ended())
+}
+
+/// Locks the session with no key, and unlocks it.
+fn lock_and_unlock(run: &mut Running) {
+    let (mut locker, lock) = asked_lock(run);
+    locker.pump(run, "the session is locked", |client, _| client.locked);
+    lock.unlock_and_destroy();
+    locker.roundtrip(run);
+    assert!(run.state.lock.is_none(), "unlocked");
+}
+
+/// How many popups of `root` are open.
+fn open_popups(root: &WlSurface) -> usize {
+    smithay::desktop::PopupManager::popups_for_surface(root).count()
+}
+
+/// A bar that never takes the keyboard, and its menu opened with a click, which has the pointer
+/// alone.
+fn bar_with_menu(run: &mut Running) -> (Local, WlSurface, Popup) {
+    use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity};
+    *run.identity.lock().expect("identity") = BAR;
+    let top = Anchor::Top | Anchor::Left | Anchor::Right;
+    let (mut bar, root, layer) = top_surface_on(run, "bar", top, KeyboardInteractivity::None, None);
+    press(run, Point::from((20.0, 10.0)));
+    release(run);
+    let (serial, _) = run.state.grab_serials.button.clone().expect("a press");
+    let menu = open_popup(run, &mut bar, PopupParent::Layer(&layer), Some(serial));
+    let pointer = run.state.seat.get_pointer().expect("a pointer");
+    assert!(pointer.is_grabbed(), "the menu has the pointer");
+    assert!(!menu_has_keyboard(run), "and not the keyboard");
+    (bar, root, menu)
+}
+
+/// Opens a menu of the window `parent` on `serial`: the protocol error that ends its client, if
+/// the compositor answers with one.
+fn menu(
+    run: &mut Running,
+    client: &mut Local,
+    parent: &xdg_surface::XdgSurface,
+    serial: smithay::utils::Serial,
+) -> Option<ProtocolError> {
+    let compositor: wl_compositor::WlCompositor = client.bind(4);
+    let wm_base: xdg_wm_base::XdgWmBase = client.bind(1);
+    let seat: wl_seat::WlSeat = client.bind(1);
+    let qh = client.queue.handle();
+    let positioner = wm_base.create_positioner(&qh, ());
+    positioner.set_size(40, 40);
+    positioner.set_anchor_rect(0, 0, 1, 1);
+    let surface = compositor.create_surface(&qh, ());
+    let xdg = wm_base.get_xdg_surface(&surface, &qh, ());
+    let popup = xdg.get_popup(Some(parent), &positioner, &qh, ());
+    popup.grab(&seat, serial.into());
+    client.client.configure = None;
+    surface.commit();
+    client.connection.flush().expect("flush");
+    let started = Instant::now();
+    loop {
+        if let Some(error) = client.connection.protocol_error() {
+            return Some(error);
+        }
+        if let Some(guard) = client.queue.prepare_read() {
+            drop(guard.read());
+        }
+        if client.connection.protocol_error().is_none() {
+            client
+                .queue
+                .dispatch_pending(&mut client.client)
+                .expect("client dispatch");
+        }
+        if client.client.configure.is_some() {
+            return None;
+        }
+        assert!(started.elapsed() < TIMEOUT, "neither a menu nor an error");
+        run.event_loop
+            .dispatch(Some(Duration::from_millis(5)), &mut run.state)
+            .expect("dispatch");
+        crate::after_dispatch(&mut run.state);
+    }
+}
+
+/// The menu `kind` open in one client, the keyboard `taken` from it, then a menu of another
+/// client's window opened with a key: the error the second client ends with.
+fn second_menu(taken: Taken, kind: First) -> Option<String> {
+    let mut run = Running::start(None);
+    let with_input_method = matches!(kind, First::OverInputMethod | First::UnderInputMethod);
+    let mut input_method = with_input_method.then(|| {
+        let mut client = Local::connect(&mut run, None);
+        let method = SimulatedInputMethod::new(&mut client, &mut run);
+        (client, method)
+    });
+    if let (First::OverInputMethod, Some((client, method))) = (kind, &mut input_method) {
+        method.grab_keyboard(client, &mut run);
+        assert!(run.state.input_method_grabbed(), "the input method's grab");
+    }
+    *run.identity.lock().expect("identity") = (SH, BAR.1);
+    let mut second = Local::connect(&mut run, None);
+    let keyboard: wl_seat::WlSeat = second.bind(1);
+    keyboard.get_keyboard(&second.queue.handle(), ());
+    let window = second.another(&mut run, "second");
+    let server = second.server_window(&run, &window.surface);
+
+    // At Super+Escape the first menu is of an exclusive surface, the only one it leaves.
+    let (mut first, root, first_menu) = if taken == Taken::Escape {
+        let (mut client, layer, _surface) = exclusive(&mut run);
+        let root = keyboard_focus(&run).expect("the exclusive surface");
+        let key = dock_key(&mut run, &root);
+        let parent = PopupParent::Layer(&layer);
+        let menu = open_popup(&mut run, &mut client, parent, Some(key));
+        (client, root, menu)
+    } else {
+        window_with_menu(&mut run)
+    };
+    if kind == First::Nested {
+        let outer = keyboard_focus(&run);
+        let key = dock_key(&mut run, &root);
+        let parent = PopupParent::Popup(&first_menu.1);
+        open_popup(&mut run, &mut first, parent, Some(key));
+        assert_ne!(keyboard_focus(&run), outer, "the inner menu has it");
+    }
+    if let (First::UnderInputMethod, Some((client, method))) = (kind, &mut input_method) {
+        method.grab_keyboard(client, &mut run);
+    }
+    assert!(
+        menu_has_keyboard(&run),
+        "{taken:?}: the first menu has the keyboard"
+    );
+
+    match taken {
+        Taken::Escape => {
+            chord(&mut run.state, &ESCAPE_CHORD);
+            assert!(run.state.lock.is_none(), "no lock follows");
+        }
+        Taken::Lock => lock_and_unlock(&mut run),
+        Taken::Minimised => {
+            let window = run.state.window_for(&root).expect("the first window");
+            assert!(run.state.minimise(&window), "minimised");
+        }
+        Taken::Exclusive => {
+            let (mut client, layer, surface) = exclusive(&mut run);
+            layer.destroy();
+            surface.destroy();
+            client.roundtrip(&mut run);
+        }
+    }
+    assert!(!menu_has_keyboard(&run), "{taken:?}: the keyboard is taken");
+    // The client reads what it was sent meanwhile, and keeps its menu.
+    first.roundtrip(&mut run);
+    if kind == First::Closed {
+        close_popup(&mut run, &mut first, first_menu);
+        // As each frame does.
+        run.state.popups.cleanup();
+    }
+
+    run.state.focus(&server);
+    let key = dock_key(&mut run, &surface_of(&server));
+    let error = menu(&mut run, &mut second, &window.xdg, key);
+    run.stop();
+    error.map(|error| error.to_string())
+}
+
+/// The control: the first menu closed by its client, the second opens.
+#[test]
+fn a_menu_opens_after_another_client_closed_its_own() {
+    for taken in Taken::ALL {
+        assert_eq!(second_menu(taken, First::Closed), None, "{taken:?}");
+    }
+}
+
+/// The first menu is of an exclusive surface that Super+Escape took the keyboard from.
+#[test]
+fn a_menu_opens_after_super_escape_left_another_open() {
+    assert_eq!(second_menu(Taken::Escape, First::Open), None);
+}
+
+/// The first menu was open when the session locked.
+#[test]
+fn a_menu_opens_after_an_unlock_with_another_still_open() {
+    assert_eq!(second_menu(Taken::Lock, First::Open), None);
+}
+
+/// The first menu was open when a surface took the keyboard exclusively.
+#[test]
+fn a_menu_opens_after_an_exclusive_surface_with_another_still_open() {
+    assert_eq!(second_menu(Taken::Exclusive, First::Open), None);
+}
+
+/// The first menu had a menu of its own open.
+#[test]
+fn a_menu_opens_after_nested_ones_lost_the_keyboard() {
+    for taken in Taken::ALL {
+        assert_eq!(second_menu(taken, First::Nested), None, "{taken:?}");
+    }
+}
+
+/// The first menu had suspended an input method's keyboard grab, or kept the keyboard when an
+/// input method asked for it.
+#[test]
+fn a_menu_opens_after_one_over_an_input_method_lost_the_keyboard() {
+    for kind in [First::OverInputMethod, First::UnderInputMethod] {
+        for taken in Taken::ALL {
+            assert_eq!(second_menu(taken, kind), None, "{taken:?}, {kind:?}");
+        }
+    }
+}
+
+/// The first menu's window was minimised.
+#[test]
+fn a_menu_opens_after_a_minimised_window_left_another_open() {
+    assert_eq!(second_menu(Taken::Minimised, First::Open), None);
+}
+
+/// The first menu was a bar's, which holds the pointer alone, when the session locked.
+#[test]
+fn a_menu_opens_after_an_unlock_with_a_bars_menu_still_open() {
+    let mut run = Running::start(None);
+    let (_bar, bar_surface, _menu) = bar_with_menu(&mut run);
+    *run.identity.lock().expect("identity") = (SH, BAR.1);
+    let mut second = Local::connect(&mut run, None);
+    let seat: wl_seat::WlSeat = second.bind(1);
+    seat.get_keyboard(&second.queue.handle(), ());
+    let window = second.another(&mut run, "second");
+    let server = second.server_window(&run, &window.surface);
+    assert_eq!(open_popups(&bar_surface), 1, "the bar's menu is open");
+
+    lock_and_unlock(&mut run);
+
+    run.state.focus(&server);
+    let key = dock_key(&mut run, &surface_of(&server));
+    let error = menu(&mut run, &mut second, &window.xdg, key);
+    assert_eq!(error.map(|error| error.to_string()), None);
+    run.stop();
+}
+
+/// Minimising a window closes its own menus alone: another window's stays open, with the
+/// keyboard.
+#[test]
+fn a_minimised_window_leaves_another_windows_menu_open() {
+    let mut run = Running::start(None);
+    let (_other, minimised) = focused_window(&mut run);
+    let (mut client, root, _menu) = window_with_menu(&mut run);
+
+    assert!(run.state.minimise(&minimised), "the other is minimised");
+
+    client.roundtrip(&mut run);
+    assert_eq!(open_popups(&root), 1, "the menu is open");
+    assert!(menu_has_keyboard(&run), "and has the keyboard");
+    assert!(grab_goes_on(&run), "and its grab goes on");
+    run.stop();
+}
+
+/// A menu refused its grab, as another one holds the pointer, is shown without it. Neither the
+/// end of that grab nor the menu's closing touches the menu another client opens next.
+#[test]
+fn a_refused_menu_leaves_the_next_one_alone() {
+    use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity};
+    let mut run = Running::start(None);
+    let top = Anchor::Top | Anchor::Left | Anchor::Right;
+    let none = KeyboardInteractivity::None;
+    let (mut bar, bar_surface, layer) = top_surface_on(&mut run, "bar", top, none, None);
+    // BTN_RIGHT, while the left button holds the pointer.
+    let right = |run: &mut Running, state| run.state.button_input(0x111, state, InputTime::now());
+    press(&mut run, Point::from((20.0, 10.0)));
+    right(&mut run, ButtonState::Pressed);
+    let (serial, _) = run.state.grab_serials.button.clone().expect("a press");
+    let parent = PopupParent::Layer(&layer);
+    let refused = open_popup(&mut run, &mut bar, parent, Some(serial));
+    assert!(run.state.popup_grab.is_some(), "the grab is remembered");
+    assert!(!grab_goes_on(&run), "and has ended");
+    right(&mut run, ButtonState::Released);
+    release(&mut run);
+
+    let (_client, root, _menu) = window_with_menu(&mut run);
+    let focus = keyboard_focus(&run);
+    let untouched = |run: &Running, after: &str| {
+        assert_eq!(open_popups(&root), 1, "{after}: the menu is open");
+        assert!(menu_has_keyboard(run), "{after}: and has the keyboard");
+        assert_eq!(keyboard_focus(run), focus, "{after}: where it was");
+        assert!(grab_goes_on(run), "{after}: and its grab goes on");
+    };
+    run.state.dismiss_popups_of(&bar_surface);
+    untouched(&run, "the refused menu dismissed");
+    close_popup(&mut run, &mut bar, refused);
+    untouched(&run, "the refused menu closed");
+    run.stop();
+}
+
+/// Minimising a window whose menu has closed leaves open the menu a bar opened next, which has
+/// the pointer alone.
+#[test]
+fn a_minimised_window_leaves_a_later_bars_menu_open() {
+    let mut run = Running::start(None);
+    let (mut client, root, menu) = window_with_menu(&mut run);
+    close_popup(&mut run, &mut client, menu);
+    run.state.popups.cleanup();
+    let (_bar, bar_surface, _menu) = bar_with_menu(&mut run);
+
+    let window = run.state.window_for(&root).expect("the window");
+    assert!(run.state.minimise(&window), "minimised");
+
+    assert_eq!(open_popups(&bar_surface), 1, "the bar's menu is open");
+    assert!(grab_goes_on(&run), "and its grab goes on");
+    run.stop();
+}
+
+/// A surface that takes the keyboard exclusively takes none from a bar's menu, which has the
+/// pointer alone and stays open.
+#[test]
+fn an_exclusive_surface_leaves_a_bars_menu_open() {
+    let mut run = Running::start(None);
+    let (_bar, bar_surface, _menu) = bar_with_menu(&mut run);
+
+    let (_client, _layer, _surface) = exclusive(&mut run);
+
+    assert_eq!(open_popups(&bar_surface), 1, "the menu is open");
+    let pointer = run.state.seat.get_pointer().expect("a pointer");
+    assert!(pointer.is_grabbed(), "and has the pointer");
+    assert!(grab_goes_on(&run), "and its grab goes on");
+    run.stop();
+}
+
+/// A lock with a menu open gives the keyboard to no window on its way: neither the menu's client
+/// nor another one is sent an `enter`, and the keyboard is on no surface until the lock's.
+#[test]
+fn a_lock_with_a_menu_open_gives_no_window_the_keyboard() {
+    let mut run = Running::start(None);
+    let (mut other, _) = focused_window(&mut run);
+    let (mut client, _, _menu) = window_with_menu(&mut run);
+    client.roundtrip(&mut run);
+    other.roundtrip(&mut run);
+    let entered = |client: &Local| client.client.keyboard_entered.clone();
+    let before = (entered(&client), entered(&other));
+    assert!(!before.0.is_empty(), "the menu's client had the keyboard");
+    assert!(!before.1.is_empty(), "the other client had it before");
+
+    let (mut locker, _lock) = asked_lock(&mut run);
+    locker.pump(&mut run, "the session is locked", |client, _| client.locked);
+
+    assert_eq!(keyboard_focus(&run), None, "no lock surface yet");
+    client.roundtrip(&mut run);
+    other.roundtrip(&mut run);
+    assert_eq!((entered(&client), entered(&other)), before);
+    run.stop();
+}
+
+/// A lock with a menu open waits for nothing from the menu's client, which reads nothing it is
+/// sent, or is gone: the lock is taken in the dispatch that reads its request.
+#[test]
+fn a_lock_waits_for_nothing_from_an_open_menus_client() {
+    for gone in [false, true] {
+        let mut run = Running::start(None);
+        let (client, _, menu) = window_with_menu(&mut run);
+        let (mut locker, _lock) = asked_lock(&mut run);
+        assert!(menu_has_keyboard(&run), "gone: {gone}: still open");
+        let _kept = (!gone).then_some((client, menu));
+
+        locker.connection.flush().expect("flush");
+        run.event_loop
+            .dispatch(Some(Duration::from_millis(5)), &mut run.state)
+            .expect("dispatch");
+
+        assert!(run.state.lock.is_some(), "gone: {gone}: locked at once");
+        assert!(!menu_has_keyboard(&run), "gone: {gone}: the menu lost it");
+        locker.pump(&mut run, "the lock is confirmed", |client, _| client.locked);
+        run.stop();
+    }
+}

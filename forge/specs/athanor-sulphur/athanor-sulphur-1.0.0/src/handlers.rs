@@ -12,7 +12,7 @@ use smithay::desktop::{
     PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window, WindowSurfaceType,
 };
 use smithay::input::dnd::GrabType;
-use smithay::input::keyboard::LedState;
+use smithay::input::keyboard::{KeyboardHandle, LedState};
 use smithay::input::pointer::{CursorImageStatus, Focus, GrabStartData, PointerHandle};
 use smithay::input::touch::{GrabStartData as TouchGrabStartData, TouchGrab, TouchHandle};
 use smithay::input::{Seat, SeatHandler, SeatState};
@@ -1153,6 +1153,27 @@ impl State {
         }
     }
 
+    /// Closes the popups of the last popup grab and forgets them, whatever their client does.
+    /// `unset_grab` does neither: a popup left open would stay the seat's topmost one, and
+    /// Smithay ends with a protocol error the client whose popup then asks for a grab. The focus
+    /// is the caller's to move.
+    pub(crate) fn close_grabbed_popups(&mut self) {
+        if let Some(grab) = self.popup_grab.as_mut() {
+            grab.ungrab(PopupUngrabStrategy::All);
+        }
+    }
+
+    /// Ends the keyboard's grab, closing the popups it is of. Popups that hold the pointer alone
+    /// stay open.
+    pub(crate) fn end_keyboard_grab(&mut self, keyboard: &KeyboardHandle<Self>) {
+        if keyboard.with_grab(|_, grab| grab.is::<PopupKeyboardGrab<State>>()) == Some(true) {
+            self.close_grabbed_popups();
+        }
+        if keyboard.is_grabbed() {
+            keyboard.unset_grab(self);
+        }
+    }
+
     /// Keeps a popup inside the output its root, a window or a layer surface, is shown on.
     pub fn unconstrain_popup(&self, popup: &PopupSurface) {
         let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(popup.clone())) else {
@@ -1544,8 +1565,8 @@ impl XdgShellHandler for State {
             self.eis_focusing(grab.current_grab().as_ref());
             keyboard.set_focus(self, grab.current_grab(), serial);
             keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
-            self.popup_grab = Some(grab.clone());
         }
+        self.popup_grab = Some(grab.clone());
         if let Some(pointer) = pointer {
             let previous = grab.previous_serial().unwrap_or_else(|| grab.serial());
             if pointer.is_grabbed() && !(pointer.has_grab(serial) || pointer.has_grab(previous)) {
