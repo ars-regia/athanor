@@ -209,7 +209,8 @@ impl Chooser {
             self.look.note(ui, group.note);
         }
         self.look.note(ui, self.status);
-        self.refresh(ui);
+        // Not `refresh`: the status line may hold a save error, which stays.
+        ui.layout();
     }
 
     /// Shows the layout in force, as the loader resolves it now.
@@ -556,31 +557,77 @@ mod tests {
         assert!(!ui.is_visible(chooser.status));
     }
 
-    /// "Large text" at its largest (1.5, 22 px), told while the window is open.
-    #[test]
-    fn the_open_window_follows_large_text_and_cuts_nothing() {
-        let mut chooser = chooser(paths("large", Some("schema = 99\n")));
-        let mut ui = chooser.ui.take().expect("the window's widgets");
-        let large = Appearance {
-            font_size: 22.0,
-            ..Appearance::default()
-        };
-        chooser.follow()(large);
-        let told = chooser.appearance.take().expect("told");
-        chooser.follow_appearance(&mut ui, &told);
-        assert_eq!(ui.theme.font_size, large.font_size);
+    /// Lays `ui` out and asserts that every widget shown is inside it.
+    fn fits(ui: &mut Ui, case: &str) {
         let (width, height) = ui.layout();
-        assert!(width >= 630.0 && height <= 720.0, "{width} by {height}");
+        assert!(height <= 720.0, "{case}: {height} high");
         let mut all = vec![Ui::ROOT];
         while let Some(id) = all.pop() {
             let widget = ui.widget(id);
             all.extend(&widget.children);
             if ui.is_visible(id) {
                 let rect = widget.rect;
-                assert!(rect.x + rect.w <= width + 0.5, "cut at the side");
-                assert!(rect.y + rect.h <= height + 0.5, "cut at the bottom");
+                assert!(
+                    rect.x >= -0.5 && rect.x + rect.w <= width + 0.5,
+                    "{case}: cut at the side"
+                );
+                assert!(rect.y + rect.h <= height + 0.5, "{case}: cut at the bottom");
             }
         }
+    }
+
+    /// "Large text" at its largest (1.5, 22 px), told while the window is open: the notes
+    /// shown differ under the float preset, the bar and an administrator's key.
+    #[test]
+    fn the_open_window_follows_large_text_and_cuts_nothing() {
+        let locked = paths("large-locked", None);
+        std::fs::create_dir_all(&locked.policy_dir).expect("create the policy directory");
+        std::fs::write(
+            locked.policy_dir.join("50-site.toml"),
+            "schema = 1\nmandatory = [\"panel\"]\n[output.\"*\"]\npanel = \"bottom\"\n",
+        )
+        .expect("write the policy document");
+        let large = Appearance {
+            font_size: 22.0,
+            ..Appearance::default()
+        };
+        for (case, paths) in [
+            ("newer", paths("large", Some("schema = 99\n"))),
+            (
+                "bar",
+                paths(
+                    "large-bar",
+                    Some("schema = 1\n[output.\"*\"]\npreset = \"bar\"\n"),
+                ),
+            ),
+            ("locked", locked),
+        ] {
+            let mut chooser = chooser(paths);
+            let mut ui = chooser.ui.take().expect("the window's widgets");
+            chooser.follow()(large);
+            let told = chooser.appearance.take().expect("told");
+            chooser.follow_appearance(&mut ui, &told);
+            assert_eq!(ui.theme.font_size, large.font_size);
+            let (width, _) = ui.layout();
+            assert!(width >= 630.0, "{case}: {width} wide");
+            fits(&mut ui, case);
+            let (mut asked, _) = question(&chooser.look, false, "layout.toml.99");
+            fits(&mut asked, "question");
+        }
+    }
+
+    #[test]
+    fn a_save_error_stays_when_the_appearance_changes() {
+        let mut chooser = chooser(paths("kept-error", None));
+        let mut ui = chooser.ui.take().expect("the window's widgets");
+        // As `save` shows it.
+        ui.set_text(chooser.status, "The layout could not be saved: full");
+        ui.set_visible(chooser.status, true);
+        chooser.follow_appearance(&mut ui, &Appearance::default());
+        assert!(ui.is_visible(chooser.status));
+        assert!(
+            matches!(ui.widget(chooser.status).kind, Kind::Label(ref t) if t.ends_with("full"))
+        );
     }
 
     #[test]
