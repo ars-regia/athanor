@@ -20,7 +20,7 @@ use crate::bridge;
 use crate::i18n::{tr, tr_with};
 use crate::Services;
 
-/// The height of the Wi-Fi list's viewport, in logical pixels.
+/// The height of the Wi-Fi list's viewport, in logical pixels, on a surface that does not scroll.
 const MAX_LIST_HEIGHT: f32 = 320.0;
 /// The room that a row's focus ring takes around it, in logical pixels.
 const RING: f32 = 3.0;
@@ -162,7 +162,8 @@ struct Ids {
     blocked: WidgetId,
     /// The line in the list's place while it has no network.
     empty: WidgetId,
-    scroll: WidgetId,
+    /// The list of the networks: its viewport where it has one.
+    networks: WidgetId,
     vpns: WidgetId,
     /// `None` on a page whose surface has its own airplane control.
     airplane: Option<WidgetId>,
@@ -214,7 +215,7 @@ impl Page {
 
     /// The page of a surface that has its own airplane control, as the control center: this
     /// switch asks NetworkManager and BlueZ to turn their radios off, where a panel's tile has
-    /// the kernel block them.
+    /// the kernel block them. That surface scrolls the whole page, so its list has no viewport.
     pub fn without_airplane(services: &Services) -> Page {
         Page::with(Service::get(services), false)
     }
@@ -257,11 +258,17 @@ impl Page {
         let empty = ui.add(list, Kind::Label(tr("No networks found")));
         look.note(ui, empty);
         ui.set_visible(empty, false);
-        let scroll = ui.scroll(list, MAX_LIST_HEIGHT);
-        ui.set_natural_height(scroll, true);
-        // The viewport cuts what a row draws outside itself.
-        let inset = ui.inline(scroll, [RING; 2]);
-        let networks = column(ui, inset);
+        // A viewport inside a page that scrolls would keep the wheel from the page.
+        let (shown, networks) = if self.airplane_switch {
+            let scroll = ui.scroll(list, MAX_LIST_HEIGHT);
+            ui.set_natural_height(scroll, true);
+            // The viewport cuts what a row draws outside itself.
+            let inset = ui.inline(scroll, [RING; 2]);
+            (scroll, column(ui, inset))
+        } else {
+            let networks = column(ui, list);
+            (networks, networks)
+        };
         let vpns = column(ui, list);
         let airplane = self
             .airplane_switch
@@ -304,7 +311,7 @@ impl Page {
             wifi,
             blocked,
             empty,
-            scroll,
+            networks: shown,
             vpns,
             airplane,
             device,
@@ -506,7 +513,7 @@ impl Page {
                     self.scanned = true;
                     self.service.scan();
                 }
-                ui.set_visible(ids.scroll, !ids.rows.is_empty());
+                ui.set_visible(ids.networks, !ids.rows.is_empty());
                 ui.set_visible(ids.vpns, !ids.vpn_rows.is_empty());
                 // The rows are those of the state's VPNs: `turn` asks for a rebuild otherwise. A
                 // switch press reads the active connection kept here.
@@ -689,16 +696,36 @@ mod tests {
         assert_eq!(ui.widget(ids.wired).text_style(), &Look::plain().caption);
         ui.layout();
         assert!(
-            ui.widget(ids.scroll).rect.h < MAX_LIST_HEIGHT,
+            ui.widget(ids.networks).rect.h < MAX_LIST_HEIGHT,
             "as tall as its rows"
         );
         // The focus ring is drawn around the row, and the list cuts what is outside it.
-        let (list, row) = (ui.widget(ids.scroll).rect, ui.widget(ids.rows[0].0).rect);
+        let (list, row) = (ui.widget(ids.networks).rect, ui.widget(ids.rows[0].0).rect);
         assert!(row.x - list.x >= RING && row.y - list.y >= RING);
         assert!(list.x + list.w - row.x - row.w >= RING);
         assert!(
             matches!(&ui.widget(ids.vpn_rows[0].0).kind, Kind::Switch { label, .. } if label == "Office VPN")
         );
+    }
+
+    #[test]
+    fn the_wheel_over_a_network_moves_a_page_that_its_surface_scrolls() {
+        let (commands, _received) = mpsc::unbounded_channel();
+        let service = Service::new(commands);
+        let networks = (0..40).map(|n| network(&format!("Network {n}"), Security::Open));
+        service
+            .state
+            .replace(Some(state(networks.collect(), vec![])));
+        let mut page = Page::with(Rc::new(service), false);
+        let mut ui = Ui::new("t", Theme::default(), false);
+        let view = ui.scroll(Ui::ROOT, 400.0);
+        page.build(&mut ui, view, &mut Look::plain());
+        ui.layout();
+        let (wifi, row) = (ids(&page).wifi, ui.widget(ids(&page).rows[0].0).rect);
+        let before = ui.widget(wifi).rect.y;
+        assert!(ui.pointer_axis(row.x + 5.0, row.y + 5.0, 50.0));
+        ui.layout();
+        assert_eq!(ui.widget(wifi).rect.y, before - 50.0);
     }
 
     #[test]
