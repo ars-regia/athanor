@@ -153,8 +153,7 @@ struct Ids {
     vpns: WidgetId,
     /// `None` on a page whose surface has its own airplane control.
     airplane: Option<WidgetId>,
-    /// The Wi-Fi device and each network's row, in the order of the state the page was built
-    /// with.
+    /// The Wi-Fi device and each network's row, in the order of [`Page::wanted`].
     device: String,
     rows: Vec<(WidgetId, Network)>,
     /// The icon of each row's strength.
@@ -246,8 +245,7 @@ impl Page {
         ui.set_visible(wired, false);
         ui.set_visible(wifi, false);
 
-        let state = self.service.state.borrow();
-        let (device, wanted) = shape(state.as_ref());
+        let (device, wanted, wanted_vpns) = self.wanted();
         let strengths = icon_images(look, (0..=u8::MAX).map(network::signal_icon));
         let icons = wanted.iter().map(|(icon, _)| *icon).collect();
         let rows = wanted
@@ -257,23 +255,19 @@ impl Page {
                 let name = network_name(&network);
                 let icon = icon_image(&strengths, icon);
                 let row = ui.labelled_button(networks, &name, icon, look.icon_size, &name);
+                ui.set_key(row, &network.ssid);
                 ui.set_sensitive(row, usable(&network));
                 (row, network)
             })
             .collect();
-        let vpn_rows = state
-            .as_ref()
-            .map(|state| state.vpns.clone())
-            .unwrap_or_default()
+        let vpn_rows = wanted_vpns
             .into_iter()
             .map(|vpn| {
-                (
-                    switch_row(ui, vpns, &vpn.label, vpn.link != Link::Idle),
-                    vpn,
-                )
+                let row = switch_row(ui, vpns, &vpn.label, vpn.link != Link::Idle);
+                ui.set_key(row, &vpn.connection);
+                (row, vpn)
             })
             .collect();
-        drop(state);
 
         let failure = Failure::new(ui, page, look);
         if std::mem::take(&mut self.unheard) {
@@ -299,8 +293,33 @@ impl Page {
         page
     }
 
+    /// The Wi-Fi device, its networks and the VPNs to show. While the page is on screen each
+    /// keeps the place of its row, whatever the model's order becomes, and one that came since
+    /// is after the others: no row moves from under the pointer. The next opening has the
+    /// model's order.
+    fn wanted(&self) -> (String, Vec<(&'static str, Network)>, Vec<Vpn>) {
+        let state = self.service.state.borrow();
+        let (device, mut networks) = shape(state.as_ref());
+        let mut vpns = state
+            .as_ref()
+            .map(|state| state.vpns.clone())
+            .unwrap_or_default();
+        if let Some(ids) = self.ids.as_ref().filter(|_| self.shown) {
+            networks.sort_by_key(|(_, network)| {
+                let place = ids.rows.iter().position(|(_, n)| n.ssid == network.ssid);
+                place.unwrap_or(usize::MAX)
+            });
+            vpns.sort_by_key(|vpn| {
+                let mut rows = ids.vpn_rows.iter();
+                let place = rows.position(|(_, v)| v.connection == vpn.connection);
+                place.unwrap_or(usize::MAX)
+            });
+        }
+        (device, networks, vpns)
+    }
+
     /// Shows what changed since the last call: a new state, and a failure as the
-    /// note under the page. A network or a VPN that came, went or moved asks for the page to be
+    /// note under the page. A network or a VPN that came or went asks for the page to be
     /// built again; a network's new strength, link or saved connection only sets its row, and
     /// a VPN that connects or disconnects only sets its switch, which keeps the keyboard focus
     /// on the control the person just pressed.
@@ -309,10 +328,8 @@ impl Page {
         if now == self.seen {
             return Turn::Unchanged;
         }
+        let (device, wanted, vpns) = self.wanted();
         let rebuild = self.ids.as_mut().is_some_and(|ids| {
-            let state = self.service.state.borrow();
-            let (device, wanted) = shape(state.as_ref());
-            let vpns = state.as_ref().map_or(&[][..], |s| s.vpns.as_slice());
             if ids.device != device
                 || !ids
                     .rows
@@ -449,11 +466,14 @@ impl Page {
                 }
                 ui.set_visible(ids.scroll, !ids.rows.is_empty());
                 ui.set_visible(ids.vpns, !ids.vpn_rows.is_empty());
-                // The rows are those of the state's VPNs, in its order: `turn` asks for a
-                // rebuild otherwise. A switch press reads the active connection kept here.
-                for ((row, shown), vpn) in ids.vpn_rows.iter_mut().zip(&state.vpns) {
-                    ui.set_active(*row, vpn.link != Link::Idle);
-                    *shown = vpn.clone();
+                // The rows are those of the state's VPNs: `turn` asks for a rebuild otherwise. A
+                // switch press reads the active connection kept here.
+                for (row, shown) in &mut ids.vpn_rows {
+                    let mut vpns = state.vpns.iter();
+                    if let Some(vpn) = vpns.find(|vpn| vpn.connection == shown.connection) {
+                        ui.set_active(*row, vpn.link != Link::Idle);
+                        *shown = vpn.clone();
+                    }
                 }
             }
         }
@@ -840,8 +860,8 @@ mod tests {
     }
 
     /// A network whose strength, link or saved connection changes keeps its row, which keeps
-    /// the keyboard focus on the row the person just pressed; a network that comes, goes or
-    /// moves builds the rows again (#1248).
+    /// the keyboard focus on the row the person just pressed; a network that comes or goes
+    /// builds the rows again (#1248).
     #[test]
     fn a_network_that_connects_keeps_its_row_and_a_new_network_rebuilds_them() {
         let both = |cafe: Network, lab: Network| state(vec![cafe, lab], vec![]);
@@ -910,10 +930,6 @@ mod tests {
         let lab = network("Lab", Security::Open);
         for (now, why) in [
             (
-                vec![lab.clone(), connected.clone()],
-                "the same networks in another order",
-            ),
-            (
                 vec![lab.clone(), connected, network("New", Security::Open)],
                 "a network came",
             ),
@@ -972,20 +988,112 @@ mod tests {
         assert_eq!(page.turn(&mut ui), Turn::Rebuild);
     }
 
+    /// A row is its network's or its VPN's, even with two of one name: the focus, a held Space
+    /// and a press stay on it when another comes above and its own text changes.
     #[test]
-    fn vpns_in_another_order_or_with_another_name_rebuild_the_rows() {
+    fn a_network_and_a_vpn_keep_what_the_person_began_on_their_rows() {
+        crate::sal::keeps_a_row(|later| {
+            let mut lab = network("Lab", Security::Open);
+            let mut networks = Vec::new();
+            if later {
+                lab.link = Link::Connecting;
+                networks.push(network("Cafe", Security::Open));
+            }
+            networks.push(lab);
+            let (page, _received, ui) = page(state(networks, vec![]));
+            let mut rows = ids(&page).rows.iter();
+            let row = rows.find(|(_, n)| n.label == "Lab").expect("its row").0;
+            (ui, row)
+        });
+        crate::sal::keeps_a_row(|later| {
+            let office = |at: &str| Vpn {
+                connection: at.to_owned(),
+                ..vpn("Office VPN", None)
+            };
+            let mut vpns = vec![office("/vpn/1"), office("/vpn/2")];
+            if later {
+                vpns.insert(0, office("/vpn/0"));
+            }
+            let (page, _received, ui) = page(state(vec![], vpns));
+            let mut rows = ids(&page).vpn_rows.iter();
+            let row = rows.find(|(_, v)| v.connection == "/vpn/2");
+            (ui, row.expect("its row").0)
+        });
+    }
+
+    /// The model lists the networks by their link and strength. While the page is on screen
+    /// its rows stay where they are all the same, and a new one comes after them; the next
+    /// opening has the model's order. Each row shows and acts on its own network or VPN.
+    #[test]
+    fn the_rows_stay_in_place_until_the_next_opening() {
+        let order = |page: &Page| {
+            let ids = ids(page);
+            let networks = ids.rows.iter().map(|(_, n)| n.label.clone());
+            let vpns = ids.vpn_rows.iter().map(|(_, v)| v.label.clone());
+            networks.chain(vpns).collect::<Vec<_>>()
+        };
+        let publish = |page: &Page, networks: Vec<Network>, vpns: Vec<Vpn>| {
+            page.service.state.replace(Some(state(networks, vpns)));
+            page.service.changed();
+        };
+        let build = |page: &mut Page| {
+            let mut ui = Ui::new("t", Theme::default(), false);
+            page.build(&mut ui, Ui::ROOT, &mut Look::plain());
+            ui
+        };
+        let (cafe, lab) = (
+            network("Cafe", Security::Open),
+            network("Lab", Security::Open),
+        );
+        let (mut page, mut received, mut ui) = page(state(
+            vec![cafe.clone(), lab.clone()],
+            vec![vpn("Home", None), vpn("Office", None)],
+        ));
+        let (cafe_row, office_row) = (ids(&page).rows[0].0, ids(&page).vpn_rows[1].0);
+        let mut up = lab;
+        up.link = Link::Connected;
+        up.active = Some("/active/lab".to_owned());
+        let office = vpn("Office", Some("/active/office"));
+        let vpns = vec![office, vpn("Home", None)];
+        publish(&page, vec![up.clone(), cafe.clone()], vpns.clone());
+        assert_eq!(page.turn(&mut ui), Turn::Updated, "another order");
+        assert_eq!(order(&page), ["Cafe", "Lab", "Home", "Office"]);
+        assert!(ui.is_active(office_row));
+        click(&mut page, &mut ui, office_row);
+        assert!(matches!(
+            received.try_recv(),
+            Ok(NetworkCommand::Deactivate(active)) if active == "/active/office"
+        ));
+        click(&mut page, &mut ui, cafe_row);
+        assert!(matches!(
+            received.try_recv(),
+            Ok(NetworkCommand::Join { network }) if network.label == "Cafe"
+        ));
+
+        let mut vpns = vpns;
+        vpns.insert(0, vpn("Travel", None));
+        let new = network("New", Security::Open);
+        publish(&page, vec![up, new, cafe], vpns);
+        assert_eq!(page.turn(&mut ui), Turn::Rebuild);
+        build(&mut page);
+        assert_eq!(
+            order(&page),
+            ["Cafe", "Lab", "New", "Home", "Office", "Travel"]
+        );
+
+        page.dropped();
+        build(&mut page);
+        assert_eq!(
+            order(&page),
+            ["Lab", "New", "Cafe", "Travel", "Office", "Home"]
+        );
+    }
+
+    #[test]
+    fn a_vpn_with_another_name_rebuilds_the_rows() {
         let office = vpn("Office VPN", None);
         let home = vpn("Home VPN", None);
         let (mut page, _received, mut ui) = page(state(vec![], vec![home.clone(), office.clone()]));
-        page.service
-            .state
-            .replace(Some(state(vec![], vec![office.clone(), home.clone()])));
-        page.service.changed();
-        assert_eq!(
-            page.turn(&mut ui),
-            Turn::Rebuild,
-            "the same VPNs in another order"
-        );
         let renamed = Vpn {
             label: "Office".to_owned(),
             ..office
