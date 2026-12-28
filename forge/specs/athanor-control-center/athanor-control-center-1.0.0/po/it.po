@@ -43,72 +43,72 @@ msgstr "Prestazioni"
 msgid "Balanced"
 msgstr "Bilanciato"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:178 src/panel.rs:404
+#: ../../../../system/athanor-controls/src/sal/audio.rs:180 src/panel.rs:404
 msgid "Mute output"
 msgstr "Silenzia l'uscita"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:178
+#: ../../../../system/athanor-controls/src/sal/audio.rs:180
 msgid "Output"
 msgstr "Uscita"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:178 src/panel.rs:403
+#: ../../../../system/athanor-controls/src/sal/audio.rs:180 src/panel.rs:403
 msgid "Output volume"
 msgstr "Volume di uscita"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:179
+#: ../../../../system/athanor-controls/src/sal/audio.rs:181
 msgid "Input"
 msgstr "Ingresso"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:179 src/panel.rs:411
+#: ../../../../system/athanor-controls/src/sal/audio.rs:181 src/panel.rs:411
 msgid "Input volume"
 msgstr "Volume di ingresso"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:179 src/panel.rs:412
+#: ../../../../system/athanor-controls/src/sal/audio.rs:181 src/panel.rs:412
 msgid "Mute microphone"
 msgstr "Silenzia il microfono"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:334
+#: ../../../../system/athanor-controls/src/sal/audio.rs:344
 msgid "Applications"
 msgstr "Applicazioni"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:428
+#: ../../../../system/athanor-controls/src/sal/audio.rs:446
 #, rust-format
 msgid "{application} volume"
 msgstr "Volume di {application}"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:429
+#: ../../../../system/athanor-controls/src/sal/audio.rs:447
 #, rust-format
 msgid "Mute {application}"
 msgstr "Silenzia {application}"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:436
+#: ../../../../system/athanor-controls/src/sal/audio.rs:454
 #, rust-format
 msgid "{device}, in use"
 msgstr "{device}, in uso"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:510 src/media.rs:85
+#: ../../../../system/athanor-controls/src/sal/audio.rs:542 src/media.rs:88
 msgid "Next track"
 msgstr "Brano successivo"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:510
-#: ../../../../system/athanor-controls/src/sal/audio.rs:823 src/media.rs:128
+#: ../../../../system/athanor-controls/src/sal/audio.rs:542
+#: ../../../../system/athanor-controls/src/sal/audio.rs:863 src/media.rs:131
 msgid "Pause"
 msgstr "Pausa"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:510 src/media.rs:76
+#: ../../../../system/athanor-controls/src/sal/audio.rs:542 src/media.rs:79
 msgid "Previous track"
 msgstr "Brano precedente"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:823 src/media.rs:82
-#: src/media.rs:130
+#: ../../../../system/athanor-controls/src/sal/audio.rs:863 src/media.rs:85
+#: src/media.rs:133
 msgid "Play"
 msgstr "Riproduci"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:1423
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:867
-#: ../../../../system/athanor-controls/src/sal/network.rs:671
+#: ../../../../system/athanor-controls/src/sal/audio.rs:1706
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:1044
+#: ../../../../system/athanor-controls/src/sal/network.rs:871
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
-#: ../../../../system/athanor-controls/src/sal/widgets.rs:121
+#: ../../../../system/athanor-controls/src/sal/widgets.rs:122
 msgid "The action did not complete."
 msgstr "L'azione non è stata completata."
 
@@ -116,112 +116,123 @@ msgstr "L'azione non è stata completata."
 msgid "Battery health"
 msgstr "Stato della batteria"
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:164 src/panel.rs:71
+#: ../../../../system/athanor-controls/src/sal/battery.rs:169 src/panel.rs:71
 msgid "Power mode"
 msgstr "Modalità di alimentazione"
 
 #: ../../../../system/athanor-controls/src/sal/battery.rs:181
-#: ../../../../system/athanor-controls/src/sal/battery.rs:186
+#: ../../../../system/athanor-controls/src/sal/battery.rs:185
 msgid "Screen brightness"
 msgstr "Luminosità dello schermo"
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:318
+#: ../../../../system/athanor-controls/src/sal/battery.rs:317
 #, rust-format
 msgid "Maximum capacity: {percent}"
 msgstr "Capacità massima: {percent}"
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:326
+#: ../../../../system/athanor-controls/src/sal/battery.rs:325
 #, rust-format
 msgid "Charge cycles: {count}"
 msgstr "Cicli di carica: {count}"
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:334
+#: ../../../../system/athanor-controls/src/sal/battery.rs:333
 #, rust-format
 msgid "Limit charge to {percent}"
 msgstr "Limita la ricarica a {percent}"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:246
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:800
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:254
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:894
 #, rust-format
 msgid "{device}, connected"
 msgstr "{device}, connesso"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:360 src/panel.rs:67
-#: src/panel.rs:173
-msgid "Bluetooth"
-msgstr "Bluetooth"
-
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:363
-msgid "Nearby devices"
-msgstr "Dispositivi vicini"
-
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:399
-msgid "Cancel"
-msgstr "Annulla"
-
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:400
-msgid "Pair"
-msgstr "Associa"
-
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:586
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:591
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:278
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:283
 #, rust-format
 msgid "Pair with {device}?"
 msgstr "Associare {device}?"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:593
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:285
 #, rust-format
 msgid "Pair only if {device} shows the same number."
 msgstr "Associa solo se {device} mostra lo stesso numero."
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:600
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:292
 #, rust-format
 msgid "Pairing with {device}"
 msgstr "Associazione con {device}"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:602
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:294
 #, rust-format
 msgid "Type this code on {device}, then press Enter there."
 msgstr "Digita questo codice su {device}, poi premi Invio."
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:120
-#: ../../../../system/athanor-controls/src/sal/network.rs:842
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:329
+msgid "Cancel"
+msgstr "Annulla"
+
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:330
+msgid "Pair"
+msgstr "Associa"
+
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:457 src/panel.rs:67
+#: src/panel.rs:173
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:460
+msgid "Nearby devices"
+msgstr "Dispositivi vicini"
+
+#: ../../../../system/athanor-controls/src/sal/network.rs:127
+#: ../../../../system/athanor-controls/src/sal/network.rs:1065
 #, rust-format
 msgid "{network}, connected"
 msgstr "{network}, connessa"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:121
+#: ../../../../system/athanor-controls/src/sal/network.rs:128
 #, rust-format
 msgid "{network}, connecting"
 msgstr "{network}, connessione in corso"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:122
+#: ../../../../system/athanor-controls/src/sal/network.rs:129
 #, rust-format
 msgid "{network}, needs Settings"
 msgstr "{network}, richiede Impostazioni"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:123
+#: ../../../../system/athanor-controls/src/sal/network.rs:130
 #, rust-format
 msgid "{network}, secured"
 msgstr "{network}, protetta"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:232 src/panel.rs:172
+#: ../../../../system/athanor-controls/src/sal/network.rs:245 src/panel.rs:172
 msgid "Network"
 msgstr "Rete"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:236 src/panel.rs:66
+#: ../../../../system/athanor-controls/src/sal/network.rs:251 src/panel.rs:66
 msgid "Wi-Fi"
 msgstr "Wi-Fi"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:243 src/panel.rs:68
+#: ../../../../system/athanor-controls/src/sal/network.rs:252
+#: ../../../../system/athanor-controls/src/sal/network.rs:491
+#: ../../../../system/athanor-controls/src/sal/network.rs:734
+msgid "Turned off by the hardware switch"
+msgstr "Spento dall'interruttore hardware"
+
+#: ../../../../system/athanor-controls/src/sal/network.rs:255
+#: ../../../../system/athanor-controls/src/sal/network.rs:760
+msgid "No networks found"
+msgstr "Nessuna rete trovata"
+
+#: ../../../../system/athanor-controls/src/sal/network.rs:264 src/panel.rs:68
 msgid "Airplane mode"
 msgstr "Modalità aereo"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:427
+#: ../../../../system/athanor-controls/src/sal/network.rs:481
 msgid "Wired: connected"
 msgstr "Cablata: connessa"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:428
+#: ../../../../system/athanor-controls/src/sal/network.rs:482
 msgid "Wired: not connected"
 msgstr "Cablata: non connessa"
 
@@ -237,11 +248,11 @@ msgstr "Contenuti multimediali"
 msgid "Cover"
 msgstr "Copertina"
 
-#: src/media.rs:90
+#: src/media.rs:93
 msgid "Seek"
 msgstr "Posizione"
 
-#: src/media.rs:91
+#: src/media.rs:94
 msgid "Media player"
 msgstr "Lettore multimediale"
 
@@ -263,7 +274,7 @@ msgstr "Attivato"
 msgid "Off"
 msgstr "Disattivato"
 
-#: src/panel.rs:174 src/panel.rs:477
+#: src/panel.rs:174 src/panel.rs:479
 msgid "Sound"
 msgstr "Audio"
 
@@ -271,7 +282,7 @@ msgstr "Audio"
 msgid "Power"
 msgstr "Alimentazione"
 
-#: src/panel.rs:394 src/panel.rs:477
+#: src/panel.rs:394 src/panel.rs:479
 #, rust-format
 msgid "Open the {name} page"
 msgstr "Apri la pagina {name}"
@@ -281,30 +292,30 @@ msgstr "Apri la pagina {name}"
 msgid "Brightness"
 msgstr "Luminosità"
 
-#: src/panel.rs:430
+#: src/panel.rs:432
 msgid "Settings"
 msgstr "Impostazioni"
 
-#: src/panel.rs:500
+#: src/panel.rs:502
 msgid "Back"
 msgstr "Indietro"
 
-#: src/panel.rs:510
+#: src/panel.rs:512
 #, rust-format
 msgid "The {name} page is not available yet."
 msgstr "La pagina {name} non è ancora disponibile."
 
 #
-#: src/panel.rs:619
+#: src/panel.rs:621
 msgid "Connecting"
 msgstr "Connessione in corso"
 
-#: src/panel.rs:700
+#: src/panel.rs:702
 #, rust-format
 msgid "{percent}%"
 msgstr "{percent}%"
 
-#: src/panel.rs:702
+#: src/panel.rs:704
 #, rust-format
 msgid "Battery {level}"
 msgstr "Batteria {level}"

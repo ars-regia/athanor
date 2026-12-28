@@ -95,6 +95,13 @@ impl Service {
         }
     }
 
+    /// Asks for a scan, which is no action of the person: one that is not taken is not said.
+    fn scan(&self) {
+        if self.commands.send(NetworkCommand::Scan).is_err() {
+            tracing::warn!("the network model ended; no scan is asked for");
+        }
+    }
+
     fn switch_vpn(&self, vpn: &Vpn, on: bool) {
         match (&vpn.active, on) {
             (None, true) => self.send(NetworkCommand::Activate {
@@ -149,6 +156,10 @@ fn shape(state: Option<&NetworkState>) -> (String, Vec<(&'static str, Network)>)
 struct Ids {
     wired: WidgetId,
     wifi: WidgetId,
+    /// The line under the Wi-Fi switch that says why it cannot turn on.
+    blocked: WidgetId,
+    /// The line in the list's place while it has no network.
+    empty: WidgetId,
     scroll: WidgetId,
     vpns: WidgetId,
     /// `None` on a page whose surface has its own airplane control.
@@ -189,6 +200,8 @@ pub struct Page {
     ids: Option<Ids>,
     /// Whether the page is on screen: built, and not closed since.
     shown: bool,
+    /// Whether this opening asked for a scan. The first state may come after the page is built.
+    scanned: bool,
 }
 
 impl Page {
@@ -213,6 +226,7 @@ impl Page {
             unheard: false,
             ids: None,
             shown: false,
+            scanned: false,
         }
     }
 
@@ -235,6 +249,12 @@ impl Page {
         // Its text changes on its own, and the controls beside it stay the same.
         ui.set_key(wired, "wired");
         let wifi = switch_row(ui, list, &tr("Wi-Fi"), false);
+        let blocked = ui.add(list, Kind::Label(tr("Turned off by the hardware switch")));
+        look.note(ui, blocked);
+        ui.set_visible(blocked, false);
+        let empty = ui.add(list, Kind::Label(tr("No networks found")));
+        look.note(ui, empty);
+        ui.set_visible(empty, false);
         let scroll = ui.scroll(list, MAX_LIST_HEIGHT);
         ui.set_natural_height(scroll, true);
         let networks = column(ui, scroll);
@@ -278,6 +298,8 @@ impl Page {
         self.ids = Some(Ids {
             wired,
             wifi,
+            blocked,
+            empty,
             scroll,
             vpns,
             airplane,
@@ -375,6 +397,7 @@ impl Page {
     /// The page left the screen: a note says nothing of the actions to come.
     pub fn closed(&mut self, ui: &mut Ui) {
         self.shown = false;
+        self.scanned = false;
         self.noted = false;
         self.unheard = false;
         if let Some(ids) = &self.ids {
@@ -386,6 +409,7 @@ impl Page {
     /// leaves the screen as [`Page::closed`] says, with no widgets left to set.
     pub fn dropped(&mut self) {
         self.shown = false;
+        self.scanned = false;
         self.noted = false;
         self.unheard = false;
         self.ids = None;
@@ -461,8 +485,22 @@ impl Page {
                 ui.set_visible(ids.wired, state.wired.is_some());
                 ui.set_visible(ids.wifi, state.wifi.is_some());
                 ui.set_active(ids.wifi, state.wifi.as_ref().is_some_and(|w| w.enabled));
+                // The switch of the computer itself: nothing here turns the radio on until the
+                // person moves it.
+                let blocked = state.hardware_blocked;
+                let why = tr("Turned off by the hardware switch");
+                ui.set_sensitive(ids.wifi, !blocked);
+                ui.set_description(ids.wifi, blocked.then_some(why.as_str()));
+                ui.set_visible(ids.blocked, blocked && state.wifi.is_some());
                 if let Some(airplane) = ids.airplane {
                     ui.set_active(airplane, state.airplane);
+                }
+                let on = !blocked && state.wifi.as_ref().is_some_and(|w| w.enabled);
+                ui.set_visible(ids.empty, on && ids.rows.is_empty());
+                // The networks are of NetworkManager's last scan, which can be minutes old.
+                if on && self.shown && !self.scanned {
+                    self.scanned = true;
+                    self.service.scan();
                 }
                 ui.set_visible(ids.scroll, !ids.rows.is_empty());
                 ui.set_visible(ids.vpns, !ids.vpn_rows.is_empty());
@@ -528,7 +566,7 @@ mod tests {
         }
     }
 
-    fn page(state: NetworkState) -> (Page, mpsc::UnboundedReceiver<NetworkCommand>, Ui) {
+    fn opened(state: NetworkState) -> (Page, mpsc::UnboundedReceiver<NetworkCommand>, Ui) {
         let (commands, received) = mpsc::unbounded_channel();
         let service = Service::new(commands);
         service.state.replace(Some(state));
@@ -537,6 +575,30 @@ mod tests {
         let mut ui = Ui::new("t", Theme::default(), false);
         page.build(&mut ui, Ui::ROOT, &mut Look::plain());
         (page, received, ui)
+    }
+
+    /// The page without the scan its opening asks for, which has a test of its own.
+    fn page(state: NetworkState) -> (Page, mpsc::UnboundedReceiver<NetworkCommand>, Ui) {
+        let (page, mut received, ui) = opened(state);
+        while received.try_recv().is_ok() {}
+        (page, received, ui)
+    }
+
+    /// The labels on screen.
+    fn labels(ui: &Ui) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut stack = vec![Ui::ROOT];
+        while let Some(id) = stack.pop() {
+            if !ui.is_visible(id) {
+                continue;
+            }
+            let widget = ui.widget(id);
+            if let Kind::Label(text) = &widget.kind {
+                found.push(text.clone());
+            }
+            stack.extend(widget.children.iter().copied());
+        }
+        found
     }
 
     fn click(page: &mut Page, ui: &mut Ui, id: WidgetId) {
@@ -663,6 +725,94 @@ mod tests {
             received.try_recv(),
             Ok(NetworkCommand::Deactivate(active)) if active == "/active/up"
         ));
+    }
+
+    /// The computer's own switch keeps the radio off: the Wi-Fi switch says why it does nothing,
+    /// and works again when that switch lets it.
+    #[test]
+    fn the_page_says_that_the_hardware_switch_keeps_wifi_off() {
+        let why = tr("Turned off by the hardware switch");
+        let with = |blocked: bool| {
+            let mut state = state(vec![], vec![]);
+            state.hardware_blocked = blocked;
+            if let Some(wifi) = &mut state.wifi {
+                wifi.enabled = !blocked;
+            }
+            state
+        };
+        let (mut page, _received, mut ui) = page(with(true));
+        let wifi = ids(&page).wifi;
+        assert!(ui.is_visible(wifi));
+        assert!(labels(&ui).contains(&why), "{:?}", labels(&ui));
+        assert!(!ui.is_sensitive(wifi));
+        assert_eq!(ui.description(wifi), Some(why.as_str()));
+
+        page.service.state.replace(Some(with(false)));
+        page.service.changed();
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        assert!(!labels(&ui).contains(&why));
+        assert!(ui.is_sensitive(wifi));
+        assert_eq!(ui.description(wifi), None);
+    }
+
+    #[test]
+    fn a_list_with_no_network_says_so_while_wifi_is_on() {
+        let none = tr("No networks found");
+        let (mut page, _received, mut ui) = page(state(vec![], vec![]));
+        assert!(labels(&ui).contains(&none), "{:?}", labels(&ui));
+
+        let mut off = state(vec![], vec![]);
+        if let Some(wifi) = &mut off.wifi {
+            wifi.enabled = false;
+        }
+        page.service.state.replace(Some(off));
+        page.service.changed();
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        assert!(!labels(&ui).contains(&none), "Wi-Fi is off");
+
+        let mut wired = state(vec![], vec![]);
+        wired.wifi = None;
+        let (_page, _received, ui) = opened(wired);
+        assert!(!labels(&ui).contains(&none), "no Wi-Fi device");
+        let (_page, _received, ui) = opened(state(vec![network("Cafe", Security::Open)], vec![]));
+        assert!(!labels(&ui).contains(&none));
+    }
+
+    /// The list is NetworkManager's last one, which can be minutes old: each opening asks for a
+    /// new scan, and a page built again while it is on screen does not.
+    #[test]
+    fn each_opening_asks_for_a_scan() {
+        let cafe = || state(vec![network("Cafe", Security::Open)], vec![]);
+        let build = |page: &mut Page| {
+            let mut ui = Ui::new("t", Theme::default(), false);
+            page.build(&mut ui, Ui::ROOT, &mut Look::plain());
+        };
+        let (mut page, mut received, _) = opened(cafe());
+        assert!(matches!(received.try_recv(), Ok(NetworkCommand::Scan)));
+        build(&mut page);
+        assert!(received.try_recv().is_err(), "still on screen");
+        page.dropped();
+        build(&mut page);
+        assert!(matches!(received.try_recv(), Ok(NetworkCommand::Scan)));
+
+        let mut off = cafe();
+        if let Some(wifi) = &mut off.wifi {
+            wifi.enabled = false;
+        }
+        let (_page, mut received, _) = opened(off);
+        assert!(received.try_recv().is_err(), "Wi-Fi is off");
+
+        // The model's first state comes after the first page of the process is built.
+        let (commands, mut received) = mpsc::unbounded_channel();
+        let mut page = Page::with(Rc::new(Service::new(commands)), true);
+        let mut ui = Ui::new("t", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, &mut Look::plain());
+        assert!(received.try_recv().is_err(), "no state, no Wi-Fi device");
+        page.service.state.replace(Some(state(vec![], vec![])));
+        page.service.changed();
+        assert_eq!(page.turn(&mut ui), Turn::Rebuild, "the device came");
+        build(&mut page);
+        assert!(matches!(received.try_recv(), Ok(NetworkCommand::Scan)));
     }
 
     /// The line about the cable changes on its own, over controls that stay the same.

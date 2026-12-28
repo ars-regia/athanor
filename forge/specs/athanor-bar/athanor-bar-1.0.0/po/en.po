@@ -9,9 +9,9 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 #: ../../../../system/athanor-apps/src/entries.rs:95
-#: ../../../../system/athanor-apps/src/entries.rs:250
-#: ../../../../system/athanor-apps/src/entries.rs:252
-#: src/ui/modules/notifications.rs:662
+#: ../../../../system/athanor-apps/src/entries.rs:267
+#: ../../../../system/athanor-apps/src/entries.rs:269
+#: src/ui/modules/notifications.rs:822
 msgid "Unknown application"
 msgstr "Unknown application"
 
@@ -26,7 +26,7 @@ msgid "{app} ({count} windows)"
 msgstr "{app} ({count} windows)"
 
 #: ../../../../system/athanor-apps/src/entries.rs:127
-#: ../../../../system/athanor-apps/src/entries.rs:308
+#: ../../../../system/athanor-apps/src/entries.rs:325
 msgid "Untitled window"
 msgstr "Untitled window"
 
@@ -35,7 +35,7 @@ msgid "Launcher"
 msgstr "Launcher"
 
 #: ../../../../system/athanor-apps/src/entries.rs:145
-#: ../../../../system/athanor-controls/src/sal/audio.rs:334
+#: ../../../../system/athanor-controls/src/sal/audio.rs:344
 msgid "Applications"
 msgstr "Applications"
 
@@ -56,22 +56,22 @@ msgstr "The reason is in the system journal."
 msgid "Running"
 msgstr "Running"
 
-#: ../../../../system/athanor-apps/src/sal.rs:358
+#: ../../../../system/athanor-apps/src/sal.rs:356
 #, rust-format
 msgid "Minimise {title}"
 msgstr "Minimise {title}"
 
-#: ../../../../system/athanor-apps/src/sal.rs:369
-#: src/ui/modules/notifications.rs:898
+#: ../../../../system/athanor-apps/src/sal.rs:367
+#: src/ui/modules/notifications.rs:1060
 #, rust-format
 msgid "Close {title}"
 msgstr "Close {title}"
 
-#: ../../../../system/athanor-apps/src/sal.rs:386
+#: ../../../../system/athanor-apps/src/sal.rs:384
 msgid "Open"
 msgstr "Open"
 
-#: ../../../../system/athanor-apps/src/sal.rs:388
+#: ../../../../system/athanor-apps/src/sal.rs:386
 msgid "New Window"
 msgstr "New Window"
 
@@ -110,67 +110,67 @@ msgstr "Performance"
 msgid "Balanced"
 msgstr "Balanced"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:178
+#: ../../../../system/athanor-controls/src/sal/audio.rs:180
 msgid "Mute output"
 msgstr "Mute output"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:178
+#: ../../../../system/athanor-controls/src/sal/audio.rs:180
 msgid "Output"
 msgstr "Output"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:178
+#: ../../../../system/athanor-controls/src/sal/audio.rs:180
 msgid "Output volume"
 msgstr "Output volume"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:179
+#: ../../../../system/athanor-controls/src/sal/audio.rs:181
 msgid "Input"
 msgstr "Input"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:179
+#: ../../../../system/athanor-controls/src/sal/audio.rs:181
 msgid "Input volume"
 msgstr "Input volume"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:179
+#: ../../../../system/athanor-controls/src/sal/audio.rs:181
 msgid "Mute microphone"
 msgstr "Mute microphone"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:428
+#: ../../../../system/athanor-controls/src/sal/audio.rs:446
 #, rust-format
 msgid "{application} volume"
 msgstr "{application} volume"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:429
+#: ../../../../system/athanor-controls/src/sal/audio.rs:447
 #, rust-format
 msgid "Mute {application}"
 msgstr "Mute {application}"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:436
+#: ../../../../system/athanor-controls/src/sal/audio.rs:454
 #, rust-format
 msgid "{device}, in use"
 msgstr "{device}, in use"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:510
+#: ../../../../system/athanor-controls/src/sal/audio.rs:542
 msgid "Next track"
 msgstr "Next track"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:510
-#: ../../../../system/athanor-controls/src/sal/audio.rs:823
+#: ../../../../system/athanor-controls/src/sal/audio.rs:542
+#: ../../../../system/athanor-controls/src/sal/audio.rs:863
 msgid "Pause"
 msgstr "Pause"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:510
+#: ../../../../system/athanor-controls/src/sal/audio.rs:542
 msgid "Previous track"
 msgstr "Previous track"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:823
+#: ../../../../system/athanor-controls/src/sal/audio.rs:863
 msgid "Play"
 msgstr "Play"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:1423
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:867
-#: ../../../../system/athanor-controls/src/sal/network.rs:671
+#: ../../../../system/athanor-controls/src/sal/audio.rs:1706
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:1044
+#: ../../../../system/athanor-controls/src/sal/network.rs:871
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
-#: ../../../../system/athanor-controls/src/sal/widgets.rs:121
+#: ../../../../system/athanor-controls/src/sal/widgets.rs:122
 msgid "The action did not complete."
 msgstr "The action did not complete."
 
@@ -178,114 +178,125 @@ msgstr "The action did not complete."
 msgid "Battery health"
 msgstr "Battery health"
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:164
+#: ../../../../system/athanor-controls/src/sal/battery.rs:169
 msgid "Power mode"
 msgstr "Power mode"
 
 #: ../../../../system/athanor-controls/src/sal/battery.rs:181
-#: ../../../../system/athanor-controls/src/sal/battery.rs:186
+#: ../../../../system/athanor-controls/src/sal/battery.rs:185
 msgid "Screen brightness"
 msgstr "Screen brightness"
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:318
+#: ../../../../system/athanor-controls/src/sal/battery.rs:317
 #, rust-format
 msgid "Maximum capacity: {percent}"
 msgstr "Maximum capacity: {percent}"
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:326
+#: ../../../../system/athanor-controls/src/sal/battery.rs:325
 #, rust-format
 msgid "Charge cycles: {count}"
 msgstr "Charge cycles: {count}"
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:334
+#: ../../../../system/athanor-controls/src/sal/battery.rs:333
 #, rust-format
 msgid "Limit charge to {percent}"
 msgstr "Limit charge to {percent}"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:246
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:800
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:254
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:894
 #, rust-format
 msgid "{device}, connected"
 msgstr "{device}, connected"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:360
-#: src/ui/modules/bluetooth.rs:70 src/ui/modules/bluetooth.rs:79
-msgid "Bluetooth"
-msgstr "Bluetooth"
-
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:363
-msgid "Nearby devices"
-msgstr "Nearby devices"
-
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:399
-#: src/ui/modules/power.rs:110 src/ui/modules/shield.rs:715
-msgid "Cancel"
-msgstr "Cancel"
-
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:400
-msgid "Pair"
-msgstr "Pair"
-
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:586
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:591
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:278
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:283
 #, rust-format
 msgid "Pair with {device}?"
 msgstr "Pair with {device}?"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:593
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:285
 #, rust-format
 msgid "Pair only if {device} shows the same number."
 msgstr "Pair only if {device} shows the same number."
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:600
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:292
 #, rust-format
 msgid "Pairing with {device}"
 msgstr "Pairing with {device}"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:602
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:294
 #, rust-format
 msgid "Type this code on {device}, then press Enter there."
 msgstr "Type this code on {device}, then press Enter there."
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:120
-#: ../../../../system/athanor-controls/src/sal/network.rs:842
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:329
+#: src/ui/modules/power.rs:113 src/ui/modules/shield.rs:718
+msgid "Cancel"
+msgstr "Cancel"
+
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:330
+msgid "Pair"
+msgstr "Pair"
+
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:457
+#: src/ui/modules/bluetooth.rs:70 src/ui/modules/bluetooth.rs:80
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:460
+msgid "Nearby devices"
+msgstr "Nearby devices"
+
+#: ../../../../system/athanor-controls/src/sal/network.rs:127
+#: ../../../../system/athanor-controls/src/sal/network.rs:1065
 #, rust-format
 msgid "{network}, connected"
 msgstr "{network}, connected"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:121
+#: ../../../../system/athanor-controls/src/sal/network.rs:128
 #, rust-format
 msgid "{network}, connecting"
 msgstr "{network}, connecting"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:122
+#: ../../../../system/athanor-controls/src/sal/network.rs:129
 #, rust-format
 msgid "{network}, needs Settings"
 msgstr "{network}, needs Settings"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:123
+#: ../../../../system/athanor-controls/src/sal/network.rs:130
 #, rust-format
 msgid "{network}, secured"
 msgstr "{network}, secured"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:232
+#: ../../../../system/athanor-controls/src/sal/network.rs:245
 #: src/ui/modules/network.rs:59 src/ui/modules/network.rs:69
 msgid "Network"
 msgstr "Network"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:236
+#: ../../../../system/athanor-controls/src/sal/network.rs:251
 msgid "Wi-Fi"
 msgstr "Wi-Fi"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:243
+#: ../../../../system/athanor-controls/src/sal/network.rs:252
+#: ../../../../system/athanor-controls/src/sal/network.rs:491
+#: ../../../../system/athanor-controls/src/sal/network.rs:734
+msgid "Turned off by the hardware switch"
+msgstr "Turned off by the hardware switch"
+
+#: ../../../../system/athanor-controls/src/sal/network.rs:255
+#: ../../../../system/athanor-controls/src/sal/network.rs:760
+msgid "No networks found"
+msgstr "No networks found"
+
+#: ../../../../system/athanor-controls/src/sal/network.rs:264
 msgid "Airplane mode"
 msgstr "Airplane mode"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:427
+#: ../../../../system/athanor-controls/src/sal/network.rs:481
 msgid "Wired: connected"
 msgstr "Wired: connected"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:428
+#: ../../../../system/athanor-controls/src/sal/network.rs:482
 msgid "Wired: not connected"
 msgstr "Wired: not connected"
 
@@ -309,19 +320,19 @@ msgstr "%a %-d %b %-I:%M %p"
 msgid "%A %-d %B %Y, %-I:%M %p"
 msgstr "%A %-d %B %Y, %-I:%M %p"
 
-#: src/ui/bar.rs:481
+#: src/ui/bar.rs:517
 msgid "Control center"
 msgstr "Control center"
 
-#: src/ui/bar.rs:520 src/ui/bar.rs:1160
+#: src/ui/bar.rs:556 src/ui/bar.rs:1209
 msgid "Bar"
 msgstr "Bar"
 
-#: src/ui/bar.rs:1099
+#: src/ui/bar.rs:1139
 msgid "Unpin from Bar"
 msgstr "Unpin from Bar"
 
-#: src/ui/bar.rs:1101
+#: src/ui/bar.rs:1141
 msgid "Pin to Bar"
 msgstr "Pin to Bar"
 
@@ -345,31 +356,31 @@ msgstr "Blue-yellow (tritanopia)"
 msgid "No colour filter"
 msgstr "No colour filter"
 
-#: src/ui/modules/accessibility.rs:173 src/ui/modules/accessibility.rs:248
+#: src/ui/modules/accessibility.rs:176 src/ui/modules/accessibility.rs:251
 msgid "Accessibility"
 msgstr "Accessibility"
 
-#: src/ui/modules/accessibility.rs:176
+#: src/ui/modules/accessibility.rs:179
 msgid "High contrast"
 msgstr "High contrast"
 
-#: src/ui/modules/accessibility.rs:181
+#: src/ui/modules/accessibility.rs:184
 msgid "Screen reader"
 msgstr "Screen reader"
 
-#: src/ui/modules/accessibility.rs:184
+#: src/ui/modules/accessibility.rs:187
 msgid "Magnifier"
 msgstr "Magnifier"
 
-#: src/ui/modules/accessibility.rs:185
+#: src/ui/modules/accessibility.rs:188
 msgid "Invert colours"
 msgstr "Invert colours"
 
-#: src/ui/modules/accessibility.rs:186
+#: src/ui/modules/accessibility.rs:189
 msgid "Colour filter"
 msgstr "Colour filter"
 
-#: src/ui/modules/accessibility.rs:197
+#: src/ui/modules/accessibility.rs:200
 msgid "Turn on"
 msgstr "Turn on"
 
@@ -471,24 +482,24 @@ msgstr "Input source"
 msgid "Layout {number}"
 msgstr "Layout {number}"
 
-#: src/ui/modules/notifications.rs:928 src/ui/modules/notifications.rs:1099
-#: src/ui/modules/notifications.rs:1146
+#: src/ui/modules/notifications.rs:1097 src/ui/modules/notifications.rs:1272
+#: src/ui/modules/notifications.rs:1319
 msgid "Notifications"
 msgstr "Notifications"
 
-#: src/ui/modules/notifications.rs:936
+#: src/ui/modules/notifications.rs:1107
 msgid "Clear all"
 msgstr "Clear all"
 
-#: src/ui/modules/notifications.rs:952
+#: src/ui/modules/notifications.rs:1123
 msgid "No notifications"
 msgstr "No notifications"
 
-#: src/ui/modules/notifications.rs:984
+#: src/ui/modules/notifications.rs:1157
 msgid "Do not disturb"
 msgstr "Do not disturb"
 
-#: src/ui/modules/notifications.rs:1141
+#: src/ui/modules/notifications.rs:1314
 #, rust-format
 msgid "Notifications, {count} waiting"
 msgstr "Notifications, {count} waiting"
@@ -533,16 +544,16 @@ msgstr "Shut Down"
 msgid "Shut down now?"
 msgstr "Shut down now?"
 
-#: src/ui/modules/power.rs:53 src/ui/modules/shield.rs:529
-msgid "Restart and install the update now?"
-msgstr "Restart and install the update now?"
-
-#: src/ui/modules/power.rs:53 src/ui/modules/shield.rs:529
-#: src/ui/modules/shield.rs:695
+#: src/ui/modules/power.rs:54 src/ui/modules/shield.rs:529
+#: src/ui/modules/shield.rs:697
 msgid "Restart to update"
 msgstr "Restart to update"
 
-#: src/ui/modules/power.rs:87 src/ui/modules/power.rs:214
+#: src/ui/modules/power.rs:55 src/ui/modules/shield.rs:529
+msgid "Restart and install the update now?"
+msgstr "Restart and install the update now?"
+
+#: src/ui/modules/power.rs:90 src/ui/modules/power.rs:219
 msgid "Power"
 msgstr "Power"
 
@@ -819,15 +830,15 @@ msgstr "Turn off automatic security updates? Security fixes will then wait until
 msgid "Turn Off"
 msgstr "Turn Off"
 
-#: src/ui/modules/shield.rs:690
+#: src/ui/modules/shield.rs:692
 msgid "Automatic security updates"
 msgstr "Automatic security updates"
 
-#: src/ui/modules/shield.rs:694
+#: src/ui/modules/shield.rs:696
 msgid "Postpone"
 msgstr "Postpone"
 
-#: src/ui/modules/shield.rs:698
+#: src/ui/modules/shield.rs:700
 msgid "Go back to the previous version"
 msgstr "Go back to the previous version"
 
@@ -839,7 +850,7 @@ msgstr "Tiling"
 msgid "Tile windows"
 msgstr "Tile windows"
 
-#: src/ui/modules/tray.rs:750
+#: src/ui/modules/tray.rs:815
 msgid "System tray"
 msgstr "System tray"
 
