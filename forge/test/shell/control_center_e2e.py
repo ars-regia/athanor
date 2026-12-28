@@ -117,10 +117,11 @@ class Center:
         return None
 
     def output(self, surface):
-        """The connector of the output `surface` entered last."""
+        """The connector of the output `surface` entered last since `show`: a closed surface's
+        number is given again."""
         log = self.start.log()
         entered = re.findall(
-            rf"<- wl_surface@{surface}\.enter, \(wl_output@(\d+)\)", log
+            rf"<- wl_surface@{surface}\.enter, \(wl_output@(\d+)\)", log[self.seen :]
         )
         if not entered:
             return None
@@ -131,7 +132,7 @@ class Center:
 
     def show(self, page=""):
         """Shows `page` from hidden: its surface, and the milliseconds to its first frame."""
-        seen = len(self.start.log())
+        seen = self.seen = len(self.start.log())
         asked = stamp()
         self.call("Show", page)
         if not until(lambda: self.frame(seen), 5):
@@ -182,8 +183,9 @@ def main():
         center.start.log()[-2000:],
     )
     expect(
-        "hidden, it has no surface",
-        until(lambda: center.surfaces() == 0, 3),
+        "hidden, it has no surface for a second",
+        until(lambda: center.surfaces() == 0, 3)
+        and not until(lambda: center.surfaces() != 0, 1),
         center.surfaces(),
     )
 
