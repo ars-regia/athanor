@@ -14774,6 +14774,10 @@ mod null_arguments;
 #[cfg(test)]
 mod flood;
 
+// Damage and regions past what the compositor can work with.
+#[cfg(test)]
+mod client_bounds;
+
 // Decision 40: drag and drop between clients, and the drag icon.
 #[cfg(test)]
 mod dnd;

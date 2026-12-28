@@ -165,6 +165,8 @@ pub struct State {
     pub kde_decoration: smithay::wayland::shell::kde::decoration::KdeDecorationState,
     /// The surfaces whose current content has a FIFO barrier not yet cleared (`pacing.rs`).
     pub fifo_surfaces: HashMap<ObjectId, WlSurface>,
+    /// How many rectangles each region has been sent (`handlers::region_refused`).
+    pub region_rects: HashMap<ObjectId, usize>,
     /// The touch points the seat was told of (`touch.rs`).
     pub touches: crate::touch::Touches,
     /// The barrel buttons each tablet tool holds pressed, as the seat knows them (`tablet.rs`).
@@ -520,6 +522,7 @@ impl State {
             decoration_owed: Vec::new(),
             kde_decoration,
             fifo_surfaces: HashMap::new(),
+            region_rects: HashMap::new(),
             touches: Default::default(),
             tool_pressed: Default::default(),
             lock_epoch: std::sync::Arc::default(),
