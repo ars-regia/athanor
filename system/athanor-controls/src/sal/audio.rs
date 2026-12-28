@@ -879,6 +879,7 @@ mod tests {
     use athanor_sal::{Key, Theme};
 
     use super::*;
+    use crate::sal::road;
 
     fn page() -> (Page, mpsc::UnboundedReceiver<AudioCommand>) {
         let (commands, received) = mpsc::unbounded_channel();
@@ -1430,46 +1431,66 @@ mod tests {
         }
     }
 
+    fn built(state: AudioState, row: fn(&Ids) -> WidgetId) -> (Ui, WidgetId) {
+        let (mut page, _) = page();
+        publish(&page, state);
+        let mut ui = Ui::new("Sound", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, None, &Look::plain());
+        let row = row(page.ids.as_ref().expect("built"));
+        (ui, row)
+    }
+
+    /// A device's row, and `later` the same one with another above it.
+    fn device_row(later: bool) -> (Ui, WidgetId) {
+        let mut state = speakers_and_headset();
+        if later {
+            state.outputs.insert(0, device("hdmi", 50.0, false));
+            state.default_output = Some("hdmi".into());
+        }
+        built(state, |ids| {
+            let headset = ids.output.devices.iter().find(|d| d.0 == "headset");
+            headset.expect("the headset's row").1
+        })
+    }
+
+    /// The button of the second of two streams of one application, and `later` with a third
+    /// above them.
+    fn stream_row(later: bool) -> (Ui, WidgetId) {
+        let mut streams = vec![
+            stream(7, "Browser", 60.0, false),
+            stream(9, "Browser", 30.0, false),
+        ];
+        if later {
+            streams.insert(0, stream(5, "Browser", 50.0, false));
+        }
+        let state = AudioState {
+            streams,
+            ..speakers_and_headset()
+        };
+        built(state, |ids| {
+            let second = ids.streams.rows.iter().find(|r| r.index == Some(9));
+            second.expect("the second tab's row").mute
+        })
+    }
+
     /// A row is its device's, and a stream's controls are that stream's, even with two of one
     /// application: the focus, a held Space and a press stay on it when another comes above.
     #[test]
     fn a_device_and_a_stream_keep_what_the_person_began_on_their_rows() {
-        let built = |state: AudioState, row: fn(&Ids) -> WidgetId| {
-            let (mut page, _) = page();
-            publish(&page, state);
-            let mut ui = Ui::new("Sound", Theme::default(), false);
-            page.build(&mut ui, Ui::ROOT, None, &Look::plain());
-            let row = row(page.ids.as_ref().expect("built"));
-            (ui, row)
-        };
-        crate::sal::keeps_a_row(|later| {
-            let mut state = speakers_and_headset();
-            if later {
-                state.outputs.insert(0, device("hdmi", 50.0, false));
-                state.default_output = Some("hdmi".into());
-            }
-            built(state, |ids| {
-                let headset = ids.output.devices.iter().find(|d| d.0 == "headset");
-                headset.expect("the headset's row").1
-            })
-        });
-        crate::sal::keeps_a_row(|later| {
-            let mut streams = vec![
-                stream(7, "Browser", 60.0, false),
-                stream(9, "Browser", 30.0, false),
-            ];
-            if later {
-                streams.insert(0, stream(5, "Browser", 50.0, false));
-            }
-            let state = AudioState {
-                streams,
-                ..speakers_and_headset()
-            };
-            built(state, |ids| {
-                let second = ids.streams.rows.iter().find(|r| r.index == Some(9));
-                second.expect("the second tab's row").mute
-            })
-        });
+        crate::sal::keeps_a_row(device_row);
+        crate::sal::keeps_a_row(stream_row);
+    }
+
+    /// The same in the bar's popover, which is drawn again as a popover opened anew.
+    #[test]
+    fn a_popover_keeps_what_the_person_began_on_a_device_and_a_stream() {
+        road::on_shell(
+            "sal::audio::tests::a_popover_keeps_what_the_person_began_on_a_device_and_a_stream",
+            |shell| {
+                road::keeps_a_row(shell, device_row);
+                road::keeps_a_row(shell, stream_row);
+            },
+        );
     }
 
     /// A row hidden when its stream left is another stream's afterwards: what the person began

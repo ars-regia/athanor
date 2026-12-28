@@ -524,6 +524,7 @@ mod tests {
     use athanor_services::network::Wifi;
 
     use super::*;
+    use crate::sal::road;
 
     fn network(label: &str, security: Security) -> Network {
         Network {
@@ -1138,37 +1139,55 @@ mod tests {
         assert_eq!(page.turn(&mut ui), Turn::Rebuild);
     }
 
+    /// A network's row, and `later` the same one with another above it and another text.
+    fn network_row(later: bool) -> (Ui, WidgetId) {
+        let mut lab = network("Lab", Security::Open);
+        let mut networks = Vec::new();
+        if later {
+            lab.link = Link::Connecting;
+            networks.push(network("Cafe", Security::Open));
+        }
+        networks.push(lab);
+        let (page, _received, ui) = page(state(networks, vec![]));
+        let mut rows = ids(&page).rows.iter();
+        let row = rows.find(|(_, n)| n.label == "Lab").expect("its row").0;
+        (ui, row)
+    }
+
+    /// The row of the second of two VPNs of one name, and `later` with a third above them.
+    fn vpn_row(later: bool) -> (Ui, WidgetId) {
+        let office = |at: &str| Vpn {
+            connection: at.to_owned(),
+            ..vpn("Office VPN", None)
+        };
+        let mut vpns = vec![office("/vpn/1"), office("/vpn/2")];
+        if later {
+            vpns.insert(0, office("/vpn/0"));
+        }
+        let (page, _received, ui) = page(state(vec![], vpns));
+        let mut rows = ids(&page).vpn_rows.iter();
+        let row = rows.find(|(_, v)| v.connection == "/vpn/2");
+        (ui, row.expect("its row").0)
+    }
+
     /// A row is its network's or its VPN's, even with two of one name: the focus, a held Space
     /// and a press stay on it when another comes above and its own text changes.
     #[test]
     fn a_network_and_a_vpn_keep_what_the_person_began_on_their_rows() {
-        crate::sal::keeps_a_row(|later| {
-            let mut lab = network("Lab", Security::Open);
-            let mut networks = Vec::new();
-            if later {
-                lab.link = Link::Connecting;
-                networks.push(network("Cafe", Security::Open));
-            }
-            networks.push(lab);
-            let (page, _received, ui) = page(state(networks, vec![]));
-            let mut rows = ids(&page).rows.iter();
-            let row = rows.find(|(_, n)| n.label == "Lab").expect("its row").0;
-            (ui, row)
-        });
-        crate::sal::keeps_a_row(|later| {
-            let office = |at: &str| Vpn {
-                connection: at.to_owned(),
-                ..vpn("Office VPN", None)
-            };
-            let mut vpns = vec![office("/vpn/1"), office("/vpn/2")];
-            if later {
-                vpns.insert(0, office("/vpn/0"));
-            }
-            let (page, _received, ui) = page(state(vec![], vpns));
-            let mut rows = ids(&page).vpn_rows.iter();
-            let row = rows.find(|(_, v)| v.connection == "/vpn/2");
-            (ui, row.expect("its row").0)
-        });
+        crate::sal::keeps_a_row(network_row);
+        crate::sal::keeps_a_row(vpn_row);
+    }
+
+    /// The same in the bar's popover, which is drawn again as a popover opened anew.
+    #[test]
+    fn a_popover_keeps_what_the_person_began_on_a_network_and_a_vpn() {
+        road::on_shell(
+            "sal::network::tests::a_popover_keeps_what_the_person_began_on_a_network_and_a_vpn",
+            |shell| {
+                road::keeps_a_row(shell, network_row);
+                road::keeps_a_row(shell, vpn_row);
+            },
+        );
     }
 
     /// The model lists the networks by their link and strength. While the page is on screen

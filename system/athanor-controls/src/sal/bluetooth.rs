@@ -711,7 +711,7 @@ mod tests {
     use athanor_sal::{Key, PointerButton, Theme};
 
     use super::*;
-    use crate::sal::middle;
+    use crate::sal::{middle, road};
 
     fn device(label: &str, connected: bool) -> Device {
         Device {
@@ -946,22 +946,34 @@ mod tests {
         }
     }
 
+    /// A device's row, and `later` the same one with another above it and another text.
+    fn device_row(later: bool) -> (Ui, WidgetId) {
+        let mut devices = vec![device("Keyboard", later)];
+        if later {
+            devices.insert(0, device("Headphones", true));
+        }
+        let (mut page, _received) = page(state(devices));
+        let mut ui = Ui::new("t", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, &mut Look::plain());
+        let keyboard = ids(&page).rows.iter().find(|(_, d)| d.label == "Keyboard");
+        let row = keyboard.expect("the keyboard's row").0;
+        (ui, row)
+    }
+
     /// A row is its device's: the focus, a held Space and a press stay on it when another
     /// device comes above and its own text changes.
     #[test]
     fn a_device_keeps_what_the_person_began_on_its_row() {
-        crate::sal::keeps_a_row(|later| {
-            let mut devices = vec![device("Keyboard", later)];
-            if later {
-                devices.insert(0, device("Headphones", true));
-            }
-            let (mut page, _received) = page(state(devices));
-            let mut ui = Ui::new("t", Theme::default(), false);
-            page.build(&mut ui, Ui::ROOT, &mut Look::plain());
-            let keyboard = ids(&page).rows.iter().find(|(_, d)| d.label == "Keyboard");
-            let row = keyboard.expect("the keyboard's row").0;
-            (ui, row)
-        });
+        crate::sal::keeps_a_row(device_row);
+    }
+
+    /// The same in the bar's popover, which is drawn again as a popover opened anew.
+    #[test]
+    fn a_popover_keeps_what_the_person_began_on_a_device() {
+        road::on_shell(
+            "sal::bluetooth::tests::a_popover_keeps_what_the_person_began_on_a_device",
+            |shell| road::keeps_a_row(shell, device_row),
+        );
     }
 
     /// The model lists the connected devices first. While the page is on screen its rows stay
@@ -1328,6 +1340,45 @@ mod tests {
             let own = input == Input::Enter;
             assert_eq!(answer, own.then_some(false), "{input:?}: the answer");
         }
+    }
+
+    /// The same in the bar's popover, which is drawn again as a popover opened anew.
+    #[test]
+    fn an_answer_never_reaches_the_next_question_in_a_popover() {
+        let name = "sal::bluetooth::tests::an_answer_never_reaches_the_next_question_in_a_popover";
+        road::on_shell(name, |shell| {
+            for input in [Input::Enter, Input::Space, Input::Pointer] {
+                let (service, _received) = service(state(Vec::new()));
+                let mut page = Page::with(service.clone(), true);
+                let _first = confirm(&service, "Headphones");
+                let mut ui = Ui::new("t", Theme::default(), false);
+                page.build(&mut ui, Ui::ROOT, &mut Look::plain());
+                let mut popover = road::Popover::new(shell);
+                popover.show(shell, ui);
+                let (_, Some(pair)) = buttons(&page) else {
+                    unreachable!("a yes to give")
+                };
+                let old = popover.ui(shell);
+                let at = middle(old, pair);
+                begin(old, pair, input);
+
+                service.request(Request::Withdraw(1, Reason::Cancelled));
+                let mut second = confirm(&service, "Headphones");
+                service.follow(&Some(state(vec![device("Keyboard", false)])));
+                assert_eq!(page.turn(old), Turn::Rebuild);
+                let mut ui = Ui::new("t", Theme::default(), false);
+                page.build(&mut ui, Ui::ROOT, &mut Look::plain());
+                popover.show(shell, ui);
+                let new = popover.ui(shell);
+                assert_eq!(new.focus(), Some(buttons(&page).0), "{input:?}: the focus");
+                if let Some(event) = end(new, at, input) {
+                    page.event(new, &event);
+                }
+                let answer = second.try_recv().ok();
+                let own = input == Input::Enter;
+                assert_eq!(answer, own.then_some(false), "{input:?}: the answer");
+            }
+        });
     }
 
     /// A press on a device's row neither answers the question that takes the list's place nor
