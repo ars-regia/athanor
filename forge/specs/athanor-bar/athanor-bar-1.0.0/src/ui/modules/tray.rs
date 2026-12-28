@@ -1006,10 +1006,15 @@ impl Module for Tray {
         // Two entries that lose their words at once are no renaming: an application that gives
         // ids by position shows other entries in their place. A line that takes no click may
         // change with the renamed entry, as a player's state does.
-        let gone = rows.before.iter().filter(|was| {
+        let gone = |was: &&Drawn| {
             old.is_sensitive(was.widget) && !rows.now.iter().any(|now| now.label == was.label)
-        });
-        if gone.count() > 1 {
+        };
+        if rows.before.iter().filter(gone).count() > 1 {
+            // Nor is it a removal, after which the focus goes to the next entry.
+            let lost = rows.before.iter().filter(gone);
+            if lost.map(|was| Some(was.widget)).any(|was| was == focus) {
+                old.set_focus(None);
+            }
             return;
         }
         for was in &rows.before {
@@ -1360,11 +1365,11 @@ mod tests {
             // Every word is new: other entries took the ids.
             let (mut ui, rows) = draw(None, &[item(1, "Alice"), item(2, "Bob"), item(3, "Quit")]);
             ui.set_focus(Some(rows[0]));
-            let (other, rows) = draw(
+            let (other, _) = draw(
                 Some(&mut ui),
                 &[item(1, "Carol"), item(2, "Dave"), item(3, "Quit")],
             );
-            assert_ne!(other.focus(), Some(rows[0]));
+            assert_eq!(other.focus(), None, "nor on the one after them");
 
             // A line that takes no click tells the state: it changes with the entry's name.
             let state = |label: &str| Row {
