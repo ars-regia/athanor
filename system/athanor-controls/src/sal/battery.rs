@@ -159,7 +159,9 @@ impl Page {
         // Their texts change on their own, and the switch below stays the same.
         ui.set_key(capacity, "capacity");
         ui.set_key(cycles, "cycles");
+        // Its own label tells the percentage, which changes too.
         let limit = switch_row(ui, health_section, "", false);
+        ui.set_key(limit, "limit");
 
         // The profiles' radio buttons in a group named as the heading above them, so a screen
         // reader says "Power mode" with each; Tab still goes from one to the next (#1237). The
@@ -501,6 +503,24 @@ mod tests {
             let mut ui = Ui::new("Battery", Theme::default(), false);
             page.build(&mut ui, Ui::ROOT, &Look::plain());
             let limit = page.ids.expect("built").limit;
+            (ui, vec![limit])
+        });
+    }
+
+    /// The switch's name says the percentage: with another one it is the same switch.
+    #[test]
+    fn another_percentage_leaves_the_charge_limit_the_same() {
+        crate::sal::keeps_its_controls(|raised| {
+            let mut ui = Ui::new("Battery", Theme::default(), false);
+            let (mut page, _received, limit) = limited_page(&mut ui, true);
+            if raised {
+                let mut state = limit_state(true, 0);
+                if let Some(limit) = &mut state.charge_limit {
+                    limit.end = 90;
+                }
+                publish(&page, state);
+                assert_eq!(page.turn(&mut ui), Turn::Updated);
+            }
             (ui, vec![limit])
         });
     }
