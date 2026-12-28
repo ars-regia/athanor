@@ -152,6 +152,15 @@ fn identity<K>(entry: &Entry<K>) -> (String, Option<&K>) {
     (app.to_ascii_lowercase(), unnamed.map(|window| &window.id))
 }
 
+/// The key of the button of the entry at `at`. Favourites that differ in case alone share an
+/// identity: the key counts them, to name one button.
+fn key(states: &[State], at: usize) -> Option<((String, Option<&WindowId>), usize)> {
+    let own = identity(&states.get(at)?.0);
+    let before = states.iter().take(at).map(|(entry, _)| identity(entry));
+    let nth = before.filter(|other| *other == own).count();
+    Some((own, nth))
+}
+
 /// The entries' buttons of one surface, with the states they were drawn from.
 #[derive(Default)]
 pub struct Row {
@@ -181,10 +190,7 @@ impl Row {
                 ui.set_description(button, Some(&tr("Running")));
             }
             ui.set_has_popup(button, true);
-            // Favourites that differ in case alone share an identity: a key names one button.
-            let before = states.iter().take(at).map(|(entry, _)| identity(entry));
-            let nth = before.filter(|other| *other == identity(entry)).count();
-            ui.set_key(button, (identity(entry), nth));
+            ui.set_key(button, key(states, at));
             buttons.push(button);
         }
         Row {
@@ -241,6 +247,26 @@ impl Row {
         let (entry, _) = old.entry(widget)?;
         let index = model::same_entry(entry, self.states.iter().map(|(entry, _)| entry))?;
         self.buttons.get(index).copied()
+    }
+
+    /// Before this row's widgets replace `ui`, `old`'s: the focused entry takes the key it has
+    /// here, as a window that gets the name of its application has another. The focus goes with
+    /// it as it is, without its ring while no key has asked for it.
+    pub fn follow(&self, old: &Row, ui: &mut Ui) {
+        let focused = ui.focus();
+        let now = focused.and_then(|focused| self.same_entry(old, focused));
+        let at = self.buttons.iter().position(|b| Some(*b) == now);
+        let own = at.and_then(|at| key(&self.states, at));
+        let (Some(focused), Some(own)) = (focused, own) else {
+            return;
+        };
+        // The button that has that key, as when two entries join, gives it up.
+        for (at, button) in old.buttons.iter().enumerate() {
+            if key(&old.states, at).as_ref() == Some(&own) {
+                ui.set_key(*button, ("gone", at));
+            }
+        }
+        ui.set_key(focused, Some(own));
     }
 
     /// The desktop id of a pinned entry's button.
@@ -556,6 +582,39 @@ mod tests {
             left.same_entry(&before, before.buttons[1]),
             Some(left.buttons[0])
         );
+    }
+
+    /// An application takes another name, as a window that names it late: the focus stays on it,
+    /// and the ring shows only once a key is pressed, as before. An entry that had that name
+    /// does not take the focus from it.
+    #[test]
+    fn the_focus_goes_with_an_entry_that_takes_another_name() {
+        let mut unnamed = pinned_state("late", "Files");
+        (unnamed.0.desktop_id, unnamed.0.pinned) = (None, false);
+        let mut named = pinned_state("Files", "Files");
+        named.0.app_id = "late".to_owned();
+        let mail = pinned_state("Mail", "Mail");
+        let (mut old, before) = drawn(&[unnamed, mail.clone()]);
+        let (mut new, after) = drawn(&[named, mail]);
+        let (x, y) = point_on(&old, before.buttons[0]);
+        old.pointer_press(x, y, PointerButton::Primary);
+        old.pointer_release(x, y, PointerButton::Primary);
+        after.follow(&before, &mut old);
+        new.carry(&old);
+        assert_eq!(new.focus(), Some(after.buttons[0]));
+        let quiet = athanor_sal::render(&mut new, 1.0).expect("drawn");
+        new.set_focus(None);
+        new.set_focus(Some(after.buttons[0]));
+        let ring = athanor_sal::render(&mut new, 1.0).expect("drawn");
+        assert!(quiet.data() != ring.data(), "a click shows no ring");
+
+        let [upper, lower] = ["Files", "files"].map(|stem| pinned_state(stem, stem));
+        let (mut old, before) = drawn(&[upper.clone(), lower.clone()]);
+        let (mut new, after) = drawn(&[lower, upper]);
+        old.set_focus(Some(before.buttons[0]));
+        after.follow(&before, &mut old);
+        new.carry(&old);
+        assert_eq!(new.focus(), Some(after.buttons[1]), "two traded places");
     }
 
     #[test]

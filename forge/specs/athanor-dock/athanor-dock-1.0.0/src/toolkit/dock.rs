@@ -491,13 +491,10 @@ impl Dock {
             ui.min_height = current.min_height;
         }
         // A window that gets the name of its application has another key.
-        let was = self.outs.get(&id).zip(current.focus());
-        let kept = was.and_then(|(was, focused)| row.same_entry(&was.row, focused));
-        if let (Some(ui), Some(kept)) = (shell.replace_ui(id, ui), kept) {
-            if ui.focus() != Some(kept) {
-                ui.set_focus(Some(kept));
-            }
+        if let (Some(was), Some(current)) = (self.outs.get(&id), shell.ui_mut(id)) {
+            row.follow(&was.row, current);
         }
+        shell.replace_ui(id, ui);
         let Some(out) = self.outs.get_mut(&id) else {
             return;
         };
