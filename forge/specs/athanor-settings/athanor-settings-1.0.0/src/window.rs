@@ -1727,6 +1727,28 @@ mod tests {
         assert!(!settings.scroll_page(&mut ui, true), "it fits");
     }
 
+    /// A slider dragged when the screen changes is still under the pointer.
+    #[test]
+    fn another_screen_keeps_a_slider_under_the_pointer() {
+        use athanor_sal::PointerButton::Primary;
+
+        let (mut settings, mut ui) = sized_mouse("dragged", 1080);
+        let slider = |settings: &Settings, ui: &Ui| {
+            let mut all = under(ui, settings.page).into_iter();
+            all.find(|&id| matches!(ui.widget(id).kind, Kind::Slider(_)))
+        };
+        let id = slider(&settings, &ui).expect("the pointer's speed");
+        let rect = ui.widget(id).rect;
+        let middle = rect.y + rect.h / 2.0;
+        ui.pointer_press(rect.x + rect.w / 2.0, middle, Primary);
+        let before = ui.value(id);
+        settings.follow_screens(&mut ui, (1280.0, look::room(720)));
+        ui.layout();
+        ui.pointer_motion(rect.x + rect.w * 0.9, middle);
+        let id = slider(&settings, &ui).expect("still there");
+        assert!(ui.value(id) > before, "the drag goes on");
+    }
+
     /// A search typed when the screen changes stays, with its hits in the list.
     #[test]
     fn another_screen_keeps_the_search() {

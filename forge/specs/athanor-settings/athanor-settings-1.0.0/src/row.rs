@@ -113,7 +113,10 @@ pub fn slider(
 ) -> Option<WidgetId> {
     Slider::new(title, min, max, step, value)?;
     let row = row_frame(ui, parent, look, title, note);
-    ui.slider(row, title, min, max, step, value)
+    let slider = ui.slider(row, title, min, max, step, value)?;
+    // A drag goes on when the page is drawn again under it.
+    ui.set_key(slider, ("slider", title));
+    Some(slider)
 }
 
 /// A preference row with a trailing single-line text field, returning the field's id.
