@@ -732,12 +732,22 @@ fn item_button(cx: &mut Cx, ui: &mut Ui, row: WidgetId, item: &Item) -> WidgetId
     button
 }
 
-/// An entry of the menu as drawn: its dbusmenu id and words and, for a submenu, its page.
+/// An entry of the menu as drawn: its dbusmenu id and words, the page it is on and, for a
+/// submenu, its own page.
 struct Drawn {
     widget: WidgetId,
+    under: WidgetId,
     id: i32,
     label: String,
     page: Option<WidgetId>,
+}
+
+/// Whether `page`, or a submenu's page opened from it, is the one shown.
+fn is_open(ui: &Ui, drawn: &[Drawn], page: WidgetId) -> bool {
+    ui.is_visible(page)
+        || drawn.iter().any(|entry| {
+            entry.under == page && entry.page.is_some_and(|inner| is_open(ui, drawn, inner))
+        })
 }
 
 /// The entries of the open menu of `item`, and those of the drawing before of that menu.
@@ -814,6 +824,7 @@ fn add_entries(
         ui.set_key(widget, (item.id, &item.label));
         drawn.push(Drawn {
             widget,
+            under: menu,
             id: item.id,
             label: item.label.clone(),
             page: opened,
@@ -1004,7 +1015,11 @@ impl Module for Tray {
                 continue;
             }
             let focused = focus == Some(was.widget);
-            if focused || was.page.is_some_and(|page| old.is_visible(page)) {
+            if focused
+                || was
+                    .page
+                    .is_some_and(|page| is_open(old, &rows.before, page))
+            {
                 old.set_key(was.widget, (was.id, &now.label));
             }
             if focused {
@@ -1355,6 +1370,45 @@ mod tests {
             assert!(ui.is_visible(rows[0]), "the submenu is open");
             ui.set_focus(Some(rows[0]));
             let (renamed, rows) = draw(Some(&mut ui), &[list("Playlist (2)"), item(2, "Quit")]);
+            assert!(renamed.is_visible(rows[0]), "and stays open");
+            assert_eq!(renamed.focus(), Some(rows[0]));
+
+            // A submenu inside a submenu: the outer one is renamed while the inner one is open.
+            let nested = |label: &str| Row {
+                submenu: true,
+                children: vec![Entry::Item(Row {
+                    submenu: true,
+                    children: vec![Entry::Item(item(9, "Two"))],
+                    ..item(8, "Inner")
+                })],
+                ..item(7, label)
+            };
+            // The entry that opens the page of `entry`, and a click on it.
+            let opener = |ui: &Ui, entry: WidgetId| {
+                let page = ui.widget(entry).parent.expect("its page");
+                let Kind::MenuEntry {
+                    mark: Mark::Back(opener),
+                    ..
+                } = ui.widget(ui.widget(page).children[0]).kind
+                else {
+                    panic!("no way back");
+                };
+                opener
+            };
+            let click = |ui: &mut Ui, id| {
+                let (x, y) = centre(ui, id);
+                ui.pointer_press(x, y, athanor_sal::PointerButton::Primary);
+                ui.pointer_release(x, y, athanor_sal::PointerButton::Primary);
+                ui.layout();
+            };
+            let (mut ui, rows) = draw(None, &[nested("Outer"), item(2, "Quit")]);
+            let inner = opener(&ui, rows[0]);
+            let outer = opener(&ui, inner);
+            click(&mut ui, outer);
+            click(&mut ui, inner);
+            assert!(ui.is_visible(rows[0]), "the inner submenu is open");
+            ui.set_focus(Some(rows[0]));
+            let (renamed, rows) = draw(Some(&mut ui), &[nested("Outer (2)"), item(2, "Quit")]);
             assert!(renamed.is_visible(rows[0]), "and stays open");
             assert_eq!(renamed.focus(), Some(rows[0]));
             bus.kill().expect("the bus ends");
