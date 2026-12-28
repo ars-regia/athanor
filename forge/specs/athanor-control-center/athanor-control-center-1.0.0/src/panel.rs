@@ -41,7 +41,7 @@ struct States {
 }
 
 /// The tiles, in the order they are drawn (CC4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum TileKind {
     Wifi,
     Bluetooth,
@@ -108,7 +108,7 @@ struct Ids {
 }
 
 /// The view the surface shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum View {
     Panel,
     Page(Page),
@@ -322,8 +322,9 @@ impl Panel {
         ids.tiles.iter().find(|t| t.0 == kind).map(|t| t.1)
     }
 
-    /// The control the keyboard starts on when the panel opens: its first tile.
-    pub fn first(&self) -> Option<WidgetId> {
+    /// The control the keyboard starts on when the view opens: the panel's first tile, or the
+    /// page's Back button.
+    fn first(&self) -> Option<WidgetId> {
         match self.view {
             View::Panel => self.ids.as_ref().and_then(|ids| ids.first),
             View::Page(_) => self.back,
@@ -356,17 +357,20 @@ impl Panel {
             .collect()
     }
 
-    /// Adds the view's widgets under `parent`, drawn from the models' states, a page's secondary
-    /// lines in `secondary`'s ink.
+    /// Adds the view's widgets under `parent`, drawn from the models' states, secondary lines in
+    /// `secondary`'s ink, with the keyboard on the first control: the same view drawn again keeps
+    /// what the person began in it instead (`Shell::replace_ui`).
     pub fn build(&mut self, ui: &mut Ui, parent: WidgetId, icons: &mut Icons, secondary: Rgba) {
         self.ids = None;
         self.back = None;
+        ui.set_key(Ui::ROOT, self.view);
         match self.view {
             View::Panel => self.build_panel(ui, parent, icons),
             View::Page(page) => self.build_page(ui, parent, page, icons, secondary),
         }
         self.changed.set(false);
         self.draw(ui, icons);
+        ui.set_focus(self.first());
     }
 
     fn build_panel(&mut self, ui: &mut Ui, parent: WidgetId, icons: &mut Icons) {
@@ -390,6 +394,7 @@ impl Panel {
                 continue;
             };
             let cell = ui.inline(row, [0.0; 2]);
+            ui.set_key(cell, kind);
             let title = kind.title();
             let tile = ui.tile(cell, &title, "", image, false);
             ui.set_fill(tile, true);
@@ -427,6 +432,7 @@ impl Panel {
             tracing::warn!("the media section's icons are unavailable; it is not shown");
         }
         let footer = ui.inline(parent, [0.0; 2]);
+        ui.set_key(footer, "footer");
         let battery = ui.add(footer, Kind::Group(String::new()));
         // Its icon and level make a row, as the GTK panel's horizontal box.
         ui.set_horizontal(battery, true);
@@ -469,6 +475,8 @@ impl Panel {
         page: bool,
     ) -> Option<SliderRow> {
         let row = ui.inline(parent, [0.0; 2]);
+        // The volume rows have the same arrow.
+        ui.set_key(row, name);
         let icon_name = if page {
             "audio-volume-medium-symbolic"
         } else {
@@ -509,6 +517,7 @@ impl Panel {
         secondary: Rgba,
     ) {
         let header = ui.inline(parent, [0.0; 2]);
+        ui.set_key(header, "header");
         let back_name = tr("Back");
         let back = match icons.get("go-previous-symbolic", Icons::BUTTON) {
             Some(image) => ui.icon_button(header, &back_name, image, Icons::BUTTON, None),

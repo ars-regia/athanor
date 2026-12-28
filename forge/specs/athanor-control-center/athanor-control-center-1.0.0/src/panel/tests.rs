@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use athanor_control_center::rfkill::{self, Event as RfkillEvent};
-use athanor_sal::{Key, Rgba, Theme};
+use athanor_sal::{Key, PointerButton, Rgba, Theme};
 use athanor_services::audio::Device as Sink;
 use athanor_services::battery::{Backlight, Battery, Charge, Profiles};
 use athanor_services::media::{MediaCommand, Player, Track};
@@ -607,14 +607,109 @@ fn another_track_and_level_leave_the_buttons_beside_them_the_same() {
             ui
         };
         for button in ["Previous track", "Pause", "Next track", "Settings"] {
-            let mut before = drawn("A song", 80.0);
-            let focus = Some(named(&before, button));
-            before.set_focus(focus);
-            assert_eq!(before.focus(), focus);
-            let mut after = drawn("Another song", 79.0);
-            after.carry(&before);
-            assert_eq!(after.focus(), Some(named(&after, button)), "{button}");
+            keeps(button, |later| {
+                if later {
+                    drawn("Another song", 79.0)
+                } else {
+                    drawn("A song", 80.0)
+                }
+            });
         }
+    });
+}
+
+/// The view drawn again in place of `before`, as `Shell::replace_ui` puts it there.
+fn redrawn(before: &Ui, mut after: Ui) -> Ui {
+    after.carry(before);
+    after
+}
+
+/// That the focus, a held Space and a press begun on the control `name` of `build(false)` end on
+/// it in `build(true)`, the same view drawn again, and on no other.
+fn keeps(name: &str, mut build: impl FnMut(bool) -> Ui) {
+    let acted = |event: &Option<Event>, ui: &Ui| match event {
+        Some(Event::Clicked(id) | Event::Toggled(id)) => *id == named(ui, name),
+        _ => false,
+    };
+    let space = Key::Text(" ".into());
+    let mut before = build(false);
+    before.set_focus(Some(named(&before, name)));
+    assert_eq!(before.key(space.clone()), None);
+    let mut after = redrawn(&before, build(true));
+    let focus = after.focus().and_then(|id| text(&after, id));
+    assert_eq!(focus, Some(name), "the focus");
+    let event = after.release_key(space);
+    assert!(acted(&event, &after), "the Space held on {name}: {event:?}");
+
+    for stays in [true, false] {
+        let mut before = build(false);
+        let at = before.widget(named(&before, name)).rect;
+        let was = (at.x + at.w / 2.0, at.y + at.h / 2.0);
+        before.pointer_press(was.0, was.1, PointerButton::Primary);
+        let mut after = redrawn(&before, build(true));
+        let now = after.widget(named(&after, name)).rect;
+        let (x, y) = if stays {
+            was
+        } else {
+            (now.x + now.w / 2.0, now.y + now.h / 2.0)
+        };
+        let over = (now.x..now.x + now.w).contains(&x) && (now.y..now.y + now.h).contains(&y);
+        let event = after.pointer_release(x, y, PointerButton::Primary);
+        assert_eq!(
+            acted(&event, &after),
+            over,
+            "the press on {name}: {event:?}"
+        );
+        assert!(over || event.is_none(), "another control acted: {event:?}");
+    }
+}
+
+/// A Wi-Fi adapter plugged in while the panel is open: its tile comes first, and every control
+/// after it moves.
+#[test]
+fn a_tile_that_comes_leaves_what_the_person_began_on_the_other_controls() {
+    on_context(|context| {
+        let rig = rig();
+        let mut icons = Icons::new(Theme::default().text);
+        let mut panel = Panel::new(Some(rig.services.clone()), None, false, false);
+        rig.bluetooth.send(Some(bluetooth_state())).unwrap();
+        rig.audio.send(audio_state()).unwrap();
+        for control in [
+            "Dark mode",
+            "Bluetooth",
+            "Open the Bluetooth page",
+            "Mute output",
+            "Mute microphone",
+            "Open the Sound page",
+            "Settings",
+        ] {
+            keeps(control, |later| {
+                rig.network.send(later.then(wifi_state)).unwrap();
+                settle(context);
+                let ui = view(&mut panel, &mut icons);
+                assert_eq!(says(&ui, "Wi-Fi"), later);
+                ui
+            });
+        }
+    });
+}
+
+/// A page is not the panel drawn again: nothing begun on the arrow reaches it.
+#[test]
+fn a_page_takes_nothing_from_the_panel_it_replaces() {
+    on_context(|context| {
+        let rig = rig();
+        let mut icons = Icons::new(Theme::default().text);
+        let mut panel = Panel::new(Some(rig.services.clone()), None, false, false);
+        rig.bluetooth.send(Some(bluetooth_state())).unwrap();
+        settle(context);
+        let mut before = view(&mut panel, &mut icons);
+        before.set_focus(Some(named(&before, "Bluetooth")));
+        assert_eq!(before.key(Key::Text(" ".into())), None);
+        panel.show(Some(Page::Bluetooth));
+        let mut after = redrawn(&before, view(&mut panel, &mut icons));
+        assert_eq!(after.focus(), Some(named(&after, "Back")));
+        assert_eq!(after.release_key(Key::Text(" ".into())), None);
     });
 }
 

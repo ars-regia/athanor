@@ -9,7 +9,7 @@ pub mod rfkill;
 pub mod tiles;
 
 /// The detail pages of CC5; the panel itself is the empty page id.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Page {
     Network,
     Bluetooth,

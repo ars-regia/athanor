@@ -11,9 +11,10 @@ use std::time::Duration;
 
 use athanor_control_center::{anchor, focused_output, Page, Side, GAP};
 use athanor_layout::loader::Source;
+use athanor_layout::preset::PanelEdge;
 use athanor_sal::driver::{Anchor, KeyboardInteractivity, Layer, OutputInfo};
 use athanor_sal::{
-    Align, Application, Event, Kind, LayerOptions, Rgba, Shell, SurfaceId, Theme, Ui, WidgetId,
+    Align, Application, Event, Kind, LayerOptions, Rgba, Shell, SurfaceId, Theme, Ui,
 };
 use athanor_style::appearance::{self, Appearance};
 use athanor_style::sal;
@@ -144,7 +145,7 @@ impl Center {
             if !self.panel.shows(page) {
                 self.leave_view(shell, surface);
                 self.panel.show(page);
-                self.rebuild(shell, surface, false);
+                self.rebuild(shell, surface);
             }
             return;
         }
@@ -157,7 +158,7 @@ impl Center {
             surface,
             focused: false,
         });
-        self.rebuild(shell, surface, page.is_none());
+        self.rebuild(shell, surface);
         for result in [
             shell.set_layer(surface, &options(true, false)),
             shell.set_accessible(surface, true),
@@ -206,38 +207,15 @@ impl Center {
         }
     }
 
-    /// Builds the view in a new `Ui` on `surface`, the keyboard on its first control when
-    /// `focus` says so, or on the page's Back button.
-    fn rebuild(&mut self, shell: &mut Shell, surface: SurfaceId, focus: bool) {
+    /// Builds the view in a new `Ui` on `surface`: the same view keeps what the person began in
+    /// it, and another one starts afresh.
+    fn rebuild(&mut self, shell: &mut Shell, surface: SurfaceId) {
         let scale = self.outputs.get(&surface).map_or(1, |output| output.scale);
-        let theme = theme(&self.appearance);
-        let rtl = is_rtl();
-        self.icons.set(scale, theme.text, rtl);
-        let mut ui = Ui::new(&tr("Control center"), theme, rtl);
-        let island = ui.island(Ui::ROOT, true, [GAP as f32; 4]);
-        let place = anchor(self.layout.layout().panel(), rtl);
-        let side = |side| match side {
-            Side::Start => Align::Start,
-            Side::End => Align::End,
-        };
-        ui.set_align(island, [side(place.horizontal), side(place.vertical)]);
-        ui.set_min_width(island, WIDTH);
-        let content = ui.add(island, Kind::Group(tr("Control center")));
-        // Keep the keyboard where it was across a rebuild of the same view, as GTK's widgets
-        // kept it; else the first control.
-        let kept = shell.ui(surface).and_then(focus_path);
-        let secondary = Rgba(sal::palette(&self.appearance).ink2);
-        self.panel
-            .build(&mut ui, content, &mut self.icons, secondary);
-        if let Some(slot) = shell.ui_mut(surface) {
-            *slot = ui;
-            let target = if focus { self.panel.first() } else { None };
-            let target = target.or_else(|| kept.and_then(|path| find_path(slot, &path)));
-            let target = target.or_else(|| self.panel.first());
-            if let Some(target) = target {
-                slot.set_focus(Some(target));
-            }
-        }
+        let edge = self.layout.layout().panel();
+        self.icons
+            .set(scale, theme(&self.appearance).text, is_rtl());
+        let ui = compose(&mut self.panel, &mut self.icons, &self.appearance, edge);
+        shell.replace_ui(surface, ui);
     }
 
     fn appearance(&mut self, shell: &mut Shell, appearance: Appearance) {
@@ -249,14 +227,14 @@ impl Center {
         self.panel.set_dark(ui, appearance.dark);
         // The icons are tinted with the text: the view is drawn again in the new colours.
         if let Some(surface) = self.shown.as_ref().map(|s| s.surface) {
-            self.rebuild(shell, surface, false);
+            self.rebuild(shell, surface);
         }
     }
 
     fn act(&mut self, shell: &mut Shell, surface: SurfaceId, action: Action) {
         match action {
             Action::Done => {}
-            Action::Rebuild => self.rebuild(shell, surface, false),
+            Action::Rebuild => self.rebuild(shell, surface),
             Action::Close => self.hide(shell),
             Action::OpenSettings => {
                 self.open_settings(shell);
@@ -301,7 +279,7 @@ impl Application for Center {
             tracing::warn!(%error, "the surface stays in the accessibility tree");
         }
         if shown && rescaled {
-            self.rebuild(shell, surface, false);
+            self.rebuild(shell, surface);
         }
     }
 
@@ -376,23 +354,22 @@ impl Application for Center {
     }
 }
 
-/// Where the focus is, as the place of each widget among its parent's children from the root:
-/// the same place in a view built again from the same state is the same control.
-fn focus_path(ui: &Ui) -> Option<Vec<usize>> {
-    let mut path = Vec::new();
-    let mut at = ui.focus()?;
-    while let Some(parent) = ui.widget(at).parent {
-        path.push(ui.widget(parent).children.iter().position(|&c| c == at)?);
-        at = parent;
-    }
-    path.reverse();
-    Some(path)
-}
-
-/// The widget at `path` of [`focus_path`], if the view still has one there.
-fn find_path(ui: &Ui, path: &[usize]) -> Option<WidgetId> {
-    path.iter()
-        .try_fold(Ui::ROOT, |at, &i| ui.widget(at).children.get(i).copied())
+/// The panel's view in an island at the corner of the output that is next to the bar's button.
+fn compose(panel: &mut Panel, icons: &mut Icons, appearance: &Appearance, edge: PanelEdge) -> Ui {
+    let rtl = is_rtl();
+    let mut ui = Ui::new(&tr("Control center"), theme(appearance), rtl);
+    let island = ui.island(Ui::ROOT, true, [GAP as f32; 4]);
+    let place = anchor(edge, rtl);
+    let side = |side| match side {
+        Side::Start => Align::Start,
+        Side::End => Align::End,
+    };
+    ui.set_align(island, [side(place.horizontal), side(place.vertical)]);
+    ui.set_min_width(island, WIDTH);
+    let content = ui.add(island, Kind::Group(tr("Control center")));
+    let secondary = Rgba(sal::palette(appearance).ink2);
+    panel.build(&mut ui, content, icons, secondary);
+    ui
 }
 
 /// The surface shown or hidden (CC9): over the whole output on the overlay layer, with the
@@ -485,30 +462,6 @@ mod tests {
         for options in [hidden, shown] {
             assert_eq!(options.namespace, NAMESPACE);
         }
-    }
-
-    #[test]
-    fn the_focus_stays_on_the_same_control_across_a_rebuild() {
-        let build = || {
-            let mut ui = Ui::new("Control center", Theme::default(), false);
-            let group = ui.add(Ui::ROOT, Kind::Group("Panel".into()));
-            ui.add(group, Kind::Button("Wi-Fi".into()));
-            let row = ui.add(group, Kind::Row);
-            ui.add(row, Kind::Button("Bluetooth".into()));
-            let dark = ui.add(row, Kind::Button("Dark mode".into()));
-            (ui, dark)
-        };
-        let (mut before, dark) = build();
-        assert_eq!(focus_path(&before), None, "no focus, no path");
-        before.set_focus(Some(dark));
-        let path = focus_path(&before).expect("a focus");
-        let (after, again) = build();
-        assert_eq!(find_path(&after, &path), Some(again));
-        assert_eq!(
-            find_path(&after, &[0, 9]),
-            None,
-            "a place the view no longer has"
-        );
     }
 
     #[test]
