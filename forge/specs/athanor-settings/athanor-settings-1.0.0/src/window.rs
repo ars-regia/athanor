@@ -112,6 +112,8 @@ fn frame(look: &Look, rtl: bool) -> (Ui, WidgetId, WidgetId, WidgetId) {
     let side = ui.add(body, Kind::Column);
     let search = ui.field(side, &tr("Search settings"), "");
     ui.set_placeholder(search, &tr("Search settings"));
+    // As wide as the list under it, which a large text can make wider than a field.
+    ui.set_fill(search, true);
     let holder = ui.add(side, Kind::Column);
     ui.set_fill(holder, true);
     let page = ui.add(body, Kind::Column);
@@ -2146,6 +2148,24 @@ Group(\"Hardware\") 400@1.000
             let side = ui.widget(settings.nav).rect.w;
             let page = ui.widget(settings.page).rect.w;
             assert!(side < page / 2.0, "sidebar {side}, page {page}");
+        }
+    }
+
+    /// The search and the list under it end together, also where a larger text or a longer
+    /// language makes the list wider than a field.
+    #[test]
+    fn the_search_is_as_wide_as_the_list_of_pages() {
+        // Set to measure in another language; unset, the pages speak English.
+        if std::env::var_os(athanor_i18n::OVERRIDE_VARIABLE).is_some() {
+            crate::i18n::init();
+        }
+        let widths = [Appearance::default().font_size, 22.0].map(|size| {
+            let (settings, ui) = sized(Target::Landing, size, None);
+            [settings.search, settings.nav].map(|id| ui.widget(id).rect.w)
+        });
+        println!("search and list, default and largest text: {widths:?}");
+        for [search, list] in widths {
+            assert_eq!(search, list, "{widths:?}");
         }
     }
 }
