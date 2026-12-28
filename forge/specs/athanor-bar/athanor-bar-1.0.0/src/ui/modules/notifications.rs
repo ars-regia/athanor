@@ -24,7 +24,7 @@ use athanor_bar::order;
 use athanor_bar::popups::{place, target_output, Popups};
 use athanor_sal::driver::{Anchor, KeyboardInteractivity, Layer, LayerOptions, Shell, SurfaceId};
 use athanor_sal::{
-    Align, Event, IconTheme, Image, Kind, Rgba, TextStyle, Theme, Ui, WidgetId, Wrap,
+    Align, Event, IconTheme, Image, Key, Kind, Rgba, TextStyle, Theme, Ui, WidgetId, Wrap,
 };
 use athanor_style::appearance::Appearance;
 use athanor_style::sal;
@@ -991,6 +991,8 @@ struct Acts {
     buttons: Vec<(WidgetId, Act)>,
     /// The text of each card whose application offers "default": a click on it invokes it.
     texts: Vec<(WidgetId, u32)>,
+    /// The title of each card.
+    titles: Vec<(u32, String)>,
 }
 
 impl Acts {
@@ -1001,23 +1003,26 @@ impl Acts {
             .map(|(_, act)| act.clone())
     }
 
-    /// Ends the press or the held Space of `old`, drawn with these, on an action whose words
-    /// changed in `new`, drawn with `now`: the person pressed the old ones. It keeps the focus.
+    /// Ends the press or the held Space of `old`, drawn with these, on a button whose words, or
+    /// whose card's title, changed in `new`, drawn with `now`: the person pressed the old ones,
+    /// and an application may give another message the same id. It keeps the focus.
     fn follow(&self, old: &mut Ui, now: &Acts, new: &Ui) {
         let words = |ui: &Ui, button: WidgetId| match &ui.widget(button).kind {
             Kind::LabelledButton { label, .. } => Some(label.clone()),
             _ => None,
         };
         let Some(focus) = old.focus() else { return };
-        let Some(act @ Act::Invoke(..)) = self.act(focus) else {
+        let Some(act) = self.act(focus) else { return };
+        let (Act::Invoke(id, _) | Act::Close(id)) = act else {
             return;
         };
+        let title = |acts: &Acts| acts.titles.iter().find(|(of, _)| *of == id).cloned();
         let was = words(old, focus);
         let same = |(button, of): &(WidgetId, Act)| *of == act && words(new, *button) == was;
-        if !now.buttons.iter().any(same) {
-            // `new` holds no press and no Space yet: both end here.
-            old.carry_focus(new, Some(focus));
-            old.carry_press(new);
+        if title(self) != title(now) || !now.buttons.iter().any(same) {
+            // Both end here, on a surface that is leaving: the click goes nowhere.
+            old.pointer_leave();
+            let _ = old.release_key(Key::Text(" ".into()));
         }
     }
 
@@ -1212,6 +1217,7 @@ fn card(
     if notice.has_default {
         acts.texts.push((text, notice.id));
     }
+    acts.titles.push((notice.id, title.clone()));
     let end = ui.add(top, Kind::Column);
     let close_name = tr_with("Close {title}", "title", &title);
     let close = match paint.close {
@@ -2197,8 +2203,9 @@ mod tests {
     fn a_press_on_an_action_ends_with_its_words() {
         live(|service, _| {
             module(&service, |module, cx| {
-                let mut draw = |old: Option<&mut Ui>, label: &str| {
+                let mut draw = |old: Option<&mut Ui>, title: &str, label: &str| {
                     let mut shown = notice(1, "A song");
+                    shown.summary = title.into();
                     shown.actions = vec![notices::Action {
                         key: "toggle".into(),
                         label: label.into(),
@@ -2214,19 +2221,33 @@ mod tests {
                         None => crate::ui::bar::open_page(module, cx, None).expect("the list"),
                     };
                     ui.layout();
-                    let toggle = |(_, act): &&(WidgetId, Act)| matches!(act, Act::Invoke(..));
-                    let mut buttons = module.list.as_ref().expect("drawn").acts.buttons.iter();
-                    let button = buttons.find(toggle).expect("its button").0;
-                    (ui, button)
+                    let buttons = &module.list.as_ref().expect("drawn").acts.buttons;
+                    let of = |close: bool| {
+                        let is = |(_, act): &&(WidgetId, Act)| match act {
+                            Act::Invoke(..) => !close,
+                            Act::Close(_) => close,
+                            Act::ClearAll => false,
+                        };
+                        buttons.iter().find(is).expect("its button").0
+                    };
+                    (ui, [of(false), of(true)])
                 };
                 let centre = |ui: &Ui, id| {
                     let r = ui.widget(id).rect;
                     (r.x + r.w / 2.0, r.y + r.h / 2.0)
                 };
-                for (label, clicked) in [("Pause", true), ("Play", false)] {
+                // The third: an application may give another message the same id.
+                for (title, label, on, clicked) in [
+                    ("Alice", "Pause", 0, true),
+                    ("Alice", "Play", 0, false),
+                    ("Bob", "Pause", 0, false),
+                    ("Alice", "Play", 1, true),
+                    ("Bob", "Pause", 1, false),
+                ] {
                     let space = || athanor_sal::Key::Text(" ".into());
                     for held in [false, true] {
-                        let (mut ui, button) = draw(None, "Pause");
+                        let (mut ui, buttons) = draw(None, "Alice", "Pause");
+                        let button = buttons[on];
                         ui.set_focus(Some(button));
                         if held {
                             ui.key(space());
@@ -2234,8 +2255,9 @@ mod tests {
                             let (x, y) = centre(&ui, button);
                             ui.pointer_press(x, y, athanor_sal::PointerButton::Primary);
                         }
-                        let (mut new, button) = draw(Some(&mut ui), label);
-                        assert_eq!(new.focus(), Some(button), "{label}");
+                        let (mut new, buttons) = draw(Some(&mut ui), title, label);
+                        let button = buttons[on];
+                        assert_eq!(new.focus(), Some(button), "{title}, {label}");
                         let released = if held {
                             new.release_key(space())
                         } else {
@@ -2243,7 +2265,10 @@ mod tests {
                             new.pointer_release(x, y, athanor_sal::PointerButton::Primary)
                         };
                         let expected = clicked.then_some(Event::Clicked(button));
-                        assert_eq!(released, expected, "{label}, a held Space: {held}");
+                        assert_eq!(
+                            released, expected,
+                            "{title}, {label}, {on}, a Space: {held}"
+                        );
                     }
                 }
             });
