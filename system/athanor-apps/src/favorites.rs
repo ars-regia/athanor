@@ -22,7 +22,8 @@ enum State {
 pub enum Failure {
     /// The file cannot be read, or is rejected: nothing is pinned from it or written to it.
     Read,
-    /// A change could not be saved: the file, and what the store holds, stay as they were.
+    /// A change could not be saved: the file stays as it was. The store keeps what it held, or,
+    /// for a replaced favourite at start, holds the replacement.
     Write,
 }
 
@@ -46,7 +47,8 @@ impl Store {
     }
 
     /// `installed` tells whether a desktop id has an entry; a favourite the image no longer
-    /// ships is replaced by its successor and saved (`favorites::with_successors`).
+    /// ships is replaced by its successor and saved (`favorites::with_successors`). A
+    /// replacement that cannot be saved is held all the same, and told (`Failure::Write`).
     fn load_with(
         file: Option<PathBuf>,
         cosmic: impl FnOnce() -> Option<Vec<String>>,
@@ -65,6 +67,7 @@ impl Store {
                     })
                     .unwrap_or_else(|err| {
                         tracing::warn!(error = %err, "the replaced favourites were not saved; the replacement runs again at the next start");
+                        failure = Some(Failure::Write);
                         replaced
                     }),
                 }),
@@ -195,6 +198,27 @@ mod tests {
         assert_eq!(
             favorites::read(&file).expect("read"),
             Some(ids(&[NAUTILUS, A]))
+        );
+    }
+
+    #[test]
+    fn a_replacement_that_cannot_be_saved_is_told_and_held_in_memory() {
+        const FILES: &str = "com.system76.CosmicFiles.desktop";
+        const NAUTILUS: &str = "org.gnome.Nautilus.desktop";
+        let file = scratch("successor-unsaved");
+        favorites::save(&file, &ids(&[FILES, A])).expect("save");
+        fs::create_dir(file.with_file_name(".favorites.toml.lock")).expect("lock");
+        let store = Store::load_with(
+            Some(file.clone()),
+            || None,
+            Path::new("/nonexistent/athanor-apps-vendor.toml"),
+            |id| id != FILES,
+        );
+        assert_eq!(store.take_failure(), Some(Failure::Write));
+        assert_eq!(store.ids(), Some(ids(&[NAUTILUS, A])));
+        assert_eq!(
+            favorites::read(&file).expect("read"),
+            Some(ids(&[FILES, A]))
         );
     }
 
