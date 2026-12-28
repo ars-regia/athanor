@@ -550,6 +550,7 @@ impl Service {
         reason: u32,
         closing: Option<(Notice, bool)>,
         err: &glib::Error,
+        said: &Cell<bool>,
     ) -> Option<String> {
         tracing::warn!(error = %err, "athanor-shelld did not close the notification");
         // InvalidArgs: the daemon does not hold it any more.
@@ -561,9 +562,14 @@ impl Service {
         let own = closing
             .as_ref()
             .is_some_and(|(notice, _)| notice.app_name == "athanor-bar");
-        let told = self.refused("Close", closing);
+        // One message for one "Clear all"; every card comes back all the same.
+        let method = if said.get() { "" } else { "Close" };
+        let told = self.refused(method, closing).filter(|_| !own);
+        if told.is_some() || self.list_open.get() {
+            said.set(true);
+        }
         self.ensure_ticking();
-        told.filter(|_| !own)
+        told
     }
 
     fn closed(&self, id: u32) {
@@ -676,12 +682,17 @@ impl Service {
     /// Closes `id` here at once and asks the daemon to close it; its `Closed` then finds
     /// nothing to remove. The caller redraws.
     fn close(&self, id: u32, reason: u32) {
+        self.close_one_of(id, reason, Rc::default());
+    }
+
+    /// `close`, as one of the closes that share `said`: the first one refused says it.
+    fn close_one_of(&self, id: u32, reason: u32, said: Rc<Cell<bool>>) {
         let popup = self.popups.borrow().visible().contains(&id);
         let closing = self.held.borrow().get(id).cloned();
         let closing = closing.map(|notice| (notice, popup));
         self.call_ended("Close", (id, reason).to_variant(), move |service, reply| {
             if let Err(err) = reply {
-                if let Some(summary) = service.close_failed(reason, closing, &err) {
+                if let Some(summary) = service.close_failed(reason, closing, &err, &said) {
                     notify_failed(summary);
                 }
             }
@@ -806,8 +817,9 @@ impl Service {
             .iter()
             .map(|notice| notice.id)
             .collect();
+        let said = Rc::default();
         for id in ids {
-            self.close(id, DISMISSED);
+            self.close_one_of(id, DISMISSED, Rc::clone(&said));
         }
         self.changed();
     }
@@ -1905,11 +1917,13 @@ mod tests {
             assert!(service.held.borrow().get(1).is_none(), "gone at once");
             let gone = glib::Error::new(gio::DBusError::InvalidArgs, "no such notification");
             for (reason, err) in [(EXPIRED, denied()), (DISMISSED, gone)] {
-                let told = service.close_failed(reason, Some((shown.clone(), true)), &err);
+                let closing = Some((shown.clone(), true));
+                let told = service.close_failed(reason, closing, &err, &Cell::default());
                 assert_eq!(told, None, "nothing to say");
                 assert!(service.held.borrow().get(1).is_none(), "nothing to restore");
             }
-            let told = service.close_failed(DISMISSED, Some((shown, true)), &denied());
+            let closing = Some((shown, true));
+            let told = service.close_failed(DISMISSED, closing, &denied(), &Cell::default());
             assert_eq!(
                 told.as_deref(),
                 Some("The notification could not be closed.")
@@ -1924,7 +1938,8 @@ mod tests {
     fn a_refused_close_does_not_put_an_old_copy_over_a_new_one() {
         live(|service, _| {
             service.arrived(notice(1, "new"));
-            service.close_failed(DISMISSED, Some((notice(1, "old"), false)), &denied());
+            let closing = Some((notice(1, "old"), false));
+            service.close_failed(DISMISSED, closing, &denied(), &Cell::default());
             let held = service.held.borrow();
             assert_eq!(held.get(1).map(|held| held.body.as_str()), Some("new"));
         });
@@ -1940,7 +1955,8 @@ mod tests {
             assert_eq!(*service.failed.borrow(), None, "not kept for later");
             let mut own = notice(2, "");
             own.app_name = "athanor-bar".into();
-            let told = service.close_failed(DISMISSED, Some((own, false)), &denied());
+            let closing = Some((own, false));
+            let told = service.close_failed(DISMISSED, closing, &denied(), &Cell::default());
             assert_eq!(told, None, "a failure notice never makes another");
             module(&service, |module, cx| {
                 module.open(cx).expect("a list");
@@ -1952,6 +1968,40 @@ mod tests {
                     None,
                     "gone at a popup's action too"
                 );
+            });
+        });
+    }
+
+    /// Every `Close` of one "Clear all" refused: each card comes back, and one message says so,
+    /// read once; the refusal of a later action is told again.
+    #[test]
+    fn a_clear_all_refused_is_told_once() {
+        live(|service, _| {
+            let refuse = |id: u32, said: &Cell<bool>| {
+                let closing = Some((notice(id, ""), false));
+                service.close_failed(DISMISSED, closing, &denied(), said)
+            };
+            let said = Cell::default();
+            let told: Vec<String> = (1..=3).filter_map(|id| refuse(id, &said)).collect();
+            assert_eq!(told, ["The notification could not be closed."]);
+            for id in 1..=3 {
+                assert!(service.held.borrow().get(id).is_some(), "card {id} is back");
+            }
+            assert!(service.refused("InvokeAction", None).is_some());
+            module(&service, |module, cx| {
+                let mut read = |module: &mut Notifications| {
+                    let ui = module.open(cx).expect("a list");
+                    ui.announcement().is_some()
+                };
+                read(module);
+                let said = Cell::default();
+                refuse(4, &said);
+                assert!(read(module), "read in the open list");
+                refuse(5, &said);
+                assert!(!read(module), "not read again for the next card");
+                assert!(service.held.borrow().get(5).is_some());
+                assert_eq!(service.refused("InvokeAction", None), None);
+                assert!(read(module), "a later failure is read");
             });
         });
     }
