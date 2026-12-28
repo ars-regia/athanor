@@ -767,12 +767,7 @@ impl Dock {
         // The row is as it was at the press: the click acts on the entry as it is now.
         let states = self.states();
         let now = model::same_entry(&old, states.iter().map(|(entry, _)| entry))
-            .and_then(|at| states.get(at))
-            // Windows without an app id are an entry each, told apart by the window alone.
-            .filter(|(entry, _)| {
-                !old.app_id.is_empty()
-                    || (entry.windows.iter()).any(|w| old.windows.iter().any(|was| was.id == w.id))
-            });
+            .and_then(|at| states.get(at));
         let info = now.map_or(info, |(_, info)| info.clone());
         let Some(entry) = model::at_release(&old, now.map(|(entry, _)| entry.clone())) else {
             return;

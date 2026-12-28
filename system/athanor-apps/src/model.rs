@@ -167,7 +167,11 @@ pub fn same_entry<'a, K: PartialEq + 'a>(
             .iter()
             .any(|window| old.windows.iter().any(|was| was.id == window.id))
     };
-    let same_app = |entry: &Entry<K>| entry.app_id.eq_ignore_ascii_case(&old.app_id);
+    // As `entries` joins them: windows without an app id are an entry each.
+    let same_app = |entry: &Entry<K>| match (&entry.desktop_id, &old.desktop_id) {
+        (Some(id), Some(was)) => id.eq_ignore_ascii_case(was),
+        _ => !old.app_id.is_empty() && entry.app_id.eq_ignore_ascii_case(&old.app_id),
+    };
     entries
         .clone()
         .position(|entry| same_app(entry) && has_window(entry))
@@ -187,7 +191,8 @@ pub fn primary<K: Copy>(entry: &Entry<K>) -> Primary<K> {
 /// The entry that a click on the button of `old` acts on at its release, `now` being that entry
 /// then, `None` once it has left the row: a pinned app then launches. A click on an app that was
 /// not focused at the press shows its window and does not minimise it. A click that began as a
-/// minimise minimises that window alone, whatever took the focus since: `None` once it is gone.
+/// minimise minimises that window alone, whatever took the focus since: `None` once it is gone or
+/// minimised already.
 pub fn at_release<K: Copy + PartialEq>(old: &Entry<K>, now: Option<Entry<K>>) -> Option<Entry<K>> {
     let mut now = now.or_else(|| {
         old.pinned.then(|| Entry {
@@ -199,7 +204,8 @@ pub fn at_release<K: Copy + PartialEq>(old: &Entry<K>, now: Option<Entry<K>>) ->
     })?;
     match primary(old) {
         Primary::Minimize(id) => {
-            now.windows.retain(|window| window.id == id);
+            now.windows
+                .retain(|window| window.id == id && !window.minimized);
             now.windows.first_mut()?.activated = true;
         }
         _ => {
@@ -485,6 +491,11 @@ mod tests {
         // The application's id is the same in any case, as `entries` joins it.
         let cased = entries(&[], &[titled(4, "A", "two")], &apps);
         assert_eq!(same_entry(&before[0], cased.iter()), Some(0));
+        // Two windows without an app id are not of one application.
+        let unnamed = entries(&[], &[titled(5, "", "one"), titled(6, "", "two")], &apps);
+        let other = entries(&[], &[titled(6, "", "two")], &apps);
+        assert_eq!(same_entry(&unnamed[0], other.iter()), None);
+        assert_eq!(same_entry(&unnamed[1], other.iter()), Some(0));
     }
 
     #[test]
@@ -499,6 +510,30 @@ mod tests {
         windows[1].app_id = "b".to_owned();
         let after = entries(&[], &windows, &apps);
         assert_eq!(same_entry(&before[1], after.iter()), Some(1));
+
+        // An application is its desktop id, whichever of its app ids its first window has.
+        let apps = index(&[("org.a.desktop", Some("a")), ("b.desktop", None)]);
+        let mut windows = [titled(1, "a", "one"), titled(2, "org.a", "two")];
+        let before = entries(&[], &windows, &apps);
+        windows[0].app_id = "b".to_owned();
+        let after = entries(&[], &windows, &apps);
+        assert_eq!(same_entry(&before[0], after.iter()), Some(1));
+    }
+
+    #[test]
+    fn a_click_that_began_as_a_minimise_does_not_bring_the_window_back() {
+        let entry = |minimized: bool| Entry {
+            desktop_id: Some("a.desktop".to_owned()),
+            app_id: "a".to_owned(),
+            pinned: true,
+            windows: vec![Open {
+                activated: !minimized,
+                minimized,
+                ..open(1, "a")
+            }],
+        };
+        // Minimised under the press, from the keyboard or by the application.
+        assert_eq!(at_release(&entry(false), Some(entry(true))), None);
     }
 
     #[test]
