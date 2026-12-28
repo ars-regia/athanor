@@ -6,6 +6,7 @@
 
 use crate::drm_lease::Confirmation;
 use crate::state::{Backend, State};
+use athanor_i18n::Catalog;
 use smithay::backend::input::InputTime;
 use smithay::desktop::{find_popup_root_surface, Window};
 use smithay::input::keyboard::KeyboardSource;
@@ -20,8 +21,11 @@ use smithay::wayland::compositor::get_parent;
 use smithay::wayland::session_lock::{
     LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker,
 };
+use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
+use zbus::connection::Builder;
+use zbus::zvariant::Value;
 
 /// How often the DRM leases a lock waits on are tried again (decision 36).
 const LEASE_RETRY: Duration = Duration::from_secs(1);
@@ -378,10 +382,9 @@ impl State {
         let spawned = std::thread::Builder::new()
             .name("lock-request".into())
             .spawn(move || {
-                if let Err(error) = lock_session() {
-                    tracing::error!(%error, "logind did not lock the session");
-                }
+                let locked = lock_session(Builder::system());
                 end_request(&REQUEST_STARTED, now);
+                tell_if_unlocked(locked, Builder::session());
             });
         if let Err(error) = spawned {
             end_request(&REQUEST_STARTED, now);
@@ -392,9 +395,9 @@ impl State {
 
 /// `org.freedesktop.login1.Session.Lock` on the compositor's own session (`session/auto` is the
 /// session of the caller), which is what `loginctl lock-session` calls.
-fn lock_session() -> Result<(), zbus::Error> {
+pub(crate) fn lock_session(system: Builder<'static>) -> zbus::Result<()> {
     zbus::block_on(async {
-        zbus::connection::Builder::system()
+        system
             .method_timeout(LOCK_TIMEOUT)
             .build()
             .await?
@@ -408,6 +411,49 @@ fn lock_session() -> Result<(), zbus::Error> {
             .await?;
         Ok(())
     })
+}
+
+/// Tells the person of a lock request that failed, who may be about to leave the PC, in the words
+/// athanor-idle uses for a lock logind was asked for and that did not come
+/// (doc_session_daemons.md SD4).
+pub(crate) fn tell_if_unlocked(locked: zbus::Result<()>, session: Builder<'static>) {
+    let Err(error) = locked else {
+        return;
+    };
+    tracing::error!(%error, "logind did not lock the session");
+    let catalog = Catalog::load("athanor-idle").unwrap_or_else(|(path, error)| {
+        tracing::warn!(?path, %error, "the notice of a failed lock is not translated");
+        Catalog::empty()
+    });
+    // Critical: do not disturb does not hide it, and it stays until closed (doc_bar.md BR4).
+    let hints = HashMap::from([("urgency", Value::U8(2))]);
+    let notice = (
+        "Athanor",
+        0u32,
+        "",
+        catalog.tr("The screen did not lock"),
+        "",
+        [""; 0].as_slice(),
+        hints,
+        -1i32,
+    );
+    let told = zbus::block_on(async {
+        session
+            .method_timeout(LOCK_TIMEOUT)
+            .build()
+            .await?
+            .call_method(
+                Some("org.freedesktop.Notifications"),
+                "/org/freedesktop/Notifications",
+                Some("org.freedesktop.Notifications"),
+                "Notify",
+                &notice,
+            )
+            .await
+    });
+    if let Err(error) = told {
+        tracing::error!(%error, "the failed lock could not be told");
+    }
 }
 
 #[cfg(test)]

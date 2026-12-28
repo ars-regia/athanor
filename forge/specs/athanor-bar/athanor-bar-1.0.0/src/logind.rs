@@ -6,9 +6,11 @@
 //! unoffered; an athanor-osd that does not answer may still open its dialog, so the menu does
 //! not ask in its place ([`Asked::Unknown`]).
 
+use crate::i18n::tr;
 use crate::power::{self, Action};
 use athanor_bus_api::osd1;
 use gio::prelude::*;
+use std::collections::HashMap;
 
 const TIMEOUT_MS: i32 = 5000;
 const LOGIN1: &str = "org.freedesktop.login1";
@@ -184,6 +186,43 @@ pub async fn run(action: Action) -> Result<(), glib::Error> {
         }
     };
     reply.map(|_| ())
+}
+
+/// Carries `action` out; a failure is logged, and one of the lock is told to the person, who may
+/// be about to leave the PC. athanor-idle tells only of a lock logind was asked for and that did
+/// not come (doc_session_daemons.md SD4).
+pub async fn run_or_tell(action: Action) {
+    let Err(error) = run(action).await else {
+        return;
+    };
+    tracing::error!(%error, action = action.id(), "the power action failed");
+    if action != Action::Lock {
+        return;
+    }
+    // Critical: do not disturb does not hide it, and it stays until closed (doc_bar.md BR4).
+    let hints = HashMap::from([("urgency", 2u8.to_variant())]);
+    let notice = (
+        "Athanor",
+        0u32,
+        "",
+        tr("The screen did not lock"),
+        "",
+        Vec::<String>::new(),
+        hints,
+        -1i32,
+    );
+    if let Err(error) = call(
+        gio::BusType::Session,
+        "org.freedesktop.Notifications",
+        "/org/freedesktop/Notifications",
+        "org.freedesktop.Notifications",
+        "Notify",
+        Some(&notice.to_variant()),
+    )
+    .await
+    {
+        tracing::error!(%error, "the failed lock could not be told");
+    }
 }
 
 #[cfg(test)]

@@ -263,11 +263,7 @@ impl Module for Power {
                 Reply::Close
             }
             Some(Act::Run(Choice::Logind(action))) => {
-                glib::spawn_future_local(async move {
-                    if let Err(err) = logind::run(action).await {
-                        tracing::error!(error = %err, action = action.id(), "the power action failed");
-                    }
-                });
+                glib::spawn_future_local(logind::run_or_tell(action));
                 Reply::Close
             }
             None => Reply::Stay,
