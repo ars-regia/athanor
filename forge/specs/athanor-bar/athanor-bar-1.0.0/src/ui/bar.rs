@@ -961,7 +961,7 @@ impl Bar {
                 .is_some();
         let top = self.layout.panel() == PanelEdge::Top;
         let old = self.popover.as_ref().filter(|_| reopening);
-        let old = old.and_then(|p| shell.ui(p.popup));
+        let old = old.and_then(|p| shell.ui_mut(p.popup));
         let built = match (
             self.outs.get(&surface),
             self.modules.iter_mut().find(|(m, _)| *m == module),
@@ -1460,11 +1460,15 @@ fn carry(pending: Option<(String, Priority)>, ui: &mut Ui) {
 pub(crate) fn open_page(
     module: &mut dyn modules::Module,
     cx: &mut Cx,
-    old: Option<&Ui>,
+    old: Option<&mut Ui>,
 ) -> Option<Ui> {
     let mut ui = module.open(cx)?;
-    if let (Some(old), Some(kept)) = (old, module.kept_focus()) {
-        ui.carry_focus(old, Some(kept));
+    let kept = module.kept_focus();
+    if let Some(old) = old {
+        if let Some(kept) = kept {
+            ui.carry_focus(old, Some(kept));
+        }
+        module.follow(old, &ui);
     }
     Some(ui)
 }

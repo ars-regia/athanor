@@ -732,8 +732,23 @@ fn item_button(cx: &mut Cx, ui: &mut Ui, row: WidgetId, item: &Item) -> WidgetId
     button
 }
 
-/// The menu of `layout` in a popover named `name`, and the dbusmenu id of each entry that
-/// reports a click.
+/// An entry of the menu as drawn: its dbusmenu id and words and, for a submenu, its page.
+struct Drawn {
+    widget: WidgetId,
+    id: i32,
+    label: String,
+    page: Option<WidgetId>,
+}
+
+/// The entries of the open menu of `item`, and those of the drawing before of that menu.
+struct Rows {
+    item: String,
+    now: Vec<Drawn>,
+    before: Vec<Drawn>,
+}
+
+/// [`menu_of`] without the entries as drawn.
+#[cfg(test)]
 fn build(
     theme: Theme,
     rtl: bool,
@@ -741,23 +756,49 @@ fn build(
     name: &str,
     layout: &Layout,
 ) -> (Ui, Vec<(WidgetId, i32)>) {
-    let (mut ui, frame) = crate::ui::look::popover(name, theme, rtl, top);
-    let menu = ui.add(frame, Kind::Menu);
-    let mut acts = Vec::new();
-    add_entries(&mut ui, menu, &layout.entries, &mut acts);
+    let (ui, acts, _) = menu_of(theme, rtl, top, name, layout);
     (ui, acts)
 }
 
+/// The menu of `layout` in a popover named `name`, the dbusmenu id of each entry that reports
+/// a click, and every entry as drawn.
+fn menu_of(
+    theme: Theme,
+    rtl: bool,
+    top: bool,
+    name: &str,
+    layout: &Layout,
+) -> (Ui, Vec<(WidgetId, i32)>, Vec<Drawn>) {
+    let (mut ui, frame) = crate::ui::look::popover(name, theme, rtl, top);
+    let menu = ui.add(frame, Kind::Menu);
+    let mut acts = Vec::new();
+    let mut drawn = Vec::new();
+    add_entries(&mut ui, menu, &layout.entries, &mut acts, &mut drawn);
+    (ui, acts, drawn)
+}
+
 /// Adds `entries` to `menu`; a submenu is a page of its own, beside the menu.
-fn add_entries(ui: &mut Ui, menu: WidgetId, entries: &[Entry], acts: &mut Vec<(WidgetId, i32)>) {
+fn add_entries(
+    ui: &mut Ui,
+    menu: WidgetId,
+    entries: &[Entry],
+    acts: &mut Vec<(WidgetId, i32)>,
+    drawn: &mut Vec<Drawn>,
+) {
     for entry in entries {
         let Entry::Item(item) = entry else {
             ui.add(menu, Kind::Separator);
             continue;
         };
+        let mut opened = None;
         let widget = if item.submenu {
             let (widget, page) = ui.submenu(menu, &item.label);
-            add_entries(ui, page, &item.children, acts);
+            add_entries(ui, page, &item.children, acts, drawn);
+            // The page's own "back" entry says the opener's words: it keeps its place too.
+            if let Some(&back) = ui.widget(page).children.first() {
+                ui.set_key(back, ("back", item.id));
+            }
+            opened = Some(page);
             widget
         } else {
             // The item owns the state: the click is reported, and a later layout shows it.
@@ -771,6 +812,12 @@ fn add_entries(ui: &mut Ui, menu: WidgetId, entries: &[Entry], acts: &mut Vec<(W
         };
         // With the label: some applications give ids by position.
         ui.set_key(widget, (item.id, &item.label));
+        drawn.push(Drawn {
+            widget,
+            id: item.id,
+            label: item.label.clone(),
+            page: opened,
+        });
         if !item.enabled {
             ui.set_sensitive(widget, false);
         }
@@ -791,8 +838,9 @@ struct Tray {
     built: u64,
     /// The items drawn, in the order of their buttons.
     drawn: Vec<String>,
-    /// The open menu's entries with their dbusmenu ids, and the revision they were drawn at.
-    menu: Option<(Vec<(WidgetId, i32)>, u64)>,
+    /// The open menu's entries with their dbusmenu ids, the revision they were drawn at, and
+    /// what [`Module::follow`] compares.
+    menu: Option<(Vec<(WidgetId, i32)>, u64, Rows)>,
 }
 
 pub fn new(start: &Start) -> Option<Box<dyn Module>> {
@@ -883,10 +931,20 @@ impl Module for Tray {
             return None;
         };
         let item = self.host.item(&id)?;
-        let (mut ui, acts) = build(cx.theme.clone(), cx.rtl, cx.top, item.name(), &layout);
+        let (mut ui, acts, now) = menu_of(cx.theme.clone(), cx.rtl, cx.top, item.name(), &layout);
         // The other program chooses the title, which `popover` keys the root by.
         ui.set_key(Ui::ROOT, ("tray", &id));
-        self.menu = Some((acts, revision));
+        let before = self
+            .menu
+            .take()
+            .filter(|(.., rows)| rows.item == id)
+            .map_or_else(Vec::new, |(.., rows)| rows.now);
+        let rows = Rows {
+            item: id,
+            now,
+            before,
+        };
+        self.menu = Some((acts, revision, rows));
         self.host.shown();
         Some(ui)
     }
@@ -898,7 +956,7 @@ impl Module for Tray {
         let id = self
             .menu
             .as_ref()
-            .and_then(|(acts, _)| acts.iter().find(|(w, _)| *w == widget))
+            .and_then(|(acts, ..)| acts.iter().find(|(w, _)| *w == widget))
             .map(|(_, id)| *id);
         match id {
             Some(id) => {
@@ -920,8 +978,38 @@ impl Module for Tray {
             return Reply::Close;
         }
         match &self.menu {
-            Some((_, drawn)) if *drawn != menu.revision => Reply::Reopen,
+            Some((_, drawn, _)) if *drawn != menu.revision => Reply::Reopen,
             _ => Reply::Stay,
+        }
+    }
+
+    /// An entry is its id: renamed, as "Pause" to "Play", it keeps the focus and its open
+    /// submenu, while a press or a held Space on it ends, for they were on the old words.
+    fn follow(&mut self, old: &mut Ui, new: &Ui) {
+        let Some((.., rows)) = &self.menu else {
+            return;
+        };
+        let focus = old.focus();
+        for was in &rows.before {
+            let Some(now) = rows.now.iter().find(|now| now.id == was.id) else {
+                continue;
+            };
+            // Some applications give ids by position: only words new to the menu, in place of
+            // words that left it, are a new name.
+            if rows.now.iter().any(|entry| entry.label == was.label)
+                || rows.before.iter().any(|entry| entry.label == now.label)
+            {
+                continue;
+            }
+            let focused = focus == Some(was.widget);
+            if focused || was.page.is_some_and(|page| old.is_visible(page)) {
+                old.set_key(was.widget, (was.id, &now.label));
+            }
+            if focused {
+                // `new` holds no press and no Space yet: both end here.
+                old.carry_focus(new, focus);
+                old.carry_press(new);
+            }
         }
     }
 
@@ -1117,6 +1205,156 @@ mod tests {
             taken.carry(&grown);
             assert_eq!(release(&mut taken, rows[0]), None);
             assert_eq!(taken.focus(), None);
+            bus.kill().expect("the bus ends");
+            bus.wait().expect("the bus ended");
+        });
+        ran.expect("the thread's context");
+    }
+
+    /// An entry is its dbusmenu id: renamed, it keeps the focus and its open submenu, but not
+    /// the press or the Space held on its old words. Where the ids follow the positions, the
+    /// focus does not follow them.
+    #[test]
+    fn a_renamed_entry_keeps_the_focus_and_its_submenu() {
+        let ran = glib::MainContext::new().with_thread_default(|| {
+            // A bus of its own: an item is known only on one.
+            let mut bus = std::process::Command::new("dbus-daemon")
+                .args(["--session", "--nofork", "--nopidfile", "--print-address"])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("dbus-daemon");
+            let mut address = String::new();
+            std::io::BufRead::read_line(
+                &mut std::io::BufReader::new(bus.stdout.take().expect("stdout")),
+                &mut address,
+            )
+            .expect("its address");
+            let connection = gio::DBusConnection::for_address_sync(
+                address.trim(),
+                gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
+                    | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
+                None,
+                gio::Cancellable::NONE,
+            )
+            .expect("a connection");
+            connection.set_exit_on_close(false);
+            let wake: Wake = Rc::new(|_| {});
+            let host = Host::start(&wake);
+            host.connection.replace(Some(connection));
+            host.add(":1.5/StatusNotifierItem");
+            let id = host.known.borrow()[0].id.clone();
+            host.known.borrow_mut()[0].item = Some(Item {
+                title: "Player".into(),
+                id: "player".into(),
+                status: Status::Active,
+                icon: Default::default(),
+                tooltip: String::new(),
+                item_is_menu: true,
+                menu: None,
+            });
+            let mut tray = Tray {
+                host: host.clone(),
+                built: 0,
+                drawn: Vec::new(),
+                menu: None,
+            };
+            let theme = Theme::default();
+            let mut icons = athanor_apps::sal::Icons::new("Adwaita", theme.text);
+            let mut cx = Cx {
+                icons: &mut icons,
+                theme: &theme,
+                secondary: theme.text,
+                rtl: false,
+                top: true,
+                scale: 1,
+                connector: None,
+            };
+            // The menu of `entries`, in place of `old` as the bar and the shell draw it again,
+            // and its clickable entries in their order.
+            let mut draw = |old: Option<&mut Ui>, entries: &[Row]| {
+                {
+                    let mut menu = host.menu.borrow_mut();
+                    menu.item = Some(id.clone());
+                    menu.layout = Some(Layout {
+                        revision: 1,
+                        entries: entries.iter().cloned().map(Entry::Item).collect(),
+                        submenus: Vec::new(),
+                    });
+                    menu.revision += 1;
+                }
+                let mut ui = match old {
+                    Some(old) => {
+                        let mut ui = crate::ui::bar::open_page(&mut tray, &mut cx, Some(&mut *old))
+                            .expect("a menu");
+                        ui.carry(old);
+                        ui
+                    }
+                    None => crate::ui::bar::open_page(&mut tray, &mut cx, None).expect("a menu"),
+                };
+                ui.layout();
+                let acts = &tray.menu.as_ref().expect("its entries").0;
+                (ui, acts.iter().map(|(w, _)| *w).collect::<Vec<_>>())
+            };
+            let centre = |ui: &Ui, id| {
+                let r = ui.widget(id).rect;
+                (r.x + r.w / 2.0, r.y + r.h / 2.0)
+            };
+            fn item(id: i32, label: &str) -> Row {
+                row(id, label, Toggle::None)
+            }
+            let space = || athanor_sal::Key::Text(" ".into());
+
+            let (mut ui, rows) = draw(None, &[item(1, "Pause"), item(2, "Quit")]);
+            let (x, y) = centre(&ui, rows[0]);
+            ui.set_focus(Some(rows[0]));
+            ui.pointer_press(x, y, athanor_sal::PointerButton::Primary);
+            let (mut played, rows) = draw(Some(&mut ui), &[item(1, "Play"), item(2, "Quit")]);
+            assert_eq!(played.focus(), Some(rows[0]), "the focus follows the entry");
+            let (x, y) = centre(&played, rows[0]);
+            let released = played.pointer_release(x, y, athanor_sal::PointerButton::Primary);
+            assert_eq!(released, None, "the press stays on the old words");
+
+            played.key(space());
+            let (mut paused, rows) = draw(Some(&mut played), &[item(1, "Pause"), item(2, "Quit")]);
+            assert_eq!(paused.focus(), Some(rows[0]));
+            assert_eq!(
+                paused.release_key(space()),
+                None,
+                "and so does a held Space"
+            );
+
+            // Ids by position: the words moved to another id, so the focus does not follow it.
+            paused.set_focus(Some(rows[0]));
+            let (shifted, rows) = draw(
+                Some(&mut paused),
+                &[item(1, "Open"), item(2, "Pause"), item(3, "Quit")],
+            );
+            assert_ne!(shifted.focus(), Some(rows[0]));
+
+            let list = |label: &str| Row {
+                submenu: true,
+                children: vec![Entry::Item(item(6, "One"))],
+                ..item(5, label)
+            };
+            let (mut ui, rows) = draw(None, &[list("Playlist"), item(2, "Quit")]);
+            // The page's first control goes back to the entry that opens it.
+            let page = ui.widget(rows[0]).parent.expect("its page");
+            let Kind::MenuEntry {
+                mark: Mark::Back(opener),
+                ..
+            } = ui.widget(ui.widget(page).children[0]).kind
+            else {
+                panic!("no way back");
+            };
+            let (x, y) = centre(&ui, opener);
+            ui.pointer_press(x, y, athanor_sal::PointerButton::Primary);
+            ui.pointer_release(x, y, athanor_sal::PointerButton::Primary);
+            ui.layout();
+            assert!(ui.is_visible(rows[0]), "the submenu is open");
+            ui.set_focus(Some(rows[0]));
+            let (renamed, rows) = draw(Some(&mut ui), &[list("Playlist (2)"), item(2, "Quit")]);
+            assert!(renamed.is_visible(rows[0]), "and stays open");
+            assert_eq!(renamed.focus(), Some(rows[0]));
             bus.kill().expect("the bus ends");
             bus.wait().expect("the bus ended");
         });

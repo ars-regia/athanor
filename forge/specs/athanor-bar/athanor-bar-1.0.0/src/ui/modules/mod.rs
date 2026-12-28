@@ -141,6 +141,11 @@ pub trait Module {
         None
     }
 
+    /// Before `new`, which [`Module::open`] just built, takes the place of `old`, the module's
+    /// own popover: what the module knows of its controls beyond what their keys say, told to
+    /// `old`, which the shell then carries from.
+    fn follow(&mut self, _old: &mut Ui, _new: &Ui) {}
+
     /// An event of the open popover.
     fn event(&mut self, cx: &mut Cx, ui: &mut Ui, event: Event) -> Reply;
 
@@ -332,7 +337,13 @@ where
                 asking.answered(what);
                 return Some(answer);
             }
-            Err(err) => pause(asking.missed(what, &err)).await,
+            Err(err) => {
+                // A question nobody waits for any more has nothing to warn of.
+                if !wanted() {
+                    return None;
+                }
+                pause(asking.missed(what, &err)).await;
+            }
         }
         if !wanted() {
             return None;
@@ -418,7 +429,11 @@ mod tests {
 
     #[test]
     fn a_question_nobody_waits_for_is_not_asked_again() {
-        assert_eq!(asked(7, || false), (None, vec![2]));
+        // Already unwanted when it fails: no warning and no wait.
+        assert_eq!(asked(7, || false), (None, vec![]));
+        // Unwanted during the wait: not asked again.
+        let looked = Cell::new(false);
+        assert_eq!(asked(7, || !looked.replace(true)), (None, vec![2]));
     }
 
     #[test]
