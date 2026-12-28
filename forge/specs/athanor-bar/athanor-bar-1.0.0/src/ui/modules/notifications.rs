@@ -995,6 +995,26 @@ impl Acts {
             .map(|(_, act)| act.clone())
     }
 
+    /// Ends the press or the held Space of `old`, drawn with these, on an action whose words
+    /// changed in `new`, drawn with `now`: the person pressed the old ones. It keeps the focus.
+    fn follow(&self, old: &mut Ui, now: &Acts, new: &Ui) {
+        let words = |ui: &Ui, button: WidgetId| match &ui.widget(button).kind {
+            Kind::LabelledButton { label, .. } => Some(label.clone()),
+            _ => None,
+        };
+        let Some(focus) = old.focus() else { return };
+        let Some(act @ Act::Invoke(..)) = self.act(focus) else {
+            return;
+        };
+        let was = words(old, focus);
+        let same = |(button, of): &(WidgetId, Act)| *of == act && words(new, *button) == was;
+        if !now.buttons.iter().any(same) {
+            // `new` holds no press and no Space yet: both end here.
+            old.carry_focus(new, Some(focus));
+            old.carry_press(new);
+        }
+    }
+
     /// The notification whose text is under `at`, beside every focusable widget, inside
     /// `within` when the cards scroll.
     fn text_at(&self, ui: &Ui, within: Option<WidgetId>, at: (f32, f32)) -> Option<u32> {
@@ -1218,6 +1238,8 @@ fn card(
 /// The open list and what it was drawn from.
 struct List {
     acts: Acts,
+    /// Those of the list this one replaced.
+    before: Acts,
     scroll: Option<WidgetId>,
     switch: WidgetId,
     /// The line of the change the daemon refused.
@@ -1306,6 +1328,7 @@ fn build_list(
     });
     let list = List {
         acts,
+        before: Acts::default(),
         scroll: viewport,
         switch,
         failed,
@@ -1522,9 +1545,16 @@ impl Module for Notifications {
         }
         let style = Style::of(&Appearance::read());
         self.service.list_open.set(true);
-        let (ui, list) = build_list(cx, &self.service, &mut self.pictures, &style);
+        let (ui, mut list) = build_list(cx, &self.service, &mut self.pictures, &style);
+        list.before = self.list.take().map(|old| old.acts).unwrap_or_default();
         self.list = Some(list);
         Some(ui)
+    }
+
+    fn follow(&mut self, old: &mut Ui, new: &Ui) {
+        if let Some(list) = &self.list {
+            list.before.follow(old, &list.acts, new);
+        }
     }
 
     fn event(&mut self, _cx: &mut Cx, ui: &mut Ui, event: Event) -> Reply {
@@ -1626,6 +1656,10 @@ impl Module for Notifications {
             let layer = options(around.top, around.rtl, shown.is_some());
             let id = match open {
                 Some(id) => {
+                    if let (Some(window), Some(old)) = (self.windows.get(&output), shell.ui_mut(id))
+                    {
+                        window.acts.follow(old, &acts, &ui);
+                    }
                     if shell.replace_ui(id, ui).is_none() {
                         tracing::error!(output, "the notification popups' surface is gone");
                         continue;
@@ -2146,6 +2180,65 @@ mod tests {
                 let (mut new, _) = draw("Undo");
                 new.carry(&old);
                 assert_eq!(new.focus(), None);
+            });
+        });
+    }
+
+    /// A press or a held Space on an action ends when its words change, as on an entry of the
+    /// tray's menu: the person pressed the old ones.
+    #[test]
+    fn a_press_on_an_action_ends_with_its_words() {
+        live(|service, _| {
+            module(&service, |module, cx| {
+                let mut draw = |old: Option<&mut Ui>, label: &str| {
+                    let mut shown = notice(1, "A song");
+                    shown.actions = vec![notices::Action {
+                        key: "toggle".into(),
+                        label: label.into(),
+                    }];
+                    service.held.borrow_mut().replace_all(vec![shown]);
+                    let mut ui = match old {
+                        Some(old) => {
+                            let ui = crate::ui::bar::open_page(module, cx, Some(&mut *old));
+                            let mut ui = ui.expect("the list");
+                            ui.carry(old);
+                            ui
+                        }
+                        None => crate::ui::bar::open_page(module, cx, None).expect("the list"),
+                    };
+                    ui.layout();
+                    let toggle = |(_, act): &&(WidgetId, Act)| matches!(act, Act::Invoke(..));
+                    let mut buttons = module.list.as_ref().expect("drawn").acts.buttons.iter();
+                    let button = buttons.find(toggle).expect("its button").0;
+                    (ui, button)
+                };
+                let centre = |ui: &Ui, id| {
+                    let r = ui.widget(id).rect;
+                    (r.x + r.w / 2.0, r.y + r.h / 2.0)
+                };
+                for (label, clicked) in [("Pause", true), ("Play", false)] {
+                    let space = || athanor_sal::Key::Text(" ".into());
+                    for held in [false, true] {
+                        let (mut ui, button) = draw(None, "Pause");
+                        ui.set_focus(Some(button));
+                        if held {
+                            ui.key(space());
+                        } else {
+                            let (x, y) = centre(&ui, button);
+                            ui.pointer_press(x, y, athanor_sal::PointerButton::Primary);
+                        }
+                        let (mut new, button) = draw(Some(&mut ui), label);
+                        assert_eq!(new.focus(), Some(button), "{label}");
+                        let released = if held {
+                            new.release_key(space())
+                        } else {
+                            let (x, y) = centre(&new, button);
+                            new.pointer_release(x, y, athanor_sal::PointerButton::Primary)
+                        };
+                        let expected = clicked.then_some(Event::Clicked(button));
+                        assert_eq!(released, expected, "{label}, a held Space: {held}");
+                    }
+                }
             });
         });
     }
