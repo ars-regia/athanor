@@ -1,5 +1,5 @@
 //! The control center's surface (CC9): one layer surface, opened when the panel is shown, on the
-//! output the compositor picks, its active one, and closed when it is hidden. It covers its
+//! output the compositor picks, the one last used, and closed when it is hidden. It covers its
 //! output on the overlay layer and takes the keyboard, and draws the panel in an island at the
 //! corner next to the bar's button; a press outside the island, Escape, or the loss of the
 //! keyboard closes it.
