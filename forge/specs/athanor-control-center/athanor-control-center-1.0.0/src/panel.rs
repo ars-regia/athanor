@@ -271,8 +271,8 @@ impl Panel {
             feed!(services.battery, |s: &mut States, v| s.battery = v);
             feed!(services.media, |s: &mut States, v| s.media = v);
         }
-        // A device that reports no radio has nothing to block: no tile.
-        let rfkill = rfkill.filter(|device| device.has_radios());
+        // Followed without a radio too: one may come later, as a USB adapter, or once its driver
+        // is loaded.
         if let Some(device) = &rfkill {
             let changed = changed.clone();
             device.watch(move || changed.set(true));
@@ -347,7 +347,8 @@ impl Panel {
             .filter(|kind| match kind {
                 TileKind::Wifi => here.wifi,
                 TileKind::Bluetooth => here.bluetooth,
-                TileKind::Airplane => self.rfkill.is_some(),
+                // Without a radio there is nothing to block.
+                TileKind::Airplane => self.rfkill.as_ref().is_some_and(|d| d.has_radios()),
                 TileKind::Dark => true,
                 TileKind::NightLight => self.night_light.is_some(),
                 TileKind::Profile => here.power_profile,

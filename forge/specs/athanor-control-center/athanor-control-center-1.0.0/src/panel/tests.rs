@@ -3,8 +3,10 @@
 //! where the models' bridge and the rfkill stream run.
 
 use std::cell::Cell;
-use std::fs::OpenOptions;
-use std::io::Read;
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -621,6 +623,36 @@ fn asking_for_the_panel_leaves_the_page_on_screen() {
     assert!(panel.shows(Some(Page::Network)));
     assert!(!panel.shows(Some(Page::Audio)));
     assert!(!panel.shows(None), "the panel is not what is on screen");
+}
+
+/// The kernel announces a radio that comes after the start, as a USB adapter, and one that
+/// leaves.
+#[test]
+fn a_radio_that_comes_later_brings_its_airplane_tile() {
+    on_context(|context| {
+        let (ours, mut kernel) = UnixStream::pair().expect("a socket pair");
+        ours.set_nonblocking(true).expect("non-blocking");
+        let device = Rfkill::new(File::from(OwnedFd::from(ours)));
+        let mut icons = Icons::new(Theme::default().text);
+        let mut panel = Panel::new(None, Some(device.clone()), false, false);
+        settle(context);
+        let mut ui = view(&mut panel, &mut icons);
+        assert!(!says(&ui, "Airplane mode"), "no radio, no tile");
+        for (op, comes) in [(rfkill::OP_ADD, true), (rfkill::OP_DEL, false)] {
+            let event = RfkillEvent {
+                idx: 0,
+                kind: 1,
+                op,
+                soft: false,
+                hard: false,
+            };
+            kernel.write_all(&event.encode()).expect("the event");
+            settle(context);
+            assert_eq!(panel.turn(&mut ui, &mut icons), Action::Rebuild);
+            ui = view(&mut panel, &mut icons);
+            assert_eq!(says(&ui, "Airplane mode"), comes);
+        }
+    });
 }
 
 #[test]
