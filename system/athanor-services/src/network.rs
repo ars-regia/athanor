@@ -22,6 +22,7 @@ use zbus::proxy::MethodFlags;
 use zbus::{Array, ObjectPath, OwnedObjectPath, Variant};
 use zbus::{Connection, Message, Proxy};
 
+use crate::airplane;
 use crate::client::{Client, Next};
 use crate::mirror::{self, Source, TIMEOUT};
 use crate::props::{self, Objects, Props};
@@ -459,8 +460,9 @@ pub fn deactivate(active: &str) -> Option<(ObjectPath<'_>,)> {
 pub enum NetworkCommand {
     /// The Wi-Fi radio.
     Wireless(bool),
-    /// Airplane mode: the Wi-Fi and the mobile radios together. Beyond the plan's commands,
-    /// since the bar's airplane switch sets both and its Wi-Fi switch only one.
+    /// Airplane mode: every radio off, NetworkManager's Wi-Fi and mobile broadband and BlueZ's
+    /// adapters. Leaving it turns on NetworkManager's two, and the adapters that this model
+    /// turned off. Each radio is asked whatever the others answer; any failure is counted.
     Airplane(bool),
     /// Adds the network and activates it, on the Wi-Fi device of the last state. A secured
     /// network's password is asked by the session's secret agent, never carried here.
@@ -497,10 +499,20 @@ pub fn spawn(
     handle.spawn(async move {
         let mut client = Client::new(buses, Bus::System, command_rx);
         let mut refused: u32 = 0;
+        // Kept across the connections: airplane mode can be left after the bus came back.
+        let adapters = airplane::Adapters::default();
         loop {
             match client.connect().await {
                 Next::Connection(connection) => {
-                    if !run(&model, connection, &published, &mut client, &mut refused).await {
+                    let goes_on = run(
+                        &model,
+                        connection,
+                        &published,
+                        &mut client,
+                        &mut refused,
+                        &adapters,
+                    );
+                    if !goes_on.await {
                         return;
                     }
                     tracing::warn!("the system bus closed; the network module is hidden");
@@ -533,6 +545,7 @@ async fn run(
     published: &watch::Sender<Option<NetworkState>>,
     client: &mut Client<NetworkCommand>,
     refused: &mut u32,
+    adapters: &airplane::Adapters,
 ) -> bool {
     let mut nm = mirror::spawn(handle, connection.clone(), NM, Source::Managed(NM_ROOT));
     // The reads of the profiles, for the current owner: dropping the set ends them.
@@ -574,7 +587,7 @@ async fn run(
             }, if running.is_some() => {
                 let counts = running.take().is_some_and(|(counts, _)| counts);
                 if let Err(err) = result {
-                    tracing::warn!(error = %err, "NetworkManager refused or did not answer");
+                    tracing::warn!(error = %err, "NetworkManager or BlueZ refused or did not answer");
                     if counts {
                         *refused = refused.saturating_add(1);
                     }
@@ -633,6 +646,7 @@ async fn run(
                         .as_ref()
                         .and_then(|state| state.wifi.as_ref())
                         .map(|wifi| wifi.device.clone()),
+                    adapters: adapters.clone(),
                 };
                 let counted = counts(&command);
                 running = Some((
@@ -659,13 +673,16 @@ struct Context {
     owner: Option<String>,
     /// The Wi-Fi device a join goes to.
     device: Option<String>,
+    adapters: airplane::Adapters,
 }
 
-fn no_answer<T>(result: Result<zbus::Result<T>, tokio::time::error::Elapsed>) -> zbus::Result<T> {
+pub(crate) fn no_answer<T>(
+    result: Result<zbus::Result<T>, tokio::time::error::Elapsed>,
+) -> zbus::Result<T> {
     result.unwrap_or_else(|_| Err(zbus::Error::Failure("no answer in time".into())))
 }
 
-fn failure(why: &str) -> zbus::Error {
+pub(crate) fn failure(why: &str) -> zbus::Error {
     zbus::Error::Failure(why.to_owned())
 }
 
@@ -717,7 +734,8 @@ async fn command_of(context: &Context, command: NetworkCommand) -> zbus::Result<
         NetworkCommand::Airplane(on) => {
             let wireless = context.set_manager("WirelessEnabled", !on).await;
             let wwan = context.set_manager("WwanEnabled", !on).await;
-            wireless.and(wwan)
+            let bluetooth = airplane::bluetooth(&context.connection, &context.adapters, on).await;
+            wireless.and(wwan).and(bluetooth)
         }
         NetworkCommand::Join { network } => {
             let device = context

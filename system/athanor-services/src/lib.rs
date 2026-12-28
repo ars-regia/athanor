@@ -13,6 +13,8 @@
 
 #[cfg(feature = "agents")]
 pub mod agents;
+#[cfg(feature = "network")]
+mod airplane;
 #[cfg(feature = "audio")]
 pub mod audio;
 #[cfg(feature = "battery")]

@@ -211,8 +211,8 @@ impl Page {
     }
 
     /// The page of a surface that has its own airplane control, as the control center: this
-    /// switch only turns off Wi-Fi and mobile data through NetworkManager, where a panel's tile
-    /// blocks every radio.
+    /// switch asks NetworkManager and BlueZ to turn their radios off, where a panel's tile has
+    /// the kernel block them.
     pub fn without_airplane(services: &Services) -> Page {
         Page::with(Service::get(services), false)
     }
