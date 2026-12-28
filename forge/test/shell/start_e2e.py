@@ -405,10 +405,11 @@ def dock_in_use():
             encoding="utf-8",
         )
 
-    # The entry of cc_window.py 1, which names its button on the dock.
+    # The entry of cc_window.py 1, which names its button on the dock. A launch of it leaves a
+    # file, as the others', and no window.
     (applications / "org.athanor.CcWindow1.desktop").write_text(
         "[Desktop Entry]\nType=Application\nName=CC Window\n"
-        "Exec=python3 /repo/forge/test/shell/cc_window.py 1\n",
+        f"Exec=/usr/bin/touch {config}/launched-CC\n",
         encoding="utf-8",
     )
 
@@ -438,9 +439,21 @@ def dock_in_use():
             + [
                 line.split()[1]
                 for line in told()
-                if line.startswith("Rig ") and line.endswith("could not start")
+                if line.startswith(("Rig ", "CC ")) and line.endswith("could not start")
             ]
         )
+
+    def open_window():
+        """cc_window.py 1, and whether the dock's compositor client was told its title."""
+        title = 'title, (Some("cc-window-1"))'
+        seen = start.log().count(title)
+        window = subprocess.Popen(
+            ["python3", "/repo/forge/test/shell/cc_window.py", "1"]
+        )
+        came = until(lambda: start.log().count(title) > seen, 10)
+        # The window's other properties follow its title at once.
+        time.sleep(0.5)
+        return window, came
 
     subprocess.run(
         "busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status"
@@ -504,17 +517,16 @@ def dock_in_use():
     (config / "launched-Two").unlink(missing_ok=True)
     heard.write_text("", encoding="utf-8")
     pointer("press 272")
-    window = subprocess.Popen(["python3", "/repo/forge/test/shell/cc_window.py", "1"])
-    # The window is there well within this; its icon waits for the release.
-    time.sleep(3)
+    # The window is there before the release; its icon waits for it.
+    window, came = open_window()
     pointer("release 272")
     until(launched, 5)
     time.sleep(1)
     opened = shown("CC Window: cc-window-1")
     expect(
         "dock: a press held while a window opens launches that application at its release",
-        opened and launched() == ["Two"],
-        (opened, launched()),
+        came and opened and launched() == ["Two"],
+        (came, opened, launched()),
     )
     pointer("move 10 10")
     window.terminate()
@@ -537,8 +549,7 @@ def dock_in_use():
     pointer(f"move {x} {y}")
     time.sleep(0.5)
     pointer("press 272")
-    window = subprocess.Popen(["python3", "/repo/forge/test/shell/cc_window.py", "1"])
-    time.sleep(3)
+    window, came = open_window()
     pointer(f"move {x + 1} {y}")
     time.sleep(0.5)
     pointer("release 272")
@@ -547,8 +558,8 @@ def dock_in_use():
     opened = shown("CC Window: cc-window-1")
     expect(
         "dock: a press moved by a pixel while a window opens launches its application",
-        opened and launched() == ["Two"],
-        (opened, launched()),
+        came and opened and launched() == ["Two"],
+        (came, opened, launched()),
     )
     expect(
         "dock: and the favourites keep their order",
@@ -556,10 +567,45 @@ def dock_in_use():
         favorites.read_text(encoding="utf-8"),
     )
     pointer("move 10 10")
-    pointer.close()
     window.terminate()
     window.wait(timeout=10)
     until(lambda: not buttons(app, Atspi, "CC Window: cc-window-1"), 10)
+
+    # The pressed application's own window opens while its button is held: the release shows
+    # that window, not minimised, and starts no second instance.
+    favorites.write_text(
+        'schema = 1\nfavorites = ["org.athanor.CcWindow1.desktop"]\n', encoding="utf-8"
+    )
+    shown("CC Window")
+    time.sleep(1)
+    origin = dock_origin(start, pointer)
+    at = buttons(app, Atspi, "CC Window")[0].get_extents(Atspi.CoordType.WINDOW)
+    for path in config.glob("launched-*"):
+        path.unlink()
+    heard.write_text("", encoding="utf-8")
+    pointer(
+        f"move {round(origin[0] + at.x + at.width / 2)}"
+        f" {round(origin[1] + at.y + at.height / 2)}"
+    )
+    time.sleep(0.5)
+    pointer("press 272")
+    window, came = open_window()
+    seen = len(start.log())
+    pointer("release 272")
+    time.sleep(3)
+    asked = re.findall(
+        r"toplevel_manager_v1[@#]\d+\.(activate|set_minimized)", start.log()[seen:]
+    )
+    expect(
+        "dock: a press on an application whose window opens starts no second instance",
+        came and launched() == [],
+        (came, launched()),
+    )
+    expect("dock: and it shows that window", asked == ["activate"], asked)
+    pointer("move 10 10")
+    window.terminate()
+    window.wait(timeout=10)
+    pointer.close()
     pin("Two")
     until(lambda: not buttons(app, Atspi, "Rig Three"), 10)
 
