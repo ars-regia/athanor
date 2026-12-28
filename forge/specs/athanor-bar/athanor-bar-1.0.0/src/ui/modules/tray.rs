@@ -1006,9 +1006,9 @@ impl Module for Tray {
         // Two entries that lose their words at once are no renaming: an application that gives
         // ids by position shows other entries in their place. A line that takes no click may
         // change with the renamed entry, as a player's state does, and so may the entries of a
-        // closed submenu, as its songs.
+        // closed submenu, as its songs; those behind the open one count.
         let gone = |was: &&Drawn| {
-            old.is_visible(was.widget)
+            is_open(old, &rows.before, was.under)
                 && old.is_sensitive(was.widget)
                 && !rows.now.iter().any(|now| now.label == was.label)
         };
@@ -1458,6 +1458,22 @@ mod tests {
             let (renamed, rows) = draw(Some(&mut ui), &[nested("Outer (2)"), item(2, "Quit")]);
             assert!(renamed.is_visible(rows[0]), "and stays open");
             assert_eq!(renamed.focus(), Some(rows[0]));
+
+            // Ids by position again, with a submenu open over the entries that went: "Block" was
+            // Bob's, and is not Dave's.
+            let contact = |label: &str| Row {
+                submenu: true,
+                children: vec![Entry::Item(item(12, "Block"))],
+                ..item(2, label)
+            };
+            let (mut ui, rows) = draw(None, &[contact("Bob"), item(1, "Alice")]);
+            let bob = opener(&ui, rows[0]);
+            click(&mut ui, bob);
+            assert!(ui.is_visible(rows[0]), "Bob's submenu is open");
+            ui.set_focus(Some(rows[0]));
+            let (other, rows) = draw(Some(&mut ui), &[contact("Dave"), item(1, "Carol")]);
+            assert_ne!(other.focus(), Some(rows[0]), "Dave would be blocked");
+            assert!(!other.is_visible(rows[0]), "Dave's submenu is closed");
             bus.kill().expect("the bus ends");
             bus.wait().expect("the bus ended");
         });
