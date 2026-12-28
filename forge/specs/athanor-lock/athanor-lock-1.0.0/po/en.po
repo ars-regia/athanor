@@ -8,119 +8,123 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: src/card.rs:107
+#: src/card.rs:109
 msgid "System image verified"
 msgstr "System image verified"
 
-#: src/card.rs:108
+#: src/card.rs:110
 msgid "Not verified yet"
 msgstr "Not verified yet"
 
-#: src/card.rs:109
+#: src/card.rs:111
 msgid "Update refused"
 msgstr "Update refused"
 
-#: src/card.rs:223
+#: src/card.rs:227
 msgid "Screen reader"
 msgstr "Screen reader"
 
-#: src/card.rs:224
+#: src/card.rs:228
 msgid "High contrast"
 msgstr "High contrast"
 
-#: src/card.rs:225
+#: src/card.rs:229
 msgid "Large text"
 msgstr "Large text"
 
-#: src/card.rs:226
+#: src/card.rs:230
 msgid "Magnifier"
 msgstr "Magnifier"
 
-#: src/card.rs:291 src/card.rs:294
+#: src/card.rs:296 src/card.rs:299
 msgid "Show Text"
 msgstr "Show Text"
 
-#: src/card.rs:292
+#: src/card.rs:297
 msgid "Hide Text"
 msgstr "Hide Text"
 
-#: src/card.rs:293
+#: src/card.rs:298
 msgid "Caps Lock is on"
 msgstr "Caps Lock is on"
 
-#: src/card.rs:296
+#: src/card.rs:301
 msgid "Password"
 msgstr "Password"
 
-#: src/card.rs:303
+#: src/card.rs:309
 msgid "Change keyboard layout"
 msgstr "Change keyboard layout"
 
-#: src/card.rs:309
+#: src/card.rs:315
 msgid "Accessibility"
 msgstr "Accessibility"
 
-#: src/card.rs:332
+#: src/card.rs:338
 msgid "Suspend"
 msgstr "Suspend"
 
-#: src/card.rs:333 src/card.rs:454
+#: src/card.rs:339 src/card.rs:479
 msgid "Restart"
 msgstr "Restart"
 
-#: src/card.rs:334 src/card.rs:455
+#: src/card.rs:340 src/card.rs:480
 msgid "Power Off"
 msgstr "Power Off"
 
-#: src/card.rs:337
+#: src/card.rs:343
 msgid "Cancel"
 msgstr "Cancel"
 
-#: src/card.rs:422
+#: src/card.rs:445
 #, rust-format
 msgid "Battery {level}%"
 msgstr "Battery {level}%"
 
-#: src/card.rs:425
+#: src/card.rs:448
 msgid "Connected"
 msgstr "Connected"
 
-#: src/card.rs:426
+#: src/card.rs:449
 msgid "Limited connection"
 msgstr "Limited connection"
 
-#: src/card.rs:427
+#: src/card.rs:450
 msgid "Not connected"
 msgstr "Not connected"
 
-#: src/card.rs:454
+#: src/card.rs:479
 msgid "Restart now?"
 msgstr "Restart now?"
 
-#: src/card.rs:455
+#: src/card.rs:480
 msgid "Power off now?"
 msgstr "Power off now?"
 
-#: src/card.rs:468
+#: src/card.rs:493
 msgid "Suspend was refused"
 msgstr "Suspend was refused"
 
-#: src/card.rs:469
+#: src/card.rs:494
 msgid "Restart was refused"
 msgstr "Restart was refused"
 
-#: src/card.rs:470
+#: src/card.rs:495
 msgid "Power off was refused"
 msgstr "Power off was refused"
 
-#: src/screen.rs:158 src/screen.rs:543
+#: src/screen.rs:251 src/screen.rs:934
 msgid "Screen locked"
 msgstr "Screen locked"
 
-#: src/screen.rs:787
+#: src/screen.rs:1217
 msgid "Wrong password"
 msgstr "Wrong password"
 
-#: src/screen.rs:792
+#: src/screen.rs:1222
 msgid "Authentication failed, try again"
 msgstr "Authentication failed, try again"
+
+#: src/screen.rs:1225
+msgid "Unlocking is not available right now"
+msgstr "Unlocking is not available right now"
