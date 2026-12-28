@@ -173,9 +173,12 @@ pub fn same_entry<'a, K: PartialEq + 'a>(
         (Some(id), Some(was)) => id.eq_ignore_ascii_case(was),
         _ => !old.app_id.is_empty() && entry.app_id.eq_ignore_ascii_case(&old.app_id),
     };
+    // Favourites can differ in case alone: the one written the same is the one.
+    let same_id = |entry: &Entry<K>| same_app(entry) && entry.desktop_id == old.desktop_id;
     entries
         .clone()
         .position(|entry| same_app(entry) && has_window(entry))
+        .or_else(|| entries.clone().position(same_id).filter(|_| old.pinned))
         .or_else(|| entries.clone().position(same_app).filter(|_| old.pinned))
         .or_else(|| entries.clone().position(has_window))
         .or_else(|| entries.clone().position(same_app))

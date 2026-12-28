@@ -28,7 +28,7 @@ which only keeps a second dock out (toolkit/unique.rs), so its expectations are 
   names the permission; without a compositor it exits with an error too;
 - on the running dock: a pointer button held on an icon while a window opens launches that
   application at its release; the keyboard's focus stays on its application when an icon appears
-  before it; a favourites file that cannot be read or written, and an opener whose component does
+  before it, and on a window that gets the name of its application; a favourites file that cannot be read or written, and an opener whose component does
   not start, are told in a notification.
 
 `rig.sh start-e2e dock` needs athanor-sal-pointer (build-toolkit-bins).
@@ -37,6 +37,7 @@ which only keeps a second dock out (toolkit/unique.rs), so its expectations are 
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -502,13 +503,21 @@ def dock_in_use():
             node.get_name() for node in collect(app, lambda node: focused(node, Atspi))
         ]
 
-    cycle()
-    for _ in range(8):
-        if focus() == ["Rig Two"]:
-            break
-        subprocess.run([*wtype(), "-k", "Tab"], check=True, timeout=10)
-        time.sleep(0.5)
-    reached = focus()
+    def reach(name):
+        # The way goes through the windows too: one step from the dock would leave it.
+        for _ in range(4):
+            if focus():
+                break
+            cycle()
+            time.sleep(0.5)
+        for _ in range(8):
+            if focus() == [name]:
+                break
+            subprocess.run([*wtype(), "-k", "Tab"], check=True, timeout=10)
+            time.sleep(0.5)
+        return focus()
+
+    reached = reach("Rig Two")
     pin("One", "Two")
     added = shown("Rig One")
     time.sleep(1)
@@ -520,6 +529,25 @@ def dock_in_use():
 
     pin("Two")
     until(lambda: not buttons(app, Atspi, "Rig One"), 10)
+
+    # The focus on a window that then tells the name of its application: its entry is another
+    # application's, and the next icon is the library's.
+    unnamed, named = "org.athanor.CcWindow2: cc-window-2", "CC Window: cc-window-2"
+    window = subprocess.Popen(["python3", "/repo/forge/test/shell/cc_window.py", "2"])
+    came = shown(unnamed)
+    time.sleep(1)
+    reached = reach(unnamed)
+    window.send_signal(signal.SIGUSR2)
+    renamed = shown(named)
+    time.sleep(1)
+    expect(
+        "dock: the focus stays on a window that gets the name of its application",
+        came and reached == [unnamed] and renamed and focus() == [named],
+        (came, reached, renamed, focus()),
+    )
+    window.terminate()
+    window.wait(timeout=10)
+    until(lambda: not buttons(app, Atspi, named), 10)
 
     # A click under way while a window opens: the island grows after the icon and, centred,
     # moves it left by half an icon, so a point near its left edge stays on it.

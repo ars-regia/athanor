@@ -172,7 +172,7 @@ impl Row {
         indicator: Side,
     ) -> Row {
         let mut buttons = Vec::with_capacity(states.len());
-        for (entry, info) in states {
+        for (at, (entry, info)) in states.iter().enumerate() {
             let label = entry_label(&app_name(entry, info.as_ref()), &entry.windows);
             let icon = entry_icon(info.as_ref());
             let shown = entries::active(entry).then_some(indicator);
@@ -181,7 +181,10 @@ impl Row {
                 ui.set_description(button, Some(&tr("Running")));
             }
             ui.set_has_popup(button, true);
-            ui.set_key(button, identity(entry));
+            // Favourites that differ in case alone share an identity: a key names one button.
+            let before = states.iter().take(at).map(|(entry, _)| identity(entry));
+            let nth = before.filter(|other| *other == identity(entry)).count();
+            ui.set_key(button, (identity(entry), nth));
             buttons.push(button);
         }
         Row {
@@ -525,6 +528,33 @@ mod tests {
         assert_eq!(
             new.pointer_release(x, y, PointerButton::Primary),
             Some(Event::Clicked(now))
+        );
+    }
+
+    /// Favourites whose ids differ only in case, as a list edited by hand can have: each
+    /// keeps the focus on its own button, the second also when the first leaves the list.
+    #[test]
+    fn two_favourites_that_differ_in_case_are_two_buttons() {
+        let [mail, upper, lower] = ["Mail", "Files", "files"].map(|stem| pinned_state(stem, stem));
+        let (mut old, before) = drawn(&[upper.clone(), lower.clone()]);
+        let (mut new, after) = drawn(&[mail, upper, lower.clone()]);
+        let mut wrong = Vec::new();
+        for at in [0, 1] {
+            let (on, now) = (before.buttons[at], after.buttons[at + 1]);
+            old.set_focus(Some(on));
+            new.carry(&old);
+            if new.focus() != Some(now) {
+                wrong.push(format!("{at}, by its key"));
+            }
+            if after.same_entry(&before, on) != Some(now) {
+                wrong.push(format!("{at}, by its entry"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+        let (_, left) = drawn(&[lower]);
+        assert_eq!(
+            left.same_entry(&before, before.buttons[1]),
+            Some(left.buttons[0])
         );
     }
 
