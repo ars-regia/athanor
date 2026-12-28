@@ -79,43 +79,43 @@ msgstr ""
 msgid "Applications"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:446
+#: ../../../../system/athanor-controls/src/sal/audio.rs:456
 #, rust-format
 msgid "{application} volume"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:447
+#: ../../../../system/athanor-controls/src/sal/audio.rs:457
 #, rust-format
 msgid "Mute {application}"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:454
+#: ../../../../system/athanor-controls/src/sal/audio.rs:464
 #, rust-format
 msgid "{device}, in use"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:542
+#: ../../../../system/athanor-controls/src/sal/audio.rs:552
 #: ../../../../system/athanor-settings-core/src/shortcuts.rs:122
 msgid "Next track"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:542
-#: ../../../../system/athanor-controls/src/sal/audio.rs:863
+#: ../../../../system/athanor-controls/src/sal/audio.rs:552
+#: ../../../../system/athanor-controls/src/sal/audio.rs:873
 msgid "Pause"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:542
+#: ../../../../system/athanor-controls/src/sal/audio.rs:552
 #: ../../../../system/athanor-settings-core/src/shortcuts.rs:123
 msgid "Previous track"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:863
+#: ../../../../system/athanor-controls/src/sal/audio.rs:873
 msgid "Play"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:1706
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:1044
-#: ../../../../system/athanor-controls/src/sal/network.rs:871
+#: ../../../../system/athanor-controls/src/sal/audio.rs:1809
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:1056
+#: ../../../../system/athanor-controls/src/sal/network.rs:874
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:122
 msgid "The action did not complete."
@@ -194,7 +194,7 @@ msgid "Nearby devices"
 msgstr ""
 
 #: ../../../../system/athanor-controls/src/sal/network.rs:127
-#: ../../../../system/athanor-controls/src/sal/network.rs:1065
+#: ../../../../system/athanor-controls/src/sal/network.rs:1068
 #, rust-format
 msgid "{network}, connected"
 msgstr ""
@@ -225,12 +225,12 @@ msgstr ""
 
 #: ../../../../system/athanor-controls/src/sal/network.rs:252
 #: ../../../../system/athanor-controls/src/sal/network.rs:491
-#: ../../../../system/athanor-controls/src/sal/network.rs:734
+#: ../../../../system/athanor-controls/src/sal/network.rs:735
 msgid "Turned off by the hardware switch"
 msgstr ""
 
 #: ../../../../system/athanor-controls/src/sal/network.rs:255
-#: ../../../../system/athanor-controls/src/sal/network.rs:760
+#: ../../../../system/athanor-controls/src/sal/network.rs:761
 msgid "No networks found"
 msgstr ""
 
