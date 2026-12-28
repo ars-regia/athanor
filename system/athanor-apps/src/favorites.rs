@@ -30,6 +30,9 @@ pub enum Failure {
 pub struct Store {
     file: Option<PathBuf>,
     state: RefCell<State>,
+    /// The favourites imported at start while they are not saved: they stand for the file until
+    /// there is one, and the first change saves them with it.
+    imported: RefCell<Option<Vec<String>>>,
     failure: Cell<Option<Failure>>,
 }
 
@@ -62,6 +65,8 @@ impl Store {
                 Ok(ids) => State::Loaded(match favorites::with_successors(&ids, &installed) {
                     None => ids,
                     Some(replaced) => favorites::update(path, |current| {
+                        // With no file, `ids` is an import that was not saved.
+                        let current = if path.exists() { current } else { &ids };
                         Ok(favorites::with_successors(current, &installed)
                             .unwrap_or_else(|| current.to_vec()))
                     })
@@ -79,12 +84,17 @@ impl Store {
             },
         };
         // Every save leaves the file in place: favourites without one are an unsaved import.
-        if matches!(state, State::Loaded(_)) && file.as_deref().is_some_and(|path| !path.exists()) {
-            failure = Some(Failure::Write);
-        }
+        let imported = match &state {
+            State::Loaded(ids) if file.as_deref().is_some_and(|path| !path.exists()) => {
+                failure = Some(Failure::Write);
+                Some(ids.clone())
+            }
+            _ => None,
+        };
         Store {
             file,
             state: RefCell::new(state),
+            imported: RefCell::new(imported),
             failure: Cell::new(failure),
         }
     }
@@ -104,11 +114,15 @@ impl Store {
 
     /// Reads the file again, and tells whether what the store holds changed. A file removed
     /// since start is a deliberate user act, not an error: nothing is pinned, and the next
-    /// start imports again.
+    /// start imports again. An import that was never saved had no file to remove, and is kept.
     pub fn reload(&self) -> bool {
         let Some(file) = &self.file else { return false };
         let now = match favorites::read(file) {
-            Ok(ids) => State::Loaded(ids.unwrap_or_default()),
+            Ok(Some(ids)) => {
+                self.imported.take();
+                State::Loaded(ids)
+            }
+            Ok(None) => State::Loaded(self.imported.borrow().clone().unwrap_or_default()),
             Err(err) => {
                 tracing::error!(error = %err, file = %file.display(), "the favourites are unavailable; the file is left as it is");
                 // Told as it starts, not at each event of a file still rejected.
@@ -121,9 +135,9 @@ impl Store {
         self.state.replace(now) != *self.state.borrow()
     }
 
-    /// Applies `change` to the file as it is on disk, under its lock, and keeps the
-    /// result. `false`, with nothing written, while the favourites are unavailable or when
-    /// the change fails (logged).
+    /// Applies `change` to the file as it is on disk, or to an unsaved import while there is
+    /// none, under its lock, and keeps the result. `false`, with nothing written, while the
+    /// favourites are unavailable or when the change fails (logged).
     pub fn change(
         &self,
         change: impl FnOnce(&[String]) -> Result<Vec<String>, FavoritesError>,
@@ -132,8 +146,13 @@ impl Store {
             return false;
         }
         let Some(file) = &self.file else { return false };
-        match favorites::update(file, change) {
+        let saved = favorites::update(file, |current| match &*self.imported.borrow() {
+            Some(ids) if !file.exists() => change(ids),
+            _ => change(current),
+        });
+        match saved {
             Ok(ids) => {
+                self.imported.take();
                 self.state.replace(State::Loaded(ids));
                 true
             }
@@ -243,6 +262,99 @@ mod tests {
         assert_eq!(store.take_failure(), Some(Failure::Write));
         assert_eq!(store.ids(), Some(ids(&[A])));
         assert!(!file.exists());
+    }
+
+    /// A store whose import of A and B was not saved, and the directory in the way of every save.
+    fn unsaved(file: &Path) -> (Store, PathBuf) {
+        let lock = file.with_file_name(".favorites.toml.lock");
+        fs::create_dir(&lock).expect("lock");
+        let store = Store::load_with(
+            Some(file.to_path_buf()),
+            || Some(ids(&[A, B])),
+            Path::new("/nonexistent/athanor-apps-vendor.toml"),
+            |_| true,
+        );
+        assert_eq!(store.take_failure(), Some(Failure::Write));
+        (store, lock)
+    }
+
+    #[test]
+    fn an_unsaved_import_outlives_a_reload_and_the_first_change_saves_all_of_it() {
+        type Change = fn(&[String]) -> Result<Vec<String>, FavoritesError>;
+        let changes: [(Change, &[&str]); 3] = [
+            (|list| favorites::pinned(list, C), &[A, B, C]),
+            (|list| Ok(favorites::unpinned(list, A)), &[B]),
+            (|list| Ok(favorites::moved(list, B, A)), &[B, A]),
+        ];
+        for (change, expected) in changes {
+            let file = scratch("import-kept");
+            let (store, lock) = unsaved(&file);
+            assert!(!store.reload(), "nothing changed");
+            assert_eq!(store.ids(), Some(ids(&[A, B])));
+            assert!(!store.change(change), "still not saved");
+            assert_eq!(store.take_failure(), Some(Failure::Write));
+            store.reload();
+            assert_eq!(store.ids(), Some(ids(&[A, B])));
+
+            fs::remove_dir(&lock).expect("unlock");
+            assert!(store.change(change));
+            assert_eq!(store.ids(), Some(ids(expected)));
+            assert_eq!(favorites::read(&file).expect("read"), Some(ids(expected)));
+
+            // Saved once: a file removed from here on is the person's act.
+            fs::remove_file(&file).expect("remove");
+            assert!(store.reload());
+            assert_eq!(store.ids(), Some(Vec::new()));
+            assert!(store.change(|list| favorites::pinned(list, C)));
+            assert_eq!(favorites::read(&file).expect("read"), Some(ids(&[C])));
+        }
+    }
+
+    #[test]
+    fn a_file_that_another_program_writes_wins_over_an_unsaved_import() {
+        // Read again before the change, and not.
+        for reload in [true, false] {
+            let file = scratch("import-other-writer");
+            let (store, lock) = unsaved(&file);
+            fs::remove_dir(&lock).expect("unlock");
+            favorites::save(&file, &ids(&[C])).expect("other writer");
+            if reload {
+                assert!(store.reload());
+                assert_eq!(store.ids(), Some(ids(&[C])));
+                // The import is over, whatever becomes of the file.
+                fs::remove_file(&file).expect("remove");
+                store.reload();
+                assert_eq!(store.ids(), Some(Vec::new()));
+                favorites::save(&file, &ids(&[C])).expect("other writer");
+            }
+            assert!(store.change(|list| favorites::pinned(list, B)));
+            assert_eq!(favorites::read(&file).expect("read"), Some(ids(&[C, B])));
+        }
+    }
+
+    #[test]
+    fn a_replacement_in_an_import_not_saved_at_first_keeps_the_import() {
+        const FILES: &str = "com.system76.CosmicFiles.desktop";
+        const NAUTILUS: &str = "org.gnome.Nautilus.desktop";
+        let file = scratch("import-successor");
+        let lock = file.with_file_name(".favorites.toml.lock");
+        fs::create_dir(&lock).expect("lock");
+        let store = Store::load_with(
+            Some(file.clone()),
+            || Some(ids(&[FILES, A])),
+            Path::new("/nonexistent/athanor-apps-vendor.toml"),
+            // Asked once the import was not saved: saves work from here on.
+            |id| {
+                let _ = fs::remove_dir(&lock);
+                id != FILES
+            },
+        );
+        assert_eq!(store.ids(), Some(ids(&[NAUTILUS, A])));
+        assert_eq!(
+            favorites::read(&file).expect("read"),
+            Some(ids(&[NAUTILUS, A]))
+        );
+        assert_eq!(store.take_failure(), None);
     }
 
     #[test]
