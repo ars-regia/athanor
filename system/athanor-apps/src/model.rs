@@ -183,8 +183,9 @@ pub fn primary<K: Copy>(entry: &Entry<K>) -> Primary<K> {
 
 /// The entry that a click on the button of `old` acts on at its release, `now` being that entry
 /// then, `None` once it has left the row: a pinned app then launches. A click on an app that was
-/// not focused at the press shows its window and does not minimise it.
-pub fn at_release<K: Copy>(old: &Entry<K>, now: Option<Entry<K>>) -> Option<Entry<K>> {
+/// not focused at the press shows its window and does not minimise it. A click that began as a
+/// minimise acts on that window alone: `None` once it is gone.
+pub fn at_release<K: Copy + PartialEq>(old: &Entry<K>, now: Option<Entry<K>>) -> Option<Entry<K>> {
     let mut now = now.or_else(|| {
         old.pinned.then(|| Entry {
             desktop_id: old.desktop_id.clone(),
@@ -193,10 +194,14 @@ pub fn at_release<K: Copy>(old: &Entry<K>, now: Option<Entry<K>>) -> Option<Entr
             windows: Vec::new(),
         })
     })?;
-    match (primary(old), now.windows.as_mut_slice()) {
-        (Primary::Minimize(_), _) => {}
-        (_, [window]) => window.activated = false,
-        _ => {}
+    match primary(old) {
+        Primary::Minimize(id) if !now.windows.iter().any(|window| window.id == id) => return None,
+        Primary::Minimize(_) => {}
+        _ => {
+            if let [window] = now.windows.as_mut_slice() {
+                window.activated = false;
+            }
+        }
     }
     Some(now)
 }
@@ -254,9 +259,19 @@ mod tests {
             acts(&shown, Some(shown.clone())),
             Some(Primary::Minimize(1))
         );
-        // Gone meanwhile: a pinned app launches, anything else does nothing.
-        assert_eq!(acts(&shown, Some(idle)), Some(Primary::Launch));
-        assert_eq!(acts(&shown, None), Some(Primary::Launch));
+        // A click that would minimise a window does nothing once that window is gone, even
+        // where another of the app took the focus.
+        let other = Open {
+            activated: true,
+            ..open(2, "a")
+        };
+        assert_eq!(acts(&shown, Some(entry(true, vec![other]))), None);
+        assert_eq!(acts(&shown, Some(idle.clone())), None);
+        assert_eq!(acts(&shown, None), None);
+        // Gone meanwhile from behind another: a pinned app launches, anything else does nothing.
+        let behind = entry(true, vec![open(1, "a")]);
+        assert_eq!(acts(&behind, Some(idle)), Some(Primary::Launch));
+        assert_eq!(acts(&behind, None), Some(Primary::Launch));
         assert_eq!(acts(&entry(false, vec![focused]), None), None);
     }
 
