@@ -509,7 +509,10 @@ impl Bar {
                 );
                 for button in ui.widget(group).children.clone() {
                     if let Some((entry, _)) = row.entry(button) {
-                        ui.set_key(button, ("app", &entry.app_id));
+                        ui.set_key(
+                            button,
+                            app_key(&entry.app_id, entry.windows.first().map(|window| window.id)),
+                        );
                     }
                 }
                 out.row = Some(row);
@@ -1468,6 +1471,12 @@ pub(crate) fn open_page(
     Some(ui)
 }
 
+/// What a running application's button stands for: its app_id, and for windows without one,
+/// each an application of its own, the first window.
+fn app_key<W>(app_id: &str, first_window: Option<W>) -> (&'static str, &str, Option<W>) {
+    ("app", app_id, first_window.filter(|_| app_id.is_empty()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1622,5 +1631,12 @@ mod tests {
             height, natural_height,
             "the width leaves the height, the layer's depth"
         );
+    }
+
+    /// Windows without an app_id are applications of their own: one is not the other's button.
+    #[test]
+    fn windows_without_an_app_id_are_told_apart() {
+        assert_ne!(app_key("", Some(1)), app_key("", Some(2)));
+        assert_eq!(app_key("foot", Some(1)), app_key("foot", Some(2)));
     }
 }
