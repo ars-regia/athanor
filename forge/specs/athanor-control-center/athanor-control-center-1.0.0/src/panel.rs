@@ -37,8 +37,10 @@ const PAGE_HEIGHT: f32 = 560.0;
 const BESIDE_PANEL: f32 = 73.0;
 /// What it holds beside a page: the same, and the page's header with the room under it, 44.
 const BESIDE_PAGE: f32 = BESIDE_PANEL + 44.0;
-/// The height from which no view needs less than it takes, whatever the size of the text.
+/// The height from which no page needs less than it takes, and the panel up to [`LARGEST`].
 const ENOUGH: f32 = PAGE_HEIGHT + BESIDE_PAGE;
+/// Past the size of the text with "Large text" at its largest, 22 px as rounded.
+const LARGEST: f32 = 22.5;
 /// The least height the panel fits with the text as it ships, 518 beside [`BESIDE_PANEL`]: a
 /// 720-high screen has 592 between the bar and the dock.
 const PANEL_FITS: f32 = 592.0;
@@ -413,8 +415,11 @@ impl Panel {
     fn build_panel(&mut self, ui: &mut Ui, parent: WidgetId, icons: &mut Icons, secondary: Rgba) {
         let here = self.present();
         self.built = self.shown_tiles(&here);
-        let large = ui.theme.font_size > Appearance::default().font_size;
-        let fits = if large { ENOUGH } else { PANEL_FITS };
+        let fits = match ui.theme.font_size {
+            size if size > LARGEST => f32::INFINITY,
+            size if size > Appearance::default().font_size => ENOUGH,
+            _ => PANEL_FITS,
+        };
         let parent = if self.height < fits {
             let view = scroll(ui, parent, self.height - BESIDE_PANEL);
             let controls = column(ui, view);

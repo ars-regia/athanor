@@ -297,6 +297,9 @@ impl Application for Center {
         let Some(ui) = shell.ui_mut(surface) else {
             return;
         };
+        if resized {
+            show_focus(ui);
+        }
         let action = self.panel.turn(ui, &mut self.icons);
         if tick {
             self.panel.tick(ui);
@@ -320,6 +323,14 @@ impl Application for Center {
             self.panel.dropped();
             self.bus.set_open(false);
         }
+    }
+}
+
+/// Brings the focus of a view built again for a lower screen into its scroll.
+fn show_focus(ui: &mut Ui) {
+    if let Some(focus) = ui.focus() {
+        ui.layout();
+        ui.reveal(focus);
     }
 }
 
@@ -556,6 +567,46 @@ mod tests {
             }
             let missed: Vec<_> = left.iter().map(|&id| tests::text(&ui, id)).collect();
             assert!(missed.is_empty(), "Tab never reached {missed:?}");
+        });
+    }
+
+    /// The screen gets lower under the panel: the control with the focus stays in view. With
+    /// text past the largest of "Large text", as `text-scaling-factor` allows, the panel scrolls
+    /// on a higher screen too.
+    #[test]
+    fn a_lower_screen_or_larger_text_leaves_no_control_out_of_reach() {
+        use crate::panel::tests;
+
+        let sized = |font_size: f32| Appearance {
+            font_size,
+            ..Appearance::default()
+        };
+        let scroll = |ui: &Ui| {
+            let mut shown = tests::shown(ui).into_iter();
+            shown.find(|&id| matches!(ui.widget(id).kind, Kind::Scroll { .. }))
+        };
+        tests::on_context(|context| {
+            let (_rig, mut panel) = tests::full(context);
+            let mut icons = Icons::new(theme(&sized(22.0)).text);
+            panel.set_height(952.0);
+            let mut high = compose(&mut panel, &mut icons, &sized(22.0), PanelEdge::Top);
+            high.layout();
+            let last = tests::shown(&high).into_iter();
+            let last = last.filter(|&id| high.widget(id).is_focusable()).last();
+            high.set_focus(last);
+            panel.set_height(480.0);
+            let mut low = compose(&mut panel, &mut icons, &sized(22.0), PanelEdge::Top);
+            low.carry(&high);
+            show_focus(&mut low);
+            low.layout();
+            let view = low.widget(scroll(&low).expect("it scrolls")).rect;
+            let rect = low.widget(low.focus().expect("the focus stays")).rect;
+            let seen = rect.y >= view.y && rect.y + rect.h <= view.y + view.h + 0.5;
+
+            panel.set_height(952.0);
+            let mut huge = compose(&mut panel, &mut icons, &sized(30.0), PanelEdge::Top);
+            huge.layout();
+            assert_eq!((seen, scroll(&huge).is_some()), (true, true));
         });
     }
 
