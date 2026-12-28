@@ -334,9 +334,14 @@ def dock_granted():
             start.process.poll(),
         )
         if not drawn:
+            shown = picture()
+            # As in `granted`, it may draw a moment later.
+            time.sleep(1)
+            later = picture()
             expect(
                 f"{case}: nothing new on the screen",
-                until(lambda: picture() == before, 3),
+                shown == before and later == before,
+                f"unchanged when ready: {shown == before}, 1 s later: {later == before}",
             )
         start.close()
 

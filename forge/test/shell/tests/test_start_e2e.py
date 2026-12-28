@@ -143,6 +143,36 @@ class StartTest(unittest.TestCase):
                 start_e2e.granted("osd")
                 self.assertEqual(failures, wanted)
 
+    def test_a_dock_that_draws_once_it_is_ready_where_there_is_none_fails(self):
+        drew = [
+            "dock, float preset, dock none: nothing new on the screen",
+            "dock, bar preset, dock by the preset: nothing new on the screen",
+        ]
+        for pictures, wanted in (("aaa", []), ("aab", drew), ("aba", drew)):
+            failures = []
+            with (
+                self.subTest(pictures),
+                mock.patch.object(start_e2e, "dock_start") as started,
+                mock.patch.object(start_e2e, "dock_layout"),
+                # The first is the one before the dock that is drawn.
+                mock.patch.object(
+                    start_e2e, "picture", side_effect="a" + pictures + pictures
+                ),
+                mock.patch.object(
+                    start_e2e, "until", lambda holds, _: holds() or holds()
+                ),
+                mock.patch.object(start_e2e.time, "sleep"),
+                mock.patch.object(
+                    start_e2e,
+                    "expect",
+                    lambda what, holds, *_: holds or failures.append(what),
+                ),
+            ):
+                started.return_value.process.poll.return_value = None
+                started.return_value.log.return_value = start_e2e.PROBE
+                start_e2e.dock_granted()
+                self.assertEqual(failures, wanted)
+
 
 class CallsWithoutAnOutputTest(unittest.TestCase):
     """The OSD, the fake session and sway, played by `failed`."""
