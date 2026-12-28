@@ -154,20 +154,6 @@ pub fn entries<K: Clone>(
     entries
 }
 
-/// Whether `a` and `b` show the same buttons acting on the same windows. Then only the
-/// presentation changed (a title, the focus, a minimised window) and the row is updated in
-/// place, not rebuilt.
-pub fn same_shape<K: PartialEq>(a: &[Entry<K>], b: &[Entry<K>]) -> bool {
-    a.len() == b.len()
-        && a.iter().zip(b).all(|(a, b)| {
-            a.desktop_id == b.desktop_id
-                && a.app_id == b.app_id
-                && a.pinned == b.pinned
-                && a.windows.len() == b.windows.len()
-                && a.windows.iter().zip(&b.windows).all(|(x, y)| x.id == y.id)
-        })
-}
-
 /// The index among `entries` of the entry `old` became: the one with one of its windows, else
 /// the one of its application, as a window's title or focus changes.
 pub fn same_entry<'a, K: PartialEq + 'a>(
@@ -399,19 +385,6 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert!(got[0].pinned);
         assert_eq!(got[0].windows.len(), 1);
-    }
-
-    #[test]
-    fn a_title_or_focus_change_keeps_the_shape_and_a_new_window_does_not() {
-        let apps = index(&[("a.desktop", None)]);
-        let before = entries(&[], &[titled(1, "a", "one")], &apps);
-        let mut renamed = titled(1, "a", "two");
-        renamed.activated = true;
-        assert!(same_shape(&before, &entries(&[], &[renamed], &apps)));
-        let more = entries(&[], &[titled(1, "a", "one"), titled(2, "a", "one")], &apps);
-        assert!(!same_shape(&before, &more));
-        let pinned = entries(&["a.desktop".to_owned()], &[titled(1, "a", "one")], &apps);
-        assert!(!same_shape(&before, &pinned));
     }
 
     #[test]
