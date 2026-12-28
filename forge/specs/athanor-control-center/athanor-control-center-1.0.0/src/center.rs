@@ -476,7 +476,14 @@ mod tests {
                     failures.push(format!("{page:?} at {size}: {width} by {height}"));
                 }
                 let island = ui.widget(ui.widget(Ui::ROOT).children[0]).rect;
-                for id in tests::shown(&ui).into_iter().skip(1) {
+                let shown = tests::shown(&ui);
+                let scrolls = |&id: &_| matches!(ui.widget(id).kind, Kind::Scroll { .. });
+                if page == Some(Page::Battery) && shown.iter().any(scrolls) {
+                    failures.push(format!("at {size} the battery's page scrolls"));
+                }
+                let view = ui.widget(ui.widget(Ui::ROOT).children[0]).children[0];
+                let said = ui.description(view).unwrap_or_default().to_owned();
+                for id in shown.into_iter().skip(1) {
                     let rect = ui.widget(id).rect;
                     // What a scroll holds may be below it: the wheel and the keyboard reach it.
                     let up = |id: athanor_sal::WidgetId| ui.widget(id).parent;
@@ -484,6 +491,11 @@ mod tests {
                         .filter(|&id| matches!(ui.widget(id).kind, Kind::Scroll { .. }))
                         .last();
                     let scrolled = scroll.is_some();
+                    if let (Kind::Label(text), true) = (&ui.widget(id).kind, scrolled) {
+                        if text.split_whitespace().count() > 2 && !said.contains(text.as_str()) {
+                            failures.push(format!("{page:?}: Orca does not say {text:?}"));
+                        }
+                    }
                     // The focus ring reaches 3 px past a control, and the scroll cuts it there.
                     if let Some(view) = scroll.filter(|&scroll| up(id) != Some(scroll)) {
                         let view = ui.widget(view).rect;
@@ -502,6 +514,12 @@ mod tests {
                     }
                 }
             }
+            // The battery's page scrolls only past those sizes, and Orca still says what it holds.
+            panel.show(Some(Page::Battery));
+            let ui = compose(&mut panel, &mut icons, &sized(24.0), PanelEdge::Top);
+            let view = ui.widget(ui.widget(Ui::ROOT).children[0]).children[0];
+            let said = ui.description(view).unwrap_or_default();
+            assert!(said.contains("2 h 0 min left"), "{said:?}");
             assert!(failures.is_empty(), "{failures:#?}");
         });
     }

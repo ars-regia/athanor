@@ -265,6 +265,26 @@ fn scroll(ui: &mut Ui, parent: WidgetId, most: f32) -> WidgetId {
     ui.inline(view, [RING; 2])
 }
 
+/// Describes `view` with the texts its scroll holds. When a view opens Orca reads its labels of
+/// three words and more, and looks for none inside a scroll. Only as the view is built: Orca also
+/// reads a description that changes around the focus, as the time left does every minute.
+fn describe(ui: &mut Ui, view: WidgetId) {
+    let mut texts = Vec::new();
+    let mut left = vec![(view, false)];
+    while let Some((id, scrolled)) = left.pop() {
+        let widget = ui.widget(id);
+        let scrolled = scrolled || matches!(widget.kind, Kind::Scroll { .. });
+        if let Kind::Label(text) = &widget.kind {
+            if scrolled && ui.is_visible(id) && text.split_whitespace().count() > 2 {
+                texts.push(text.clone());
+            }
+        }
+        left.extend(widget.children.iter().rev().map(|&child| (child, scrolled)));
+    }
+    let texts = texts.join(" ");
+    ui.set_description(view, Some(texts.as_str()).filter(|texts| !texts.is_empty()));
+}
+
 /// Sends `command` to its model: whether the model takes it.
 fn send<T>(tx: Option<&tokio::sync::mpsc::UnboundedSender<T>>, command: T) -> bool {
     let taken = tx.is_some_and(|tx| tx.send(command).is_ok());
@@ -409,6 +429,7 @@ impl Panel {
         }
         self.changed.set(false);
         self.draw(ui, icons);
+        describe(ui, parent);
         ui.set_focus(self.first());
     }
 
@@ -592,7 +613,12 @@ impl Panel {
             ui.add(parent, Kind::Label(note));
             return;
         };
-        let parent = scroll(ui, parent, self.height - BESIDE_PAGE);
+        let short = page == Page::Battery && ui.theme.font_size <= LARGEST;
+        let parent = if short && self.height >= PANEL_FITS {
+            parent
+        } else {
+            scroll(ui, parent, self.height - BESIDE_PAGE)
+        };
         let pages = &mut self.pages;
         match page {
             Page::Network => {
