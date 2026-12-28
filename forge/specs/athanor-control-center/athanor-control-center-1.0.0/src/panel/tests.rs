@@ -108,7 +108,10 @@ fn shown(ui: &Ui) -> Vec<WidgetId> {
 }
 
 /// The text a widget shows or is named by.
-fn text(ui: &Ui, id: WidgetId) -> Option<&str> {
+pub(crate) fn text(ui: &Ui, id: WidgetId) -> Option<&str> {
+    if let Some(name) = ui.accessible_name(id) {
+        return Some(name);
+    }
     match &ui.widget(id).kind {
         Kind::Label(t) | Kind::Button(t) | Kind::Group(t) => Some(t),
         Kind::Tile(tile) => Some(&tile.title),
@@ -652,6 +655,39 @@ fn a_radio_that_comes_later_brings_its_airplane_tile() {
             ui = view(&mut panel, &mut icons);
             assert_eq!(says(&ui, "Airplane mode"), comes);
         }
+    });
+}
+
+/// A theme that lacks the icons leaves no hole in the grid: each tile is there with its text,
+/// and its arrow.
+#[test]
+fn a_tile_without_its_icon_is_there_with_its_text() {
+    on_context(|context| {
+        let rig = rig();
+        let (rfkill, path) = fake_rfkill(1);
+        let mut icons = Icons::missing(Theme::default().text);
+        let mut panel = Panel::new(Some(rig.services.clone()), Some(rfkill), false, false);
+        rig.network.send(Some(wifi_state())).unwrap();
+        rig.bluetooth.send(Some(bluetooth_state())).unwrap();
+        rig.battery.send(battery_state()).unwrap();
+        settle(context);
+        let mut ui = view(&mut panel, &mut icons);
+        for tile in [
+            "Wi-Fi",
+            "Bluetooth",
+            "Airplane mode",
+            "Dark mode",
+            "Power mode",
+        ] {
+            assert!(says(&ui, tile), "the {tile} tile");
+        }
+        for page in ["Wi-Fi", "Bluetooth", "Power mode"] {
+            let arrow = named(&ui, &format!("Open the {page} page"));
+            assert_eq!(press(&mut panel, &mut ui, arrow), Action::Rebuild);
+            panel.show(None);
+            ui = view(&mut panel, &mut icons);
+        }
+        std::fs::remove_file(&path).ok();
     });
 }
 

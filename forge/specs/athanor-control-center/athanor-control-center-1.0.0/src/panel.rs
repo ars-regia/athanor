@@ -384,17 +384,25 @@ impl Panel {
                 row = Some(new);
             }
             let Some(row) = row else { continue };
-            let cell = ui.inline(row, [0.0; 2]);
-            let Some(image) = icons.get(tile_icon(kind), Icons::GLYPH) else {
+            // A tile whose icon the theme lacks is there with its text.
+            let image = icons.get(tile_icon(kind), Icons::GLYPH);
+            let Some(image) = image.or_else(Icons::blank) else {
                 continue;
             };
+            let cell = ui.inline(row, [0.0; 2]);
             let title = kind.title();
             let tile = ui.tile(cell, &title, "", image, false);
             ui.set_fill(tile, true);
-            let arrow = kind.page().and_then(|_| {
-                let image = icons.get("go-next-symbolic", Icons::BUTTON)?;
+            let arrow = kind.page().map(|_| {
                 let name = tr_with("Open the {name} page", "name", &title);
-                Some(ui.icon_button(cell, &name, image, Icons::BUTTON, None))
+                match icons.get("go-next-symbolic", Icons::BUTTON) {
+                    Some(image) => ui.icon_button(cell, &name, image, Icons::BUTTON, None),
+                    None => {
+                        let arrow = ui.add(cell, Kind::Button("›".to_owned()));
+                        ui.set_accessible_name(arrow, Some(&name));
+                        arrow
+                    }
+                }
             });
             tiles.push((kind, tile, arrow));
         }
