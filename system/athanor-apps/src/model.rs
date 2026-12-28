@@ -181,6 +181,26 @@ pub fn primary<K: Copy>(entry: &Entry<K>) -> Primary<K> {
     }
 }
 
+/// The entry that a click on the button of `old` acts on at its release, `now` being that entry
+/// then, `None` once it has left the row: a pinned app then launches. A click on an app that was
+/// not focused at the press shows its window and does not minimise it.
+pub fn at_release<K: Copy>(old: &Entry<K>, now: Option<Entry<K>>) -> Option<Entry<K>> {
+    let mut now = now.or_else(|| {
+        old.pinned.then(|| Entry {
+            desktop_id: old.desktop_id.clone(),
+            app_id: old.app_id.clone(),
+            pinned: true,
+            windows: Vec::new(),
+        })
+    })?;
+    match (primary(old), now.windows.as_mut_slice()) {
+        (Primary::Minimize(_), _) => {}
+        (_, [window]) => window.activated = false,
+        _ => {}
+    }
+    Some(now)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,6 +231,33 @@ mod tests {
 
     fn list(ids: &[&str]) -> Vec<String> {
         ids.iter().map(|id| (*id).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_release_acts_on_the_entry_as_it_is_then() {
+        let entry = |pinned, windows| Entry {
+            desktop_id: Some("a.desktop".to_owned()),
+            app_id: "a".to_owned(),
+            pinned,
+            windows,
+        };
+        let focused = Open {
+            activated: true,
+            ..open(1, "a")
+        };
+        let acts = |old: &Entry<u32>, now| at_release(old, now).map(|entry| primary(&entry));
+        let idle = entry(true, Vec::new());
+        let shown = entry(true, vec![focused.clone()]);
+        // Opened under the press: shown, not minimised.
+        assert_eq!(acts(&idle, Some(shown.clone())), Some(Primary::Activate(1)));
+        assert_eq!(
+            acts(&shown, Some(shown.clone())),
+            Some(Primary::Minimize(1))
+        );
+        // Gone meanwhile: a pinned app launches, anything else does nothing.
+        assert_eq!(acts(&shown, Some(idle)), Some(Primary::Launch));
+        assert_eq!(acts(&shown, None), Some(Primary::Launch));
+        assert_eq!(acts(&entry(false, vec![focused]), None), None);
     }
 
     fn shape(entries: &[Entry<u32>]) -> Vec<(Option<&str>, Vec<u32>)> {

@@ -593,9 +593,7 @@ def dock_in_use():
     seen = len(start.log())
     pointer("release 272")
     time.sleep(3)
-    asked = re.findall(
-        r"toplevel_manager_v1[@#]\d+\.(activate|set_minimized)", start.log()[seen:]
-    )
+    asked = re.findall(r"toplevel_actions_v1[@#]\d+\.(\w+)\(", start.log()[seen:])
     expect(
         "dock: a press on an application whose window opens starts no second instance",
         came and launched() == [],

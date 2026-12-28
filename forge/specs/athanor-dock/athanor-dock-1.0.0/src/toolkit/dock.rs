@@ -14,6 +14,7 @@ use std::time::Duration;
 use athanor_apps::entries::{self, Apps, State};
 use athanor_apps::favorites::{Failure, Store};
 use athanor_apps::i18n::tr;
+use athanor_apps::model;
 use athanor_apps::sal::{self as row, Icons, Press, Row};
 use athanor_dock::autohide::{self, AutoHide, Rect, Timer};
 use athanor_dock::i18n;
@@ -751,19 +752,38 @@ impl Dock {
 
     fn press(&mut self, shell: &mut Shell, surface: SurfaceId, button: WidgetId) {
         let client = self.client.clone();
-        let Some(state) = self.outs.get(&surface).and_then(|out| out.entry(button)) else {
+        let Some((old, info)) = self
+            .outs
+            .get(&surface)
+            .and_then(|out| out.entry(button))
+            .cloned()
+        else {
             return;
         };
-        if let Press::Menu = row::press(shell, &client, state, APP) {
-            self.open_menu(shell, surface, button);
+        // The row is as it was at the press: the click acts on the entry as it is now.
+        let states = self.states();
+        let now = model::same_entry(&old, states.iter().map(|(entry, _)| entry))
+            .and_then(|at| states.get(at))
+            // Windows without an app id are an entry each, told apart by the window alone.
+            .filter(|(entry, _)| {
+                !old.app_id.is_empty()
+                    || (entry.windows.iter()).any(|w| old.windows.iter().any(|was| was.id == w.id))
+            });
+        let info = now.map_or(info, |(_, info)| info.clone());
+        let Some(entry) = model::at_release(&old, now.map(|(entry, _)| entry.clone())) else {
+            return;
+        };
+        let state = (entry, info);
+        if let Press::Menu = row::press(shell, &client, &state, APP) {
+            self.open_menu(shell, surface, button, state);
         }
     }
 
-    fn open_menu(&mut self, shell: &mut Shell, surface: SurfaceId, button: WidgetId) {
+    fn open_menu(&mut self, shell: &mut Shell, surface: SurfaceId, button: WidgetId, state: State) {
         let Some(out) = self.outs.get(&surface) else {
             return;
         };
-        let (Some(state), Some(placement)) = (out.entry(button).cloned(), out.placement) else {
+        let Some(placement) = out.placement else {
             return;
         };
         let scale = out.info.scale_factor.clamp(1, 16) as u16;
@@ -917,8 +937,8 @@ impl Application for Dock {
                 None => self.press(shell, surface, button),
             },
             Event::ContextMenu(button) => {
-                if out.entry(button).is_some() {
-                    self.open_menu(shell, surface, button);
+                if let Some(state) = out.entry(button).cloned() {
+                    self.open_menu(shell, surface, button, state);
                 }
             }
             Event::DragStarted(button) => {
