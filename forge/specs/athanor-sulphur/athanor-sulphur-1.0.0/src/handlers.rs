@@ -1676,7 +1676,7 @@ enum Grabbed {
 }
 
 impl Grabbed {
-    /// Where the press or the touch was.
+    /// Where the press or the touch was, or the pointer at the request, for a menu's press.
     fn location(&self) -> Point<f64, Logical> {
         match self {
             Self::Pointer(_, start) => start.location,
