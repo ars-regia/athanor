@@ -832,15 +832,17 @@ fn item_buttons(ui: &Ui, button: WidgetId) -> &[WidgetId] {
         .map_or(&[], |row| ui.widget(*row).children.as_slice())
 }
 
+/// The open menu's entries with their dbusmenu ids, the revision they were drawn at, and what
+/// [`Module::follow`] compares.
+type OpenMenu = (Vec<(WidgetId, i32)>, u64, Rows);
+
 struct Tray {
     host: Rc<Host>,
     /// The host's version the buttons were last drawn at.
     built: u64,
     /// The items drawn, in the order of their buttons.
     drawn: Vec<String>,
-    /// The open menu's entries with their dbusmenu ids, the revision they were drawn at, and
-    /// what [`Module::follow`] compares.
-    menu: Option<(Vec<(WidgetId, i32)>, u64, Rows)>,
+    menu: Option<OpenMenu>,
 }
 
 pub fn new(start: &Start) -> Option<Box<dyn Module>> {
