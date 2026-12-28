@@ -11,6 +11,7 @@ mod icons;
 mod media;
 mod night_light;
 mod panel;
+mod settings;
 
 use std::cell::RefCell;
 use std::env;

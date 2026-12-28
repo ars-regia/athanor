@@ -31,19 +31,19 @@ msgstr "In carica"
 msgid "Fully charged"
 msgstr "Carica completa"
 
-#: ../../../../system/athanor-controls/src/labels.rs:42 src/panel.rs:189
+#: ../../../../system/athanor-controls/src/labels.rs:42 src/panel.rs:192
 msgid "Power saver"
 msgstr "Risparmio energetico"
 
-#: ../../../../system/athanor-controls/src/labels.rs:43 src/panel.rs:190
+#: ../../../../system/athanor-controls/src/labels.rs:43 src/panel.rs:193
 msgid "Performance"
 msgstr "Prestazioni"
 
-#: ../../../../system/athanor-controls/src/labels.rs:44 src/panel.rs:191
+#: ../../../../system/athanor-controls/src/labels.rs:44 src/panel.rs:194
 msgid "Balanced"
 msgstr "Bilanciato"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:180 src/panel.rs:404
+#: ../../../../system/athanor-controls/src/sal/audio.rs:180 src/panel.rs:428
 msgid "Mute output"
 msgstr "Silenzia l'uscita"
 
@@ -51,7 +51,7 @@ msgstr "Silenzia l'uscita"
 msgid "Output"
 msgstr "Uscita"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:180 src/panel.rs:403
+#: ../../../../system/athanor-controls/src/sal/audio.rs:180 src/panel.rs:427
 msgid "Output volume"
 msgstr "Volume di uscita"
 
@@ -59,11 +59,11 @@ msgstr "Volume di uscita"
 msgid "Input"
 msgstr "Ingresso"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:181 src/panel.rs:411
+#: ../../../../system/athanor-controls/src/sal/audio.rs:181 src/panel.rs:435
 msgid "Input volume"
 msgstr "Volume di ingresso"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:181 src/panel.rs:412
+#: ../../../../system/athanor-controls/src/sal/audio.rs:181 src/panel.rs:436
 msgid "Mute microphone"
 msgstr "Silenzia il microfono"
 
@@ -86,27 +86,27 @@ msgstr "Silenzia {application}"
 msgid "{device}, in use"
 msgstr "{device}, in uso"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:542 src/media.rs:88
+#: ../../../../system/athanor-controls/src/sal/audio.rs:542 src/media.rs:91
 msgid "Next track"
 msgstr "Brano successivo"
 
 #: ../../../../system/athanor-controls/src/sal/audio.rs:542
-#: ../../../../system/athanor-controls/src/sal/audio.rs:863 src/media.rs:131
+#: ../../../../system/athanor-controls/src/sal/audio.rs:863 src/media.rs:134
 msgid "Pause"
 msgstr "Pausa"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:542 src/media.rs:79
+#: ../../../../system/athanor-controls/src/sal/audio.rs:542 src/media.rs:80
 msgid "Previous track"
 msgstr "Brano precedente"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:863 src/media.rs:85
-#: src/media.rs:133
+#: ../../../../system/athanor-controls/src/sal/audio.rs:863 src/media.rs:86
+#: src/media.rs:136
 msgid "Play"
 msgstr "Riproduci"
 
 #: ../../../../system/athanor-controls/src/sal/audio.rs:1706
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:1044
-#: ../../../../system/athanor-controls/src/sal/network.rs:871
+#: ../../../../system/athanor-controls/src/sal/network.rs:873
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:122
 msgid "The action did not complete."
@@ -176,7 +176,7 @@ msgid "Pair"
 msgstr "Associa"
 
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:457 src/panel.rs:67
-#: src/panel.rs:173
+#: src/panel.rs:176
 msgid "Bluetooth"
 msgstr "Bluetooth"
 
@@ -185,7 +185,7 @@ msgid "Nearby devices"
 msgstr "Dispositivi vicini"
 
 #: ../../../../system/athanor-controls/src/sal/network.rs:127
-#: ../../../../system/athanor-controls/src/sal/network.rs:1065
+#: ../../../../system/athanor-controls/src/sal/network.rs:1067
 #, rust-format
 msgid "{network}, connected"
 msgstr "{network}, connessa"
@@ -205,7 +205,7 @@ msgstr "{network}, richiede Impostazioni"
 msgid "{network}, secured"
 msgstr "{network}, protetta"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:245 src/panel.rs:172
+#: ../../../../system/athanor-controls/src/sal/network.rs:245 src/panel.rs:175
 msgid "Network"
 msgstr "Rete"
 
@@ -236,7 +236,7 @@ msgstr "Cablata: connessa"
 msgid "Wired: not connected"
 msgstr "Cablata: non connessa"
 
-#: src/center.rs:172 src/center.rs:218 src/center.rs:227
+#: src/center.rs:169 src/center.rs:358 src/center.rs:367
 msgid "Control center"
 msgstr "Centro di controllo"
 
@@ -244,15 +244,15 @@ msgstr "Centro di controllo"
 msgid "Media"
 msgstr "Contenuti multimediali"
 
-#: src/media.rs:65
+#: src/media.rs:66
 msgid "Cover"
 msgstr "Copertina"
 
-#: src/media.rs:93
+#: src/media.rs:96
 msgid "Seek"
 msgstr "Posizione"
 
-#: src/media.rs:94
+#: src/media.rs:97
 msgid "Media player"
 msgstr "Lettore multimediale"
 
@@ -266,59 +266,68 @@ msgid "Night light"
 msgstr "Luce notturna"
 
 #
-#: src/panel.rs:164
+#: src/panel.rs:167
 msgid "On"
 msgstr "Attivato"
 
-#: src/panel.rs:166
+#: src/panel.rs:169
 msgid "Off"
 msgstr "Disattivato"
 
-#: src/panel.rs:174 src/panel.rs:479
+#: src/panel.rs:177 src/panel.rs:511
 msgid "Sound"
 msgstr "Audio"
 
-#: src/panel.rs:175
+#: src/panel.rs:178
 msgid "Power"
 msgstr "Alimentazione"
 
-#: src/panel.rs:394 src/panel.rs:479
+#: src/panel.rs:411 src/panel.rs:511
 #, rust-format
 msgid "Open the {name} page"
 msgstr "Apri la pagina {name}"
 
 #
-#: src/panel.rs:415
+#: src/panel.rs:439
 msgid "Brightness"
 msgstr "Luminosità"
 
-#: src/panel.rs:432
+#: src/panel.rs:457 src/settings.rs:40
 msgid "Settings"
 msgstr "Impostazioni"
 
-#: src/panel.rs:502
+#: src/panel.rs:535
 msgid "Back"
 msgstr "Indietro"
 
-#: src/panel.rs:512
+#: src/panel.rs:545
 #, rust-format
 msgid "The {name} page is not available yet."
 msgstr "La pagina {name} non è ancora disponibile."
 
 #
-#: src/panel.rs:621
+#: src/panel.rs:658
 msgid "Connecting"
 msgstr "Connessione in corso"
 
-#: src/panel.rs:702
+#: src/panel.rs:739
 #, rust-format
 msgid "{percent}%"
 msgstr "{percent}%"
 
-#: src/panel.rs:704
+#: src/panel.rs:741
 #, rust-format
 msgid "Battery {level}"
 msgstr "Batteria {level}"
+
+#: src/settings.rs:57
+#, rust-format
+msgid "{name} could not start"
+msgstr "Impossibile avviare {name}"
+
+#: src/settings.rs:58
+msgid "The reason is in the system journal."
+msgstr "Il motivo è nel registro di sistema."
 
 #~ msgid "The password was not accepted. Try again."
 #~ msgstr "La password non è stata accettata. Riprova."
