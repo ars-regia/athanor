@@ -830,6 +830,80 @@ fn a_night_light_that_cannot_be_written_is_said_and_put_back() {
     });
 }
 
+/// The output leaves with the panel on it: the next opening says nothing of the actions before,
+/// and the Network page looks for networks again.
+#[test]
+fn a_view_that_left_with_its_output_starts_afresh() {
+    on_context(|context| {
+        let mut icons = Icons::new(Theme::default().text);
+        let mut panel = Panel::new(None, None, false, false);
+        let settings = crate::night_light::tests::settings_over(&gio::null_settings_backend_new());
+        panel.night_light = Some(night_light::Tile::over(settings));
+        let mut ui = view(&mut panel, &mut icons);
+        let tile = named(&ui, "Night light");
+        press(&mut panel, &mut ui, tile);
+        assert_eq!(panel.turn(&mut ui, &mut icons), Action::Done);
+        assert!(says(&ui, FAILED));
+        panel.dropped();
+        let mut kept = Vec::new();
+        if says(&view(&mut panel, &mut icons), FAILED) {
+            kept.push("the panel".to_owned());
+        }
+
+        let (mut rig, mut panel) = full(context);
+        for page in Page::ALL {
+            panel.show(Some(page));
+            // The page asks for its models as it is built, and they answer.
+            view(&mut panel, &mut icons);
+            settle(context);
+            let mut ui = view(&mut panel, &mut icons);
+            assert!(!says(&ui, FAILED), "{page:?}");
+            match page {
+                Page::Network => {
+                    let refused = NetworkState {
+                        refused: 1,
+                        ..wifi_state()
+                    };
+                    rig.network.send(Some(refused)).unwrap();
+                }
+                Page::Bluetooth => {
+                    let refused = BluetoothState {
+                        refused: 1,
+                        ..bluetooth_state()
+                    };
+                    rig.bluetooth.send(Some(refused)).unwrap();
+                }
+                Page::Audio => {
+                    let refused = AudioState {
+                        refused: 1,
+                        ..audio_state()
+                    };
+                    rig.audio.send(refused).unwrap();
+                }
+                Page::Battery => {
+                    let refused = BatteryState {
+                        refused: 1,
+                        ..battery_state()
+                    };
+                    rig.battery.send(refused).unwrap();
+                }
+            }
+            settle(context);
+            panel.turn(&mut ui, &mut icons);
+            assert!(says(&ui, FAILED), "{page:?} was refused");
+            panel.dropped();
+            if says(&view(&mut panel, &mut icons), FAILED) {
+                kept.push(format!("{page:?}"));
+            }
+        }
+        assert_eq!(kept, Vec::<String>::new(), "the next opening says it");
+        let scans = std::iter::from_fn(|| rig.network_commands.try_recv().ok())
+            .filter(|command| matches!(command, NetworkCommand::Scan))
+            .count();
+        assert_eq!(scans, 2, "one for each opening");
+    });
+}
+
 #[test]
 fn a_command_whose_model_ended_is_said_and_put_back() {
     on_context(|context| {

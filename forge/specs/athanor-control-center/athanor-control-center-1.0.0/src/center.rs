@@ -309,6 +309,7 @@ impl Application for Center {
         if self.shown.as_ref().is_some_and(|s| s.surface == surface) {
             // Its output left with the panel on it.
             self.shown = None;
+            self.panel.dropped();
             self.bus.set_open(false);
         }
     }

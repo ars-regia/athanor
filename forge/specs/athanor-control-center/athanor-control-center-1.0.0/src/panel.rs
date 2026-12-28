@@ -594,6 +594,23 @@ impl Panel {
         };
     }
 
+    /// The compositor took the surface away with the view on it, and its `Ui` is gone: the view
+    /// leaves the screen as [`Panel::closed`] says, with no widgets left to set.
+    pub fn dropped(&mut self) {
+        let View::Page(page) = self.view else {
+            self.failed = false;
+            self.ids = None;
+            return;
+        };
+        let pages = &mut self.pages;
+        match page {
+            Page::Network => pages.network.as_mut().map(|p| p.dropped()),
+            Page::Bluetooth => pages.bluetooth.as_mut().map(|p| p.dropped()),
+            Page::Audio => pages.audio.as_mut().map(|p| p.discarded()),
+            Page::Battery => pages.battery.as_mut().map(|p| p.discarded()),
+        };
+    }
+
     /// Applies what the models reported since the last turn.
     pub fn turn(&mut self, ui: &mut Ui, icons: &mut Icons) -> Action {
         let turn = match self.view {
