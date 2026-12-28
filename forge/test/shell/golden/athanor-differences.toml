@@ -20,14 +20,7 @@
 #   #2131: under athanor-sulphur the auto-hidden dock of the bottom layout sits lower on the left edge than in cosmic-comp's golden; the difference lies within the left 72 pixels
 #   #136: the night light tile, offered only where the compositor runs night light (doc_control_center.md CC4), stands in the panel, and what follows it moves down; bounded as #1994 is, from the run of 2026-12-22 (#1602)
 #   #2244: in a right-to-left interface an English sentence ends with its full stop after the last word, as each text takes the direction of its first letter; cosmic-comp's golden was drawn when a text took the interface's direction, with the full stop before the first word; the frozen golden stays as it is, bounded per line of text from the CI run of 2026-12-26 with the margins above (#2242)
-#   #2230: the chooser draws its text at the shell's default size, 14.67 px, where cosmic-comp's golden holds 13 px, so its window and its buttons differ; bounded as #1994 is, from the run of 2026-12-28, with the same bounds for the chooser's cases of #737 and #918
-
-[[difference]]
-case = "chooser-light-1.0-en"
-cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
-issue = 737
-regions = [[424, 95, 432, 313]]
-pixels = 21460
+#   #2230: the chooser draws its text at the shell's default size, 14.67 px, where cosmic-comp's golden holds 13 px, so its window and its buttons differ; bounded as #1994 is, from the run of 2026-12-28; on the chooser's cases its rectangle also covers the shadow (#737) and, at scale 1.5, the rounding (#918), which therefore have no entry of their own there
 
 [[difference]]
 case = "chooser-light-1.0-en"
@@ -38,24 +31,10 @@ pixels = 21460
 
 [[difference]]
 case = "chooser-light-1.0-de"
-cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
-issue = 737
-regions = [[301, 95, 678, 313]]
-pixels = 60427
-
-[[difference]]
-case = "chooser-light-1.0-de"
 cause = "the chooser draws its text at the shell's default size, 14.67 px, where cosmic-comp's golden holds 13 px, so its window and its buttons differ"
 issue = 2230
 regions = [[301, 95, 678, 313]]
 pixels = 60427
-
-[[difference]]
-case = "chooser-light-1.0-rtl"
-cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
-issue = 737
-regions = [[424, 95, 432, 313]]
-pixels = 21498
 
 [[difference]]
 case = "chooser-light-1.0-rtl"
@@ -66,20 +45,6 @@ pixels = 21498
 
 [[difference]]
 case = "chooser-light-1.5-en"
-cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
-issue = 737
-regions = [[316, 93, 646, 469]]
-pixels = 52937
-
-[[difference]]
-case = "chooser-light-1.5-en"
-cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
-issue = 918
-regions = [[316, 93, 646, 469]]
-pixels = 52937
-
-[[difference]]
-case = "chooser-light-1.5-en"
 cause = "the chooser draws its text at the shell's default size, 14.67 px, where cosmic-comp's golden holds 13 px, so its window and its buttons differ"
 issue = 2230
 regions = [[316, 93, 646, 469]]
@@ -87,38 +52,10 @@ pixels = 52937
 
 [[difference]]
 case = "chooser-light-1.5-de"
-cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
-issue = 737
-regions = [[132, 93, 1015, 469]]
-pixels = 144100
-
-[[difference]]
-case = "chooser-light-1.5-de"
-cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
-issue = 918
-regions = [[132, 93, 1015, 469]]
-pixels = 144100
-
-[[difference]]
-case = "chooser-light-1.5-de"
 cause = "the chooser draws its text at the shell's default size, 14.67 px, where cosmic-comp's golden holds 13 px, so its window and its buttons differ"
 issue = 2230
 regions = [[132, 93, 1015, 469]]
 pixels = 144100
-
-[[difference]]
-case = "chooser-light-1.5-rtl"
-cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
-issue = 737
-regions = [[316, 93, 646, 469]]
-pixels = 53017
-
-[[difference]]
-case = "chooser-light-1.5-rtl"
-cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
-issue = 918
-regions = [[316, 93, 646, 469]]
-pixels = 53017
 
 [[difference]]
 case = "chooser-light-1.5-rtl"
@@ -129,24 +66,10 @@ pixels = 53017
 
 [[difference]]
 case = "chooser-dark-1.0-en"
-cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
-issue = 737
-regions = [[420, 95, 440, 317]]
-pixels = 26485
-
-[[difference]]
-case = "chooser-dark-1.0-en"
 cause = "the chooser draws its text at the shell's default size, 14.67 px, where cosmic-comp's golden holds 13 px, so its window and its buttons differ"
 issue = 2230
 regions = [[420, 95, 440, 317]]
 pixels = 26485
-
-[[difference]]
-case = "chooser-dark-1.0-de"
-cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
-issue = 737
-regions = [[301, 95, 678, 317]]
-pixels = 63653
 
 [[difference]]
 case = "chooser-dark-1.0-de"
@@ -157,13 +80,6 @@ pixels = 63653
 
 [[difference]]
 case = "chooser-dark-1.0-rtl"
-cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
-issue = 737
-regions = [[420, 95, 440, 317]]
-pixels = 26524
-
-[[difference]]
-case = "chooser-dark-1.0-rtl"
 cause = "the chooser draws its text at the shell's default size, 14.67 px, where cosmic-comp's golden holds 13 px, so its window and its buttons differ"
 issue = 2230
 regions = [[420, 95, 440, 317]]
@@ -171,20 +87,6 @@ pixels = 26524
 
 [[difference]]
 case = "chooser-dark-1.5-en"
-cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
-issue = 737
-regions = [[311, 93, 656, 474]]
-pixels = 60002
-
-[[difference]]
-case = "chooser-dark-1.5-en"
-cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
-issue = 918
-regions = [[311, 93, 656, 474]]
-pixels = 60002
-
-[[difference]]
-case = "chooser-dark-1.5-en"
 cause = "the chooser draws its text at the shell's default size, 14.67 px, where cosmic-comp's golden holds 13 px, so its window and its buttons differ"
 issue = 2230
 regions = [[311, 93, 656, 474]]
@@ -192,38 +94,10 @@ pixels = 60002
 
 [[difference]]
 case = "chooser-dark-1.5-de"
-cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
-issue = 737
-regions = [[132, 93, 1015, 474]]
-pixels = 145510
-
-[[difference]]
-case = "chooser-dark-1.5-de"
-cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
-issue = 918
-regions = [[132, 93, 1015, 474]]
-pixels = 145510
-
-[[difference]]
-case = "chooser-dark-1.5-de"
 cause = "the chooser draws its text at the shell's default size, 14.67 px, where cosmic-comp's golden holds 13 px, so its window and its buttons differ"
 issue = 2230
 regions = [[132, 93, 1015, 474]]
 pixels = 145510
-
-[[difference]]
-case = "chooser-dark-1.5-rtl"
-cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
-issue = 737
-regions = [[311, 93, 656, 474]]
-pixels = 60089
-
-[[difference]]
-case = "chooser-dark-1.5-rtl"
-cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
-issue = 918
-regions = [[311, 93, 656, 474]]
-pixels = 60089
 
 [[difference]]
 case = "chooser-dark-1.5-rtl"
