@@ -38,8 +38,14 @@ pub fn switch(
     let written = key.map_or(Ok(()), |key| {
         key.set_boolean(KEY, enabled).map_err(|err| err.to_string())
     });
-    send(enabled).map_err(Unmet::Refused)?;
-    written.map_err(Unmet::NotSaved)
+    match (send(enabled), written) {
+        (Ok(()), written) => written.map_err(Unmet::NotSaved),
+        (Err(refused), Ok(())) => Err(Unmet::Refused(refused)),
+        // The person is told of the refusal; the log keeps the lost write too.
+        (Err(refused), Err(lost)) => Err(Unmet::Refused(format!(
+            "{refused}; the setting was not saved either: {lost}"
+        ))),
+    }
 }
 
 #[cfg(test)]
@@ -129,6 +135,20 @@ mod tests {
                 assert!(!settings.boolean(KEY), "the key is written all the same");
             })
             .expect("the context");
+    }
+
+    /// The log takes the refusal's words, so they carry the write that failed with it.
+    #[test]
+    fn a_row_refused_and_not_written_keeps_both_errors() {
+        let source =
+            gio::SettingsSchemaSource::from_directory(schemas(), None, false).expect("the source");
+        let schema = source.lookup(SCHEMA, false).expect("the schema");
+        let backend = gio::null_settings_backend_new();
+        let key = gio::Settings::new_full(&schema, Some(&backend), None::<&str>);
+        let written = key.set_boolean(KEY, true).expect_err("takes no write");
+        let unmet = switch(Some(&key), true, |_| Err("no compositor".into()));
+        let both = format!("no compositor; the setting was not saved either: {written}");
+        assert_eq!(unmet, Err(Unmet::Refused(both)));
     }
 
     #[test]
