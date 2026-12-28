@@ -62,6 +62,9 @@ msgstr "Bildschirm gesperrt"
 msgid "Wrong password"
 msgstr "Falsches Passwort"
 
+msgid "Unlocking is not available right now"
+msgstr "Entsperren ist derzeit nicht möglich"
+
 msgid "Authentication failed, try again"
 msgstr "Authentifizierung fehlgeschlagen, versuchen Sie es erneut"
 
