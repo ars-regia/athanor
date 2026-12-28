@@ -46,29 +46,29 @@ msgstr "Workspaces"
 msgid "{name} could not start"
 msgstr "{name} could not start"
 
-#: ../../../../system/athanor-apps/src/entries.rs:214 src/toolkit/dock.rs:753
+#: ../../../../system/athanor-apps/src/entries.rs:214 src/toolkit/dock.rs:778
 msgid "The reason is in the system journal."
 msgstr "The reason is in the system journal."
 
-#: ../../../../system/athanor-apps/src/sal.rs:190
+#: ../../../../system/athanor-apps/src/sal.rs:181
 msgid "Running"
 msgstr "Running"
 
-#: ../../../../system/athanor-apps/src/sal.rs:396
+#: ../../../../system/athanor-apps/src/sal.rs:386
 #, rust-format
 msgid "Minimise {title}"
 msgstr "Minimise {title}"
 
-#: ../../../../system/athanor-apps/src/sal.rs:407
+#: ../../../../system/athanor-apps/src/sal.rs:397
 #, rust-format
 msgid "Close {title}"
 msgstr "Close {title}"
 
-#: ../../../../system/athanor-apps/src/sal.rs:424
+#: ../../../../system/athanor-apps/src/sal.rs:414
 msgid "Open"
 msgstr "Open"
 
-#: ../../../../system/athanor-apps/src/sal.rs:426
+#: ../../../../system/athanor-apps/src/sal.rs:416
 msgid "New Window"
 msgstr "New Window"
 
@@ -109,28 +109,28 @@ msgstr "Delete"
 msgid "Select All"
 msgstr "Select All"
 
-#: src/toolkit/dock.rs:461 src/toolkit/dock.rs:868
+#: src/toolkit/dock.rs:496 src/toolkit/dock.rs:892
 msgid "Dock"
 msgstr "Dock"
 
-#: src/toolkit/dock.rs:748
+#: src/toolkit/dock.rs:773
 msgid "The favourites could not be read"
 msgstr "The favourites could not be read"
 
 #
-#: src/toolkit/dock.rs:749
+#: src/toolkit/dock.rs:774
 msgid "The file is left as it is. The reason is in the system journal."
 msgstr "The file is left as it is. The reason is in the system journal."
 
-#: src/toolkit/dock.rs:752
+#: src/toolkit/dock.rs:777
 msgid "The favourites could not be saved"
 msgstr "The favourites could not be saved"
 
-#: src/toolkit/dock.rs:803
+#: src/toolkit/dock.rs:827
 msgid "Unpin from Dock"
 msgstr "Unpin from Dock"
 
-#: src/toolkit/dock.rs:805
+#: src/toolkit/dock.rs:829
 msgid "Pin to Dock"
 msgstr "Pin to Dock"
 

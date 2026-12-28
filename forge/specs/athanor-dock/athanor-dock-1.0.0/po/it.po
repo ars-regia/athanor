@@ -46,29 +46,29 @@ msgstr "Spazi di lavoro"
 msgid "{name} could not start"
 msgstr "Impossibile avviare {name}"
 
-#: ../../../../system/athanor-apps/src/entries.rs:214 src/toolkit/dock.rs:753
+#: ../../../../system/athanor-apps/src/entries.rs:214 src/toolkit/dock.rs:778
 msgid "The reason is in the system journal."
 msgstr "Il motivo è nel registro di sistema."
 
-#: ../../../../system/athanor-apps/src/sal.rs:190
+#: ../../../../system/athanor-apps/src/sal.rs:181
 msgid "Running"
 msgstr "In esecuzione"
 
-#: ../../../../system/athanor-apps/src/sal.rs:396
+#: ../../../../system/athanor-apps/src/sal.rs:386
 #, rust-format
 msgid "Minimise {title}"
 msgstr "Riduci a icona {title}"
 
-#: ../../../../system/athanor-apps/src/sal.rs:407
+#: ../../../../system/athanor-apps/src/sal.rs:397
 #, rust-format
 msgid "Close {title}"
 msgstr "Chiudi {title}"
 
-#: ../../../../system/athanor-apps/src/sal.rs:424
+#: ../../../../system/athanor-apps/src/sal.rs:414
 msgid "Open"
 msgstr "Apri"
 
-#: ../../../../system/athanor-apps/src/sal.rs:426
+#: ../../../../system/athanor-apps/src/sal.rs:416
 msgid "New Window"
 msgstr "Nuova finestra"
 
@@ -109,28 +109,28 @@ msgstr "Elimina"
 msgid "Select All"
 msgstr "Seleziona tutto"
 
-#: src/toolkit/dock.rs:461 src/toolkit/dock.rs:868
+#: src/toolkit/dock.rs:496 src/toolkit/dock.rs:892
 msgid "Dock"
 msgstr "Dock"
 
-#: src/toolkit/dock.rs:748
+#: src/toolkit/dock.rs:773
 msgid "The favourites could not be read"
 msgstr "Impossibile leggere i preferiti"
 
 #
-#: src/toolkit/dock.rs:749
+#: src/toolkit/dock.rs:774
 msgid "The file is left as it is. The reason is in the system journal."
 msgstr "Il file resta com'è. Il motivo è nel registro di sistema."
 
-#: src/toolkit/dock.rs:752
+#: src/toolkit/dock.rs:777
 msgid "The favourites could not be saved"
 msgstr "Impossibile salvare i preferiti"
 
-#: src/toolkit/dock.rs:803
+#: src/toolkit/dock.rs:827
 msgid "Unpin from Dock"
 msgstr "Rimuovi dal dock"
 
-#: src/toolkit/dock.rs:805
+#: src/toolkit/dock.rs:829
 msgid "Pin to Dock"
 msgstr "Aggiungi al dock"
 
