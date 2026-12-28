@@ -368,8 +368,10 @@ impl Streams {
                 && !streams.iter().any(|stream| Some(stream.index) == row.index)
         });
         if leaves_with_the_focus {
-            // The pointer's press is on the focus, which it moved there: it ends with the stream,
-            // or its release would act on the next one in the row.
+            // A press moves the focus to its control: it ends with the stream, or its release would
+            // act on the next one in the row. When the keyboard moved the focus with the button
+            // still down, the focus does not say where the press is: one on this row does not end,
+            // and its release can still act on the next stream.
             ui.pointer_leave();
         }
         ui.set_visible(self.section, !streams.is_empty());
