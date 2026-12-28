@@ -8,11 +8,11 @@
 
 use athanor_sal::{Event, Kind, Ui, WidgetId};
 use athanor_settings_core::writes::{handle, Value, KEY_DELAY};
-use athanor_style::appearance;
 use athanor_sulphur_client::accessibility::{self as magnifier, Magnifier, Movement};
-use athanor_sulphur_client::{keyboard, theme};
+use athanor_sulphur_client::keyboard;
 use glib::variant::{FromVariant, StaticVariantType, ToVariant};
 
+use super::appearance::write_choice;
 use super::{Bind, Bound, Ctx, Page, RowSpec};
 use crate::gsettings::Store;
 use crate::i18n::tr;
@@ -200,7 +200,7 @@ impl Accessibility {
             return write_magnifier(|magnifier| magnifier.mouse_shortcuts = on);
         }
         if switch == Switch::Contrast {
-            return appearance::apply(|choice| choice.high_contrast = on, theme::write)
+            return write_choice(|choice| choice.high_contrast = on)
                 .map_err(|error| error.to_string());
         }
         self.set(schema, key, on != inverted)?;

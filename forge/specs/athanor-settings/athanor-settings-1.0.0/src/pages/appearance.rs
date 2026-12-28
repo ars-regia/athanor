@@ -76,24 +76,53 @@ fn accent_name(accent: Accent) -> String {
     }
 }
 
+/// Writes the change of a control through `apply`. An error with the change in the store all the
+/// same is logged and is no refusal: `apply` writes the store first and the compositor's half
+/// last, and the shell follows the store.
+pub(super) fn write_choice(change: impl Fn(&mut Appearance)) -> std::io::Result<()> {
+    let result = appearance::apply(&change, theme::write);
+    refused(result, Appearance::read, change)
+}
+
+/// `result`, unless it is an error and what `read` gives already holds `change`.
+fn refused(
+    result: std::io::Result<()>,
+    read: impl FnOnce() -> Appearance,
+    change: impl Fn(&mut Appearance),
+) -> std::io::Result<()> {
+    let Err(error) = result else {
+        return Ok(());
+    };
+    let now = read();
+    let mut asked = now;
+    change(&mut asked);
+    if asked != now {
+        return Err(error);
+    }
+    tracing::error!(%error, "the appearance is written, but not everything was told of it");
+    Ok(())
+}
+
+/// The change of picking `accent`: the colour, and the mode that shows it.
+fn pick(accent: Accent) -> impl Fn(&mut Appearance) {
+    move |choice| {
+        choice.accent = accent;
+        choice.accent_mode = AccentMode::Fixed;
+    }
+}
+
 impl AppearancePage {
     fn write(&self, control: Control, ui: &Ui, id: WidgetId) -> std::io::Result<()> {
         match control {
             Control::Scheme => {
                 let dark = ui.chosen(id) == Some(1);
-                appearance::apply(|choice| choice.dark = dark, theme::write)
+                write_choice(|choice| choice.dark = dark)
             }
             Control::Contrast => {
                 let on = ui.is_active(id);
-                appearance::apply(|choice| choice.high_contrast = on, theme::write)
+                write_choice(|choice| choice.high_contrast = on)
             }
-            Control::Accent(accent) => appearance::apply(
-                |choice| {
-                    choice.accent = accent;
-                    choice.accent_mode = AccentMode::Fixed;
-                },
-                theme::write,
-            ),
+            Control::Accent(accent) => write_choice(pick(accent)),
         }
     }
 }
@@ -195,6 +224,44 @@ impl Page for AppearancePage {
 mod tests {
     use super::*;
     use crate::pages::test_harness::Harness;
+
+    /// The compositor's half can fail with the keys written: the row then shows a change that
+    /// holds, and must not say it was not saved. A key that was not written is still a refusal,
+    /// an accent whose mode was not written among them.
+    #[test]
+    fn an_error_is_a_refusal_only_when_the_change_does_not_hold() {
+        let before = Appearance {
+            accent_mode: AccentMode::Wallpaper,
+            ..Appearance::default()
+        };
+        let accent = Accent::Red;
+        assert_ne!(before.accent, accent);
+        let changes: [(&str, &dyn Fn(&mut Appearance)); 3] = [
+            ("scheme", &|choice| choice.dark = !before.dark),
+            ("contrast", &|choice| {
+                choice.high_contrast = !before.high_contrast
+            }),
+            ("accent", &pick(accent)),
+        ];
+        let failed = || Err(std::io::Error::other("no answer"));
+        let mut wrong = Vec::new();
+        for (name, change) in changes {
+            let mut written = before;
+            change(&mut written);
+            if refused(failed(), || written, change).is_err() {
+                wrong.push(format!("{name}: refused, though it was written"));
+            }
+            if refused(failed(), || before, change).is_ok() {
+                wrong.push(format!("{name}: not refused, though it was not written"));
+            }
+            assert!(refused(Ok(()), || before, change).is_ok(), "{name}");
+        }
+        let half = Appearance { accent, ..before };
+        if refused(failed(), || half, pick(accent)).is_ok() {
+            wrong.push("accent: not refused, though its mode was not written".to_owned());
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
 
     #[test]
     fn a_refused_accent_leaves_the_switch_beside_it_the_same() {
