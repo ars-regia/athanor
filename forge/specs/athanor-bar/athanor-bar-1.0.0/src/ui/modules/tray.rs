@@ -1024,14 +1024,22 @@ impl Module for Tray {
             let Some(now) = rows.now.iter().find(|now| now.id == was.id) else {
                 continue;
             };
-            // Some applications give ids by position: only words new to the menu, in place of
-            // words that left it, are a new name.
-            if rows.now.iter().any(|entry| entry.label == was.label)
-                || rows.before.iter().any(|entry| entry.label == now.label)
-            {
+            if now.label == was.label {
                 continue;
             }
             let focused = focus == Some(was.widget);
+            // Some applications give ids by position: only words that the menu has once more, in
+            // place of words that it has once less, are a new name.
+            let count =
+                |rows: &[Drawn], label: &str| rows.iter().filter(|row| row.label == label).count();
+            let more = |label: &str| count(&rows.now, label).cmp(&count(&rows.before, label));
+            if more(&was.label).is_ge() || more(&now.label).is_le() {
+                // Another entry took the id: as above, it is no removal.
+                if focused {
+                    old.set_focus(None);
+                }
+                continue;
+            }
             if focused
                 || was
                     .page
@@ -1364,6 +1372,31 @@ mod tests {
                 &[item(1, "Open"), item(2, "Pause"), item(3, "Quit")],
             );
             assert_ne!(shifted.focus(), Some(rows[0]));
+
+            // Two entries traded their words: neither was renamed, nor removed.
+            let (mut ui, rows) = draw(None, &[item(1, "Up"), item(2, "Down"), item(3, "Quit")]);
+            ui.set_focus(Some(rows[0]));
+            let (traded, _) = draw(
+                Some(&mut ui),
+                &[item(1, "Down"), item(2, "Up"), item(3, "Quit")],
+            );
+            // Other entries have the old words and the new ones, as with one line per device.
+            let devices = |label: &str| {
+                [
+                    item(1, label),
+                    item(2, "Forget"),
+                    item(3, "Connect"),
+                    item(4, "Disconnect"),
+                ]
+            };
+            let (mut ui, rows) = draw(None, &devices("Connect"));
+            ui.set_focus(Some(rows[0]));
+            let (toggled, rows) = draw(Some(&mut ui), &devices("Disconnect"));
+            assert_eq!(
+                (traded.focus(), toggled.focus()),
+                (None, Some(rows[0])),
+                "the entry after it would run"
+            );
 
             // Every word is new: other entries took the ids.
             let (mut ui, rows) = draw(None, &[item(1, "Alice"), item(2, "Bob"), item(3, "Quit")]);
