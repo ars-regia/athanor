@@ -2063,7 +2063,7 @@ msgstr "Impostazioni"
 
 #: src/window.rs:113 src/window.rs:114
 msgid "Search settings"
-msgstr "Cerca nelle impostazioni"
+msgstr "Cerca impostazioni"
 
 #: src/window.rs:130
 msgid "Pages"

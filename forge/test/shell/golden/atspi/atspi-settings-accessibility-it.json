@@ -67,7 +67,7 @@
  {
   "depth": 2,
   "role": "entry",
-  "name": "Cerca nelle impostazioni",
+  "name": "Cerca impostazioni",
   "description": "",
   "states": [
    "editable",
