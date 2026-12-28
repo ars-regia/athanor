@@ -144,11 +144,12 @@ pub fn redraws<K: Clone + PartialEq>(
 }
 
 /// What an entry's button stands for across a redraw ([`Ui::set_key`]): its application, and
-/// the window of one that names none.
-fn identity<K>(entry: &Entry<K>) -> (&str, Option<&K>) {
+/// the window of one that names none. ASCII case is ignored, as when an application is matched
+/// to its favourite.
+fn identity<K>(entry: &Entry<K>) -> (String, Option<&K>) {
     let app = entry.desktop_id.as_deref().unwrap_or(&entry.app_id);
     let unnamed = entry.windows.first().filter(|_| entry.app_id.is_empty());
-    (app, unnamed.map(|window| &window.id))
+    (app.to_ascii_lowercase(), unnamed.map(|window| &window.id))
 }
 
 /// The entries' buttons of one surface, with the states they were drawn from.
@@ -545,6 +546,20 @@ mod tests {
             }
         };
         assert_ne!(identity(&unnamed(1)), identity(&unnamed(2)));
+    }
+
+    #[test]
+    fn a_favourite_written_in_another_case_is_the_same_application() {
+        let entry = |id: &str, pinned| Entry::<u32> {
+            desktop_id: Some(id.to_owned()),
+            app_id: "org.example.files".to_owned(),
+            pinned,
+            windows: Vec::new(),
+        };
+        assert_eq!(
+            identity(&entry("Org.Example.Files.desktop", true)),
+            identity(&entry("org.example.files.desktop", false))
+        );
     }
 
     fn info(icon: &str, name: &str) -> Option<DesktopAppInfo> {
