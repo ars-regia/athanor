@@ -155,8 +155,9 @@ pub fn entries<K: Clone>(
 }
 
 /// The index among `entries` of the entry `old` became, as a window's title, focus or application
-/// changes: the one of its application with one of its windows, else the one with one of its
-/// windows, else the one of its application.
+/// changes: the one of its application with one of its windows, else, when it is pinned and so in
+/// the row without a window too, the one of its application, else the one with one of its windows,
+/// else the one of its application.
 pub fn same_entry<'a, K: PartialEq + 'a>(
     old: &Entry<K>,
     entries: impl Iterator<Item = &'a Entry<K>> + Clone,
@@ -175,6 +176,7 @@ pub fn same_entry<'a, K: PartialEq + 'a>(
     entries
         .clone()
         .position(|entry| same_app(entry) && has_window(entry))
+        .or_else(|| entries.clone().position(same_app).filter(|_| old.pinned))
         .or_else(|| entries.clone().position(has_window))
         .or_else(|| entries.clone().position(same_app))
 }
@@ -518,6 +520,15 @@ mod tests {
         windows[0].app_id = "b".to_owned();
         let after = entries(&[], &windows, &apps);
         assert_eq!(same_entry(&before[0], after.iter()), Some(1));
+
+        // A pinned application stays in the row without its only window.
+        let apps = index(&[("a.desktop", None), ("b.desktop", None)]);
+        let pinned = list(&["a.desktop"]);
+        let mut windows = [open(1, "a"), open(2, "b")];
+        let before = entries(&pinned, &windows, &apps);
+        windows[0].app_id = "b".to_owned();
+        let after = entries(&pinned, &windows, &apps);
+        assert_eq!(same_entry(&before[0], after.iter()), Some(0));
     }
 
     #[test]
