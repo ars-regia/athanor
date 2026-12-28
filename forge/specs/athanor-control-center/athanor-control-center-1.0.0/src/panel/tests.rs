@@ -819,6 +819,28 @@ fn an_airplane_mode_the_kernel_refuses_is_said_and_put_back() {
     });
 }
 
+/// The kernel takes the write, and the radio stays off by its switch: nothing would say so.
+#[test]
+fn an_airplane_mode_the_hardware_switch_holds_is_said() {
+    on_context(|_| {
+        let (_, path) = fake_rfkill(0);
+        let blocked = RfkillEvent {
+            idx: 0,
+            kind: 1,
+            op: rfkill::OP_ADD,
+            soft: false,
+            hard: true,
+        };
+        std::fs::write(&path, blocked.encode()).expect("the fake rfkill is written");
+        let file = OpenOptions::new().read(true).write(true).open(&path);
+        let device = Rfkill::new(file.expect("the fake rfkill opens"));
+        let mut panel = Panel::new(None, Some(device), false, false);
+        let mut icons = Icons::new(Theme::default().text);
+        refused(&mut panel, &mut icons, "Airplane mode", true);
+        std::fs::remove_file(&path).ok();
+    });
+}
+
 #[test]
 fn a_night_light_that_cannot_be_written_is_said_and_put_back() {
     on_context(|_| {

@@ -904,7 +904,9 @@ impl Panel {
                 if let Some(Err(err)) = &set {
                     tracing::warn!(error = %err, "the radios were not blocked");
                 }
-                !matches!(set, Some(Err(_)))
+                // The kernel takes the write, and the hardware switch keeps the radios off.
+                let held = !on && self.rfkill.as_ref().is_some_and(|device| device.held());
+                !matches!(set, Some(Err(_))) && !held
             }
             TileKind::Dark => return Action::SetDark(on),
             TileKind::NightLight => {
