@@ -521,7 +521,9 @@ impl Service {
     fn refused(&self, method: &'static str, closing: Option<(Notice, bool)>) -> Option<String> {
         let closing = closing.filter(|(notice, _)| self.held.borrow().get(notice.id).is_none());
         if let Some((notice, popup)) = closing {
-            // shortcut: it returns as the newest; keep its place if that ever matters.
+            // shortcut: it returns as the newest; keep its place if that ever matters. Its popup
+            // starts again with all the time the daemon gave it, not what was left when it
+            // closed, which is fine: the person has yet to act on it.
             if popup {
                 let critical = notice.critical();
                 self.popups
