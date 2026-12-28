@@ -29,6 +29,11 @@ use crate::night_light;
 
 /// The width of the panel, as GTK's `width-request` on it (CC4).
 pub const WIDTH: f32 = 360.0;
+/// The most a page grows to before it scrolls: under its header and beside the bar it fits a
+/// 720-high screen with "Large text" at its largest.
+const PAGE_HEIGHT: f32 = 560.0;
+/// How far the focus ring reaches past a control: the scroll of a page cuts what is past it.
+const RING: f32 = 3.0;
 
 /// The last state of each model, which every widget is drawn from.
 #[derive(Default)]
@@ -545,6 +550,9 @@ impl Panel {
             ui.add(parent, Kind::Label(note));
             return;
         };
+        let parent = ui.scroll(parent, PAGE_HEIGHT);
+        ui.set_natural_height(parent, true);
+        let parent = ui.inline(parent, [RING; 2]);
         let pages = &mut self.pages;
         match page {
             Page::Network => {

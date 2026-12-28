@@ -944,6 +944,66 @@ pub(crate) fn full(context: &glib::MainContext) -> (Rig, Panel) {
     (rig, panel)
 }
 
+/// Fills every list of `rig`'s models: as many entries as the models keep, and 8 VPNs, whose
+/// number has no limit.
+pub(crate) fn crowd(rig: &Rig, context: &glib::MainContext) {
+    use athanor_services::{audio, bluetooth, network};
+
+    let mut state = wifi_state();
+    let wifi = state.wifi.as_mut().expect("a Wi-Fi device");
+    wifi.networks = (0..network::MAX_NETWORKS)
+        .map(|n| network::Network {
+            ssid: format!("network-{n}").into_bytes(),
+            label: format!("Network {n}"),
+            strength: 50,
+            security: network::Security::Open,
+            access_point: format!("/ap/{n}"),
+            link: Link::Idle,
+            active: None,
+            saved: None,
+        })
+        .collect();
+    state.vpns = (0..8)
+        .map(|n| network::Vpn {
+            connection: format!("/vpn/{n}"),
+            label: format!("VPN {n}"),
+            active: None,
+            link: Link::Idle,
+        })
+        .collect();
+    rig.network.send(Some(state)).unwrap();
+
+    let mut state = bluetooth_state();
+    state.paired = (0..bluetooth::MAX_DEVICES)
+        .map(|n| bluetooth::Device {
+            path: format!("/hci0/dev_{n}"),
+            label: format!("Device {n}"),
+            icon: "audio-headphones-symbolic",
+            paired: true,
+            connected: false,
+        })
+        .collect();
+    rig.bluetooth.send(Some(state)).unwrap();
+
+    let mut state = audio_state();
+    let more = |name: &str| {
+        let devices = (1..audio::MAX_DEVICES).map(|n| sink(&format!("{name} {n}"), 50.0));
+        devices.collect::<Vec<_>>()
+    };
+    state.outputs.extend(more("speakers"));
+    state.inputs.extend(more("mic"));
+    state.streams = (0..audio::MAX_STREAMS as u32)
+        .map(|index| audio::Stream {
+            index,
+            label: format!("Application {index}"),
+            percent: 50.0,
+            muted: false,
+        })
+        .collect();
+    rig.audio.send(state).unwrap();
+    settle(context);
+}
+
 #[test]
 fn without_the_models_only_dark_mode_shows_and_a_page_says_it_is_unavailable() {
     on_context(|_| {

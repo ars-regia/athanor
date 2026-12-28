@@ -429,10 +429,17 @@ mod tests {
             crate::i18n::init();
         }
         tests::on_context(|context| {
-            let (_rig, mut panel) = tests::full(context);
+            let (rig, mut panel) = tests::full(context);
             let mut icons = Icons::new(theme(&large).text);
             let mut failures = Vec::new();
-            for page in std::iter::once(None).chain(Page::ALL.map(Some)) {
+            let views = || std::iter::once(None).chain(Page::ALL.map(Some));
+            for (page, crowded) in views()
+                .map(|page| (page, false))
+                .chain(views().map(|page| (page, true)))
+            {
+                if crowded {
+                    tests::crowd(&rig, context);
+                }
                 panel.show(page);
                 compose(&mut panel, &mut icons, &large, PanelEdge::Top);
                 // A page's models answer once it has asked for them.
@@ -446,10 +453,25 @@ mod tests {
                 let island = ui.widget(ui.widget(Ui::ROOT).children[0]).rect;
                 for id in tests::shown(&ui).into_iter().skip(1) {
                     let rect = ui.widget(id).rect;
+                    // What a scroll holds may be below it: the wheel and the keyboard reach it.
+                    let up = |id: athanor_sal::WidgetId| ui.widget(id).parent;
+                    let scroll = std::iter::successors(up(id), |&id| up(id))
+                        .filter(|&id| matches!(ui.widget(id).kind, Kind::Scroll { .. }))
+                        .last();
+                    let scrolled = scroll.is_some();
+                    // The focus ring reaches 3 px past a control, and the scroll cuts it there.
+                    if let Some(view) = scroll.filter(|&scroll| up(id) != Some(scroll)) {
+                        let view = ui.widget(view).rect;
+                        if rect.x < view.x + 3.0 || rect.x + rect.w > view.x + view.w - 3.0 {
+                            let text = tests::text(&ui, id);
+                            failures.push(format!("{page:?}: the ring of {text:?} is cut"));
+                        }
+                    }
                     if rect.x + 0.5 < island.x
                         || rect.x + rect.w > island.x + island.w + 0.5
-                        || rect.y + 0.5 < island.y
-                        || rect.y + rect.h > island.y + island.h + 0.5
+                        || !scrolled
+                            && (rect.y + 0.5 < island.y
+                                || rect.y + rect.h > island.y + island.h + 0.5)
                     {
                         failures.push(format!("{page:?}: {:?} is cut", tests::text(&ui, id)));
                     }
