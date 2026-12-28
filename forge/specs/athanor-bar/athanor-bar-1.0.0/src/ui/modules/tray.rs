@@ -14,7 +14,7 @@ use std::time::Duration;
 use athanor_bar::dbusmenu::{self, Entry, Layout, Toggle};
 use athanor_bar::i18n::tr;
 use athanor_bar::tray::{self as sni, Item, Status, MAX_ITEMS};
-use athanor_sal::{Event, Image, Kind, Theme, Ui, WidgetId};
+use athanor_sal::{Event, Image, Key, Kind, Theme, Ui, WidgetId};
 use gio::prelude::*;
 
 use super::{Cx, Module, Reply, Start, Wake, Wakeup, ICON};
@@ -732,14 +732,21 @@ fn item_button(cx: &mut Cx, ui: &mut Ui, row: WidgetId, item: &Item) -> WidgetId
     button
 }
 
-/// An entry of the menu as drawn: its dbusmenu id and words, the page it is on and, for a
+/// An entry of the menu as drawn: its dbusmenu id, words and kind, the page it is on and, for a
 /// submenu, its own page.
 struct Drawn {
     widget: WidgetId,
     under: WidgetId,
     id: i32,
     label: String,
+    kind: std::mem::Discriminant<Toggle>,
     page: Option<WidgetId>,
+}
+
+impl Drawn {
+    fn is(&self, other: &Drawn) -> bool {
+        (self.id, &self.label) == (other.id, &other.label)
+    }
 }
 
 /// Whether `page`, or a submenu's page opened from it, is the one shown.
@@ -755,6 +762,83 @@ struct Rows {
     item: String,
     now: Vec<Drawn>,
     before: Vec<Drawn>,
+}
+
+impl Rows {
+    /// Whether the menu has an entry that it had not: one that went may be the same under
+    /// another name, or replaced, and is not just removed.
+    fn came(&self) -> bool {
+        let new = |now: &Drawn| !self.before.iter().any(|was| was.is(now));
+        self.now.iter().any(new)
+    }
+
+    /// The one entry with other words, by its place: only when all the others have the same words
+    /// and kind in the same place, and it kept its id, or none did.
+    fn renamed(&self) -> Option<usize> {
+        let pairs = || self.before.iter().zip(&self.now);
+        let shape = |row: &Drawn| (row.kind, row.page.is_some());
+        let alike = self.before.len() == self.now.len()
+            && pairs().all(|(was, now)| shape(was) == shape(now));
+        let mut other = (0..)
+            .zip(pairs())
+            .filter(|(_, (was, now))| was.label != now.label);
+        let (at, (was, now)) = other.next().filter(|_| alike)?;
+        let same_id = was.id == now.id || pairs().all(|(was, now)| was.id != now.id);
+        (same_id && other.next().is_none()).then_some(at)
+    }
+
+    /// For each entry of the drawing before, the one that it certainly is in this drawing. An
+    /// application gives an entry any id and any words: the same two may be another entry's, as
+    /// "Connect" of another device where the ids follow the positions. So they count only while
+    /// the words that stay are in the same order, or nothing changed above the entry; so do
+    /// words that the menu has once before and after, under another id.
+    fn same(&self) -> Vec<Option<&Drawn>> {
+        let count = |rows: &[Drawn], label: &str| rows.iter().filter(|r| r.label == label).count();
+        let stay = |of: &'_ [Drawn], other: &[Drawn]| -> Vec<String> {
+            let stays = of.iter().filter(|row| count(other, &row.label) > 0);
+            stays.map(|row| row.label.clone()).collect()
+        };
+        let renamed = self.renamed();
+        let ordered = !self.came()
+            || renamed.is_some()
+            || stay(&self.before, &self.now) == stay(&self.now, &self.before);
+        let find = |at: usize, was: &Drawn| {
+            if renamed == Some(at) {
+                return Some(at);
+            }
+            let mut above = self.before.iter().zip(&self.now).take(at);
+            let trusted = ordered || above.all(|(was, now)| was.label == now.label);
+            let once = |rows: &[Drawn]| count(rows, &was.label) == 1;
+            let mut now = self.now.iter();
+            match now.position(|now| now.is(was)) {
+                Some(at) => trusted.then_some(at),
+                None if ordered && once(&self.before) && once(&self.now) => {
+                    self.now.iter().position(|now| now.label == was.label)
+                }
+                None => None,
+            }
+        };
+        // An entry of a submenu is the same only in the same submenu, which comes after it.
+        let opener = |rows: &[Drawn], row: &Drawn| {
+            rows.iter()
+                .position(|opener| opener.page == Some(row.under))
+        };
+        let mut same: Vec<Option<usize>> = vec![None; self.before.len()];
+        for (at, was) in self.before.iter().enumerate().rev() {
+            let found = find(at, was).filter(|&to| {
+                let now = self.now.get(to).and_then(|now| opener(&self.now, now));
+                match opener(&self.before, was) {
+                    Some(was) => now.is_some() && same.get(was).copied().flatten() == now,
+                    None => now.is_none(),
+                }
+            });
+            if let Some(same) = same.get_mut(at) {
+                *same = found;
+            }
+        }
+        let rows = same.into_iter();
+        rows.map(|to| self.now.get(to?)).collect()
+    }
 }
 
 /// [`menu_of`] without the entries as drawn.
@@ -827,6 +911,7 @@ fn add_entries(
             under: menu,
             id: item.id,
             label: item.label.clone(),
+            kind: std::mem::discriminant(&item.toggle),
             page: opened,
         });
         if !item.enabled {
@@ -996,61 +1081,48 @@ impl Module for Tray {
         }
     }
 
-    /// An entry is its id: renamed, as "Pause" to "Play", it keeps the focus and its open
-    /// submenu, while a press or a held Space on it ends, for they were on the old words.
+    /// The focus, a press and an open submenu follow the entry that [`Rows::same`] finds.
+    /// Renamed, as "Pause" to "Play", it keeps the focus and the submenu, while a press or a held
+    /// Space on it ends, for they were on the old words. Where no entry is certainly the same,
+    /// nothing has the focus: Enter would run another one.
     fn follow(&mut self, old: &mut Ui, new: &Ui) {
         let Some((.., rows)) = &self.menu else {
             return;
         };
         let focus = old.focus();
-        // Two entries that lose their words at once are no renaming: an application that gives
-        // ids by position shows other entries in their place. A line that takes no click may
-        // change with the renamed entry, as a player's state does, and so may the entries of a
-        // closed submenu, as its songs; those behind the open one count.
-        let gone = |was: &&Drawn| {
-            is_open(old, &rows.before, was.under)
-                && old.is_sensitive(was.widget)
-                && !rows.now.iter().any(|now| now.label == was.label)
-        };
-        if rows.before.iter().filter(gone).count() > 1 {
-            // Nor is it a removal, after which the focus goes to the next entry.
-            let lost = rows.before.iter().filter(gone);
-            if lost.map(|was| Some(was.widget)).any(|was| was == focus) {
-                old.set_focus(None);
-            }
-            return;
-        }
-        for was in &rows.before {
-            let Some(now) = rows.now.iter().find(|now| now.id == was.id) else {
-                continue;
-            };
-            if now.label == was.label {
-                continue;
-            }
+        let came = rows.came();
+        for (was, now) in rows.before.iter().zip(rows.same()) {
             let focused = focus == Some(was.widget);
-            // Some applications give ids by position: only words that the menu has once more, in
-            // place of words that it has once less, are a new name.
-            let count =
-                |rows: &[Drawn], label: &str| rows.iter().filter(|row| row.label == label).count();
-            let more = |label: &str| count(&rows.now, label).cmp(&count(&rows.before, label));
-            if more(&was.label).is_ge() || more(&now.label).is_le() {
-                // Another entry took the id: as above, it is no removal.
-                if focused {
-                    old.set_focus(None);
+            let Some(now) = now else {
+                // Removed, and nothing came: the focus goes to the next entry.
+                if came {
+                    old.set_key(was.widget, ("gone", was.id));
+                    // Nor does the focus wait for an insensitive entry that was replaced.
+                    if focused || focus.is_none() {
+                        old.set_focus(None);
+                    }
                 }
                 continue;
+            };
+            let open = |page| is_open(old, &rows.before, page);
+            if was.label != now.label && !focused && !was.page.is_some_and(open) {
+                continue;
             }
-            if focused
-                || was
-                    .page
-                    .is_some_and(|page| is_open(old, &rows.before, page))
-            {
-                old.set_key(was.widget, (was.id, &now.label));
+            old.set_key(was.widget, (now.id, &now.label));
+            let back = was.page.and_then(|page| old.widget(page).children.first());
+            if let Some(&back) = back {
+                old.set_key(back, ("back", now.id));
             }
-            if focused {
-                // `new` holds no press and no Space yet: both end here.
-                old.carry_focus(new, focus);
-                old.carry_press(new);
+            if focused && was.label != now.label {
+                old.pointer_leave();
+                if was.page.is_none() {
+                    // Its click goes nowhere.
+                    let _ = old.release_key(Key::Text(" ".into()));
+                } else {
+                    // shortcut: the ring shows after a click too; a Space released would open
+                    // the submenu. End the Space alone once athanor-sal has a way to.
+                    old.carry_focus(new, focus);
+                }
             }
         }
     }
@@ -1281,7 +1353,25 @@ mod tests {
             .expect("a connection");
             connection.set_exit_on_close(false);
             let wake: Wake = Rc::new(|_| {});
-            let host = Host::start(&wake);
+            // On a context that never runs: the session bus is not there to answer.
+            let host = glib::MainContext::new()
+                .with_thread_default(|| Host::start(&wake))
+                .expect("a context");
+            // The entry that each click reaches the application with.
+            let (sent, clicks) = std::sync::mpsc::channel::<i32>();
+            connection.add_filter(move |_, message, incoming| {
+                let body = message.body().filter(|_| !incoming);
+                let event = body.and_then(|body| body.get::<(i32, String, glib::Variant, u32)>());
+                if let Some((id, ..)) = event.filter(|event| event.1 == "clicked") {
+                    let _ = sent.send(id);
+                }
+                Some(message.clone())
+            });
+            host.menu.borrow_mut().target = Some(Target {
+                connection: connection.clone(),
+                service: ":1.5".into(),
+                path: "/Menu".into(),
+            });
             host.connection.replace(Some(connection));
             host.add(":1.5/StatusNotifierItem");
             let id = host.known.borrow()[0].id.clone();
@@ -1294,15 +1384,15 @@ mod tests {
                 item_is_menu: true,
                 menu: None,
             });
-            let mut tray = Tray {
+            let tray = RefCell::new(Tray {
                 host: host.clone(),
                 built: 0,
                 drawn: Vec::new(),
                 menu: None,
-            };
+            });
             let theme = Theme::default();
             let mut icons = athanor_apps::sal::Icons::new("Adwaita", theme.text);
-            let mut cx = Cx {
+            let cx = RefCell::new(Cx {
                 icons: &mut icons,
                 theme: &theme,
                 secondary: theme.text,
@@ -1310,28 +1400,49 @@ mod tests {
                 top: true,
                 scale: 1,
                 connector: None,
+            });
+            // What Enter on the menu reaches the application with.
+            let enter = |ui: &mut Ui| {
+                let event = ui.key(Key::Enter)?;
+                let reply = tray
+                    .borrow_mut()
+                    .event(&mut cx.borrow_mut(), ui, event.clone());
+                if !matches!(reply, Reply::Close) {
+                    return None;
+                }
+                let context = glib::MainContext::ref_thread_default();
+                let mut waits = 0..500;
+                waits.find_map(|_| {
+                    context.iteration(false);
+                    clicks.recv_timeout(Duration::from_millis(10)).ok()
+                })
             };
-            // The menu of `entries`, in place of `old` as the bar and the shell draw it again,
-            // and its clickable entries in their order.
-            let mut draw = |old: Option<&mut Ui>, entries: &[Row]| {
+            // The menu of `entries`, "-" for a separator, in place of `old` as the bar and the
+            // shell draw it again, and its clickable entries in their order.
+            let draw = |old: Option<&mut Ui>, entries: &[Row]| {
+                let (tray, cx) = (&mut *tray.borrow_mut(), &mut *cx.borrow_mut());
+                let entry = |row: Row| match row.label.as_str() {
+                    "-" => Entry::Separator,
+                    _ => Entry::Item(row),
+                };
                 {
                     let mut menu = host.menu.borrow_mut();
                     menu.item = Some(id.clone());
                     menu.layout = Some(Layout {
                         revision: 1,
-                        entries: entries.iter().cloned().map(Entry::Item).collect(),
+                        entries: entries.iter().cloned().map(entry).collect(),
                         submenus: Vec::new(),
                     });
                     menu.revision += 1;
                 }
                 let mut ui = match old {
                     Some(old) => {
-                        let mut ui = crate::ui::bar::open_page(&mut tray, &mut cx, Some(&mut *old))
-                            .expect("a menu");
+                        let mut ui =
+                            crate::ui::bar::open_page(tray, cx, Some(&mut *old)).expect("a menu");
                         ui.carry(old);
                         ui
                     }
-                    None => crate::ui::bar::open_page(&mut tray, &mut cx, None).expect("a menu"),
+                    None => crate::ui::bar::open_page(tray, cx, None).expect("a menu"),
                 };
                 ui.layout();
                 let acts = &tray.menu.as_ref().expect("its entries").0;
@@ -1373,7 +1484,7 @@ mod tests {
             );
             assert_ne!(shifted.focus(), Some(rows[0]));
 
-            // Two entries traded their words: neither was renamed, nor removed.
+            // Two entries traded their words, or their ids: nobody knows.
             let (mut ui, rows) = draw(None, &[item(1, "Up"), item(2, "Down"), item(3, "Quit")]);
             ui.set_focus(Some(rows[0]));
             let (traded, _) = draw(
@@ -1395,7 +1506,7 @@ mod tests {
             assert_eq!(
                 (traded.focus(), toggled.focus()),
                 (None, Some(rows[0])),
-                "the entry after it would run"
+                "another entry would run"
             );
 
             // Every word is new: other entries took the ids.
@@ -1407,17 +1518,194 @@ mod tests {
             );
             assert_eq!(other.focus(), None, "nor on the one after them");
 
-            // A line that takes no click tells the state: it changes with the entry's name.
+            // The words that the person chose keep the focus under any id; where they may be
+            // another entry's, nothing has it.
+            let line = |id: i32, label: &str| Row {
+                enabled: false,
+                ..item(id, label)
+            };
+            let check = Toggle::Check;
+            let pause = || vec![item(1, "Pause"), item(2, "Quit")];
+            let headset = || {
+                let first = [line(1, "Headset"), item(2, "Connect")];
+                let second = [line(3, "Speaker"), item(4, "Connect")];
+                first.into_iter().chain(second).collect::<Vec<_>>()
+            };
+            let speaker_first = |label: &str| {
+                let first = [line(1, "Speaker"), item(2, label)];
+                let second = [line(3, "Headset"), item(4, "Connect")];
+                first.into_iter().chain(second).collect::<Vec<_>>()
+            };
+            let cases = [
+                (
+                    "one entry has a new id",
+                    vec![item(1, "Pause"), item(2, "Delete all")],
+                    0,
+                    vec![item(7, "Pause"), item(2, "Delete all")],
+                    Some(("Pause", 7)),
+                ),
+                (
+                    "a separator and a check beside it",
+                    vec![item(1, "Pause"), item(0, "-"), row(2, "Mute", check(false))],
+                    0,
+                    vec![item(1, "Play"), item(0, "-"), row(2, "Mute", check(false))],
+                    Some(("Play", 1)),
+                ),
+                (
+                    "a check took its place",
+                    pause(),
+                    0,
+                    vec![row(1, "Mute", check(false)), item(2, "Quit")],
+                    None,
+                ),
+                (
+                    "it went in a new submenu",
+                    vec![item(1, "Pause"), item(2, "Delete all")],
+                    0,
+                    vec![
+                        Row {
+                            submenu: true,
+                            children: vec![Entry::Item(item(8, "Pause"))],
+                            ..item(7, "Playback")
+                        },
+                        item(2, "Delete all"),
+                    ],
+                    None,
+                ),
+                (
+                    "a device was added under the others",
+                    headset(),
+                    1,
+                    [headset(), vec![line(5, "TV"), item(6, "Connect")]].concat(),
+                    Some(("Connect", 2)),
+                ),
+                (
+                    "all have a new id, and two the same words",
+                    headset(),
+                    1,
+                    vec![
+                        line(11, "Headset"),
+                        item(12, "Connect"),
+                        line(13, "Speaker"),
+                        item(14, "Connect"),
+                    ],
+                    None,
+                ),
+                (
+                    "one device connected and the other left",
+                    vec![
+                        line(1, "Headset"),
+                        item(2, "Disconnect"),
+                        line(3, "Speaker"),
+                        item(4, "Connect"),
+                    ],
+                    3,
+                    vec![
+                        line(1, "Headset"),
+                        item(2, "Connect"),
+                        line(3, "Speaker"),
+                        item(4, "Disconnect"),
+                    ],
+                    None,
+                ),
+                (
+                    "all have a new id",
+                    pause(),
+                    0,
+                    vec![item(7, "Pause"), item(8, "Quit")],
+                    Some(("Pause", 7)),
+                ),
+                (
+                    "one came before them, with ids by position",
+                    pause(),
+                    0,
+                    vec![item(1, "Open"), item(2, "Pause"), item(3, "Quit")],
+                    Some(("Pause", 2)),
+                ),
+                (
+                    "all have a new id, and one other words",
+                    pause(),
+                    0,
+                    vec![item(7, "Play"), item(8, "Quit")],
+                    Some(("Play", 7)),
+                ),
+                (
+                    "another entry in its place",
+                    pause(),
+                    0,
+                    vec![item(7, "Play"), item(2, "Quit")],
+                    None,
+                ),
+                (
+                    "removed",
+                    pause(),
+                    0,
+                    vec![item(2, "Quit")],
+                    Some(("Quit", 2)),
+                ),
+                (
+                    "a device connected and went to the top",
+                    headset(),
+                    1,
+                    speaker_first("Disconnect"),
+                    None,
+                ),
+                (
+                    "two devices traded places",
+                    headset(),
+                    1,
+                    speaker_first("Connect"),
+                    None,
+                ),
+            ];
+            let mut wrong = Vec::new();
+            for (case, before, at, after, expected) in cases {
+                let (mut ui, rows) = draw(None, &before);
+                ui.set_focus(Some(rows[at]));
+                let (x, y) = centre(&ui, rows[at]);
+                ui.pointer_press(x, y, athanor_sal::PointerButton::Primary);
+                let (mut ui, rows) = draw(Some(&mut ui), &after);
+                let words = ui.focus().and_then(|focus| match &ui.widget(focus).kind {
+                    Kind::MenuItem(label) => Some(label.clone()),
+                    _ => None,
+                });
+                let clicked = rows.iter().any(|&row| {
+                    let (x, y) = centre(&ui, row);
+                    let same = words.as_deref() == Some("Pause");
+                    let released = ui.pointer_release(x, y, athanor_sal::PointerButton::Primary);
+                    released.is_some() && !same
+                });
+                let ran = enter(&mut ui);
+                let (label, id) = expected.unzip();
+                if words.as_deref() != label || clicked || ran != id {
+                    wrong.push((case, words, clicked, ran));
+                }
+            }
+            assert!(wrong.is_empty(), "{wrong:#?}");
+
+            // Insensitive for a while, then replaced: the focus that waited goes nowhere.
+            let three = |first: Row| [first, item(2, "Delete all"), item(3, "Quit")];
+            let (mut ui, rows) = draw(None, &three(item(1, "Pause")));
+            ui.set_focus(Some(rows[0]));
+            let (mut waits, _) = draw(Some(&mut ui), &three(line(1, "Pause")));
+            assert_eq!(waits.focus(), None);
+            let (mut other, _) = draw(Some(&mut waits), &three(item(7, "Play")));
+            assert_eq!((other.focus(), enter(&mut other)), (None, None));
+            // An arrow goes in the menu again, at its first entry.
+            other.key(Key::Down);
+            assert_eq!(enter(&mut other), Some(7));
+
+            // With another line changed, nobody knows that "Play" was "Pause".
             let state = |label: &str| Row {
                 enabled: false,
                 ..item(3, label)
             };
             let (mut ui, rows) = draw(None, &[item(1, "Pause"), state("Playing")]);
             ui.set_focus(Some(rows[0]));
-            let (stopped, rows) = draw(Some(&mut ui), &[item(1, "Play"), state("Paused")]);
-            assert_eq!(stopped.focus(), Some(rows[0]));
+            let (stopped, _) = draw(Some(&mut ui), &[item(1, "Play"), state("Paused")]);
+            assert_eq!(stopped.focus(), None);
 
-            // So does an entry of a closed submenu, which the person does not see.
+            // Nor with one of a closed submenu.
             let queue = |song: &str| Row {
                 submenu: true,
                 children: vec![Entry::Item(item(4, song))],
@@ -1425,8 +1713,8 @@ mod tests {
             };
             let (mut ui, rows) = draw(None, &[item(1, "Pause"), queue("First song")]);
             ui.set_focus(Some(rows[0]));
-            let (next, rows) = draw(Some(&mut ui), &[item(1, "Play"), queue("Second song")]);
-            assert_eq!(next.focus(), Some(rows[0]), "a closed submenu's song");
+            let (next, _) = draw(Some(&mut ui), &[item(1, "Play"), queue("Second song")]);
+            assert_eq!(next.focus(), None);
 
             let list = |label: &str| Row {
                 submenu: true,
@@ -1449,9 +1737,23 @@ mod tests {
             ui.layout();
             assert!(ui.is_visible(rows[0]), "the submenu is open");
             ui.set_focus(Some(rows[0]));
-            let (renamed, rows) = draw(Some(&mut ui), &[list("Playlist (2)"), item(2, "Quit")]);
+            let (mut renamed, rows) = draw(Some(&mut ui), &[list("Playlist (2)"), item(2, "Quit")]);
             assert!(renamed.is_visible(rows[0]), "and stays open");
             assert_eq!(renamed.focus(), Some(rows[0]));
+            // Built again, every id is new: the page stays, and so does its way back.
+            let again = |list: i32, song: i32| Row {
+                submenu: true,
+                children: vec![Entry::Item(item(song, "One"))],
+                ..item(list, "Playlist (2)")
+            };
+            let (mut built, rows) = draw(Some(&mut renamed), &[again(15, 16), item(12, "Quit")]);
+            assert!(built.is_visible(rows[0]), "and stays open");
+            assert_eq!(built.focus(), Some(rows[0]));
+            let back = |ui: &Ui, row| ui.widget(ui.widget(row).parent.expect("a page")).children[0];
+            let on = back(&built, rows[0]);
+            built.set_focus(Some(on));
+            let (built, rows) = draw(Some(&mut built), &[again(25, 26), item(22, "Quit")]);
+            assert_eq!(built.focus(), Some(back(&built, rows[0])));
 
             // A submenu inside a submenu: the outer one is renamed while the inner one is open.
             let nested = |label: &str| Row {
@@ -1507,6 +1809,38 @@ mod tests {
             let (other, rows) = draw(Some(&mut ui), &[contact("Dave"), item(1, "Carol")]);
             assert_ne!(other.focus(), Some(rows[0]), "Dave would be blocked");
             assert!(!other.is_visible(rows[0]), "Dave's submenu is closed");
+
+            // A submenu for each device: its action follows in the same submenu only.
+            let device = |id: i32, name: &str, action: &str| Row {
+                submenu: true,
+                children: vec![
+                    Entry::Item(item(id + 1, action)),
+                    Entry::Item(item(id + 2, "Forget")),
+                ],
+                ..item(id, name)
+            };
+            let [on, off] = ["Disconnect", "Connect"];
+            for (headset, speaker, expected) in [(off, off, Some(11)), (off, on, None)] {
+                let before = [device(10, "Headset", on), device(20, "Speaker", off)];
+                let (mut ui, rows) = draw(None, &before);
+                let opens = opener(&ui, rows[0]);
+                click(&mut ui, opens);
+                ui.set_focus(Some(rows[0]));
+                let after = [
+                    device(10, "Headset", headset),
+                    device(20, "Speaker", speaker),
+                ];
+                let (mut ui, rows) = draw(Some(&mut ui), &after);
+                // With both changed, no entry is certainly the same, nor the submenu open.
+                let open = ui.is_visible(rows[0]);
+                assert_eq!(open, expected.is_some(), "{headset}, {speaker}");
+                assert_eq!(enter(&mut ui), expected, "{headset}, {speaker}");
+                if expected.is_none() {
+                    ui.key(Key::Down);
+                    let focus = ui.focus().expect("an arrow goes in the menu again");
+                    assert!(ui.is_visible(focus));
+                }
+            }
             bus.kill().expect("the bus ends");
             bus.wait().expect("the bus ended");
         });
