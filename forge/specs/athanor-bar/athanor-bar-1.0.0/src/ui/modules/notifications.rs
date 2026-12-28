@@ -1201,7 +1201,9 @@ fn card(
         let actions = row(ui, content, 6.0);
         ui.set_align(actions, [Align::End, Align::Start]);
         for (at, action) in notice.actions.iter().enumerate() {
-            let button = ui.labelled_button(actions, &action.label, None, 0.0, &action.label);
+            // Each in its own column: an action that goes has none beside it to take its focus.
+            let holder = ui.add(actions, Kind::Column);
+            let button = ui.labelled_button(holder, &action.label, None, 0.0, &action.label);
             // Its label may change, as "Pause" to "Play". Two actions may have one key, and an
             // action's may be "close", as the button above.
             let before = notice.actions.iter().take(at);
@@ -2107,6 +2109,43 @@ mod tests {
                 let (mut new, button) = draw("Play");
                 new.carry(&old);
                 assert_eq!(new.focus(), Some(button));
+            });
+        });
+    }
+
+    /// An action that goes, with the person on it, does not give its focus to the one beside it,
+    /// which does another thing.
+    #[test]
+    fn an_action_that_goes_gives_its_focus_to_no_other() {
+        live(|service, _| {
+            module(&service, |module, cx| {
+                let around = Around {
+                    theme: cx.theme,
+                    rtl: false,
+                    top: true,
+                    covered: None,
+                    popover: false,
+                };
+                let mut draw = |first: &str| {
+                    let mut shown = notice(1, "A mail");
+                    shown.popup_ms_left = 5000;
+                    shown.actions = [first, "Delete"]
+                        .map(|name| notices::Action {
+                            key: name.into(),
+                            label: name.into(),
+                        })
+                        .into();
+                    service.arrived(shown);
+                    let (mut ui, acts) = module.popups(&around, &[1], 1);
+                    ui.layout();
+                    (ui, acts.buttons[1].0)
+                };
+                let (mut old, archive) = draw("Archive");
+                old.set_focus(Some(archive));
+                assert_eq!(old.focus(), Some(archive));
+                let (mut new, _) = draw("Undo");
+                new.carry(&old);
+                assert_eq!(new.focus(), None);
             });
         });
     }
