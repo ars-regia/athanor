@@ -1689,7 +1689,7 @@ impl Module for Notifications {
                 .and_then(|window| window.acts.text_at(ui, None, at)),
         };
         if let Some(id) = id {
-            self.service.invoke(id, "default");
+            self.service.run(&Act::Invoke(id, "default".to_owned()));
         }
     }
 }
@@ -2093,6 +2093,32 @@ mod tests {
             assert_eq!(again.announcement(), None, "read once");
             module.event(&mut cx, &mut again, Event::Clicked(Ui::ROOT));
             assert_eq!(*service.failed.borrow(), None);
+        });
+    }
+
+    /// A click on a notification's text is an action too: the failure of the one before goes.
+    #[test]
+    fn a_click_on_the_text_takes_the_failure_away() {
+        live(|service, _| {
+            module(&service, |module, cx| {
+                let mut clickable = notice(1, "Hello");
+                clickable.has_default = true;
+                service.arrived(clickable);
+                module.open(cx).expect("a list");
+                service.refused("InvokeAction", None);
+                assert!(service.failed.borrow().is_some(), "said in the list");
+                let mut ui = module.open(cx).expect("a list");
+                ui.layout();
+                let text = module.list.as_ref().expect("the list").acts.texts[0].0;
+                let r = ui.widget(text).rect;
+                module.pressed(&ui, None, (r.x + r.w / 2.0, r.y + r.h / 2.0));
+                assert_eq!(
+                    *service.invoking.borrow(),
+                    [(1, "default".to_owned())],
+                    "the click is on the text"
+                );
+                assert_eq!(*service.failed.borrow(), None);
+            });
         });
     }
 
