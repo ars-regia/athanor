@@ -22,7 +22,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::*;
 
-struct Rig {
+pub(crate) struct Rig {
     services: Services,
     network: watch::Sender<Option<NetworkState>>,
     network_commands: mpsc::UnboundedReceiver<NetworkCommand>,
@@ -71,7 +71,7 @@ fn rig() -> Rig {
 
 /// Runs `test` with a main context of its own as the thread's default, as the tests run on
 /// threads of their own.
-fn on_context(test: impl FnOnce(&glib::MainContext)) {
+pub(crate) fn on_context(test: impl FnOnce(&glib::MainContext)) {
     let context = glib::MainContext::new();
     context
         .with_thread_default(|| test(&context))
@@ -79,7 +79,7 @@ fn on_context(test: impl FnOnce(&glib::MainContext)) {
 }
 
 /// Lets the models' bridge and the rfkill stream run until they wait.
-fn settle(context: &glib::MainContext) {
+pub(crate) fn settle(context: &glib::MainContext) {
     for _ in 0..50 {
         while context.iteration(false) {}
     }
@@ -94,7 +94,7 @@ fn view(panel: &mut Panel, icons: &mut Icons) -> Ui {
 }
 
 /// Every widget of `ui` that is shown, in reading order.
-fn shown(ui: &Ui) -> Vec<WidgetId> {
+pub(crate) fn shown(ui: &Ui) -> Vec<WidgetId> {
     let mut found = Vec::new();
     let mut stack = vec![Ui::ROOT];
     while let Some(id) = stack.pop() {
@@ -841,6 +841,26 @@ fn a_command_whose_model_ended_is_said_and_put_back() {
         settle(context);
         refused(&mut panel, &mut icons, "Wi-Fi", true);
     });
+}
+
+/// A panel with every tile that needs a model, its sliders, a player and a battery.
+pub(crate) fn full(context: &glib::MainContext) -> (Rig, Panel) {
+    let rig = rig();
+    let panel = Panel::new(Some(rig.services.clone()), None, false, false);
+    rig.network.send(Some(wifi_state())).unwrap();
+    rig.bluetooth.send(Some(bluetooth_state())).unwrap();
+    rig.audio.send(audio_state()).unwrap();
+    rig.battery.send(battery_state()).unwrap();
+    rig.media
+        .send(MediaState {
+            players: vec![player()],
+            current: Some(0),
+            refused: 0,
+            settled: true,
+        })
+        .unwrap();
+    settle(context);
+    (rig, panel)
 }
 
 #[test]

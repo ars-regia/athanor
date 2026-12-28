@@ -31,10 +31,8 @@ const NAMESPACE: &str = "athanor-control-center";
 /// How often the media section's position moves while a track plays.
 const TICK: Duration = Duration::from_secs(1);
 
-/// The GTK surfaces' text (calmo's `window.athanor-surface`): Inter at 13 px, as the layout
-/// chooser's.
+/// The GTK surfaces' font (calmo's `window.athanor-surface`), as the layout chooser's.
 const FONT_FAMILY: &str = "Inter";
-const BODY: f32 = 13.0;
 
 /// What reaches the surfaces from outside the toolkit's loop.
 pub enum Input {
@@ -421,7 +419,8 @@ fn theme(appearance: &Appearance) -> Theme {
     theme.warning = Rgba(palette.warn);
     theme.focus = Rgba(palette.acc_fg);
     theme.font_family = Some(FONT_FAMILY.into());
-    theme.font_size = BODY;
+    // The system font's size: the panel's text follows the user's font (VL6).
+    theme.font_size = appearance.font_size;
     theme.margin = 0.0;
     theme.gap = sal::space::M;
     theme.island = Rgba(palette.surf);
@@ -477,7 +476,49 @@ mod tests {
             Some("Inter"),
             "the GTK surfaces' font"
         );
-        assert_eq!(theme.font_size, 13.0);
+        assert_eq!(theme.font_size, appearance.font_size, "the user's text");
+    }
+
+    /// With "Large text" at its largest (1.5, 22 px) the panel and every page fit a 720-high
+    /// screen, which a 1080-high output at scale 1.5 is, and nothing reaches past the panel.
+    #[test]
+    fn large_text_fits_the_panel_and_every_page() {
+        use crate::panel::tests;
+
+        let large = Appearance {
+            font_size: 22.0,
+            ..Appearance::default()
+        };
+        assert_eq!(theme(&large).font_size, 22.0);
+        // Set to measure in another language; unset, the panel speaks English.
+        if std::env::var_os(athanor_i18n::OVERRIDE_VARIABLE).is_some() {
+            crate::i18n::init();
+        }
+        tests::on_context(|context| {
+            let (_rig, mut panel) = tests::full(context);
+            let mut icons = Icons::new(theme(&large).text);
+            let mut failures = Vec::new();
+            for page in std::iter::once(None).chain(Page::ALL.map(Some)) {
+                panel.show(page);
+                compose(&mut panel, &mut icons, &large, PanelEdge::Top);
+                // A page's models answer once it has asked for them.
+                tests::settle(context);
+                let mut ui = compose(&mut panel, &mut icons, &large, PanelEdge::Top);
+                let (width, height) = ui.layout();
+                eprintln!("{page:?}: {width} by {height}");
+                if width > 1280.0 || height > 720.0 {
+                    failures.push(format!("{page:?}: {width} by {height}"));
+                }
+                let island = ui.widget(ui.widget(Ui::ROOT).children[0]).rect;
+                for id in tests::shown(&ui).into_iter().skip(1) {
+                    let rect = ui.widget(id).rect;
+                    if rect.x + 0.5 < island.x || rect.x + rect.w > island.x + island.w + 0.5 {
+                        failures.push(format!("{page:?}: {:?} is cut", tests::text(&ui, id)));
+                    }
+                }
+            }
+            assert!(failures.is_empty(), "{failures:#?}");
+        });
     }
 
     #[test]

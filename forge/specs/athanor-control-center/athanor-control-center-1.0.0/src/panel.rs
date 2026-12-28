@@ -222,9 +222,9 @@ fn style(step: sal::Step) -> TextStyle {
     }
 }
 
-/// The room between the power mode's radio rows, for GTK's 28 px apart: a radio is its 15.75 px
-/// line of Inter at 13 px and the theme's padding of 10 tall.
-pub(crate) const RADIO_GAP: f32 = 2.25;
+/// The room between the power mode's radio rows, for GTK's 28 px apart: a radio is its 17.75 px
+/// line of Inter at the default 14.67 px and the theme's padding of 10 tall.
+pub(crate) const RADIO_GAP: f32 = 0.25;
 
 /// What a page is drawn with: the theme's icons at a button's size, secondary lines in the
 /// caption's size and `secondary`'s ink, as calmo's `bar-popover-note`, and GTK's radio rows.
@@ -968,4 +968,4 @@ fn media_icons(icons: &mut Icons) -> Option<MediaIcons> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
