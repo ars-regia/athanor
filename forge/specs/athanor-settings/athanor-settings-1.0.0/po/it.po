@@ -300,7 +300,7 @@ msgid "mouse;touchpad;trackpad;pointer;scrolling;tap;click;"
 msgstr "mouse;touchpad;trackpad;puntatore;scorrimento;tocco;clic;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:137
-#: src/pages/appearance.rs:116
+#: src/pages/appearance.rs:145
 msgid "Appearance"
 msgstr "Aspetto"
 
@@ -1001,7 +1001,7 @@ msgstr "Super e la rotellina ingrandiscono e riducono"
 msgid "Invert colours"
 msgstr "Inverti i colori"
 
-#: src/pages/accessibility.rs:104 src/pages/appearance.rs:138
+#: src/pages/accessibility.rs:104 src/pages/appearance.rs:167
 msgid "High contrast"
 msgstr "Contrasto elevato"
 
@@ -1224,23 +1224,23 @@ msgstr "Viola"
 msgid "Slate"
 msgstr "Ardesia"
 
-#: src/pages/appearance.rs:121
+#: src/pages/appearance.rs:150
 msgid "Dark"
 msgstr "Scuro"
 
-#: src/pages/appearance.rs:121
+#: src/pages/appearance.rs:150
 msgid "Light"
 msgstr "Chiaro"
 
-#: src/pages/appearance.rs:125
+#: src/pages/appearance.rs:154
 msgid "Colour scheme"
 msgstr "Combinazione di colori"
 
-#: src/pages/appearance.rs:139
+#: src/pages/appearance.rs:168
 msgid "Stronger colours and outlines"
 msgstr "Colori e contorni più marcati"
 
-#: src/pages/appearance.rs:143
+#: src/pages/appearance.rs:172
 msgid "Accent colour"
 msgstr "Colore d'accento"
 
@@ -2057,7 +2057,7 @@ msgstr "Focolare"
 msgid "Same picture on every display"
 msgstr "La stessa immagine su ogni schermo"
 
-#: src/window.rs:101 src/window.rs:476
+#: src/window.rs:101 src/window.rs:509
 msgid "Settings"
 msgstr "Impostazioni"
 
@@ -2065,23 +2065,23 @@ msgstr "Impostazioni"
 msgid "Search settings"
 msgstr "Cerca nelle impostazioni"
 
-#: src/window.rs:112
+#: src/window.rs:127
 msgid "Pages"
 msgstr "Pagine"
 
-#: src/window.rs:316
+#: src/window.rs:332
 msgid "No results"
 msgstr "Nessun risultato"
 
-#: src/window.rs:479 src/window.rs:480
+#: src/window.rs:512 src/window.rs:513
 msgid "Your account"
 msgstr "Il tuo account"
 
-#: src/window.rs:489 src/window.rs:490 src/window.rs:494
+#: src/window.rs:522 src/window.rs:523 src/window.rs:527
 msgid "This device"
 msgstr "Questo dispositivo"
 
-#: src/window.rs:509
+#: src/window.rs:542
 msgid "Groups"
 msgstr "Gruppi"
 
