@@ -508,11 +508,7 @@ impl Bar {
                     scale,
                     Side::Bottom,
                 );
-                for button in ui.widget(group).children.clone() {
-                    if let Some((entry, _)) = row.entry(button) {
-                        ui.set_key(button, app_key(entry));
-                    }
-                }
+                key_apps(ui, group, &row);
                 out.row = Some(row);
                 true
             }
@@ -609,6 +605,10 @@ impl Bar {
         // running app's button: a rebuild would otherwise lose them.
         identify(&mut ui, &out.acts);
         ui.menu_bar = true;
+        let was = self.outs.get(&id).and_then(|out| out.row.as_ref());
+        if let (Some(was), Some(now), Some(old)) = (was, out.row.as_ref(), shell.ui_mut(id)) {
+            follow_app(old, was, now);
+        }
         if shell.replace_ui(id, ui).is_none() {
             return;
         }
@@ -1486,6 +1486,48 @@ fn app_key<K: Copy>(entry: &Entry<K>) -> (&'static str, String, Option<K>) {
     )
 }
 
+/// Keys the buttons of `row`, in `ui`'s `group`, each by its application.
+fn key_apps(ui: &mut Ui, group: WidgetId, row: &Row) {
+    for button in ui.widget(group).children.clone() {
+        if let Some((entry, _)) = row.entry(button) {
+            ui.set_key(button, app_key(entry));
+        }
+    }
+}
+
+/// Before the surface drawn with `now` replaces `old`, drawn with `was`: a focused application
+/// that `now` keys by another name takes that name, so the focus follows it.
+fn follow_app(old: &mut Ui, was: &Row, now: &Row) {
+    let Some(focused) = old.focus() else {
+        return;
+    };
+    let Some((entry, _)) = was.entry(focused) else {
+        return;
+    };
+    let key = app_key(entry);
+    if now.states().iter().any(|(entry, _)| app_key(entry) == key) {
+        return;
+    }
+    let Some((found, _)) = now
+        .same_entry(was, focused)
+        .and_then(|button| now.entry(button))
+    else {
+        return;
+    };
+    let key = app_key(found);
+    // The button that had the name, when two applications join, gives it up.
+    let parent = old.widget(focused).parent;
+    for other in parent.map_or_else(Vec::new, |group| old.widget(group).children.clone()) {
+        if was
+            .entry(other)
+            .is_some_and(|(entry, _)| app_key(entry) == key)
+        {
+            old.set_key(other, ("gone", other));
+        }
+    }
+    old.set_key(focused, key);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1663,6 +1705,57 @@ mod tests {
         let favorites: Vec<String> = favorites.iter().map(|&id| id.to_owned()).collect();
         let entries = model::entries(&favorites, windows, &index);
         entries.iter().map(app_key).collect()
+    }
+
+    /// The focus stays on a running application that the row now keys by another name, also when
+    /// that name is another button's.
+    #[test]
+    fn a_running_app_that_changes_its_key_keeps_the_focus() {
+        let theme = Theme::default();
+        let mut icons = Icons::new("Adwaita", theme.text);
+        // No window ids: only athanor-sulphur-client makes one. `same_entry` then goes by app_id.
+        let mut draw = |apps: &[(Option<&str>, &str)]| {
+            let states: Vec<State> = apps
+                .iter()
+                .map(|&(desktop_id, app_id)| {
+                    let entry = Entry {
+                        desktop_id: desktop_id.map(str::to_owned),
+                        app_id: app_id.into(),
+                        pinned: true,
+                        windows: Vec::new(),
+                    };
+                    (entry, None)
+                })
+                .collect();
+            let mut ui = Ui::new("Bar", Theme::default(), false);
+            let group = ui.inline(Ui::ROOT, [0.0, 0.0]);
+            let side = Side::Bottom;
+            let row = Row::build(
+                &mut ui,
+                group,
+                &states,
+                &mut icons,
+                row::ENTRY_ICON,
+                1,
+                side,
+            );
+            key_apps(&mut ui, group, &row);
+            let buttons = ui.widget(group).children.clone();
+            (ui, row, buttons)
+        };
+        let before = [(Some("one"), "one"), (None, "two")];
+        // The desktop entry appears; then the application takes the name of the other button.
+        for after in [
+            &[(Some("one"), "one"), (Some("org.two"), "two")][..],
+            &[(Some("one"), "two")][..],
+        ] {
+            let (mut old, was, buttons) = draw(&before);
+            old.set_focus(Some(buttons[1]));
+            let (mut new, now, buttons) = draw(after);
+            follow_app(&mut old, &was, &now);
+            new.carry(&old);
+            assert_eq!(new.focus(), buttons.last().copied(), "{}", buttons.len());
+        }
     }
 
     /// Windows without an app_id are applications of their own: one is not the other's button.
