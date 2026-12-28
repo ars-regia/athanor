@@ -615,6 +615,11 @@ mod tests {
         after.follow(&before, &mut old);
         new.carry(&old);
         assert_eq!(new.focus(), Some(after.buttons[1]), "two traded places");
+        let kept = athanor_sal::render(&mut new, 1.0).expect("drawn");
+        new.set_focus(None);
+        new.set_focus(Some(after.buttons[1]));
+        let ring = athanor_sal::render(&mut new, 1.0).expect("drawn");
+        assert!(kept.data() == ring.data(), "the keyboard's ring stays");
     }
 
     #[test]

@@ -155,9 +155,9 @@ pub fn entries<K: Clone>(
 }
 
 /// The index among `entries` of the entry `old` became, as a window's title, focus or application
-/// changes: the one of its application with one of its windows, else, when it is pinned and so in
-/// the row without a window too, the one of its application, else the one with one of its windows,
-/// else the one of its application.
+/// changes: when it is pinned, the one with its own id, else the one of its application with one
+/// of its windows, else, when it is pinned and so in the row without a window too, the one of its
+/// application, else the one with one of its windows, else the one of its application.
 pub fn same_entry<'a, K: PartialEq + 'a>(
     old: &Entry<K>,
     entries: impl Iterator<Item = &'a Entry<K>> + Clone,
@@ -173,12 +173,17 @@ pub fn same_entry<'a, K: PartialEq + 'a>(
         (Some(id), Some(was)) => id.eq_ignore_ascii_case(was),
         _ => !old.app_id.is_empty() && entry.app_id.eq_ignore_ascii_case(&old.app_id),
     };
-    // Favourites can differ in case alone: the one written the same is the one.
+    // Favourites can differ in case alone, and the first has their windows: the one written the
+    // same is the one, with them or not.
     let same_id = |entry: &Entry<K>| same_app(entry) && entry.desktop_id == old.desktop_id;
     entries
         .clone()
-        .position(|entry| same_app(entry) && has_window(entry))
-        .or_else(|| entries.clone().position(same_id).filter(|_| old.pinned))
+        .position(same_id)
+        .filter(|_| old.pinned)
+        .or_else(|| {
+            let mut entries = entries.clone();
+            entries.position(|entry| same_app(entry) && has_window(entry))
+        })
         .or_else(|| entries.clone().position(same_app).filter(|_| old.pinned))
         .or_else(|| entries.clone().position(has_window))
         .or_else(|| entries.clone().position(same_app))
@@ -551,6 +556,13 @@ mod tests {
         windows[0].app_id = "b".to_owned();
         let after = entries(&pinned, &windows, &apps);
         assert_eq!(same_entry(&before[0], after.iter()), Some(0));
+
+        // Two favourites that differ in case alone trade places, and the first has the window.
+        let apps = index(&[("A.desktop", None), ("a.desktop", None)]);
+        let windows = [open(1, "a")];
+        let before = entries(&list(&["A.desktop", "a.desktop"]), &windows, &apps);
+        let after = entries(&list(&["a.desktop", "A.desktop"]), &windows, &apps);
+        assert_eq!(same_entry(&before[0], after.iter()), Some(1));
     }
 
     #[test]
