@@ -32,9 +32,9 @@ const MENU_TIMEOUT_MS: i32 = 1000;
 const REFETCH_GAP: Duration = Duration::from_millis(250);
 /// The device pixels a pixmap is chosen for: 16 logical pixels up to scale 2.
 const WANTED_PX: u32 = 32;
-/// The waits before the watcher's list, or an item's properties, are asked for again after a
-/// failure: an application registers its item before it is ready to answer for it. After the
-/// last one, an item is read at its next signal.
+/// The waits before an item's properties are asked for again after a failure: an application
+/// registers its item before it is ready to answer for it. After the last one, an item is read
+/// at its next signal.
 const RETRIES: [Duration; 5] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
