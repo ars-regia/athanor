@@ -372,11 +372,14 @@ def dock_origin(start, pointer):
     pointer put on a known point of it."""
     point = (640, 770)
     pointer("move 10 10")
-    pointer(f"move {point[0]} {point[1]}")
     place = re.compile(
         r"wl_pointer[#@]\d+\.(?:enter|motion),? \([^)]*?(-?\d+\.\d+), (-?\d+\.\d+)\)"
     )
-    if not until(lambda: place.search(start.log()), 5):
+    # Only a place told from now on: the trace keeps those of earlier surfaces.
+    time.sleep(0.5)
+    seen = len(place.findall(start.log()))
+    pointer(f"move {point[0]} {point[1]}")
+    if not until(lambda: len(place.findall(start.log())) > seen, 5):
         sys.exit("start_e2e.py: the pointer did not reach the dock")
     x, y = place.findall(start.log())[-1]
     return point[0] - float(x), point[1] - float(y)
@@ -394,7 +397,7 @@ def dock_in_use():
     applications = Path(os.environ["XDG_DATA_HOME"]) / "applications"
     applications.mkdir(parents=True, exist_ok=True)
     ids = {}
-    for name in ("One", "Two"):
+    for name in ("One", "Two", "Three"):
         ids[name] = f"os.athanor.Rig{name}.desktop"
         (applications / ids[name]).write_text(
             f"[Desktop Entry]\nType=Application\nName=Rig {name}\n"
@@ -502,21 +505,63 @@ def dock_in_use():
     heard.write_text("", encoding="utf-8")
     pointer("press 272")
     window = subprocess.Popen(["python3", "/repo/forge/test/shell/cc_window.py", "1"])
-    opened = shown("CC Window: cc-window-1")
-    time.sleep(1)
+    # The window is there well within this; its icon waits for the release.
+    time.sleep(3)
     pointer("release 272")
     until(launched, 5)
     time.sleep(1)
+    opened = shown("CC Window: cc-window-1")
     expect(
         "dock: a press held while a window opens launches that application at its release",
         opened and launched() == ["Two"],
         (opened, launched()),
     )
     pointer("move 10 10")
+    window.terminate()
+    window.wait(timeout=10)
+    until(lambda: not buttons(app, Atspi, "CC Window: cc-window-1"), 10)
+
+    # The same while the pointer moves by a pixel: the press is not a drag of the icon that
+    # the island's move would have put under it.
+    pin("One", "Two", "Three")
+    shown("Rig Three")
+    time.sleep(1)
+    origin = dock_origin(start, pointer)
+    at = buttons(app, Atspi, "Rig Two")[0].get_extents(Atspi.CoordType.WINDOW)
+    x = round(origin[0] + at.x + at.width * 0.75)
+    y = round(origin[1] + at.y + at.height / 2)
+    for path in config.glob("launched-*"):
+        path.unlink()
+    heard.write_text("", encoding="utf-8")
+    before = favorites.read_text(encoding="utf-8")
+    pointer(f"move {x} {y}")
+    time.sleep(0.5)
+    pointer("press 272")
+    window = subprocess.Popen(["python3", "/repo/forge/test/shell/cc_window.py", "1"])
+    time.sleep(3)
+    pointer(f"move {x + 1} {y}")
+    time.sleep(0.5)
+    pointer("release 272")
+    until(launched, 5)
+    time.sleep(1)
+    opened = shown("CC Window: cc-window-1")
+    expect(
+        "dock: a press moved by a pixel while a window opens launches its application",
+        opened and launched() == ["Two"],
+        (opened, launched()),
+    )
+    expect(
+        "dock: and the favourites keep their order",
+        favorites.read_text(encoding="utf-8") == before,
+        favorites.read_text(encoding="utf-8"),
+    )
+    pointer("move 10 10")
     pointer.close()
     window.terminate()
     window.wait(timeout=10)
     until(lambda: not buttons(app, Atspi, "CC Window: cc-window-1"), 10)
+    pin("Two")
+    until(lambda: not buttons(app, Atspi, "Rig Three"), 10)
 
     favorites.write_text(BROKEN, encoding="utf-8")
     expect_told("The favourites could not be read", "an unreadable favourites file")
