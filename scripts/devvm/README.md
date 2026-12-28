@@ -172,7 +172,7 @@ scripts/devvm/reset.sh --upgraded  # or to the saved disk on today's :latest (up
   reboot, which ends the session; then, at the greeter, a non-wheel account (`uma`, 1007) is
   signed in and removed again. RECORDED lines are results the criteria keep without gating;
   the exit trap unplugs the devices it added, removes the rules of the sticks and the account,
-  and unlocks the session, without its password, unless it was locked before the run.
+  and unlocks the session, without its password, only when it was unlocked before the stages.
   Screenshots land in `.scratch/usbguard-acceptance/`. With nobody signed in, it signs the VM's
   user in at the greeter itself.
 - `usbguard-config-acceptance.sh [stage...]` checks that Athanor's `usbguard-daemon.conf` and

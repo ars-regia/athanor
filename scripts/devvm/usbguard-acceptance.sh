@@ -15,7 +15,7 @@
 # VM's user in at the greeter, as `other` signs its account in, and fails if no session
 # appears. The exit trap
 # unplugs every device the run added, removes every rule naming its sticks, and unlocks the
-# session, without its password, unless it was locked before the run.
+# session, without its password, only when it was unlocked before the stages.
 #
 #   image      5: usbguard and usbguard-dbus of one version-release; the preset's wants link
 #              and the dbus-org.usbguard.service alias; the drop-in in `systemctl cat`;
@@ -101,7 +101,7 @@ STAGE=
 PLUGGED=() # QEMU ids of the devices this run attached
 STARTED=() # transient units of the user manager this run started
 PLUGS=0
-WAS_LOCKED= # set when the session was locked before this run: the exit trap does not unlock it
+WAS_LOCKED=1 # until the session is seen unlocked before the stages: the exit trap unlocks only then
 declare -A AT # the QEMU id of each plugged stick, by serial
 
 fail() { die "FAIL  $STAGE: $*"; }
@@ -862,7 +862,7 @@ if [[ ${STAGES[*]} != other && -z $SESSION ]]; then
     sign_in_user
     SESSION=$(user_session) || exit 1
 fi
-if [[ -n $SESSION ]] && locked; then WAS_LOCKED=1; fi
+if [[ -n $SESSION ]] && unlocked; then WAS_LOCKED=; fi
 for STAGE in "${STAGES[@]}"; do
     "stage_$STAGE"
 done
