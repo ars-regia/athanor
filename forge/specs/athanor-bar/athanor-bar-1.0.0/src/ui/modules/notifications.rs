@@ -32,7 +32,7 @@ use athanor_sulphur_client::{Client, WindowState};
 use gio::{glib, prelude::*};
 use gio_unix::DesktopAppInfo;
 
-use super::{Around, Asking, Cx, Module, Reply, Start, Wake, Wakeup, ICON};
+use super::{notify_failed, Around, Asking, Cx, Module, Reply, Start, Wake, Wakeup, ICON};
 use crate::ui::look;
 
 const NAME: &str = "org.freedesktop.Notifications";
@@ -143,6 +143,8 @@ struct Service {
     failed: RefCell<Option<String>>,
     /// `failed` is not yet read to a screen reader: it is read once, not at every rebuild.
     unread: Cell<bool>,
+    /// The list popover is open: it says what failed. Closed, a failure is a notification.
+    list_open: Cell<bool>,
     early: RefCell<VecDeque<(String, glib::Variant)>>,
     held: RefCell<Held>,
     /// Bumped whenever `held` changes: the cards drawn from it are drawn again.
@@ -216,6 +218,7 @@ impl Service {
                 asking: Asking::default(),
                 failed: RefCell::default(),
                 unread: Cell::default(),
+                list_open: Cell::default(),
                 early: RefCell::new(VecDeque::new()),
                 held: RefCell::new(Held::default()),
                 revision: Cell::new(0),
@@ -486,8 +489,10 @@ impl Service {
     }
 
     /// The daemon refused `method`: a notification closed here already, `closing`, with whether
-    /// its popup showed, comes back, and the list says what did not happen.
-    fn refused(&self, method: &'static str, closing: Option<(Notice, bool)>) {
+    /// its popup showed, comes back unless a newer one has its id. The open list says what did
+    /// not happen; with the list closed the words are returned, to be told as a notification.
+    fn refused(&self, method: &'static str, closing: Option<(Notice, bool)>) -> Option<String> {
+        let closing = closing.filter(|(notice, _)| self.held.borrow().get(notice.id).is_none());
         if let Some((notice, popup)) = closing {
             // shortcut: it returns as the newest; keep its place if that ever matters.
             if popup {
@@ -507,12 +512,41 @@ impl Service {
             "SetDoNotDisturb" => Some(tr("Do not disturb could not be changed.")),
             _ => None,
         };
+        let mut told = None;
         if let Some(message) = message {
-            self.failed.replace(Some(message));
-            self.unread.set(true);
-            self.bump();
+            if self.list_open.get() {
+                self.failed.replace(Some(message));
+                self.unread.set(true);
+                self.bump();
+            } else {
+                told = Some(message);
+            }
         }
         self.changed();
+        told
+    }
+
+    /// A failed `Close`: nothing to do for one the person did not ask for, as that of an expired
+    /// popup, or for a notification the daemon no longer holds; else as `refused`.
+    fn close_failed(
+        &self,
+        reason: u32,
+        closing: Option<(Notice, bool)>,
+        err: &glib::Error,
+    ) -> Option<String> {
+        tracing::warn!(error = %err, "athanor-shelld did not close the notification");
+        // InvalidArgs: the daemon does not hold it any more.
+        if reason != DISMISSED || err.matches(gio::DBusError::InvalidArgs) {
+            return None;
+        }
+        // A failure to close one of the bar's own notifications, its failure notices among
+        // them, makes no further notification: the card coming back says it.
+        let own = closing
+            .as_ref()
+            .is_some_and(|(notice, _)| notice.app_name == "athanor-bar");
+        let told = self.refused("Close", closing);
+        self.ensure_ticking();
+        told.filter(|_| !own)
     }
 
     fn closed(&self, id: u32) {
@@ -576,7 +610,9 @@ impl Service {
             Ok(reply) => done(service, &reply),
             Err(err) => {
                 tracing::warn!(error = %err, method, "athanor-shelld did not accept the call");
-                service.refused(method, None);
+                if let Some(summary) = service.refused(method, None) {
+                    notify_failed(summary);
+                }
             }
         });
     }
@@ -623,18 +659,14 @@ impl Service {
     /// Closes `id` here at once and asks the daemon to close it; its `Closed` then finds
     /// nothing to remove. The caller redraws.
     fn close(&self, id: u32, reason: u32) {
-        // Only what the person dismissed comes back: a transient one that expired is gone.
-        let restore = (reason == DISMISSED)
-            .then(|| self.held.borrow().get(id).cloned())
-            .flatten();
         let popup = self.popups.borrow().visible().contains(&id);
+        let closing = self.held.borrow().get(id).cloned();
+        let closing = closing.map(|notice| (notice, popup));
         self.call_ended("Close", (id, reason).to_variant(), move |service, reply| {
             if let Err(err) = reply {
-                tracing::warn!(error = %err, "athanor-shelld did not close the notification");
-                // InvalidArgs: the daemon does not hold it any more.
-                let restore = restore.filter(|_| !err.matches(gio::DBusError::InvalidArgs));
-                service.refused("Close", restore.map(|notice| (notice, popup)));
-                service.ensure_ticking();
+                if let Some(summary) = service.close_failed(reason, closing, &err) {
+                    notify_failed(summary);
+                }
             }
         });
         self.closed(id);
@@ -822,6 +854,10 @@ impl Service {
     }
 
     fn run(&self, act: &Act) {
+        if self.failed.take().is_some() {
+            self.bump();
+            self.changed();
+        }
         match act {
             Act::Close(id) => self.dismiss(*id),
             Act::Invoke(id, key) => self.invoke(*id, key),
@@ -1405,6 +1441,7 @@ impl Module for Notifications {
             return None;
         }
         let style = Style::of(&Appearance::read());
+        self.service.list_open.set(true);
         let (ui, list) = build_list(cx, &self.service, &mut self.pictures, &style);
         self.list = Some(list);
         Some(ui)
@@ -1456,6 +1493,7 @@ impl Module for Notifications {
 
     fn closed(&mut self) {
         self.list = None;
+        self.service.list_open.set(false);
         self.service.failed.take();
     }
 
@@ -1797,17 +1835,95 @@ mod tests {
         });
     }
 
+    fn denied() -> glib::Error {
+        glib::Error::new(gio::DBusError::AccessDenied, "denied")
+    }
+
+    /// The bar's module over `service`, and what a popover or a popup is drawn with.
+    fn module(service: &Rc<Service>, test: impl FnOnce(&mut Notifications, &mut Cx)) {
+        let theme = Theme::default();
+        let mut icons = athanor_apps::sal::Icons::new("Adwaita", theme.text);
+        let mut cx = Cx {
+            icons: &mut icons,
+            theme: &theme,
+            secondary: theme.text,
+            rtl: false,
+            top: true,
+            scale: 1,
+            connector: None,
+        };
+        let mut module = Notifications {
+            service: service.clone(),
+            pictures: Pictures {
+                theme: IconTheme::system("Adwaita"),
+                cache: HashMap::new(),
+            },
+            drawn: None,
+            list: None,
+            windows: HashMap::new(),
+            placed: HashMap::new(),
+        };
+        test(&mut module, &mut cx);
+    }
+
     #[test]
-    fn a_refused_close_brings_the_notification_back() {
+    fn a_refused_close_brings_back_only_what_the_person_dismissed() {
         live(|service, _| {
             let mut shown = notice(1, "");
             shown.popup_ms_left = 5000;
             service.arrived(shown.clone());
             service.close(1, DISMISSED);
             assert!(service.held.borrow().get(1).is_none(), "gone at once");
-            service.refused("Close", Some((shown, true)));
+            let gone = glib::Error::new(gio::DBusError::InvalidArgs, "no such notification");
+            for (reason, err) in [(EXPIRED, denied()), (DISMISSED, gone)] {
+                let told = service.close_failed(reason, Some((shown.clone(), true)), &err);
+                assert_eq!(told, None, "nothing to say");
+                assert!(service.held.borrow().get(1).is_none(), "nothing to restore");
+            }
+            let told = service.close_failed(DISMISSED, Some((shown, true)), &denied());
+            assert_eq!(
+                told.as_deref(),
+                Some("The notification could not be closed.")
+            );
             assert!(service.held.borrow().get(1).is_some(), "back");
             assert_eq!(service.popups.borrow().visible(), [1]);
+        });
+    }
+
+    /// The content that arrived while `Close` was in flight stays.
+    #[test]
+    fn a_refused_close_does_not_put_an_old_copy_over_a_new_one() {
+        live(|service, _| {
+            service.arrived(notice(1, "new"));
+            service.close_failed(DISMISSED, Some((notice(1, "old"), false)), &denied());
+            let held = service.held.borrow();
+            assert_eq!(held.get(1).map(|held| held.body.as_str()), Some("new"));
+        });
+    }
+
+    /// With the list closed a failure is a notification of its own, but for the failure to close
+    /// one of the bar's notifications; with the list open it is the list's line.
+    #[test]
+    fn a_failure_from_a_popup_is_told_at_once() {
+        live(|service, _| {
+            let told = service.refused("InvokeAction", None);
+            assert_eq!(told.as_deref(), Some("The action did not run."));
+            assert_eq!(*service.failed.borrow(), None, "not kept for later");
+            let mut own = notice(2, "");
+            own.app_name = "athanor-bar".into();
+            let told = service.close_failed(DISMISSED, Some((own, false)), &denied());
+            assert_eq!(told, None, "a failure notice never makes another");
+            module(&service, |module, cx| {
+                module.open(cx).expect("a list");
+                assert_eq!(service.refused("InvokeAction", None), None);
+                assert!(service.failed.borrow().is_some());
+                service.run(&Act::ClearAll);
+                assert_eq!(
+                    *service.failed.borrow(),
+                    None,
+                    "gone at a popup's action too"
+                );
+            });
         });
     }
 
@@ -1838,6 +1954,7 @@ mod tests {
                 windows: HashMap::new(),
                 placed: HashMap::new(),
             };
+            module.open(&mut cx).expect("a list");
             service.refused("InvokeAction", None);
             let first = module.open(&mut cx).expect("a list");
             assert!(first.announcement().is_some(), "read as it appears");
