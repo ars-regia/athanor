@@ -22,6 +22,8 @@ use crate::Services;
 
 /// The height of the Wi-Fi list's viewport, in logical pixels.
 const MAX_LIST_HEIGHT: f32 = 320.0;
+/// The room that a row's focus ring takes around it, in logical pixels.
+const RING: f32 = 3.0;
 
 thread_local! {
     static SERVICE: RefCell<Option<Rc<Service>>> = const { RefCell::new(None) };
@@ -257,7 +259,9 @@ impl Page {
         ui.set_visible(empty, false);
         let scroll = ui.scroll(list, MAX_LIST_HEIGHT);
         ui.set_natural_height(scroll, true);
-        let networks = column(ui, scroll);
+        // The viewport cuts what a row draws outside itself.
+        let inset = ui.inline(scroll, [RING; 2]);
+        let networks = column(ui, inset);
         let vpns = column(ui, list);
         let airplane = self
             .airplane_switch
@@ -688,6 +692,10 @@ mod tests {
             ui.widget(ids.scroll).rect.h < MAX_LIST_HEIGHT,
             "as tall as its rows"
         );
+        // The focus ring is drawn around the row, and the list cuts what is outside it.
+        let (list, row) = (ui.widget(ids.scroll).rect, ui.widget(ids.rows[0].0).rect);
+        assert!(row.x - list.x >= RING && row.y - list.y >= RING);
+        assert!(list.x + list.w - row.x - row.w >= RING);
         assert!(
             matches!(&ui.widget(ids.vpn_rows[0].0).kind, Kind::Switch { label, .. } if label == "Office VPN")
         );
