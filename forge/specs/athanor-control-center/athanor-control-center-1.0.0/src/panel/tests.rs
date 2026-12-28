@@ -843,10 +843,15 @@ fn a_command_whose_model_ended_is_said_and_put_back() {
     });
 }
 
-/// A panel with every tile that needs a model, its sliders, a player and a battery.
+/// A panel with every tile, its sliders, a player and a battery.
 pub(crate) fn full(context: &glib::MainContext) -> (Rig, Panel) {
     let rig = rig();
-    let panel = Panel::new(Some(rig.services.clone()), None, false, false);
+    let (device, path) = fake_rfkill(1);
+    // The panel reads it through its open file.
+    std::fs::remove_file(path).expect("the fake rfkill goes");
+    let mut panel = Panel::new(Some(rig.services.clone()), Some(device), false, false);
+    let settings = crate::night_light::tests::settings_over(&gio::null_settings_backend_new());
+    panel.night_light = Some(night_light::Tile::over(settings));
     rig.network.send(Some(wifi_state())).unwrap();
     rig.bluetooth.send(Some(bluetooth_state())).unwrap();
     rig.audio.send(audio_state()).unwrap();
@@ -860,6 +865,8 @@ pub(crate) fn full(context: &glib::MainContext) -> (Rig, Panel) {
         })
         .unwrap();
     settle(context);
+    let tiles = panel.shown_tiles(&panel.present());
+    assert_eq!(tiles.len(), TileKind::ALL.len(), "a tile is missing");
     (rig, panel)
 }
 
