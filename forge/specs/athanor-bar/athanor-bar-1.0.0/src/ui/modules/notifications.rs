@@ -1200,10 +1200,13 @@ fn card(
     if !notice.actions.is_empty() {
         let actions = row(ui, content, 6.0);
         ui.set_align(actions, [Align::End, Align::Start]);
-        for action in &notice.actions {
+        for (at, action) in notice.actions.iter().enumerate() {
             let button = ui.labelled_button(actions, &action.label, None, 0.0, &action.label);
-            // Its label may change, as "Pause" to "Play".
-            ui.set_key(button, &action.key);
+            // Its label may change, as "Pause" to "Play". Two actions may have one key, and an
+            // action's may be "close", as the button above.
+            let before = notice.actions.iter().take(at);
+            let same = before.filter(|other| other.key == action.key).count();
+            ui.set_key(button, (same, &action.key));
             acts.buttons
                 .push((button, Act::Invoke(notice.id, action.key.clone())));
         }
@@ -2104,6 +2107,41 @@ mod tests {
                 let (mut new, button) = draw("Play");
                 new.carry(&old);
                 assert_eq!(new.focus(), Some(button));
+            });
+        });
+    }
+
+    /// An application may name an action "close", as the card's own button is known, or name two
+    /// alike: a card drawn again never gives one button's focus to another.
+    #[test]
+    fn an_action_named_as_another_button_keeps_its_own_focus() {
+        live(|service, _| {
+            module(&service, |module, cx| {
+                let around = Around {
+                    theme: cx.theme,
+                    rtl: false,
+                    top: true,
+                    covered: None,
+                    popover: false,
+                };
+                let mut shown = notice(1, "A file");
+                shown.popup_ms_left = 5000;
+                shown.actions = [("close", "Ignore"), ("delete", "Delete"), ("delete", "All")]
+                    .map(|(key, label)| notices::Action {
+                        key: key.into(),
+                        label: label.into(),
+                    })
+                    .into();
+                service.arrived(shown);
+                for button in 0..4 {
+                    let (mut old, acts) = module.popups(&around, &[1], 1);
+                    old.layout();
+                    old.set_focus(Some(acts.buttons[button].0));
+                    let (mut new, acts) = module.popups(&around, &[1], 1);
+                    new.carry(&old);
+                    let same = acts.buttons[button].0;
+                    assert_eq!(new.focus(), Some(same), "button {button}");
+                }
             });
         });
     }
