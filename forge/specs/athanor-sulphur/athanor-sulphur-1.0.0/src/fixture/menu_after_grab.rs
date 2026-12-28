@@ -1,10 +1,11 @@
 //! A window's menu opened after the compositor took the keyboard from another client's open menu:
 //! at Super+Escape with no lock after it, at a lock, at a surface that takes the keyboard
-//! exclusively, and as its window is minimised. The first menu ends there, whatever its client
-//! does, and the second opens.
+//! exclusively, as its window is minimised, and at a drag, a move or a resize from the press that
+//! opened it. The first menu ends there, whatever its client does, and the second opens.
 
 use super::*;
 use wayland_client::backend::protocol::ProtocolError;
+use wayland_client::protocol::{wl_data_device, wl_data_device_manager};
 
 /// What takes the keyboard from the first menu.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -477,4 +478,185 @@ fn a_lock_waits_for_nothing_from_an_open_menus_client() {
         locker.pump(&mut run, "the lock is confirmed", |client, _| client.locked);
         run.stop();
     }
+}
+
+/// What a client starts from a press it was sent.
+#[derive(Clone, Copy, Debug)]
+enum Started {
+    /// A drag, with no source: one inside the client.
+    Drag,
+    /// A move of its window.
+    Move,
+    /// A resize of its window.
+    Resize,
+}
+
+impl Started {
+    const ALL: [Self; 3] = [Self::Drag, Self::Move, Self::Resize];
+}
+
+/// A client's window, with a menu that has the keyboard, opened on a press still held.
+struct Pressed {
+    client: Local,
+    toplevel: xdg_toplevel::XdgToplevel,
+    device: wl_data_device::WlDataDevice,
+    /// The window's surface in the compositor.
+    root: WlSurface,
+    menu: Popup,
+    /// The press.
+    serial: u32,
+}
+
+impl Pressed {
+    fn new(run: &mut Running) -> Self {
+        let mut client = Local::connect(run, None);
+        let toplevel = client.toplevel(run);
+        let seat = client.seat.clone().expect("a seat");
+        let manager: wl_data_device_manager::WlDataDeviceManager = client.bind(3);
+        let device = manager.get_data_device(&seat, &client.queue.handle(), ());
+        let (_, xdg) = client.window.clone().expect("a window");
+        let id = client.id.clone().expect("an id");
+        let root = surface_of(&window_of(run, &id));
+        let serial = Self::press(run, &mut client, (60.0, 60.0));
+        let parent = PopupParent::Popup(&xdg);
+        let menu = open_popup(run, &mut client, parent, Some(serial.into()));
+        assert!(menu_has_keyboard(run), "the menu has the keyboard");
+        assert!(menu_has_pointer(run), "and the pointer");
+        Self {
+            client,
+            toplevel,
+            device,
+            root,
+            menu,
+            serial,
+        }
+    }
+
+    /// Presses the left button at `at` in `client`'s window: the press's serial.
+    fn press(run: &mut Running, client: &mut Local, at: (f64, f64)) -> u32 {
+        let id = client.id.clone().expect("an id");
+        let at = location_of(run, &id).to_f64() + Point::from(at);
+        client.client.button = None;
+        press(run, at);
+        client.pump(run, "the press", |client, _| client.button.is_some());
+        client.client.button.expect("a press")
+    }
+
+    /// Asks for `started` from the press `serial`, a drag from the surface `origin`.
+    fn start(
+        &mut self,
+        run: &mut Running,
+        started: Started,
+        serial: u32,
+        origin: &wl_surface::WlSurface,
+    ) {
+        let seat = self.client.seat.clone().expect("a seat");
+        match started {
+            Started::Drag => self.device.start_drag(None, origin, None, serial),
+            Started::Move => self.toplevel._move(&seat, serial),
+            Started::Resize => {
+                let edges = xdg_toplevel::ResizeEdge::BottomRight;
+                self.toplevel.resize(&seat, serial, edges);
+            }
+        }
+        self.client.roundtrip(run);
+    }
+
+    /// Asserts that the menu is open, with the keyboard and the pointer.
+    fn assert_untouched(&self, run: &Running, after: &str) {
+        assert_eq!(open_popups(&self.root), 1, "{after}: the menu is open");
+        assert!(menu_has_keyboard(run), "{after}: and has the keyboard");
+        assert!(menu_has_pointer(run), "{after}: and the pointer");
+        assert!(grab_goes_on(run), "{after}: and its grab goes on");
+    }
+}
+
+/// Whether a menu has the pointer.
+fn menu_has_pointer(run: &Running) -> bool {
+    use smithay::desktop::PopupPointerGrab;
+    let pointer = run.state.seat.get_pointer().expect("a pointer");
+    pointer.with_grab(|_, grab| grab.is::<PopupPointerGrab<State>>()) == Some(true)
+}
+
+/// `started` from the press that opened a menu, then a menu of another client's window opened
+/// with a key: the error the second client ends with.
+fn menu_after(started: Started) -> Option<String> {
+    let mut run = Running::start(None);
+    let mut second = Local::connect(&mut run, None);
+    let seat: wl_seat::WlSeat = second.bind(1);
+    seat.get_keyboard(&second.queue.handle(), ());
+    let window = second.another(&mut run, "second");
+    let server = second.server_window(&run, &window.surface);
+    let mut first = Pressed::new(&mut run);
+    let (surface, _) = first.client.window.clone().expect("a window");
+
+    first.start(&mut run, started, first.serial, &surface);
+    let pointer = run.state.seat.get_pointer().expect("a pointer");
+    assert!(pointer.is_grabbed(), "{started:?} goes on");
+    assert!(!menu_has_pointer(&run), "{started:?} has the pointer");
+    assert!(!menu_has_keyboard(&run), "{started:?}: the keyboard left");
+    release(&mut run);
+    first.client.roundtrip(&mut run);
+    assert!(!pointer.is_grabbed(), "{started:?} is over");
+
+    run.state.focus(&server);
+    let key = dock_key(&mut run, &surface_of(&server));
+    let error = menu(&mut run, &mut second, &window.xdg, key);
+    run.stop();
+    error.map(|error| error.to_string())
+}
+
+/// The press that opened the first menu dragged something.
+#[test]
+fn a_menu_opens_after_a_drag_from_the_press_of_another() {
+    assert_eq!(menu_after(Started::Drag), None);
+}
+
+/// The press that opened the first menu moved its window.
+#[test]
+fn a_menu_opens_after_a_move_from_the_press_of_another() {
+    assert_eq!(menu_after(Started::Move), None);
+}
+
+/// The press that opened the first menu resized its window.
+#[test]
+fn a_menu_opens_after_a_resize_from_the_press_of_another() {
+    assert_eq!(menu_after(Started::Resize), None);
+}
+
+/// A drag, a move or a resize asked for once the press that opened the menu is up is refused,
+/// and the menu stays as it was.
+#[test]
+fn a_refused_drag_move_or_resize_leaves_the_menu_open() {
+    for started in Started::ALL {
+        let mut run = Running::start(None);
+        let mut first = Pressed::new(&mut run);
+        let (surface, _) = first.client.window.clone().expect("a window");
+        release(&mut run);
+        first.start(&mut run, started, first.serial, &surface);
+        first.assert_untouched(&run, &format!("{started:?}"));
+        run.stop();
+    }
+}
+
+/// A drag asked for from a new press inside an open menu does not start, and the menu stays as
+/// it was: the seat's pointer is the menu's, by the press that opened it.
+#[test]
+fn a_drag_from_inside_a_menu_leaves_it_open() {
+    let mut run = Running::start(None);
+    let mut first = Pressed::new(&mut run);
+    release(&mut run);
+    // The menu's middle is the window's corner.
+    let serial = Pressed::press(&mut run, &mut first.client, (5.0, 5.0));
+    let pointer = run.state.seat.get_pointer().expect("a pointer");
+    let under = pointer.current_focus();
+    assert!(under.is_some(), "the press is on a surface");
+    assert_ne!(under.as_ref(), Some(&first.root), "the menu's");
+    let origin = first.menu.2.clone();
+    first.start(&mut run, Started::Drag, serial, &origin);
+    first.assert_untouched(&run, "held");
+    release(&mut run);
+    first.client.roundtrip(&mut run);
+    first.assert_untouched(&run, "released");
+    run.stop();
 }

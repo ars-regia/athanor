@@ -1154,9 +1154,9 @@ impl State {
     }
 
     /// Closes the popups of the last popup grab and forgets them, whatever their client does.
-    /// `unset_grab` does neither: a popup left open would stay the seat's topmost one, and
-    /// Smithay ends with a protocol error the client whose popup then asks for a grab. The focus
-    /// is the caller's to move.
+    /// `unset_grab` and `set_grab` do neither: a popup left open would stay the seat's topmost
+    /// one, and Smithay ends with a protocol error the client whose popup then asks for a grab.
+    /// The focus is the caller's to move.
     pub(crate) fn close_grabbed_popups(&mut self) {
         if let Some(grab) = self.popup_grab.as_mut() {
             grab.ungrab(PopupUngrabStrategy::All);
@@ -1300,6 +1300,7 @@ impl XdgShellHandler for State {
         match grabbed {
             Grabbed::Pointer(pointer, start) => {
                 let grab = MoveGrab::new(start, at, window, from);
+                self.close_grabbed_popups();
                 pointer.set_grab(self, grab, serial, Focus::Clear);
             }
             Grabbed::Touch(touch, start) => {
@@ -1333,6 +1334,7 @@ impl XdgShellHandler for State {
         match grabbed {
             Grabbed::Pointer(pointer, start) => {
                 let grab = ResizeGrab::new(start, at, window, edges, from);
+                self.close_grabbed_popups();
                 pointer.set_grab(self, grab, serial, Focus::Clear);
             }
             Grabbed::Touch(touch, start) => {
