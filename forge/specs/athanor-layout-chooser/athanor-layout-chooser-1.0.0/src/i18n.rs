@@ -4,6 +4,7 @@
 use std::sync::OnceLock;
 
 use athanor_i18n::Catalog;
+use athanor_sal::ControlNames;
 
 pub const DOMAIN: &str = "athanor-layout-chooser";
 
@@ -40,4 +41,45 @@ pub fn is_rtl() -> bool {
             false
         })
     })
+}
+
+/// The names the toolkit's own controls are read by, in the interface's language.
+pub fn control_names() -> ControlNames {
+    ControlNames {
+        minimize: tr("Minimize"),
+        minimize_description: tr("Minimize the window"),
+        close: tr("Close"),
+        close_description: tr("Close the window"),
+        cut: tr("Cut"),
+        copy: tr("Copy"),
+        paste: tr("Paste"),
+        delete: tr("Delete"),
+        select_all: tr("Select All"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_toolkits_controls_are_named_in_italian() {
+        let po = include_str!("../po/it.po");
+        for name in [
+            "Minimize",
+            "Minimize the window",
+            "Close",
+            "Close the window",
+            "Cut",
+            "Copy",
+            "Paste",
+            "Delete",
+            "Select All",
+        ] {
+            let entry = format!("msgid \"{name}\"\nmsgstr \"");
+            let text = po.split_once(&entry).map(|(_, rest)| rest.lines().next());
+            assert!(
+                text.flatten().is_some_and(|line| line.len() > 1),
+                "no Italian for {name:?}"
+            );
+        }
+    }
 }

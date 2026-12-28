@@ -13,7 +13,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use athanor_layout::loader::Paths;
-use athanor_style::appearance::Appearance;
+use athanor_style::appearance::{self, Appearance, Watch};
 use calloop::ping::{make_ping, Ping};
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
 use zbus::{Connection, OwnedVariant, Str, Variant};
@@ -68,7 +68,10 @@ fn main() -> ExitCode {
     };
     let look = look::look(&Appearance::read());
     let chooser = ui::Chooser::new(paths, look, i18n::is_rtl(), activations);
-    match athanor_sal::driver::run_with(chooser, pinged) {
+    // The thread's appearance watch, made before `appearance::watch` is called.
+    let watch = Watch::new();
+    appearance::watch(chooser.follow());
+    match athanor_sal::driver::run_with_both(chooser, pinged, watch) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!(error = %err, "the layout chooser stopped");

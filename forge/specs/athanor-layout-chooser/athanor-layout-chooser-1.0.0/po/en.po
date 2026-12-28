@@ -8,89 +8,125 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: src/ui.rs:46
+#: src/i18n.rs:49
+msgid "Minimize"
+msgstr "Minimize"
+
+#: src/i18n.rs:50
+msgid "Minimize the window"
+msgstr "Minimize the window"
+
+#: src/i18n.rs:51
+msgid "Close"
+msgstr "Close"
+
+#: src/i18n.rs:52
+msgid "Close the window"
+msgstr "Close the window"
+
+#: src/i18n.rs:53
+msgid "Cut"
+msgstr "Cut"
+
+#: src/i18n.rs:54
+msgid "Copy"
+msgstr "Copy"
+
+#: src/i18n.rs:55
+msgid "Paste"
+msgstr "Paste"
+
+#: src/i18n.rs:56
+msgid "Delete"
+msgstr "Delete"
+
+#: src/i18n.rs:57
+msgid "Select All"
+msgstr "Select All"
+
+#: src/ui.rs:50
 #, rust-format
 msgid "Your layout.toml was written by a newer Athanor (schema {schema}). The nearest layout is in use; choosing one here replaces it."
 msgstr "Your layout.toml was written by a newer Athanor (schema {schema}). The nearest layout is in use; choosing one here replaces it."
 
-#: src/ui.rs:50
+#: src/ui.rs:54
 msgid "Your layout.toml could not be read and was left unchanged. The nearest layout is in use; choosing one here replaces it."
 msgstr "Your layout.toml could not be read and was left unchanged. The nearest layout is in use; choosing one here replaces it."
 
-#: src/ui.rs:76
+#: src/ui.rs:130
 msgid "Layout"
 msgstr "Layout"
 
-#: src/ui.rs:100
+#: src/ui.rs:140
 msgid "Style"
 msgstr "Style"
 
-#: src/ui.rs:102
+#: src/ui.rs:142
 msgid "Island"
 msgstr "Island"
 
-#: src/ui.rs:103
+#: src/ui.rs:143
 msgid "Bar"
 msgstr "Bar"
 
-#: src/ui.rs:104
+#: src/ui.rs:144
 msgid "Essential"
 msgstr "Essential"
 
-#: src/ui.rs:110
+#: src/ui.rs:151
 msgid "Panel"
 msgstr "Panel"
 
-#: src/ui.rs:112
+#: src/ui.rs:153
 msgid "Top"
 msgstr "Top"
 
-#: src/ui.rs:113
+#: src/ui.rs:154
 msgid "Bottom"
 msgstr "Bottom"
 
-#: src/ui.rs:119
+#: src/ui.rs:161
 msgid "Dock"
 msgstr "Dock"
 
-#: src/ui.rs:121
+#: src/ui.rs:163
 msgid "Visible"
 msgstr "Visible"
 
-#: src/ui.rs:122
+#: src/ui.rs:164
 msgid "Auto-hide"
 msgstr "Auto-hide"
 
-#: src/ui.rs:123
+#: src/ui.rs:165
 msgid "None"
 msgstr "None"
 
-#: src/ui.rs:218
+#: src/ui.rs:223
 msgid "Set by your administrator."
 msgstr "Set by your administrator."
 
-#: src/ui.rs:221
+#: src/ui.rs:224
 msgid "The bar holds the running applications."
 msgstr "The bar holds the running applications."
 
-#: src/ui.rs:251
+#: src/ui.rs:315
+#, rust-format
+msgid "The layout could not be saved: {error}"
+msgstr "The layout could not be saved: {error}"
+
+#: src/ui.rs:409
 msgid "Replace the newer layout?"
 msgstr "Replace the newer layout?"
 
-#: src/ui.rs:253
+#: src/ui.rs:418
 #, rust-format
 msgid "Athanor keeps the current file as {file}."
 msgstr "Athanor keeps the current file as {file}."
 
-#: src/ui.rs:257
+#: src/ui.rs:422
 msgid "Cancel"
 msgstr "Cancel"
 
-#: src/ui.rs:257
+#: src/ui.rs:423
 msgid "Replace"
 msgstr "Replace"
-
-#: src/ui.rs:280
-#, rust-format
-msgid "The layout could not be saved: {error}"
-msgstr "The layout could not be saved: {error}"

@@ -1,6 +1,8 @@
 //! The layout chooser window (doc_shell.md, SH6-SH8): three groups of toggle buttons. A
 //! pick writes the user document; the translator, watching it, applies it.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::mpsc;
 
 use athanor_layout::document::{Document, DocumentError, Key};
@@ -11,9 +13,10 @@ use athanor_sal::driver::Role;
 use athanor_sal::{
     Application, Event, Kind, RootRole, Shell, SurfaceId, Ui, WidgetId, WindowButton, Wrap,
 };
+use athanor_style::appearance::Appearance;
 
-use crate::i18n::{tr, tr_with};
-use crate::look::Look;
+use crate::i18n::{control_names, tr, tr_with};
+use crate::look::{look, Look};
 
 /// The application id, as the name of the chooser's `.desktop` file.
 pub const APP_ID: &str = "os.athanor.Layout";
@@ -52,9 +55,14 @@ pub fn status_line(resolved: &Resolved) -> Option<String> {
     })
 }
 
+/// The window's width and the question's at the default text size.
+const WIDTH: f32 = 420.0;
+const QUESTION_WIDTH: f32 = 300.0;
+
 /// One labelled group of choices.
 struct Group {
     key: Key,
+    heading: WidgetId,
     row: WidgetId,
     note: WidgetId,
     /// Each button with the change it makes.
@@ -80,6 +88,8 @@ pub struct Chooser {
     question: Option<Question>,
     /// The window, once drawn, and what raises it.
     raising: Raising<SurfaceId>,
+    /// The appearance the watch told of, until the window takes it.
+    appearance: Rc<Cell<Option<Appearance>>>,
 }
 
 /// The window, once drawn, and the tokens of second launches to raise it with. `W` is a
@@ -118,9 +128,10 @@ impl Chooser {
         activations: mpsc::Receiver<Option<String>>,
     ) -> Self {
         let mut ui = Ui::new(&tr("Layout"), look.theme.clone(), rtl);
-        ui.min_width = 420.0;
+        ui.min_width = WIDTH * look.grow;
         // The GTK chooser's window was not resizable.
         ui.resizable = false;
+        ui.set_control_names(control_names());
         let groups = vec![
             group(
                 &mut ui,
@@ -167,6 +178,7 @@ impl Chooser {
                 window: None,
                 tokens: activations,
             },
+            appearance: Rc::default(),
         };
         chooser.refresh(&mut ui);
         chooser.ui = Some(ui);
@@ -177,6 +189,27 @@ impl Chooser {
     #[cfg(test)]
     fn ui(&self) -> Option<&Ui> {
         self.ui.as_ref()
+    }
+
+    /// What `athanor-style`'s appearance watch calls: the open window takes the appearance at
+    /// its next turn.
+    pub fn follow(&self) -> impl Fn(Appearance) + 'static {
+        let told = self.appearance.clone();
+        move |appearance| told.set(Some(appearance))
+    }
+
+    /// Draws the window again with `appearance`.
+    fn follow_appearance(&mut self, ui: &mut Ui, appearance: &Appearance) {
+        self.look = look(appearance);
+        ui.theme = self.look.theme.clone();
+        ui.min_width = WIDTH * self.look.grow;
+        // An ink is set on each label: the new variant's takes a new setting.
+        for group in &self.groups {
+            self.look.heading(ui, group.heading);
+            self.look.note(ui, group.note);
+        }
+        self.look.note(ui, self.status);
+        self.refresh(ui);
     }
 
     /// Shows the layout in force, as the loader resolves it now.
@@ -299,6 +332,20 @@ impl Application for Chooser {
     }
 
     fn turn(&mut self, shell: &mut Shell) {
+        // Told before the window is drawn, the appearance waits for it.
+        if let Some(window) = self.raising.window {
+            if let Some(appearance) = self.appearance.take() {
+                if let Some(ui) = shell.ui_mut(window) {
+                    self.follow_appearance(ui, &appearance);
+                }
+                let question = self.question.as_ref().map(|q| q.dialog);
+                if let Some(ui) = question.and_then(|dialog| shell.ui_mut(dialog)) {
+                    ui.theme = self.look.theme.clone();
+                    ui.min_width = QUESTION_WIDTH * self.look.grow;
+                    ui.layout();
+                }
+            }
+        }
         self.raising
             .waiting(|window, token| shell.activate_window(window, token));
     }
@@ -339,6 +386,7 @@ fn group(ui: &mut Ui, look: &Look, key: Key, title: &str, choices: &[(String, Ch
     let note = wrapping_note(ui, look, container);
     Group {
         key,
+        heading,
         row,
         note,
         buttons,
@@ -361,9 +409,10 @@ fn question(look: &Look, rtl: bool, file: &str) -> (Ui, WidgetId) {
     let message = tr("Replace the newer layout?");
     let mut ui = Ui::new(&message, look.theme.clone(), rtl);
     ui.root_role = RootRole::AlertDialog;
-    ui.min_width = 300.0;
+    ui.min_width = QUESTION_WIDTH * look.grow;
     // GTK's alert dialog is a message dialog, which is not resizable.
     ui.resizable = false;
+    ui.set_control_names(control_names());
     let heading = ui.add(Ui::ROOT, Kind::Label(message));
     look.message(&mut ui, heading);
     let detail = tr_with("Athanor keeps the current file as {file}.", "file", file);
@@ -383,7 +432,6 @@ mod tests {
     use athanor_layout::document::{Document, DocumentError};
     use athanor_layout::loader::UserState;
     use athanor_layout::preset::{DockKnob, Layout, PanelEdge, Preset};
-    use athanor_style::appearance::Appearance;
     use std::collections::BTreeSet;
 
     fn resolved(layout: Layout, mandatory: &[Key], user: UserState) -> Resolved {
@@ -506,6 +554,33 @@ mod tests {
         assert!(!ui.is_visible(dock.row), "the bar has no dock knob");
         assert!(ui.is_visible(dock.note));
         assert!(!ui.is_visible(chooser.status));
+    }
+
+    /// "Large text" at its largest (1.5, 22 px), told while the window is open.
+    #[test]
+    fn the_open_window_follows_large_text_and_cuts_nothing() {
+        let mut chooser = chooser(paths("large", Some("schema = 99\n")));
+        let mut ui = chooser.ui.take().expect("the window's widgets");
+        let large = Appearance {
+            font_size: 22.0,
+            ..Appearance::default()
+        };
+        chooser.follow()(large);
+        let told = chooser.appearance.take().expect("told");
+        chooser.follow_appearance(&mut ui, &told);
+        assert_eq!(ui.theme.font_size, large.font_size);
+        let (width, height) = ui.layout();
+        assert!(width >= 630.0 && height <= 720.0, "{width} by {height}");
+        let mut all = vec![Ui::ROOT];
+        while let Some(id) = all.pop() {
+            let widget = ui.widget(id);
+            all.extend(&widget.children);
+            if ui.is_visible(id) {
+                let rect = widget.rect;
+                assert!(rect.x + rect.w <= width + 0.5, "cut at the side");
+                assert!(rect.y + rect.h <= height + 0.5, "cut at the bottom");
+            }
+        }
     }
 
     #[test]
