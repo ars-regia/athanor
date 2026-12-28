@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use athanor_apps::entries::{self, Apps, State};
 use athanor_apps::favorites::Store;
+use athanor_apps::model::Entry;
 use athanor_apps::sal::{self as row, Icons, Press, Row};
 use athanor_bar::control_center::{NAME, PATH};
 use athanor_bar::i18n::{self, tr};
@@ -509,10 +510,7 @@ impl Bar {
                 );
                 for button in ui.widget(group).children.clone() {
                     if let Some((entry, _)) = row.entry(button) {
-                        ui.set_key(
-                            button,
-                            app_key(&entry.app_id, entry.windows.first().map(|window| window.id)),
-                        );
+                        ui.set_key(button, app_key(entry));
                     }
                 }
                 out.row = Some(row);
@@ -1471,15 +1469,23 @@ pub(crate) fn open_page(
     Some(ui)
 }
 
-/// What a running application's button stands for: its app_id, and for windows without one,
-/// each an application of its own, the first window.
-fn app_key<W>(app_id: &str, first_window: Option<W>) -> (&'static str, &str, Option<W>) {
-    ("app", app_id, first_window.filter(|_| app_id.is_empty()))
+/// What a running application's button stands for: its desktop id, else its app_id, and for
+/// windows without one, each an application of its own, the first window. Pinning changes the
+/// `app_id` of an entry, and `model::entries` pairs ids ignoring ASCII case.
+fn app_key<K: Copy>(entry: &Entry<K>) -> (&'static str, String, Option<K>) {
+    let name = entry.desktop_id.as_deref().unwrap_or(&entry.app_id);
+    let first = entry.windows.first().map(|window| window.id);
+    (
+        "app",
+        name.to_ascii_lowercase(),
+        first.filter(|_| entry.app_id.is_empty()),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use athanor_apps::model::{self, AppIndex, Open as Window};
     use athanor_sal::{Kind, PointerButton, Theme};
 
     /// A popover reopened in the turn that announced on it, as the battery's is when a failure
@@ -1633,10 +1639,53 @@ mod tests {
         );
     }
 
+    fn window(id: u32, app_id: &str) -> Window<u32> {
+        Window {
+            id,
+            app_id: app_id.into(),
+            title: String::new(),
+            activated: false,
+            minimized: false,
+        }
+    }
+
+    /// The keys of the row's buttons, `installed` being the one desktop entry.
+    fn keys(
+        installed: &str,
+        favorites: &[&str],
+        windows: &[Window<u32>],
+    ) -> Vec<(&'static str, String, Option<u32>)> {
+        let index = AppIndex::new([(installed.to_owned(), None, true)]);
+        let favorites: Vec<String> = favorites.iter().map(|&id| id.to_owned()).collect();
+        let entries = model::entries(&favorites, windows, &index);
+        entries.iter().map(app_key).collect()
+    }
+
     /// Windows without an app_id are applications of their own: one is not the other's button.
     #[test]
     fn windows_without_an_app_id_are_told_apart() {
-        assert_ne!(app_key("", Some(1)), app_key("", Some(2)));
-        assert_eq!(app_key("foot", Some(1)), app_key("foot", Some(2)));
+        let unnamed = keys("foot.desktop", &[], &[window(1, ""), window(2, "")]);
+        assert_ne!(unnamed[0], unnamed[1]);
+        assert_eq!(
+            keys("foot.desktop", &[], &[window(1, "foot")]),
+            keys("foot.desktop", &[], &[window(2, "foot")])
+        );
+    }
+
+    /// Pinned, an entry is named after its desktop file; not pinned, after its window: the button
+    /// is the same, also when the two differ in case.
+    #[test]
+    fn an_entry_pinned_or_not_is_the_same_button() {
+        let windows = [window(1, "Code")];
+        for installed in ["code.desktop", "Code.desktop"] {
+            let unpinned = keys(installed, &[], &windows);
+            for favorite in ["code.desktop", "Code.desktop"] {
+                assert_eq!(
+                    keys(installed, &[favorite], &windows),
+                    unpinned,
+                    "{favorite}, {installed} installed"
+                );
+            }
+        }
     }
 }
