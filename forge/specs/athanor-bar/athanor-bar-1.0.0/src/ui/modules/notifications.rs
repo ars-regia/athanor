@@ -11,7 +11,7 @@
 //! kept its windows mapped.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::num::NonZeroU32;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
@@ -148,6 +148,8 @@ struct Service {
     /// The new text of the popups replaced on screen, to announce: the card keeps its node, so
     /// a screen reader would not read it again.
     replaced: RefCell<Vec<(u32, String)>>,
+    /// The popups that have a card, which a screen reader read as it appeared.
+    drawn: RefCell<HashSet<u32>>,
     /// The `Close` calls under way, and whether the daemon has said `Closed` since.
     closing: RefCell<Vec<(u32, Rc<Cell<bool>>)>>,
     early: RefCell<VecDeque<(String, glib::Variant)>>,
@@ -225,6 +227,7 @@ impl Service {
                 unread: Cell::default(),
                 list_open: Cell::default(),
                 replaced: RefCell::default(),
+                drawn: RefCell::default(),
                 closing: RefCell::default(),
                 early: RefCell::new(VecDeque::new()),
                 held: RefCell::new(Held::default()),
@@ -469,7 +472,9 @@ impl Service {
 
     fn arrived(&self, notice: Notice) {
         let id = notice.id;
-        let changed = self.popups.borrow().visible().contains(&id)
+        let visible = self.popups.borrow().visible();
+        self.drawn.borrow_mut().retain(|id| visible.contains(id));
+        let changed = self.drawn.borrow().contains(&id)
             && self
                 .held
                 .borrow()
@@ -1444,6 +1449,7 @@ impl Notifications {
             };
             card(&mut ui, Ui::ROOT, notice, Place::Popup, paint, &mut acts);
         }
+        self.service.drawn.borrow_mut().extend(ids);
         let mut read = Vec::new();
         self.service.replaced.borrow_mut().retain(|(id, text)| {
             let here = ids.contains(id);
@@ -2054,6 +2060,12 @@ mod tests {
                 assert_eq!(read("40%"), None, "the same text");
                 assert_eq!(read("41%").as_deref(), Some("A message\n41%"));
                 assert_eq!(read("41%"), None, "once");
+
+                // Replaced before its popup was drawn, it is read as the popup appears.
+                service.popups.borrow_mut().clear();
+                service.arrived(shown("42%"));
+                assert_eq!(read("43%"), None, "a popup not drawn yet");
+                assert_eq!(read("44%").as_deref(), Some("A message\n44%"));
             });
         });
     }
