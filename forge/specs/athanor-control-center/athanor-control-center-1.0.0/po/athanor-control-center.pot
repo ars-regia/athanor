@@ -39,19 +39,19 @@ msgstr ""
 msgid "Fully charged"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/labels.rs:42 src/panel.rs:209
+#: ../../../../system/athanor-controls/src/labels.rs:42 src/panel.rs:211
 msgid "Power saver"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/labels.rs:43 src/panel.rs:210
+#: ../../../../system/athanor-controls/src/labels.rs:43 src/panel.rs:212
 msgid "Performance"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/labels.rs:44 src/panel.rs:211
+#: ../../../../system/athanor-controls/src/labels.rs:44 src/panel.rs:213
 msgid "Balanced"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:180 src/panel.rs:466
+#: ../../../../system/athanor-controls/src/sal/audio.rs:180 src/panel.rs:492
 msgid "Mute output"
 msgstr ""
 
@@ -59,7 +59,7 @@ msgstr ""
 msgid "Output"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:180 src/panel.rs:465
+#: ../../../../system/athanor-controls/src/sal/audio.rs:180 src/panel.rs:491
 msgid "Output volume"
 msgstr ""
 
@@ -67,11 +67,11 @@ msgstr ""
 msgid "Input"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:181 src/panel.rs:473
+#: ../../../../system/athanor-controls/src/sal/audio.rs:181 src/panel.rs:499
 msgid "Input volume"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:181 src/panel.rs:474
+#: ../../../../system/athanor-controls/src/sal/audio.rs:181 src/panel.rs:500
 msgid "Mute microphone"
 msgstr ""
 
@@ -124,7 +124,7 @@ msgstr ""
 msgid "Battery health"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:169 src/panel.rs:86
+#: ../../../../system/athanor-controls/src/sal/battery.rs:169 src/panel.rs:88
 msgid "Power mode"
 msgstr ""
 
@@ -183,8 +183,8 @@ msgstr ""
 msgid "Pair"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:457 src/panel.rs:82
-#: src/panel.rs:193
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:457 src/panel.rs:84
+#: src/panel.rs:195
 msgid "Bluetooth"
 msgstr ""
 
@@ -213,11 +213,11 @@ msgstr ""
 msgid "{network}, secured"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:248 src/panel.rs:192
+#: ../../../../system/athanor-controls/src/sal/network.rs:248 src/panel.rs:194
 msgid "Network"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:254 src/panel.rs:81
+#: ../../../../system/athanor-controls/src/sal/network.rs:254 src/panel.rs:83
 msgid "Wi-Fi"
 msgstr ""
 
@@ -232,7 +232,7 @@ msgstr ""
 msgid "No networks found"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:275 src/panel.rs:83
+#: ../../../../system/athanor-controls/src/sal/network.rs:275 src/panel.rs:85
 msgid "Airplane mode"
 msgstr ""
 
@@ -244,7 +244,7 @@ msgstr ""
 msgid "Wired: not connected"
 msgstr ""
 
-#: src/center.rs:124 src/center.rs:329 src/center.rs:338
+#: src/center.rs:124 src/center.rs:340 src/center.rs:349
 msgid "Control center"
 msgstr ""
 
@@ -264,62 +264,62 @@ msgstr ""
 msgid "Media player"
 msgstr ""
 
-#: src/panel.rs:84
+#: src/panel.rs:86
 msgid "Dark mode"
 msgstr ""
 
-#: src/panel.rs:85
+#: src/panel.rs:87
 msgid "Night light"
 msgstr ""
 
-#: src/panel.rs:184
+#: src/panel.rs:186
 msgid "On"
 msgstr ""
 
-#: src/panel.rs:186
+#: src/panel.rs:188
 msgid "Off"
 msgstr ""
 
-#: src/panel.rs:194 src/panel.rs:549
+#: src/panel.rs:196 src/panel.rs:575
 msgid "Sound"
 msgstr ""
 
-#: src/panel.rs:195
+#: src/panel.rs:197
 msgid "Power"
 msgstr ""
 
-#: src/panel.rs:449 src/panel.rs:549
+#: src/panel.rs:475 src/panel.rs:575
 #, rust-format
 msgid "Open the {name} page"
 msgstr ""
 
-#: src/panel.rs:477
+#: src/panel.rs:503
 msgid "Brightness"
 msgstr ""
 
-#: src/panel.rs:495 src/settings.rs:40
+#: src/panel.rs:521 src/settings.rs:40
 msgid "Settings"
 msgstr ""
 
-#: src/panel.rs:573
+#: src/panel.rs:599
 msgid "Back"
 msgstr ""
 
-#: src/panel.rs:583
+#: src/panel.rs:609
 #, rust-format
 msgid "The {name} page is not available yet."
 msgstr ""
 
-#: src/panel.rs:714
+#: src/panel.rs:745
 msgid "Connecting"
 msgstr ""
 
-#: src/panel.rs:795
+#: src/panel.rs:826
 #, rust-format
 msgid "{percent}%"
 msgstr ""
 
-#: src/panel.rs:797
+#: src/panel.rs:828
 #, rust-format
 msgid "Battery {level}"
 msgstr ""
