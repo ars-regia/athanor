@@ -396,8 +396,13 @@ impl Settings {
     fn refill_nav(&mut self, ui: &mut Ui) {
         let query = ui.field_text(self.search).unwrap_or_default();
         self.fill_nav(ui, &query);
+        let focus = ui.focus();
         if let Some(row) = self.current_row() {
             let _changed = ui.select_row(row);
+        }
+        // `select_row` takes a focus in the list to the selected row; the user's row keeps it.
+        if ui.focus() != focus {
+            ui.set_focus(focus);
         }
     }
 
@@ -1008,6 +1013,40 @@ mod tests {
             rows(&settings).is_empty(),
             "the search's hits follow the pages present"
         );
+    }
+
+    #[test]
+    fn the_sidebar_keeps_the_focus_when_it_is_filled_again() {
+        let (mut settings, present) = with_late_mouse(Target::Page("about"), false);
+        let mut ui = settings.ui.take().expect("not started");
+        settings.follow_presence(&mut ui);
+        ui.layout();
+        let focused = |settings: &Settings, ui: &Ui| {
+            ui.focus()
+                .and_then(|row| settings.nav_rows.iter().find(|(id, _)| *id == row))
+                .map(|(_, target)| *target)
+        };
+        let row = settings
+            .nav_rows
+            .iter()
+            .find(|(_, to)| *to == Target::Page("region"))
+            .map(|(row, _)| *row)
+            .expect("the Region row");
+        ui.set_focus(Some(row));
+
+        settings.follow()(Appearance {
+            font_size: 22.0,
+            ..Appearance::default()
+        });
+        settings.follow_appearance(&mut ui);
+        assert_eq!(focused(&settings, &ui), Some(Target::Page("region")));
+
+        // Mouse joins above Region, which moves down one row.
+        present.set(true);
+        settings.follow_presence(&mut ui);
+        ui.layout();
+        assert!(rows(&settings).contains(&Target::Page("mouse")));
+        assert_eq!(focused(&settings, &ui), Some(Target::Page("region")));
     }
 
     /// Settings with Mouse replaced by a [`Late`] page present while the returned flag is set.
