@@ -1168,13 +1168,17 @@ impl State {
     }
 
     /// Ends the keyboard's grab, closing the popups it is of. Popups that hold the pointer alone
-    /// stay open.
+    /// stay open. The keyboard leaves a popup before it closes: a client told of the close first
+    /// takes the keyboard to be back at the popup's parent, and shows the focus there.
     pub(crate) fn end_keyboard_grab(&mut self, keyboard: &KeyboardHandle<Self>) {
-        if keyboard.with_grab(|_, grab| grab.is::<PopupKeyboardGrab<State>>()) == Some(true) {
-            self.close_grabbed_popups();
-        }
+        let popups =
+            keyboard.with_grab(|_, grab| grab.is::<PopupKeyboardGrab<State>>()) == Some(true);
         if keyboard.is_grabbed() {
             keyboard.unset_grab(self);
+        }
+        if popups {
+            self.set_keyboard_focus(None);
+            self.close_grabbed_popups();
         }
     }
 

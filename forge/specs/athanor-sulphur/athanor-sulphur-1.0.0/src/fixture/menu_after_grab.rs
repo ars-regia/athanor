@@ -193,6 +193,42 @@ fn menu(
     }
 }
 
+/// The menu the keyboard is to be `taken` from, with its client and its root. At Super+Escape it
+/// is of an exclusive surface, the only one that loses the keyboard there.
+fn menu_to_lose(run: &mut Running, taken: Taken) -> (Local, WlSurface, Popup) {
+    if taken != Taken::Escape {
+        return window_with_menu(run);
+    }
+    let (mut client, layer, _surface) = exclusive(run);
+    let seat: wl_seat::WlSeat = client.bind(1);
+    seat.get_keyboard(&client.queue.handle(), ());
+    let root = keyboard_focus(run).expect("the exclusive surface");
+    let key = dock_key(run, &root);
+    let menu = open_popup(run, &mut client, PopupParent::Layer(&layer), Some(key));
+    (client, root, menu)
+}
+
+/// Takes the keyboard from the menu of `root`, as `taken` says.
+fn take(run: &mut Running, taken: Taken, root: &WlSurface) {
+    match taken {
+        Taken::Escape => {
+            chord(&mut run.state, &ESCAPE_CHORD);
+            assert!(run.state.lock.is_none(), "no lock follows");
+        }
+        Taken::Lock => lock_and_unlock(run),
+        Taken::Minimised => {
+            let window = run.state.window_for(root).expect("the first window");
+            assert!(run.state.minimise(&window), "minimised");
+        }
+        Taken::Exclusive => {
+            let (mut client, layer, surface) = exclusive(run);
+            layer.destroy();
+            surface.destroy();
+            client.roundtrip(run);
+        }
+    }
+}
+
 /// The menu `kind` open in one client, the keyboard `taken` from it, then a menu of another
 /// client's window opened with a key: the error the second client ends with.
 fn second_menu(taken: Taken, kind: First) -> Option<String> {
@@ -214,17 +250,7 @@ fn second_menu(taken: Taken, kind: First) -> Option<String> {
     let window = second.another(&mut run, "second");
     let server = second.server_window(&run, &window.surface);
 
-    // At Super+Escape the first menu is of an exclusive surface, the only one it leaves.
-    let (mut first, root, first_menu) = if taken == Taken::Escape {
-        let (mut client, layer, _surface) = exclusive(&mut run);
-        let root = keyboard_focus(&run).expect("the exclusive surface");
-        let key = dock_key(&mut run, &root);
-        let parent = PopupParent::Layer(&layer);
-        let menu = open_popup(&mut run, &mut client, parent, Some(key));
-        (client, root, menu)
-    } else {
-        window_with_menu(&mut run)
-    };
+    let (mut first, root, first_menu) = menu_to_lose(&mut run, taken);
     if kind == First::Nested {
         let outer = keyboard_focus(&run);
         let key = dock_key(&mut run, &root);
@@ -240,23 +266,7 @@ fn second_menu(taken: Taken, kind: First) -> Option<String> {
         "{taken:?}: the first menu has the keyboard"
     );
 
-    match taken {
-        Taken::Escape => {
-            chord(&mut run.state, &ESCAPE_CHORD);
-            assert!(run.state.lock.is_none(), "no lock follows");
-        }
-        Taken::Lock => lock_and_unlock(&mut run),
-        Taken::Minimised => {
-            let window = run.state.window_for(&root).expect("the first window");
-            assert!(run.state.minimise(&window), "minimised");
-        }
-        Taken::Exclusive => {
-            let (mut client, layer, surface) = exclusive(&mut run);
-            layer.destroy();
-            surface.destroy();
-            client.roundtrip(&mut run);
-        }
-    }
+    take(&mut run, taken, &root);
     assert!(!menu_has_keyboard(&run), "{taken:?}: the keyboard is taken");
     // The client reads what it was sent meanwhile, and keeps its menu.
     first.roundtrip(&mut run);
@@ -322,6 +332,33 @@ fn a_menu_opens_after_one_over_an_input_method_lost_the_keyboard() {
 #[test]
 fn a_menu_opens_after_a_minimised_window_left_another_open() {
     assert_eq!(second_menu(Taken::Minimised, First::Open), None);
+}
+
+/// The keyboard leaves a menu before the menu is told to close. A client that hands the keyboard
+/// back to its window as its menu closes, as Sal does, would else show the focus there with the
+/// keyboard elsewhere: the menu's `leave` would come for a surface that is gone.
+#[test]
+fn the_keyboard_leaves_a_menu_before_it_closes() {
+    let mut late = Vec::new();
+    for taken in Taken::ALL {
+        let mut run = Running::start(None);
+        let (mut client, root, (popup, _, surface)) = menu_to_lose(&mut run, taken);
+        client.client.menu_log.clear();
+
+        take(&mut run, taken, &root);
+
+        client.roundtrip(&mut run);
+        let log = std::mem::take(&mut client.client.menu_log);
+        let at = |event| log.iter().position(|seen| *seen == event);
+        let left = at(("leave", surface.id().protocol_id()));
+        let done = at(("done", popup.id().protocol_id()));
+        assert!(left.is_some() && done.is_some(), "{taken:?}: {log:?}");
+        if left > done {
+            late.push((taken, log));
+        }
+        run.stop();
+    }
+    assert!(late.is_empty(), "{late:?}");
 }
 
 /// The first menu was a bar's, which holds the pointer alone, when the session locked.
@@ -610,6 +647,31 @@ fn menu_after(started: Started) -> Option<String> {
     let error = menu(&mut run, &mut second, &window.xdg, key);
     run.stop();
     error.map(|error| error.to_string())
+}
+
+/// A drag, a move or a resize from the press that opened a menu gives the keyboard back to the
+/// menu's window, after the menu is told to close.
+#[test]
+fn a_drag_move_or_resize_gives_the_menus_window_the_keyboard() {
+    for started in Started::ALL {
+        let mut run = Running::start(None);
+        let mut first = Pressed::new(&mut run);
+        let seat = first.client.seat.clone().expect("a seat");
+        seat.get_keyboard(&first.client.queue.handle(), ());
+        first.client.roundtrip(&mut run);
+        let (surface, _) = first.client.window.clone().expect("a window");
+        let (popup, _, _) = first.menu.clone().expect("a menu");
+
+        first.start(&mut run, started, first.serial, &surface);
+
+        let log = &first.client.client.menu_log;
+        let done = ("done", popup.id().protocol_id());
+        assert!(log.contains(&done), "{started:?}: {log:?}");
+        let entered = ("enter", surface.id().protocol_id());
+        assert_eq!(log.last(), Some(&entered), "{started:?}: {log:?}");
+        assert_eq!(keyboard_focus(&run).as_ref(), Some(&first.root));
+        run.stop();
+    }
 }
 
 /// The press that opened the first menu dragged something.

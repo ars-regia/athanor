@@ -683,6 +683,15 @@ impl State {
     /// `dismiss_popups` for the popups whose root is the surface `root`.
     pub(crate) fn dismiss_popups_of(&mut self, root: &WlSurface) {
         let root = root.clone();
+        // Before the popups close, as in `end_keyboard_grab`.
+        if let Some(keyboard) = self.seat.get_keyboard() {
+            let rooted =
+                keyboard.with_grab(|_, grab| grab.start_data().focus.as_ref() == Some(&root));
+            if rooted == Some(true) {
+                keyboard.unset_grab(self);
+                self.set_keyboard_focus(None);
+            }
+        }
         for (popup, _) in PopupManager::popups_for_surface(&root) {
             if let Err(error) = PopupManager::dismiss_popup(&root, &popup) {
                 tracing::warn!(?error, "a popup could not be dismissed");
@@ -695,14 +704,6 @@ impl State {
             .and_then(|grab| grab.keyboard_grab_start_data().focus.as_ref());
         if grabbed == Some(&root) {
             self.close_grabbed_popups();
-        }
-        if let Some(keyboard) = self.seat.get_keyboard() {
-            let rooted =
-                keyboard.with_grab(|_, grab| grab.start_data().focus.as_ref() == Some(&root));
-            if rooted == Some(true) {
-                keyboard.unset_grab(self);
-                self.set_keyboard_focus(None);
-            }
         }
         if let Some(pointer) = self.seat.get_pointer() {
             let rooted = pointer.with_grab(|_, grab| {
