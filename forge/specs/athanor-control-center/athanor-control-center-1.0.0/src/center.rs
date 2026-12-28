@@ -446,7 +446,11 @@ mod tests {
                 let island = ui.widget(ui.widget(Ui::ROOT).children[0]).rect;
                 for id in tests::shown(&ui).into_iter().skip(1) {
                     let rect = ui.widget(id).rect;
-                    if rect.x + 0.5 < island.x || rect.x + rect.w > island.x + island.w + 0.5 {
+                    if rect.x + 0.5 < island.x
+                        || rect.x + rect.w > island.x + island.w + 0.5
+                        || rect.y + 0.5 < island.y
+                        || rect.y + rect.h > island.y + island.h + 0.5
+                    {
                         failures.push(format!("{page:?}: {:?} is cut", tests::text(&ui, id)));
                     }
                 }
