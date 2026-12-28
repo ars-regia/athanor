@@ -769,7 +769,8 @@ fn add_entries(ui: &mut Ui, menu: WidgetId, entries: &[Entry], acts: &mut Vec<(W
             acts.push((widget, item.id));
             widget
         };
-        ui.set_key(widget, item.id);
+        // With the label: some applications give ids by position.
+        ui.set_key(widget, (item.id, &item.label));
         if !item.enabled {
             ui.set_sensitive(widget, false);
         }
@@ -1057,6 +1058,47 @@ mod tests {
         let submenu = ui.widget(menu).children.last().copied().unwrap_or(Ui::ROOT);
         assert!(
             matches!(&ui.widget(submenu).kind, Kind::MenuEntry { label, mark: Mark::Submenu(_), .. } if label == "More")
+        );
+    }
+
+    /// Applications give ids by position: a press held on an entry never ends on the one that
+    /// took its id, and the focus does not pass to it.
+    #[test]
+    fn a_press_never_ends_on_the_entry_that_took_its_id() {
+        let menu = |label: &str| {
+            let layout = Layout {
+                revision: 1,
+                entries: vec![Entry::Item(row(1, label, Toggle::None))],
+                submenus: Vec::new(),
+            };
+            let (mut ui, acts) = build(Theme::default(), false, true, "Test item", &layout);
+            ui.set_key(Ui::ROOT, "Test item");
+            ui.layout();
+            (ui, acts[0].0)
+        };
+        let centre = |ui: &Ui, id| {
+            let r = ui.widget(id).rect;
+            (r.x + r.w / 2.0, r.y + r.h / 2.0)
+        };
+        let (mut before, old) = menu("Mute");
+        before.set_focus(Some(old));
+        let (x, y) = centre(&before, old);
+        before.pointer_press(x, y, athanor_sal::PointerButton::Primary);
+        let (mut after, new) = menu("Quit");
+        after.carry(&before);
+        let (x, y) = centre(&after, new);
+        let released = after.pointer_release(x, y, athanor_sal::PointerButton::Primary);
+        assert_eq!(released, None);
+        assert_eq!(after.focus(), None);
+        // Not stuck: the keys reach a row again, and Escape still closes the menu.
+        for key in [athanor_sal::Key::Down, athanor_sal::Key::Tab] {
+            after.set_focus(None);
+            after.key(key);
+            assert_eq!(after.focus(), Some(new));
+        }
+        assert_eq!(
+            after.key(athanor_sal::Key::Escape),
+            Some(athanor_sal::Event::Escape)
         );
     }
 }
