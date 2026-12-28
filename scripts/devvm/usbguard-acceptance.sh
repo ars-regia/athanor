@@ -37,6 +37,11 @@
 #   ipc        15: as the wheel user over SSH, `usbguard allow-device` (recorded, D-3)
 #   lockedinput a QEMU usb-kbd and usb-hub are allowed when added to the unlocked session, and
 #              stay blocked when added while it is locked
+#   lockedreplug a usb-kbd and the usb-hub it is on, allowed before the lock, are allowed again
+#              each time they come back while it is locked, by no rule; a mouse on that hub and
+#              a hub without a keyboard, allowed before the lock, stay blocked when they come
+#              back, and so do another keyboard, on the port of the first one too, and the first
+#              one on another port, or once root blocks it where it is
 #   hub        10: the permanent rule behind a QEMU usb-hub (recorded)
 #   exposure   13, S6 (f): the measured exposure of usbguard-dbus.service, printed as MEASURED
 #              and failed above the 2.0 target; CapBnd zero and NoNewPrivs 1. The drop-in holds
@@ -63,7 +68,7 @@ source "$HERE/acceptance/lib.sh"
 source "$HERE/a11y-bus.sh"
 
 SHOTS=$ROOT/.scratch/usbguard-acceptance
-STAGES=(image s6a policy blocked once always noclass locked ipc lockedinput hub exposure health reboot health other)
+STAGES=(image s6a policy blocked once always noclass locked ipc lockedinput lockedreplug hub exposure health reboot health other)
 # The target of criterion 13 (doc_disks.md DK20 D (3)), in tenths, as systemd-analyze's
 # --threshold takes it. Not yet the ceiling: that is the exposure S6 (f) measures plus 0.3,
 # recorded after the VM run, when the drop-in is pruned.
@@ -124,7 +129,8 @@ hmp() {
     ! grep -q 'Error' <<< "$out" || fail "QEMU refused '$1': $out"
     printf '%s\n' "$out"
 }
-attached() { monitor 'info usb' | grep -q "ID: $1\$"; }
+# QEMU's monitor ends every line with CRLF, so the line's end is found with the CR removed.
+attached() { monitor 'info usb' | tr -d '\r' | grep -q "ID: $1\$"; }
 detached() { ! attached "$1"; }
 
 # plug SERIAL PORT: attaches a stick of serial SERIAL at PORT (4.1 is port 1 of a hub on 4).
@@ -415,8 +421,9 @@ stage_ipc() {
     pass "ipc"
 }
 
+inserted_policy_applies() { [[ $(guest_ssh sudo usbguard get-parameter InsertedDevicePolicy) == apply-policy ]]; }
 inserted_policy_blocks() { [[ $(guest_ssh sudo usbguard get-parameter InsertedDevicePolicy) == block ]]; }
-# add_input DEVICE SERIAL PORT: attaches a QEMU usb-kbd or usb-hub; ADDED is its QEMU id.
+# add_input DEVICE SERIAL PORT: attaches a QEMU usb-kbd, usb-mouse or usb-hub; ADDED is its QEMU id.
 add_input() {
     PLUGS=$((PLUGS + 1))
     ADDED=usbacc$PLUGS
@@ -463,6 +470,112 @@ stage_lockedinput() {
     type_keys "$USER_NAME" @enter
     wait_until 15 unlocked || fail "still locked 15 s after the password"
     pass "lockedinput"
+}
+# The daemon lists no device of serial SERIAL: the guest has seen it leave.
+gone() {
+    local list
+    list=$(guest_ssh sudo usbguard list-devices) && ! grep -qF "serial \"$1\"" <<< "$list"
+}
+# comes_back SERIAL WHEN: allowed again, and still so once usbguard has applied its own policy.
+comes_back() {
+    wait_until 20 allowed "$1" || fail "$2, $1 is not allowed: $(device_line "$1")"
+    sleep 5
+    allowed "$1" || fail "$2, $1 did not stay allowed: $(device_line "$1")"
+}
+policy_service() { guest_ssh systemctl show -p MainPID --value athanor-usbguard-policy.service; }
+stage_lockedreplug() {
+    local hub kbd mouse empty other before turn serial id service
+    [[ -n $SESSION ]] || fail "no graphical session"
+    unlocked || fail "the session is locked before the stage"
+    for serial in "$SERIAL" "$SERIAL_LOCKED"; do
+        if [[ -n ${AT[$serial]:-} ]]; then unplug "$serial"; fi
+    done
+    wait_until 15 inserted_policy_applies || fail "InsertedDevicePolicy of the unlocked session is not apply-policy"
+    before=$(rules)
+    service=$(policy_service)
+    [[ $service -gt 0 ]] || fail "athanor-usbguard-policy.service does not run"
+    add_input usb-hub "${SERIAL}H7" 4
+    hub=$ADDED
+    wait_until 20 allowed "${SERIAL}H7" || fail "added unlocked, the hub is not allowed: $(device_line "${SERIAL}H7")"
+    add_input usb-kbd "${SERIAL}K7" 4.1
+    kbd=$ADDED
+    wait_until 20 allowed "${SERIAL}K7" || fail "added unlocked, the keyboard is not allowed: $(device_line "${SERIAL}K7")"
+    add_input usb-mouse "${SERIAL}M7" 4.4
+    mouse=$ADDED
+    add_input usb-hub "${SERIAL}H8" 3
+    empty=$ADDED
+    for serial in "${SERIAL}M7" "${SERIAL}H8"; do
+        wait_until 20 allowed "$serial" || fail "added unlocked, $serial is not allowed: $(device_line "$serial")"
+    done
+    evidence "before the lock: $(device_line "${SERIAL}K7")"
+    guest_ssh loginctl lock-session "$SESSION"
+    wait_until 15 locked || fail "no lock 15 s after loginctl lock-session"
+    wait_until 15 inserted_policy_blocks || fail "InsertedDevicePolicy is not block 15 s after the lock"
+    sleep 10 # the service lists the keyboards after it sets block, in 5 s at most
+
+    for turn in 1 2; do
+        unplug_id "$kbd"
+        wait_until 20 gone "${SERIAL}K7" || fail "unplugged, the keyboard is still listed: $(device_line "${SERIAL}K7")"
+        add_input usb-kbd "${SERIAL}K7" 4.1
+        kbd=$ADDED
+        comes_back "${SERIAL}K7" "back while locked, time $turn"
+    done
+    for id in "$kbd" "$mouse" "$hub" "$empty"; do unplug_id "$id"; done
+    for serial in "${SERIAL}K7" "${SERIAL}M7" "${SERIAL}H7" "${SERIAL}H8"; do
+        wait_until 20 gone "$serial" || fail "unplugged, $serial is still listed: $(device_line "$serial")"
+    done
+    add_input usb-hub "${SERIAL}H7" 4
+    hub=$ADDED
+    comes_back "${SERIAL}H7" "back while locked"
+    add_input usb-kbd "${SERIAL}K7" 4.1
+    kbd=$ADDED
+    comes_back "${SERIAL}K7" "back on its hub"
+    evidence "after the hub: $(device_line "${SERIAL}K7")"
+    add_input usb-kbd "${SERIAL}K8" 4.2
+    other=$ADDED
+    wait_until 20 blocked "${SERIAL}K8" || fail "another keyboard on the hub is not blocked: $(device_line "${SERIAL}K8")"
+    add_input usb-mouse "${SERIAL}M7" 4.4
+    mouse=$ADDED
+    add_input usb-hub "${SERIAL}H8" 3
+    empty=$ADDED
+    for serial in "${SERIAL}M7" "${SERIAL}H8"; do
+        wait_until 20 blocked "$serial" || fail "back while locked, $serial is not blocked: $(device_line "$serial")"
+    done
+    id=$(device_id "${SERIAL}K7")
+    guest_ssh sudo usbguard block-device "$id"
+    sleep 10
+    for serial in "${SERIAL}K7" "${SERIAL}K8" "${SERIAL}M7" "${SERIAL}H8"; do
+        blocked "$serial" || fail "$serial did not stay blocked: $(device_line "$serial")"
+    done
+    for id in "$kbd" "$other"; do unplug_id "$id"; done
+    wait_until 20 gone "${SERIAL}K7" || fail "unplugged, the keyboard is still listed: $(device_line "${SERIAL}K7")"
+    add_input usb-kbd "${SERIAL}K7" 4.3
+    kbd=$ADDED
+    add_input usb-kbd "${SERIAL}K9" 4.1
+    other=$ADDED
+    for serial in "${SERIAL}K7" "${SERIAL}K9"; do
+        wait_until 20 blocked "$serial" || fail "with another port or serial, $serial is not blocked: $(device_line "$serial")"
+    done
+    sleep 10
+    for serial in "${SERIAL}K7" "${SERIAL}K9"; do
+        blocked "$serial" || fail "with another port or serial, $serial did not stay blocked: $(device_line "$serial")"
+    done
+    # The service still has its list: the devices above stayed blocked for what they are.
+    for id in "$kbd" "$other"; do unplug_id "$id"; done
+    wait_until 20 gone "${SERIAL}K7" || fail "unplugged, the keyboard is still listed: $(device_line "${SERIAL}K7")"
+    add_input usb-kbd "${SERIAL}K7" 4.1
+    kbd=$ADDED
+    comes_back "${SERIAL}K7" "back on its own port"
+    locked || fail "the session was unlocked during the stage"
+    [[ $(rules) == "$before" ]] || fail "the rules changed: $(rules)"
+    [[ $(policy_service) == "$service" ]] || fail "athanor-usbguard-policy.service restarted during the stage"
+
+    # The ports are left free for the next stage.
+    for id in "$kbd" "$mouse" "$hub" "$empty"; do unplug_id "$id"; done
+    type_keys "$USER_NAME" @enter
+    wait_until 15 unlocked || fail "still locked 15 s after the password"
+    wait_until 15 inserted_policy_applies || fail "InsertedDevicePolicy is not apply-policy 15 s after the unlock"
+    pass "lockedreplug"
 }
 stage_hub() {
     local hub line disk=no
@@ -675,10 +788,11 @@ stage_other() {
     pass "other: a non-wheel account's session lists devices, may ask for applyDevicePolicy and needs an administrator to append a rule"
 }
 
-# Every device the run plugged, every unit it started, every rule naming its sticks. Each step
-# runs; a failed one is reported and makes the run fail.
+# The lock, every device the run plugged, every unit it started, every rule naming its sticks.
+# Each step runs; a failed one is reported and makes the run fail.
 cleanup() {
     local rc=0 id name
+    if [[ -n ${SESSION:-} ]] && locked; then guest_ssh loginctl unlock-session "$SESSION" || rc=1; fi
     for id in "${PLUGGED[@]}"; do
         if attached "$id"; then monitor "device_del $id" > /dev/null || rc=1; fi
     done
