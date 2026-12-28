@@ -883,7 +883,9 @@ impl Module for Tray {
             return None;
         };
         let item = self.host.item(&id)?;
-        let (ui, acts) = build(cx.theme.clone(), cx.rtl, cx.top, item.name(), &layout);
+        let (mut ui, acts) = build(cx.theme.clone(), cx.rtl, cx.top, item.name(), &layout);
+        // The other program chooses the title, which `popover` keys the root by.
+        ui.set_key(Ui::ROOT, ("tray", &id));
         self.menu = Some((acts, revision));
         self.host.shown();
         Some(ui)
@@ -997,6 +999,128 @@ mod tests {
         let (mut after, new) = menu(&changed);
         after.carry(&before);
         assert_eq!(after.focus(), entry(&new, 1));
+    }
+
+    /// The item's name is the other program's, and changes while its menu is open, a progress say:
+    /// the menu drawn again is still that menu, and a press never ends on another entry.
+    #[test]
+    fn a_menu_keeps_its_place_when_its_item_is_renamed() {
+        let ran = glib::MainContext::new().with_thread_default(|| {
+            // A bus of its own: an item is known only on one.
+            let mut bus = std::process::Command::new("dbus-daemon")
+                .args(["--session", "--nofork", "--nopidfile", "--print-address"])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("dbus-daemon");
+            let mut address = String::new();
+            std::io::BufRead::read_line(
+                &mut std::io::BufReader::new(bus.stdout.take().expect("stdout")),
+                &mut address,
+            )
+            .expect("its address");
+            let connection = gio::DBusConnection::for_address_sync(
+                address.trim(),
+                gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
+                    | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
+                None,
+                gio::Cancellable::NONE,
+            )
+            .expect("a connection");
+            // Its end is not this test's failure.
+            connection.set_exit_on_close(false);
+            let wake: Wake = Rc::new(|_| {});
+            let host = Host::start(&wake);
+            host.connection.replace(Some(connection));
+            host.add(":1.5/StatusNotifierItem");
+            let id = host.known.borrow()[0].id.clone();
+            let mut tray = Tray {
+                host: host.clone(),
+                built: 0,
+                drawn: Vec::new(),
+                menu: None,
+            };
+            let theme = Theme::default();
+            let mut icons = athanor_apps::sal::Icons::new("Adwaita", theme.text);
+            let mut cx = Cx {
+                icons: &mut icons,
+                theme: &theme,
+                secondary: theme.text,
+                rtl: false,
+                top: true,
+                scale: 1,
+                connector: None,
+            };
+            // The menu as `open` draws it for `title`, and its entries in their order.
+            let mut draw = |title: &str, entries: &[(i32, &str)]| {
+                host.known.borrow_mut()[0].item = Some(Item {
+                    title: title.into(),
+                    id: "downloader".into(),
+                    status: Status::Active,
+                    icon: Default::default(),
+                    tooltip: String::new(),
+                    item_is_menu: true,
+                    menu: None,
+                });
+                {
+                    let mut menu = host.menu.borrow_mut();
+                    menu.item = Some(id.clone());
+                    menu.layout = Some(Layout {
+                        revision: 1,
+                        entries: entries
+                            .iter()
+                            .map(|&(id, label)| Entry::Item(row(id, label, Toggle::None)))
+                            .collect(),
+                        submenus: Vec::new(),
+                    });
+                    menu.revision += 1;
+                }
+                let mut ui = tray.open(&mut cx).expect("a menu");
+                ui.layout();
+                let acts = &tray.menu.as_ref().expect("its entries").0;
+                (ui, acts.iter().map(|(w, _)| *w).collect::<Vec<_>>())
+            };
+            let centre = |ui: &Ui, id| {
+                let r = ui.widget(id).rect;
+                (r.x + r.w / 2.0, r.y + r.h / 2.0)
+            };
+            let press = |ui: &mut Ui, id| {
+                let (x, y) = centre(ui, id);
+                ui.set_focus(Some(id));
+                ui.pointer_press(x, y, athanor_sal::PointerButton::Primary);
+            };
+            let release = |ui: &mut Ui, id| {
+                let (x, y) = centre(ui, id);
+                ui.pointer_release(x, y, athanor_sal::PointerButton::Primary)
+            };
+
+            let (mut ui, rows) = draw("40%", &[(1, "Pause"), (2, "Quit")]);
+            press(&mut ui, rows[0]);
+            let (mut renamed, rows) = draw("41%", &[(1, "Pause"), (2, "Quit")]);
+            renamed.carry(&ui);
+            assert_eq!(renamed.focus(), Some(rows[0]));
+            assert_eq!(
+                release(&mut renamed, rows[0]),
+                Some(Event::Clicked(rows[0]))
+            );
+
+            // Renamed and its entries changed at once: the entry that stayed keeps its place.
+            press(&mut renamed, rows[0]);
+            let (mut grown, rows) = draw("42%", &[(3, "Open"), (1, "Pause"), (2, "Quit")]);
+            grown.carry(&renamed);
+            assert_eq!(grown.focus(), Some(rows[1]));
+            let released = release(&mut grown, rows[0]);
+            assert_eq!(released, None, "not on the entry now where it was");
+
+            // And one that took the pressed entry's id gets neither the press nor the focus.
+            press(&mut grown, rows[1]);
+            let (mut taken, rows) = draw("43%", &[(1, "Quit")]);
+            taken.carry(&grown);
+            assert_eq!(release(&mut taken, rows[0]), None);
+            assert_eq!(taken.focus(), None);
+            bus.kill().expect("the bus ends");
+            bus.wait().expect("the bus ended");
+        });
+        ran.expect("the thread's context");
     }
 
     #[test]
