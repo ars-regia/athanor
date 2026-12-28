@@ -1,2 +1,3 @@
+src/i18n.rs
 src/ui/actions.rs
 src/ui/mod.rs

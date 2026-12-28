@@ -18,6 +18,14 @@
 //! 2026-11-25). An attempt the helper leaves unanswered ends after [`ATTEMPT_LIMIT`], as an end
 //! of stream (LP10).
 //!
+//! While the system bus is away, Enter starts no attempt: the card says so and the text stays,
+//! 30 s from that Enter or from a later key that changed it. At the return the session is
+//! locked, whatever happened meanwhile (LP10).
+//!
+//! The clocks show a sleep before logind's word of it, which may come late and, without the bus,
+//! does not come: they are read before each key, report and answer of the helper while the
+//! session is locked or the bus away, and once a second too while it is away (LP4, LP10).
+//!
 //! The chip switches to the seat's next layout group, and a layout the compositor names anew is
 //! announced politely; the lock restores at unlock the group active at the lock's request
 //! (LP14). Super+Alt+A, on any lock surface, opens the card's accessibility menu, and Escape
@@ -41,6 +49,7 @@ use athanor_sal::{
 use athanor_style::sal::{font, size};
 use athanor_style::variant::Variant;
 use athanor_trust_state::Badge;
+use nix::time::{clock_gettime, ClockId};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::aids::{Aid, Aids};
@@ -60,6 +69,8 @@ pub const PASSWORD: &str = "Password";
 pub const WRONG_PASSWORD: &str = "Wrong password";
 /// An attempt that ended without a verdict (LP10).
 pub const TRY_AGAIN: &str = "Authentication failed, try again";
+/// No password was judged, for want of the system bus or of the helper's consent (LP10).
+pub const UNAVAILABLE: &str = "Unlocking is not available right now";
 /// The most characters the notice shows, in pieces of at most `NOTICE_CHARS`.
 const NOTICE_MOST: usize = 160;
 const NOTICE_PIECE: usize = 40;
@@ -68,6 +79,16 @@ pub const FLOOR: Duration = Duration::from_secs(2);
 /// The most an attempt waits for the helper: a little over its unit's `TimeoutStartSec=300`,
 /// after which systemd has stopped it.
 pub const ATTEMPT_LIMIT: Duration = Duration::from_secs(310);
+/// How long a text stays in the field after the Enter that could not submit it, or after a later
+/// key that changed it (LP10).
+const KEPT: Duration = Duration::from_secs(30);
+/// How long a text that nobody submits stays in the field after the last key that changed it, or
+/// after the Enter that started an attempt (LP8).
+const TYPED: Duration = Duration::from_secs(120);
+/// How often the clocks are read for a sleep while the system bus is away.
+const LOOK: Duration = Duration::from_secs(1);
+/// The most the difference between the clocks may grow without a sleep: two reads are not one.
+const SLEEP: Duration = Duration::from_millis(100);
 
 /// Reads the user's variant, keeping its half of the last one for a key it cannot find: the
 /// two keys of `athanor_style::variant_keys` in the binary, a fake in the tests.
@@ -165,6 +186,55 @@ impl Default for Clock {
     fn default() -> Self {
         Clock::new()
     }
+}
+
+/// How long the machine has been asleep since it started, as a least and a most: one clock is
+/// read between two reads of the other, and the time between those two is the error.
+type Asleep = Box<dyn Fn() -> Option<(Duration, Duration)>>;
+
+/// The sleeps the clocks show, which logind may announce late or not at all (LP4, LP10).
+struct Sleeps {
+    read: Asleep,
+    /// The most the machine had slept when last asked; `None` when the clocks could not be read.
+    since: Option<Duration>,
+}
+
+impl Sleeps {
+    /// The sleeps `read` shows from now on.
+    fn over(read: Asleep) -> Sleeps {
+        let since = read().map(|(_, most)| most);
+        Sleeps { read, since }
+    }
+
+    /// Counts from now on.
+    fn restart(&mut self) {
+        self.since = (self.read)().map(|(_, most)| most);
+    }
+
+    /// Whether the machine slept since the last count, which starts again then. Clocks that
+    /// cannot be read count as a sleep: the text typed is not kept on a guess.
+    fn slept(&mut self) -> bool {
+        let now = (self.read)();
+        let slept = match (now, self.since) {
+            (Some((least, _)), Some(since)) => least.saturating_sub(since) > SLEEP,
+            _ => true,
+        };
+        let most = now.map(|(_, most)| most);
+        self.since = match self.since {
+            Some(since) if !slept => most.map(|most| most.min(since)),
+            _ => most,
+        };
+        slept
+    }
+}
+
+/// `CLOCK_BOOTTIME`, which counts the sleeps, less `CLOCK_MONOTONIC`, which does not.
+fn asleep() -> Option<(Duration, Duration)> {
+    let read = |clock| clock_gettime(clock).ok().map(Duration::from);
+    let before = read(ClockId::CLOCK_MONOTONIC)?;
+    let boot = read(ClockId::CLOCK_BOOTTIME)?;
+    let after = read(ClockId::CLOCK_MONOTONIC)?;
+    Some((boot.saturating_sub(after), boot.saturating_sub(before)))
 }
 
 /// The widgets of a lock surface in `face`'s look: the top line, the time in the display step
@@ -299,6 +369,21 @@ pub struct Screen<S> {
     /// Whether readiness was decided, at the first inhibitor logind gave: `READY=1` sent, or
     /// withheld for a compositor that offers no session lock (doc_session.md, SN4).
     readiness: Option<bool>,
+    /// The sleeps since the lock started, or since the last one logind announced ended.
+    sleeps: Sleeps,
+    /// When the clocks are read next for a sleep, while the system bus is away.
+    look: Option<Instant>,
+    /// When Enter was last pressed on a text.
+    entered: Instant,
+    /// When the text leaves the field.
+    kept: Option<Instant>,
+    /// Enter could not submit the text in the field, which then has [`KEPT`] and not [`TYPED`].
+    refused: bool,
+    /// The attempt that ended without a verdict, until the logind thread says whether the bus
+    /// went: the end of the helper can be seen before the loss that caused it.
+    unjudged: Option<u32>,
+    /// The run is ending: no event acts any more.
+    failed: bool,
 }
 
 impl<S: Copy + Eq> Screen<S> {
@@ -346,6 +431,13 @@ impl<S: Copy + Eq> Screen<S> {
             notice: String::new(),
             refused_logged: false,
             readiness: None,
+            sleeps: Sleeps::over(Box::new(asleep)),
+            look: None,
+            entered: Instant::now(),
+            kept: None,
+            refused: false,
+            unjudged: None,
+            failed: false,
         }
     }
 
@@ -356,6 +448,10 @@ impl<S: Copy + Eq> Screen<S> {
 
     /// A report of the logind thread.
     pub fn report<C: Compositor<Surface = S>>(&mut self, shell: &mut C, report: Report) {
+        if self.failed {
+            return;
+        }
+        self.expire(shell, Instant::now());
         match report {
             Report::Ready {
                 locked_hint,
@@ -371,13 +467,27 @@ impl<S: Copy + Eq> Screen<S> {
                     self.handle(shell, Event::Group(group));
                 }
             }
-            Report::Ready { .. } => shell.fail("logind: a second Ready".into()),
+            Report::Ready {
+                preparing_for_sleep,
+                ..
+            } if self.is_away() => self.bus_back(shell, preparing_for_sleep),
+            Report::Ready { .. } => self.fail(shell, "logind: a second Ready".into()),
             Report::Inhibiting => self.inhibiting(shell),
             Report::InhibitorRefused => {
                 self.handle(shell, Event::InhibitorRefused);
                 self.inhibiting(shell);
             }
-            Report::Event(event) => self.handle(shell, event),
+            Report::Event(Event::BusLost) => self.bus_lost(shell),
+            // Before the machine starts there is no lock to keep.
+            Report::Event(Event::Fatal(fatal)) if self.machine.is_none() => {
+                self.fail(shell, format!("logind: {fatal:?}"));
+            }
+            Report::Event(event) => {
+                if event == Event::PrepareForSleep(false) {
+                    self.sleeps.restart();
+                }
+                self.handle(shell, event);
+            }
             Report::PowerRefused(power) => self.show_notice(shell, &card::refused(power)),
             Report::Seal(badge) => {
                 self.badge = badge;
@@ -399,10 +509,91 @@ impl<S: Copy + Eq> Screen<S> {
             }
             Report::Probe(number) => {
                 if self.calls.send(Call::Alive(number)).is_err() {
-                    shell.fail("the logind thread has ended".into());
+                    self.fail(shell, "the logind thread has ended".into());
                 }
             }
+            Report::BusHeld => self.end_unjudged(shell),
         }
+    }
+
+    /// Whether the system bus is away (LP10).
+    fn is_away(&self) -> bool {
+        self.machine.as_ref().is_some_and(Machine::is_away)
+    }
+
+    /// Ends the run at the end of this turn of the loop: what arrives until then acts on nothing.
+    fn fail<C: Compositor<Surface = S>>(&mut self, shell: &mut C, error: String) {
+        self.failed = true;
+        shell.fail(error);
+    }
+
+    /// The system bus went (LP10). An attempt whose helper has the password waits for PAM's
+    /// verdict; one before that would only be refused, so it is closed and counts nothing.
+    fn bus_lost<C: Compositor<Surface = S>>(&mut self, shell: &mut C) {
+        self.look_for_a_sleep(shell);
+        self.handle(shell, Event::BusLost);
+        self.end_unjudged(shell);
+        if self.attempt.as_ref().is_some_and(|a| !a.answered()) {
+            if let Some(attempt) = self.drop_attempt() {
+                let outcome = Outcome::Unjudged;
+                self.handle(shell, Event::Outcome { attempt, outcome });
+            }
+        }
+    }
+
+    /// The system bus and logind are back, with a sleep in progress or not (LP10).
+    fn bus_back<C: Compositor<Surface = S>>(&mut self, shell: &mut C, preparing_for_sleep: bool) {
+        // The lock the return asks for asks for its seal too; one asked for before had no answer.
+        let asked = self.machine.as_ref().map(Machine::state) != Some(State::Unlocked);
+        self.handle(shell, Event::BusBack);
+        if preparing_for_sleep {
+            self.handle(shell, Event::PrepareForSleep(true));
+        }
+        if asked && self.calls.send(Call::AskSeal).is_err() {
+            self.fail(shell, "the logind thread has ended".into());
+        }
+    }
+
+    /// Tells the machine of a sleep the clocks show and logind has not announced (LP4, LP10).
+    fn look_for_a_sleep<C: Compositor<Surface = S>>(&mut self, shell: &mut C) {
+        if self.sleeps.slept() {
+            self.handle(shell, Event::Slept);
+        }
+    }
+
+    /// Takes from the field a text that a sleep or its own time has ended, before any key, any
+    /// report or any answer of the helper acts on it (LP4, LP10). With the bus there, a sleep
+    /// locks no unlocked session here: logind's word of it does.
+    fn expire<C: Compositor<Surface = S>>(&mut self, shell: &mut C, now: Instant) {
+        if self.is_away() || self.machine.as_ref().is_some_and(Machine::is_locked) {
+            self.look_for_a_sleep(shell);
+        }
+        if self.kept.is_some_and(|at| at <= now) {
+            self.clear_field(shell);
+        }
+    }
+
+    /// A key changed the field's text (`Event::Edited`): its time starts again, and an empty
+    /// field has none (LP8, LP10).
+    pub fn edited<C: Compositor<Surface = S>>(
+        &mut self,
+        shell: &mut C,
+        surface: S,
+        widget: WidgetId,
+    ) {
+        self.expire(shell, Instant::now());
+        if self.field() == Some((surface, widget)) {
+            self.keep(shell, Instant::now(), self.refused);
+        }
+    }
+
+    /// Bounds the text in the field from `start`: to [`KEPT`] once Enter was `refused`, to
+    /// [`TYPED`] before.
+    fn keep<C: Compositor<Surface = S>>(&mut self, shell: &C, start: Instant, refused: bool) {
+        let holds = self.holds_text(shell);
+        self.refused = refused && holds;
+        let time = if refused { KEPT } else { TYPED };
+        self.kept = holds.then(|| start.checked_add(time).unwrap_or(start));
     }
 
     /// Whether readiness was decided, and how: `Some(true)` once `READY=1` was sent.
@@ -510,6 +701,7 @@ impl<S: Copy + Eq> Screen<S> {
         key: char,
         modifiers: KeyModifiers,
     ) -> bool {
+        self.expire(shell, Instant::now());
         if key != 'a' || !modifiers.logo || !modifiers.alt || modifiers.ctrl {
             return false;
         }
@@ -528,6 +720,7 @@ impl<S: Copy + Eq> Screen<S> {
         key: &Key,
         _modifiers: KeyModifiers,
     ) -> bool {
+        self.expire(shell, Instant::now());
         if *key == Key::Escape && self.opener.is_some() {
             self.show_menu(shell, false);
             return true;
@@ -580,7 +773,7 @@ impl<S: Copy + Eq> Screen<S> {
             Some(Click::Menu) => return self.show_menu(shell, self.opener.is_none()),
             _ => {}
         }
-        if self.machine.as_ref().map(Machine::state) != Some(State::Locked) {
+        if self.failed || self.machine.as_ref().map(Machine::state) != Some(State::Locked) {
             return;
         }
         let asking = match card.click(widget, self.asking) {
@@ -589,7 +782,7 @@ impl<S: Copy + Eq> Screen<S> {
             Some(Click::Cancel) => None,
             Some(Click::Act(power)) => {
                 if self.calls.send(Call::Power(power)).is_err() {
-                    return shell.fail("the logind thread has ended".into());
+                    return self.fail(shell, "the logind thread has ended".into());
                 }
                 None
             }
@@ -676,11 +869,15 @@ impl<S: Copy + Eq> Screen<S> {
     /// is never copied to another surface, a password is being checked, or its menu or the
     /// confirmation of a power action is open.
     fn holds_card<C: Compositor<Surface = S>>(&self, shell: &C) -> bool {
-        let typed = self.field().is_some_and(|(surface, id)| {
+        let checking = self.attempt.is_some() || self.unjudged.is_some();
+        self.holds_text(shell) || checking || self.opener.is_some() || self.asking.is_some()
+    }
+
+    fn holds_text<C: Compositor<Surface = S>>(&self, shell: &C) -> bool {
+        self.field().is_some_and(|(surface, id)| {
             let text = shell.ui(surface).and_then(|ui| ui.password_text(id));
             text.is_some_and(|text| !text.is_empty())
-        });
-        typed || self.attempt.is_some() || self.opener.is_some() || self.asking.is_some()
+        })
     }
 
     /// Puts the card on `surface`, which has none, with its notice and its field in the state
@@ -721,6 +918,9 @@ impl<S: Copy + Eq> Screen<S> {
         if gone.widgets.card.is_some() {
             self.asking = None;
             self.opener = None;
+            // The text went with its field.
+            self.kept = None;
+            self.refused = false;
             let first = self.shown.first().map(|s| s.surface);
             if let Some(to) = self.under_pointer.or(first) {
                 self.give_card(shell, to);
@@ -757,6 +957,8 @@ impl<S: Copy + Eq> Screen<S> {
         self.under_pointer = None;
         self.asking = None;
         self.opener = None;
+        self.kept = None;
+        self.refused = false;
         // The next lock's field takes input only once that lock holds.
         self.sensitive = false;
         self.held = false;
@@ -782,9 +984,10 @@ impl<S: Copy + Eq> Screen<S> {
         if self.field() != Some((surface, widget)) {
             return;
         }
+        self.expire(shell, Instant::now());
         // Nor does an empty field: it holds no password to check (LP8).
-        let text = shell.ui(surface).and_then(|ui| ui.password_text(widget));
-        if text.is_some_and(|text| !text.is_empty()) {
+        if self.holds_text(shell) {
+            self.entered = Instant::now();
             self.handle(shell, Event::Submit);
         }
     }
@@ -792,6 +995,9 @@ impl<S: Copy + Eq> Screen<S> {
     /// After each turn of the loop: the attempt's lines and deadline, the retry, the field's
     /// floor, the clock, and the next wake-up. `now` is the monotonic clock.
     pub fn turn<C: Compositor<Surface = S>>(&mut self, shell: &mut C, now: Instant) {
+        if self.failed {
+            return;
+        }
         if !self.bound {
             self.bound = true;
             match shell.bind_group() {
@@ -801,6 +1007,7 @@ impl<S: Copy + Eq> Screen<S> {
                 ),
             }
         }
+        self.expire(shell, now);
         self.step(shell);
         if self.deadline.is_some_and(|at| at <= now) {
             self.give_up(shell);
@@ -821,9 +1028,15 @@ impl<S: Copy + Eq> Screen<S> {
         } else if self.tick.is_none_or(|at| at <= now) {
             self.tick = Clock::next_minute(now);
         }
+        // Kept until it passes, as the tick is.
+        if !self.is_away() {
+            self.look = None;
+        } else if self.look.is_none_or(|at| at <= now) {
+            self.look = now.checked_add(LOOK);
+        }
         let floor = self.floor.filter(|_| self.held);
         let deadline = self.deadline.filter(|_| self.attempt.is_some());
-        let wake = [self.retry, self.tick, floor, deadline]
+        let wake = [self.retry, self.tick, self.look, self.kept, floor, deadline]
             .into_iter()
             .flatten()
             .min();
@@ -918,6 +1131,9 @@ impl<S: Copy + Eq> Screen<S> {
     }
 
     fn handle<C: Compositor<Surface = S>>(&mut self, shell: &mut C, event: Event) {
+        if self.failed {
+            return;
+        }
         let Some(machine) = &mut self.machine else {
             return;
         };
@@ -930,7 +1146,7 @@ impl<S: Copy + Eq> Screen<S> {
     fn apply<C: Compositor<Surface = S>>(&mut self, shell: &mut C, actions: Vec<Action>) {
         for action in actions {
             if let Err(error) = self.act(shell, action) {
-                return shell.fail(error);
+                return self.fail(shell, error);
             }
         }
     }
@@ -993,6 +1209,10 @@ impl<S: Copy + Eq> Screen<S> {
                 let past = "the attempt's timing is past the clock's range";
                 self.floor = Some(now.checked_add(FLOOR).ok_or(past)?);
                 self.deadline = Some(now.checked_add(ATTEMPT_LIMIT).ok_or(past)?);
+                // Nor does an attempt give more time to a text that Enter could not submit.
+                if !self.refused {
+                    self.keep(shell, self.entered, false);
+                }
                 self.start(shell, attempt);
             }
             Action::CancelTransaction => {
@@ -1020,6 +1240,18 @@ impl<S: Copy + Eq> Screen<S> {
             Action::Show(Notice::TryAgain) => {
                 self.show_notice(shell, &tr("Authentication failed, try again"));
             }
+            Action::Show(Notice::Unavailable) => {
+                self.show_notice(shell, &tr("Unlocking is not available right now"));
+                // Enter again on the same text gives it no more time (LP10).
+                if !self.refused {
+                    self.keep(shell, self.entered, true);
+                }
+            }
+            Action::HideUnavailable => {
+                if self.notice == tr(UNAVAILABLE) {
+                    self.show_notice(shell, "");
+                }
+            }
             Action::Fail(fatal) => return Err(format!("logind: {fatal:?}")),
             Action::SetLockedHint(_) | Action::TakeInhibitor | Action::ReleaseInhibitor => {}
         }
@@ -1036,19 +1268,33 @@ impl<S: Copy + Eq> Screen<S> {
             Err(error) => {
                 eprintln!("<3>athanor-lock: cannot reach athanor-unlockd: {error}");
                 self.deadline = None;
-                self.handle(
-                    shell,
-                    Event::Outcome {
-                        attempt,
-                        outcome: Outcome::EndOfStream,
-                    },
-                );
+                self.without_verdict(shell, attempt);
             }
+        }
+    }
+
+    /// `attempt` ended and nothing was judged. While the bus is there the logind thread first
+    /// says whether it still is, for the notice depends on it (LP10).
+    fn without_verdict<C: Compositor<Surface = S>>(&mut self, shell: &mut C, attempt: u32) {
+        self.unjudged = Some(attempt);
+        if self.is_away() {
+            self.end_unjudged(shell);
+        } else if self.calls.send(Call::AskBus).is_err() {
+            self.fail(shell, "the logind thread has ended".into());
+        }
+    }
+
+    /// Ends the attempt that waited to know whether the bus went, if any.
+    fn end_unjudged<C: Compositor<Surface = S>>(&mut self, shell: &mut C) {
+        if let Some(attempt) = self.unjudged.take() {
+            let outcome = Outcome::EndOfStream;
+            self.handle(shell, Event::Outcome { attempt, outcome });
         }
     }
 
     /// Closes the connection of the attempt in flight, if any, and returns its number.
     fn drop_attempt(&mut self) -> Option<u32> {
+        self.unjudged = None;
         self.deadline = None;
         let attempt = self.attempt.take()?.attempt();
         self.watch.release(attempt);
@@ -1064,13 +1310,7 @@ impl<S: Copy + Eq> Screen<S> {
         eprintln!(
             "<4>athanor-lock: athanor-unlockd left attempt {attempt} unanswered; giving it up"
         );
-        self.handle(
-            shell,
-            Event::Outcome {
-                attempt,
-                outcome: Outcome::EndOfStream,
-            },
-        );
+        self.without_verdict(shell, attempt);
     }
 
     /// Reads the attempt's lines. At the helper's prompt the field's text goes into the
@@ -1099,6 +1339,9 @@ impl<S: Copy + Eq> Screen<S> {
         self.deadline = None;
         self.watch.release(ended.attempt);
         self.refusal = ended.refusal;
+        if ended.outcome == Outcome::EndOfStream {
+            return self.without_verdict(shell, ended.attempt);
+        }
         self.handle(
             shell,
             Event::Outcome {
@@ -1108,7 +1351,9 @@ impl<S: Copy + Eq> Screen<S> {
         );
     }
 
-    fn clear_field<C: Compositor<Surface = S>>(&self, shell: &mut C) {
+    fn clear_field<C: Compositor<Surface = S>>(&mut self, shell: &mut C) {
+        self.kept = None;
+        self.refused = false;
         if let Some((surface, id)) = self.field() {
             if let Some(ui) = shell.ui_mut(surface) {
                 ui.set_field_text(id, "");
@@ -1505,6 +1750,7 @@ mod tests {
         rig.screen.closed(&mut rig.shell, 1);
         assert_eq!(sent_after_the_prompt(&mut rig, &listener), "athanor-lock\n");
         assert!(rig.screen.attempt.is_none(), "ended");
+        rig.report(Report::BusHeld);
         assert_eq!(rig.notice(), TRY_AGAIN);
     }
 
@@ -1743,6 +1989,7 @@ mod tests {
     fn a_helper_out_of_reach_is_try_again() {
         let mut rig = Rig::locked(unreachable());
         rig.type_and_submit("hunter2");
+        rig.report(Report::BusHeld);
         assert_eq!(rig.notice(), TRY_AGAIN);
         let (surface, field) = rig.field();
         let ui = rig.shell.ui(surface).expect("ui");
@@ -1764,6 +2011,7 @@ mod tests {
         let mut rig = Rig::locked(socket);
         rig.type_and_submit("hunter2");
         rig.until_answered();
+        rig.report(Report::BusHeld);
         served.join().expect("helper");
         assert_eq!(rig.notice(), TRY_AGAIN);
         let (surface, field) = rig.field();
@@ -1793,6 +2041,8 @@ mod tests {
         assert!(!rig.shell.ui(surface).expect("ui").is_sensitive(field));
         rig.screen.turn(&mut rig.shell, now + ATTEMPT_LIMIT);
         assert!(rig.screen.attempt.is_none(), "given up");
+        rig.report(Report::BusHeld);
+        rig.screen.turn(&mut rig.shell, now + ATTEMPT_LIMIT);
         assert_eq!(rig.notice(), TRY_AGAIN);
         assert!(rig.shell.ui(surface).expect("ui").is_sensitive(field));
         assert_eq!(rig.shell.unlocks, 0);
@@ -1814,6 +2064,7 @@ mod tests {
     fn the_field_follows_to_the_first_surface_left_when_its_output_goes() {
         let mut rig = Rig::locked(unreachable());
         rig.type_and_submit("hunter2");
+        rig.report(Report::BusHeld);
         assert_eq!(rig.field().0, 1);
         rig.shell.uis.retain(|(surface, _)| *surface != 1);
         rig.screen.closed(&mut rig.shell, 1);
@@ -2116,6 +2367,29 @@ mod tests {
     }
 
     #[test]
+    fn an_inhibitor_kept_through_the_loss_goes_once_the_lock_is_drawn() {
+        for (answer, goes) in [(Report::Inhibiting, 1), (Report::InhibitorRefused, 0)] {
+            let mut rig = Rig::new(unreachable());
+            rig.report(ready(false));
+            rig.report(lost());
+            rig.report(Report::Ready {
+                locked_hint: false,
+                preparing_for_sleep: true,
+            });
+            rig.report(answer);
+            rig.open(1);
+            rig.screen.locked(&mut rig.shell);
+            let release = |calls: Vec<Call>| {
+                let released = |call: &&Call| **call == Call::ReleaseInhibitor;
+                calls.iter().filter(released).count()
+            };
+            assert_eq!(release(rig.calls()), 0, "not drawn yet");
+            rig.screen.drawn(&mut rig.shell, 1);
+            assert_eq!(release(rig.calls()), goes);
+        }
+    }
+
+    #[test]
     fn the_inhibitor_goes_once_every_surface_is_drawn_before_sleep() {
         let mut rig = Rig::new(unreachable());
         rig.report(ready(false));
@@ -2135,6 +2409,885 @@ mod tests {
         rig.report(Report::Event(Event::Fatal(Fatal::BusLost)));
         assert!(rig.shell.failed.is_some());
         assert_eq!(rig.shell.unlocks, 0);
+    }
+
+    #[test]
+    fn a_fatal_report_before_the_first_answer_ends_the_run() {
+        let mut rig = Rig::new(unreachable());
+        rig.report(Report::Event(Event::Fatal(Fatal::BusLost)));
+        assert!(rig.shell.failed.is_some());
+    }
+
+    #[test]
+    fn a_request_after_the_failure_is_not_run() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        rig.report(Report::Event(Event::Fatal(Fatal::BusLost)));
+        rig.report(Report::Event(Event::Unlock));
+        rig.type_and_submit("hunter2");
+        rig.after_floor();
+        assert_eq!(rig.shell.unlocks, 0);
+        assert_eq!(rig.calls(), Vec::<Call>::new());
+        assert!(listener.accept().is_err(), "no attempt");
+        // Nor a lock asked for of a compositor that ended the last one.
+        rig.shell.uis.clear();
+        rig.screen.finished(&mut rig.shell);
+        rig.screen.turn(&mut rig.shell, Instant::now() + 2 * RETRY);
+        assert_eq!(rig.shell.locks, 1);
+    }
+
+    fn lost() -> Report {
+        Report::Event(Event::BusLost)
+    }
+
+    /// What the field holds.
+    fn typed(rig: &Rig) -> String {
+        let (surface, field) = rig.field();
+        let ui = rig.shell.ui(surface).expect("ui");
+        ui.password_text(field).expect("a password").to_owned()
+    }
+
+    /// Types `password` and leaves it in the field.
+    fn type_only(rig: &mut Rig, password: &str) {
+        let (surface, field) = rig.field();
+        let ui = rig.shell.ui_mut(surface).expect("ui");
+        ui.set_field_text(field, password);
+    }
+
+    fn takes_input(rig: &Rig) -> bool {
+        let (surface, field) = rig.field();
+        rig.shell.ui(surface).expect("ui").is_sensitive(field)
+    }
+
+    fn enter(rig: &mut Rig) {
+        let (surface, field) = rig.field();
+        rig.screen.activated(&mut rig.shell, surface, field);
+    }
+
+    #[test]
+    fn the_right_password_without_the_bus_waits_for_one_enter_at_the_return() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        rig.report(lost());
+        assert_eq!(rig.notice(), "", "nothing is said before Enter");
+        for _ in 0..2 {
+            rig.type_and_submit("hunter2");
+            assert_eq!(rig.notice(), UNAVAILABLE);
+            assert_eq!(typed(&rig), "hunter2");
+            assert!(takes_input(&rig));
+        }
+        rig.after_floor();
+        assert!(listener.accept().is_err(), "no connection to the helper");
+        assert_eq!(rig.calls(), Vec::<Call>::new());
+        assert_eq!((rig.shell.unlocks, rig.shell.locks), (0, 1));
+        assert_eq!(rig.shell.failed, None);
+
+        rig.report(ready(false));
+        assert_eq!(
+            rig.calls(),
+            [
+                Call::SetLockedHint(true),
+                Call::TakeInhibitor,
+                Call::AskSeal
+            ]
+        );
+        assert_eq!(rig.notice(), "");
+        assert_eq!(typed(&rig), "hunter2");
+        rig.after_floor();
+        assert!(listener.accept().is_err(), "nothing is submitted by itself");
+        assert_eq!(rig.shell.failed, None, "a return is no second Ready");
+
+        enter(&mut rig);
+        let (mut stream, _) = listener.accept().expect("an attempt");
+        stream
+            .write_all(b"PAM_PROMPT_ECHO_OFF Password: \n")
+            .expect("prompt");
+        rig.screen.turn(&mut rig.shell, Instant::now());
+        stream.write_all(b"SUCCESS\n").expect("verdict");
+        rig.until_answered();
+        assert_eq!(rig.shell.unlocks, 1);
+    }
+
+    #[test]
+    fn a_loss_before_the_prompt_closes_the_helper_and_keeps_the_text() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        rig.type_and_submit("hunter2");
+        rig.report(lost());
+        assert!(rig.screen.attempt.is_none());
+        assert_eq!(sent_after_the_prompt(&mut rig, &listener), "athanor-lock\n");
+        assert_eq!(rig.notice(), UNAVAILABLE);
+        assert_eq!(typed(&rig), "hunter2");
+        rig.after_floor();
+        assert!(takes_input(&rig));
+        assert_eq!(rig.shell.unlocks, 0);
+    }
+
+    /// An attempt of `password` whose helper asked for it and has it, and the helper's end.
+    fn answered(rig: &mut Rig, listener: &UnixListener) -> std::os::unix::net::UnixStream {
+        rig.type_and_submit("hunter2");
+        let (mut stream, _) = listener.accept().expect("an attempt");
+        stream
+            .write_all(b"PAM_PROMPT_ECHO_OFF Password: \n")
+            .expect("prompt");
+        rig.screen.turn(&mut rig.shell, Instant::now());
+        assert_eq!(typed(rig), "", "the password left the field");
+        stream
+    }
+
+    #[test]
+    fn a_verdict_after_the_loss_counts_once_the_helper_has_the_password() {
+        for (verdict, unlocks, notice) in [
+            ("SUCCESS\n", 1, None),
+            ("FAILURE\n", 0, Some(WRONG_PASSWORD)),
+            ("", 0, Some(UNAVAILABLE)),
+        ] {
+            let (socket, listener) = listening();
+            let mut rig = Rig::locked(socket);
+            let mut stream = answered(&mut rig, &listener);
+            rig.report(lost());
+            assert!(rig.screen.attempt.is_some(), "waits for PAM's answer");
+            stream.write_all(verdict.as_bytes()).expect("verdict");
+            drop(stream);
+            rig.until_answered();
+            assert_eq!(rig.shell.unlocks, unlocks, "{verdict:?}");
+            if let Some(notice) = notice {
+                assert_eq!(rig.notice(), notice, "{verdict:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_refusal_before_the_prompt_keeps_the_text() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        rig.type_and_submit("hunter2");
+        let (mut stream, _) = listener.accept().expect("an attempt");
+        stream.write_all(b"FAILURE\n").expect("verdict");
+        rig.until_answered();
+        assert_eq!(rig.notice(), UNAVAILABLE);
+        assert_eq!(typed(&rig), "hunter2");
+        rig.after_floor();
+        assert!(takes_input(&rig));
+    }
+
+    /// The end of the helper's stream can be read before the loss of the bus that caused it.
+    #[test]
+    fn an_end_without_a_verdict_waits_to_know_whether_the_bus_is_there() {
+        for gone in [true, false] {
+            let (socket, listener) = listening();
+            let mut rig = Rig::locked(socket);
+            drop(answered(&mut rig, &listener));
+            rig.until_answered();
+            assert_eq!(rig.notice(), "", "nothing is said yet");
+            assert_eq!(rig.calls(), [Call::AskBus]);
+            rig.after_floor();
+            assert!(!takes_input(&rig));
+            type_only(&mut rig, "h");
+            enter(&mut rig);
+            assert!(listener.accept().is_err(), "no attempt beside it");
+            type_only(&mut rig, "");
+            point(&mut rig, 2);
+            assert_eq!(card_on(&rig), 1, "the card waits with it");
+            rig.report(if gone { lost() } else { Report::BusHeld });
+            assert_eq!(rig.notice(), if gone { UNAVAILABLE } else { TRY_AGAIN });
+            rig.after_floor();
+            assert!(takes_input(&rig));
+            // A second answer says nothing of another attempt.
+            rig.report(Report::BusHeld);
+            assert_eq!(rig.notice(), if gone { UNAVAILABLE } else { TRY_AGAIN });
+        }
+    }
+
+    #[test]
+    fn a_question_about_the_bus_goes_with_its_attempt() {
+        let mut rig = Rig::locked(unreachable());
+        rig.type_and_submit("hunter2");
+        rig.report(Report::Event(Event::PrepareForSleep(true)));
+        rig.report(Report::Event(Event::PrepareForSleep(false)));
+        rig.report(Report::BusHeld);
+        assert_eq!(rig.notice(), "");
+    }
+
+    #[test]
+    fn the_return_takes_away_its_own_notice_alone() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        let mut stream = answered(&mut rig, &listener);
+        stream.write_all(b"FAILURE\n").expect("verdict");
+        rig.until_answered();
+        rig.report(lost());
+        rig.report(ready(true));
+        assert_eq!(rig.notice(), WRONG_PASSWORD);
+    }
+
+    #[test]
+    fn the_return_locks_an_unlocked_session() {
+        for order in [false, true] {
+            let mut rig = Rig::new(unreachable());
+            rig.report(ready(false));
+            rig.calls();
+            rig.report(lost());
+            if order {
+                rig.report(Report::Event(Event::Lock));
+            }
+            rig.screen.turn(&mut rig.shell, Instant::now());
+            assert_eq!(rig.shell.locks, u32::from(order), "a loss locks nothing");
+            rig.report(ready(false));
+            assert_eq!(rig.shell.locks, 1);
+            let calls = rig.calls();
+            assert!(calls.contains(&Call::SetLockedHint(true)));
+            assert!(calls.contains(&Call::TakeInhibitor));
+        }
+    }
+
+    #[test]
+    fn a_sleep_in_progress_at_the_return_clears_the_field() {
+        let mut rig = Rig::locked(unreachable());
+        rig.report(lost());
+        rig.type_and_submit("hunter2");
+        rig.report(Report::Ready {
+            locked_hint: true,
+            preparing_for_sleep: true,
+        });
+        assert_eq!(typed(&rig), "");
+    }
+
+    #[test]
+    fn a_compositor_that_ends_the_lock_without_the_bus_is_asked_again() {
+        let mut rig = Rig::locked(unreachable());
+        rig.report(lost());
+        rig.shell.uis.clear();
+        rig.screen.finished(&mut rig.shell);
+        rig.screen.turn(&mut rig.shell, Instant::now() + 2 * RETRY);
+        assert_eq!((rig.shell.locks, rig.shell.unlocks), (2, 0));
+        rig.open(3);
+        rig.screen.locked(&mut rig.shell);
+        rig.type_and_submit("hunter2");
+        assert_eq!(rig.notice(), UNAVAILABLE);
+    }
+
+    /// The least and the most the clocks say the machine has slept, in milliseconds.
+    type Clocks = Rc<Cell<(u64, u64)>>;
+
+    /// Gives the screen clocks the test moves, from two reads 2 ms apart.
+    fn clocks(rig: &mut Rig) -> Clocks {
+        let clocks: Clocks = Rc::new(Cell::new((1_000, 1_002)));
+        let read = Rc::clone(&clocks);
+        rig.screen.sleeps = Sleeps::over(Box::new(move || {
+            let (least, most) = read.get();
+            Some((Duration::from_millis(least), Duration::from_millis(most)))
+        }));
+        clocks
+    }
+
+    #[test]
+    fn the_error_of_two_reads_is_no_sleep() {
+        let mut rig = Rig::locked(unreachable());
+        let clocks = clocks(&mut rig);
+        rig.report(lost());
+        type_only(&mut rig, "hunter2");
+        for read in [(998, 1_001), (1_050, 1_060), (1_000, 1_900), (1_101, 1_102)] {
+            clocks.set(read);
+            rig.screen.turn(&mut rig.shell, Instant::now());
+        }
+        assert_eq!(typed(&rig), "hunter2");
+        // More than 100 ms after the 1_001 of the first.
+        clocks.set((1_102, 1_103));
+        rig.screen.turn(&mut rig.shell, Instant::now());
+        assert_eq!(typed(&rig), "");
+        // Counted once.
+        type_only(&mut rig, "hunter2");
+        rig.screen.turn(&mut rig.shell, Instant::now());
+        assert_eq!(typed(&rig), "hunter2");
+    }
+
+    #[test]
+    fn a_sleep_that_was_acted_on_is_the_new_reference() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        let clocks = clocks(&mut rig);
+        rig.report(lost());
+        clocks.set((9_000, 9_001));
+        rig.screen.turn(&mut rig.shell, Instant::now());
+        // Typed after the resume: it stays, with its notice, for its own time.
+        rig.type_and_submit("hunter2");
+        for _ in 0..29 {
+            pass(&mut rig, Duration::from_secs(1));
+            assert_eq!(typed(&rig), "hunter2");
+            assert_eq!(rig.notice(), UNAVAILABLE);
+        }
+        pass(&mut rig, Duration::from_secs(1));
+        assert_eq!(typed(&rig), "");
+        // A second sleep of the same absence is found again.
+        type_only(&mut rig, "hunter2");
+        clocks.set((19_000, 19_001));
+        rig.screen.turn(&mut rig.shell, Instant::now());
+        assert_eq!(typed(&rig), "");
+        // A later loss with no sleep since cancels nothing.
+        rig.report(ready(true));
+        let mut stream = answered(&mut rig, &listener);
+        rig.report(lost());
+        rig.screen.turn(&mut rig.shell, Instant::now());
+        assert!(rig.screen.attempt.is_some());
+        stream.write_all(b"SUCCESS\n").expect("verdict");
+        rig.until_answered();
+        assert_eq!(rig.shell.unlocks, 1);
+    }
+
+    #[test]
+    fn a_sleep_without_the_bus_clears_the_field_before_the_next_key() {
+        let mut rig = Rig::locked(unreachable());
+        let clocks = clocks(&mut rig);
+        rig.report(lost());
+        rig.type_and_submit("hunter2");
+        clocks.set((9_000, 9_001));
+        let key = Key::Text("x".into());
+        assert!(!rig
+            .screen
+            .pressed(&mut rig.shell, 1, &key, KeyModifiers::default()));
+        assert_eq!(typed(&rig), "", "before the key is typed");
+        assert_eq!(rig.notice(), "");
+        // Enter as the first key finds nothing to submit.
+        type_only(&mut rig, "hunter2");
+        clocks.set((19_000, 19_001));
+        enter(&mut rig);
+        assert_eq!((typed(&rig).as_str(), rig.notice().as_str()), ("", ""));
+    }
+
+    #[test]
+    fn a_sleep_without_the_bus_comes_before_the_helpers_answer() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        let clocks = clocks(&mut rig);
+        let mut stream = answered(&mut rig, &listener);
+        rig.report(lost());
+        stream.write_all(b"SUCCESS\n").expect("verdict");
+        clocks.set((9_000, 9_001));
+        rig.until_answered();
+        assert_eq!(rig.shell.unlocks, 0);
+        rig.after_floor();
+        assert!(takes_input(&rig));
+    }
+
+    #[test]
+    fn a_sleep_before_the_loss_is_seen_clears_the_field() {
+        let mut rig = Rig::locked(unreachable());
+        let clocks = clocks(&mut rig);
+        type_only(&mut rig, "hunter2");
+        clocks.set((9_000, 9_001));
+        rig.report(lost());
+        assert_eq!(typed(&rig), "");
+    }
+
+    #[test]
+    fn a_sleep_with_no_key_after_it_clears_the_field_at_the_return() {
+        let mut rig = Rig::locked(unreachable());
+        let clocks = clocks(&mut rig);
+        rig.report(lost());
+        type_only(&mut rig, "hunter2");
+        clocks.set((9_000, 9_001));
+        rig.report(ready(true));
+        assert_eq!(typed(&rig), "", "before Enter can submit it");
+    }
+
+    #[test]
+    fn a_sleep_logind_announced_is_not_counted_again() {
+        let mut rig = Rig::locked(unreachable());
+        let clocks = clocks(&mut rig);
+        rig.report(Report::Event(Event::PrepareForSleep(true)));
+        clocks.set((9_000, 9_001));
+        rig.report(Report::Event(Event::PrepareForSleep(false)));
+        type_only(&mut rig, "hunter2");
+        rig.report(lost());
+        rig.screen.turn(&mut rig.shell, Instant::now());
+        assert_eq!(typed(&rig), "hunter2");
+    }
+
+    #[test]
+    fn a_sleep_logind_has_not_told_yet_leaves_enter_nothing_to_submit() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        let clocks = clocks(&mut rig);
+        type_only(&mut rig, "hunter2");
+        clocks.set((9_000, 9_001));
+        enter(&mut rig);
+        assert!(rig.screen.attempt.is_none());
+        let refused = listener.accept().map(|_| ()).map_err(|error| error.kind());
+        assert_eq!(refused, Err(ErrorKind::WouldBlock), "no connection");
+        assert_eq!((typed(&rig).as_str(), rig.notice().as_str()), ("", ""));
+    }
+
+    #[test]
+    fn a_sleep_logind_has_not_told_yet_comes_before_the_helpers_answer() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        let clocks = clocks(&mut rig);
+        let mut stream = answered(&mut rig, &listener);
+        stream.write_all(b"SUCCESS\n").expect("verdict");
+        clocks.set((9_000, 9_001));
+        rig.until_answered();
+        assert_eq!(rig.shell.unlocks, 0);
+        rig.after_floor();
+        assert!(takes_input(&rig));
+    }
+
+    #[test]
+    fn a_sleep_the_clocks_show_locks_no_unlocked_session_while_the_bus_is_there() {
+        let mut rig = Rig::new(unreachable());
+        let clocks = clocks(&mut rig);
+        rig.report(ready(false));
+        clocks.set((9_000, 9_001));
+        rig.screen.turn(&mut rig.shell, Instant::now());
+        rig.report(Report::Status(Status::default()));
+        assert_eq!(rig.shell.locks, 0);
+    }
+
+    #[test]
+    fn a_text_typed_after_the_resume_stays_and_opens_the_session() {
+        // The sleep comes before the lock, unannounced; logind tells of it before the text; or
+        // logind has not told of it yet.
+        for sleep in ["before the lock", "announced", "not told yet"] {
+            let (socket, listener) = listening();
+            let mut rig = Rig::new(socket);
+            let clocks = clocks(&mut rig);
+            rig.report(ready(false));
+            if sleep == "before the lock" {
+                clocks.set((9_000, 9_001));
+            }
+            rig.report(Report::Event(Event::Lock));
+            rig.open(1);
+            rig.screen.locked(&mut rig.shell);
+            if sleep == "announced" {
+                rig.report(Report::Event(Event::PrepareForSleep(true)));
+                clocks.set((9_000, 9_001));
+                rig.report(Report::Event(Event::PrepareForSleep(false)));
+            }
+            if sleep == "not told yet" {
+                clocks.set((9_000, 9_001));
+            }
+            // The first key finds the field empty.
+            arrow(&mut rig);
+            type_only(&mut rig, "hunter2");
+            arrow(&mut rig);
+            rig.screen.turn(&mut rig.shell, Instant::now());
+            assert_eq!(typed(&rig), "hunter2", "{sleep}");
+            let mut stream = answered(&mut rig, &listener);
+            stream.write_all(b"SUCCESS\n").expect("verdict");
+            rig.until_answered();
+            assert_eq!(rig.shell.unlocks, 1, "{sleep}");
+        }
+    }
+
+    #[test]
+    fn a_sleep_without_the_bus_locks_an_unlocked_session_within_a_second() {
+        let mut rig = Rig::new(unreachable());
+        let clocks = clocks(&mut rig);
+        rig.report(ready(false));
+        rig.report(lost());
+        let now = Instant::now();
+        rig.screen.turn(&mut rig.shell, now);
+        assert_eq!(rig.shell.locks, 0);
+        let wake = rig.screen.woken_at.expect("a wake-up");
+        assert!(wake <= now + Duration::from_secs(1));
+        // Turns before it do not put it off.
+        rig.screen
+            .turn(&mut rig.shell, now + Duration::from_millis(500));
+        assert_eq!(rig.screen.woken_at, Some(wake));
+        clocks.set((9_000, 9_001));
+        rig.screen.turn(&mut rig.shell, wake);
+        assert_eq!(rig.shell.locks, 1);
+    }
+
+    #[test]
+    fn the_clocks_are_on_no_timer_while_the_bus_is_there() {
+        let mut rig = Rig::new(unreachable());
+        rig.report(ready(false));
+        rig.screen.turn(&mut rig.shell, Instant::now());
+        assert_eq!(rig.screen.look, None);
+        rig.report(lost());
+        rig.screen.turn(&mut rig.shell, Instant::now());
+        assert!(rig.screen.look.is_some());
+        rig.report(ready(false));
+        rig.screen.turn(&mut rig.shell, Instant::now());
+        assert_eq!(rig.screen.look, None);
+    }
+
+    /// `time` passes for a text left in the field, then a turn.
+    fn pass(rig: &mut Rig, time: Duration) {
+        rig.screen.kept = rig.screen.kept.and_then(|at| at.checked_sub(time));
+        rig.screen.turn(&mut rig.shell, Instant::now());
+    }
+
+    /// A key that changes nothing, in the field.
+    fn arrow(rig: &mut Rig) {
+        let (surface, _) = rig.field();
+        let none = KeyModifiers::default();
+        assert!(!rig
+            .screen
+            .pressed(&mut rig.shell, surface, &Key::Left, none));
+    }
+
+    /// A key that leaves `text` in the field.
+    fn edit(rig: &mut Rig, text: &str) {
+        type_only(rig, text);
+        let (surface, field) = rig.field();
+        rig.screen.edited(&mut rig.shell, surface, field);
+    }
+
+    #[test]
+    fn a_text_enter_could_not_submit_leaves_the_field_and_not_its_notice() {
+        for away in [true, false] {
+            let (socket, listener) = listening();
+            let mut rig = Rig::locked(socket);
+            if away {
+                rig.report(lost());
+            }
+            rig.type_and_submit("hunter2");
+            if !away {
+                let (mut stream, _) = listener.accept().expect("an attempt");
+                stream.write_all(b"FAILURE\n").expect("verdict");
+                rig.until_answered();
+            }
+            pass(&mut rig, KEPT - Duration::from_secs(1));
+            assert_eq!(typed(&rig), "hunter2");
+            pass(&mut rig, Duration::from_secs(1));
+            assert_eq!(typed(&rig), "");
+            assert_eq!(rig.notice(), UNAVAILABLE);
+        }
+    }
+
+    #[test]
+    fn a_text_left_in_the_field_goes_after_the_return_too() {
+        for by_a_turn in [true, false] {
+            let (socket, listener) = listening();
+            let mut rig = Rig::locked(socket);
+            rig.report(lost());
+            rig.type_and_submit("hunter2");
+            rig.report(ready(true));
+            rig.screen.turn(&mut rig.shell, Instant::now());
+            assert_eq!(typed(&rig), "hunter2");
+            let end = rig.screen.kept.expect("an end");
+            assert!(rig.screen.woken_at.is_some_and(|at| at <= end));
+            if by_a_turn {
+                pass(&mut rig, KEPT);
+                assert_eq!(typed(&rig), "");
+            } else {
+                // Enter comes before the turn that is due.
+                rig.screen.kept = end.checked_sub(KEPT);
+            }
+            enter(&mut rig);
+            assert_eq!(typed(&rig), "");
+            assert!(listener.accept().is_err(), "nothing to submit");
+        }
+    }
+
+    #[test]
+    fn a_text_left_in_the_field_opens_the_session_with_one_enter_in_time() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        rig.report(lost());
+        rig.type_and_submit("hunter2");
+        assert!(listener.accept().is_err(), "refused");
+        rig.report(ready(true));
+        pass(&mut rig, KEPT - Duration::from_secs(1));
+        enter(&mut rig);
+        let (mut stream, _) = listener.accept().expect("an attempt");
+        stream
+            .write_all(b"PAM_PROMPT_ECHO_OFF Password: \nSUCCESS\n")
+            .expect("answers");
+        rig.until_answered();
+        assert_eq!(rig.screen.kept, None, "an Enter that submits ends it");
+        assert_eq!(rig.shell.unlocks, 1);
+    }
+
+    /// The text goes at its time even while an attempt waits for the helper to ask, which then
+    /// finds an empty field and gets no answer (LP8, LP10).
+    #[test]
+    fn a_helper_that_asks_late_gets_no_text_past_its_time() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        rig.report(lost());
+        rig.type_and_submit("hunter2");
+        rig.report(ready(true));
+        pass(&mut rig, KEPT - Duration::from_secs(1));
+        enter(&mut rig);
+        let (mut stream, _) = listener.accept().expect("an attempt");
+        pass(&mut rig, Duration::from_millis(500));
+        assert_eq!(typed(&rig), "hunter2");
+        let end = rig.screen.kept.expect("an end");
+        assert!(rig.screen.woken_at.is_some_and(|at| at <= end));
+        pass(&mut rig, Duration::from_millis(500));
+        assert_eq!(typed(&rig), "");
+        stream
+            .write_all(b"PAM_PROMPT_ECHO_OFF Password: \nSUCCESS\n")
+            .expect("asks");
+        rig.until_answered();
+        rig.report(Report::BusHeld);
+        assert_eq!(rig.shell.unlocks, 0);
+        assert_eq!(rig.notice(), TRY_AGAIN);
+    }
+
+    /// A change of the text with no key before it, as an input method makes, renews no text
+    /// whose time has passed.
+    #[test]
+    fn a_change_past_the_time_renews_nothing() {
+        let mut rig = Rig::locked(unreachable());
+        rig.report(lost());
+        rig.type_and_submit("hunter2");
+        rig.screen.kept = rig.screen.kept.and_then(|at| at.checked_sub(KEPT));
+        edit(&mut rig, "hunter2x");
+        assert_eq!(typed(&rig), "");
+        assert_eq!(rig.screen.kept, None);
+    }
+
+    /// The 30 s run from the Enter that could not submit, or from a later key that changed the
+    /// text, wherever the bus is (LP10).
+    #[test]
+    fn the_time_of_a_text_left_in_the_field_starts_at_enter_or_at_a_later_change() {
+        type Act = fn(&mut Rig);
+        let acts: [(&str, Act, bool); 4] = [
+            ("nothing", |_| {}, false),
+            ("a character", |rig| edit(rig, "hunter2x"), true),
+            (
+                "Shift and arrows",
+                |rig| {
+                    let (surface, _) = rig.field();
+                    let mut shift = KeyModifiers::default();
+                    shift.shift = true;
+                    for modifiers in [KeyModifiers::default(), shift] {
+                        rig.screen
+                            .pressed(&mut rig.shell, surface, &Key::Left, modifiers);
+                    }
+                },
+                false,
+            ),
+            ("Enter again", enter, false),
+        ];
+        let seconds = Duration::from_secs;
+        for (name, act, again) in acts {
+            // When the bus returns: never, before the act, or after the first 30 s.
+            for back in [None, Some(10), Some(40)] {
+                let case = format!("{name}, the bus back at {back:?}");
+                let mut rig = Rig::locked(unreachable());
+                rig.report(lost());
+                rig.type_and_submit("hunter2");
+                pass(&mut rig, seconds(10));
+                // With the bus back, Enter reaches the helper: the next test's case.
+                if back == Some(10) && name != "Enter again" {
+                    rig.report(ready(true));
+                }
+                pass(&mut rig, seconds(10));
+                act(&mut rig);
+                pass(&mut rig, seconds(9));
+                assert_ne!(typed(&rig), "", "29 s, {case}");
+                pass(&mut rig, seconds(1));
+                assert_eq!(!typed(&rig).is_empty(), again, "30 s, {case}");
+                if again {
+                    pass(&mut rig, seconds(10));
+                    if back == Some(40) {
+                        rig.report(ready(true));
+                    }
+                    pass(&mut rig, seconds(9));
+                    assert_ne!(typed(&rig), "", "49 s, {case}");
+                    pass(&mut rig, seconds(1));
+                    assert_eq!(typed(&rig), "", "50 s, {case}");
+                }
+            }
+        }
+    }
+
+    /// Enter again at the return, to a helper that still refuses, gives the text no more time.
+    #[test]
+    fn an_enter_the_helper_refuses_gives_the_text_no_more_time() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        rig.report(lost());
+        rig.type_and_submit("hunter2");
+        rig.report(ready(true));
+        pass(&mut rig, Duration::from_secs(20));
+        enter(&mut rig);
+        let (mut stream, _) = listener.accept().expect("an attempt");
+        stream.write_all(b"FAILURE\n").expect("verdict");
+        rig.until_answered();
+        assert_eq!(typed(&rig), "hunter2");
+        pass(&mut rig, Duration::from_secs(10));
+        assert_eq!(typed(&rig), "");
+    }
+
+    #[test]
+    fn a_key_in_the_field_gives_its_text_the_whole_time_again() {
+        let mut rig = Rig::locked(unreachable());
+        rig.report(lost());
+        rig.type_and_submit("hunter");
+        pass(&mut rig, KEPT - Duration::from_secs(1));
+        edit(&mut rig, "hunter2");
+        pass(&mut rig, KEPT - Duration::from_secs(1));
+        assert_eq!(typed(&rig), "hunter2");
+        arrow(&mut rig);
+        assert_eq!(typed(&rig), "hunter2");
+        pass(&mut rig, Duration::from_secs(1));
+        assert_eq!(typed(&rig), "", "a key that changed nothing gives no time");
+        // The first key after the time finds an empty field.
+        rig.type_and_submit("hunter2");
+        rig.screen.kept = rig.screen.kept.and_then(|at| at.checked_sub(KEPT));
+        arrow(&mut rig);
+        assert_eq!(typed(&rig), "");
+    }
+
+    #[test]
+    fn a_text_nobody_submits_leaves_the_field_two_minutes_after_the_last_change() {
+        for by_a_turn in [true, false] {
+            let (socket, listener) = listening();
+            let mut rig = Rig::locked(socket);
+            edit(&mut rig, "hunter");
+            pass(&mut rig, TYPED - Duration::from_secs(1));
+            edit(&mut rig, "hunter2");
+            pass(&mut rig, TYPED - Duration::from_secs(1));
+            assert_eq!(typed(&rig), "hunter2");
+            if by_a_turn {
+                pass(&mut rig, Duration::from_secs(1));
+                assert_eq!(typed(&rig), "");
+            } else {
+                // Enter comes before the turn that is due.
+                rig.screen.kept = rig.screen.kept.and_then(|at| at.checked_sub(TYPED));
+            }
+            enter(&mut rig);
+            assert_eq!(typed(&rig), "");
+            assert!(listener.accept().is_err(), "nothing to submit");
+            assert_eq!(rig.notice(), "");
+        }
+    }
+
+    #[test]
+    fn a_text_typed_two_minutes_ago_less_one_second_still_opens_the_session() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        edit(&mut rig, "hunter2");
+        pass(&mut rig, TYPED - Duration::from_secs(1));
+        enter(&mut rig);
+        let (mut stream, _) = listener.accept().expect("an attempt");
+        stream
+            .write_all(b"PAM_PROMPT_ECHO_OFF Password: \nSUCCESS\n")
+            .expect("answers");
+        rig.until_answered();
+        assert_eq!(rig.shell.unlocks, 1);
+    }
+
+    /// The Enter that starts an attempt gives the text its time again, and no more than that: a
+    /// helper that asks later gets nothing (LP8).
+    #[test]
+    fn a_text_the_helper_does_not_ask_for_goes_two_minutes_after_enter() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        edit(&mut rig, "hunter2");
+        pass(&mut rig, TYPED - Duration::from_secs(1));
+        enter(&mut rig);
+        let (mut stream, _) = listener.accept().expect("an attempt");
+        pass(&mut rig, TYPED - Duration::from_secs(1));
+        assert_eq!(typed(&rig), "hunter2");
+        pass(&mut rig, Duration::from_secs(1));
+        assert_eq!(typed(&rig), "");
+        stream
+            .write_all(b"PAM_PROMPT_ECHO_OFF Password: \nSUCCESS\n")
+            .expect("asks");
+        rig.until_answered();
+        rig.report(Report::BusHeld);
+        assert_eq!(rig.shell.unlocks, 0);
+        assert_eq!(rig.notice(), TRY_AGAIN);
+    }
+
+    /// The key pressed in the field for real, and its event as the program hands it over.
+    fn key_in_field(rig: &mut Rig, key: Key) {
+        let (surface, _) = rig.field();
+        let ui = rig.shell.ui_mut(surface).expect("ui");
+        if let Some(athanor_sal::Event::Edited(field)) = ui.key(key) {
+            rig.screen.edited(&mut rig.shell, surface, field);
+        }
+    }
+
+    #[test]
+    fn a_key_that_deletes_nothing_gives_the_text_no_time() {
+        for refused in [false, true] {
+            let mut rig = Rig::locked(unreachable());
+            rig.report(lost());
+            key_in_field(&mut rig, Key::Text("hunter2".into()));
+            if refused {
+                enter(&mut rig);
+            }
+            pass(&mut rig, Duration::from_secs(20));
+            let end = rig.screen.kept.expect("an end");
+            for _ in 0..3 {
+                key_in_field(&mut rig, Key::Delete);
+                key_in_field(&mut rig, Key::ControlDelete);
+            }
+            key_in_field(&mut rig, Key::Home);
+            for _ in 0..3 {
+                key_in_field(&mut rig, Key::Backspace);
+                key_in_field(&mut rig, Key::ControlBackspace);
+            }
+            assert_eq!(typed(&rig), "hunter2");
+            assert_eq!(rig.screen.kept, Some(end), "refused {refused}");
+            key_in_field(&mut rig, Key::Delete);
+            assert_eq!(typed(&rig), "unter2");
+            assert!(rig.screen.kept > Some(end), "refused {refused}");
+        }
+    }
+
+    /// The 30 s of LP10 replace the two minutes for a text that Enter could not submit.
+    #[test]
+    fn a_typed_text_enter_could_not_submit_has_thirty_seconds() {
+        let mut rig = Rig::locked(unreachable());
+        rig.report(lost());
+        edit(&mut rig, "hunter2");
+        enter(&mut rig);
+        pass(&mut rig, KEPT - Duration::from_secs(1));
+        assert_eq!(typed(&rig), "hunter2");
+        pass(&mut rig, Duration::from_secs(1));
+        assert_eq!(typed(&rig), "");
+    }
+
+    #[test]
+    fn a_text_emptied_by_hand_leaves_the_next_one_two_minutes() {
+        let (socket, listener) = listening();
+        let mut rig = Rig::locked(socket);
+        rig.report(lost());
+        rig.type_and_submit("hunter2");
+        edit(&mut rig, "");
+        assert_eq!(rig.screen.kept, None);
+        edit(&mut rig, "hunter2");
+        pass(&mut rig, TYPED - Duration::from_secs(1));
+        assert_eq!(typed(&rig), "hunter2", "never submitted");
+        pass(&mut rig, Duration::from_secs(1));
+        assert_eq!(typed(&rig), "");
+        rig.report(ready(true));
+        enter(&mut rig);
+        assert!(listener.accept().is_err(), "nothing to submit");
+    }
+
+    #[test]
+    fn a_lock_knows_nothing_of_the_text_left_in_the_last_ones_field() {
+        let mut rig = Rig::locked(unreachable());
+        rig.report(lost());
+        rig.type_and_submit("hunter2");
+        assert!(rig.screen.kept.is_some());
+        rig.shell.uis.clear();
+        rig.screen.finished(&mut rig.shell);
+        assert_eq!(rig.screen.kept, None);
+    }
+
+    /// The clocks of this machine, which does not sleep during a test.
+    #[test]
+    fn the_machines_clocks_show_no_sleep_while_it_is_awake() {
+        let mut sleeps = Sleeps::over(Box::new(asleep));
+        assert!(sleeps.since.is_some());
+        for _ in 0..1_000 {
+            assert!(!sleeps.slept());
+        }
+        assert!(
+            Sleeps::over(Box::new(|| None)).slept(),
+            "unknown is a sleep"
+        );
     }
 
     #[test]
@@ -2401,6 +3554,14 @@ mod tests {
     /// The longest of `msgid`'s texts: itself, and its translations in the lock's catalogs and in
     /// the rig's German one, which the goldens show.
     fn longest(msgid: &str) -> String {
+        wordings(msgid)
+            .into_iter()
+            .max_by_key(|text| text.chars().count())
+            .unwrap_or_default()
+    }
+
+    /// `msgid` and its translations in the catalogs `longest` reads.
+    fn wordings(msgid: &str) -> Vec<String> {
         let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let catalogs = [
             crate_dir.join("po/it.po"),
@@ -2423,9 +3584,6 @@ mod tests {
             }
         }
         texts
-            .into_iter()
-            .max_by_key(|text| text.chars().count())
-            .unwrap_or_default()
     }
 
     /// The card's texts of PR 3 at their longest in the catalogs, laid out right to left as the
@@ -2571,7 +3729,11 @@ mod tests {
     fn nothing_of_the_card_is_cut_on_the_outputs_settings_can_scale() {
         let rows: Vec<_> = crate::aids::AIDS.iter().map(|aid| (*aid, true)).collect();
         let texts = ("12:00".to_owned(), "Wednesday 30 September".to_owned());
-        let refused = longest(TRY_AGAIN);
+        let mut notices = wordings(UNAVAILABLE);
+        assert!(notices.iter().any(|text| text != UNAVAILABLE), "translated");
+        notices.extend([longest(TRY_AGAIN), REFUSAL_TEXT.to_owned()]);
+        notices.sort();
+        notices.dedup();
         let mut over = Vec::new();
         for output in OUTPUTS {
             for (large, long) in [(false, false), (false, true), (true, false), (true, true)] {
@@ -2583,7 +3745,7 @@ mod tests {
                 }
                 for (menu, asking) in [(false, None), (true, None), (false, Some(Power::PowerOff))]
                 {
-                    for notice in [refused.as_str(), REFUSAL_TEXT] {
+                    for notice in &notices {
                         let shown = Shows {
                             status: Status {
                                 battery: Some(100),

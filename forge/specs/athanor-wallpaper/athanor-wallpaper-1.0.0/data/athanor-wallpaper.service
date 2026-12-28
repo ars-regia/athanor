@@ -19,6 +19,8 @@ Type=notify
 ExecStart=/usr/bin/athanor-wallpaper
 TimeoutStartSec=20s
 Restart=on-failure
+# GIO ends the program with SIGTERM when it loses a bus, which on-failure takes for a clean end.
+RestartForceExitStatus=SIGTERM
 RestartSec=100ms
 # The decoder admits only a peer in this unit of session.slice (SD17).
 Slice=session.slice

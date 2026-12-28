@@ -14,8 +14,8 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 #: ../../../../system/athanor-apps/src/entries.rs:95
-#: ../../../../system/athanor-apps/src/entries.rs:268
-#: ../../../../system/athanor-apps/src/entries.rs:270
+#: ../../../../system/athanor-apps/src/entries.rs:267
+#: ../../../../system/athanor-apps/src/entries.rs:269
 msgid "Unknown application"
 msgstr "Applicazione sconosciuta"
 
@@ -30,7 +30,7 @@ msgid "{app} ({count} windows)"
 msgstr "{app} ({count} finestre)"
 
 #: ../../../../system/athanor-apps/src/entries.rs:127
-#: ../../../../system/athanor-apps/src/entries.rs:326
+#: ../../../../system/athanor-apps/src/entries.rs:325
 msgid "Untitled window"
 msgstr "Finestra senza titolo"
 
@@ -46,90 +46,122 @@ msgstr "Applicazioni"
 msgid "Workspaces"
 msgstr "Spazi di lavoro"
 
-#: ../../../../system/athanor-apps/src/entries.rs:198
+#: ../../../../system/athanor-apps/src/entries.rs:197
 #, rust-format
 msgid "{name} could not start"
 msgstr "Impossibile avviare {name}"
 
-#: ../../../../system/athanor-apps/src/entries.rs:199
+#: ../../../../system/athanor-apps/src/entries.rs:198
 msgid "The reason is in the system journal."
 msgstr "Il motivo è nel registro di sistema."
 
-#: ../../../../system/athanor-preview/src/lib.rs:161
+#: ../../../../system/athanor-preview/src/lib.rs:176
 #, rust-format
 msgid "Exchange rates of {date}"
 msgstr "Tassi di cambio del {date}"
 
-#: ../../../../system/athanor-preview/src/lib.rs:183
+#: ../../../../system/athanor-preview/src/lib.rs:209
 msgid "System image"
 msgstr "Immagine di sistema"
 
-#: ../../../../system/athanor-preview/src/lib.rs:184
+#: ../../../../system/athanor-preview/src/lib.rs:210
 msgid "Installed by you"
 msgstr "Installata da te"
 
-#: src/ui/actions.rs:113
+#: src/i18n.rs:51
+msgid "Minimize"
+msgstr "Riduci a icona"
+
+#: src/i18n.rs:52
+msgid "Minimize the window"
+msgstr "Riduci a icona la finestra"
+
+#: src/i18n.rs:53
+msgid "Close"
+msgstr "Chiudi"
+
+#: src/i18n.rs:54
+msgid "Close the window"
+msgstr "Chiudi la finestra"
+
+#: src/i18n.rs:55
+msgid "Cut"
+msgstr "Taglia"
+
+#: src/i18n.rs:56 src/ui/actions.rs:322
+msgid "Copy"
+msgstr "Copia"
+
+#: src/i18n.rs:57
+msgid "Paste"
+msgstr "Incolla"
+
+#: src/i18n.rs:58
+msgid "Delete"
+msgstr "Elimina"
+
+#: src/i18n.rs:59
+msgid "Select All"
+msgstr "Seleziona tutto"
+
+#: src/ui/actions.rs:118
 msgid "Actions"
 msgstr "Azioni"
 
-#: src/ui/actions.rs:299
+#: src/ui/actions.rs:304
 msgid "Switch to"
 msgstr "Passa alla finestra"
 
-#: src/ui/actions.rs:300
+#: src/ui/actions.rs:305
 msgid "Run in terminal"
 msgstr "Esegui nel terminale"
 
-#: src/ui/actions.rs:301
+#: src/ui/actions.rs:306
 msgid "Search the web"
 msgstr "Cerca sul web"
 
-#: src/ui/actions.rs:302
+#: src/ui/actions.rs:307
 msgid "Open"
 msgstr "Apri"
 
-#: src/ui/actions.rs:307
+#: src/ui/actions.rs:312
 #, rust-format
 msgid "Open with {app}"
 msgstr "Apri con {app}"
 
-#: src/ui/actions.rs:312
+#: src/ui/actions.rs:317
 msgid "Show in folder"
 msgstr "Mostra nella cartella"
 
-#: src/ui/actions.rs:313
+#: src/ui/actions.rs:318
 msgid "Copy path"
 msgstr "Copia percorso"
 
-#: src/ui/actions.rs:314
+#: src/ui/actions.rs:319
 msgid "Copy link"
 msgstr "Copia link"
 
-#: src/ui/actions.rs:315
+#: src/ui/actions.rs:320
 msgid "Copy name"
 msgstr "Copia nome"
 
-#: src/ui/actions.rs:316
+#: src/ui/actions.rs:321
 msgid "Copy title"
 msgstr "Copia titolo"
 
-#: src/ui/actions.rs:317
-msgid "Copy"
-msgstr "Copia"
-
-#: src/ui/mod.rs:236
+#: src/ui/mod.rs:240
 msgid "Search"
 msgstr "Cerca"
 
-#: src/ui/mod.rs:239
+#: src/ui/mod.rs:243
 msgid "Results"
 msgstr "Risultati"
 
-#: src/ui/mod.rs:244
+#: src/ui/mod.rs:248
 msgid "Enter to open · Ctrl+Enter to show in folder · Ctrl+C to copy · Tab for actions · Esc to close"
 msgstr "Invio per aprire · Ctrl+Invio per mostrare nella cartella · Ctrl+C per copiare · Tab per le azioni · Esc per chiudere"
 
-#: src/ui/mod.rs:578
+#: src/ui/mod.rs:703
 #, rust-format
 msgid "Results: {count}"
 msgstr "Risultati: {count}"

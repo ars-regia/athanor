@@ -10,8 +10,10 @@ StartLimitBurst=10
 
 [Service]
 ExecStart=/usr/bin/athanor-a11y watch
-# The watch ends only when the user manager is lost, and then fails (doc_accessibility.md, AX3).
+# The watch fails when a call finds the user manager gone (doc_accessibility.md, AX3).
 Restart=on-failure
+# GIO ends the program with SIGTERM when it loses a bus, which on-failure takes for a clean end.
+RestartForceExitStatus=SIGTERM
 RestartSec=100ms
 Slice=session.slice
 # A budget of 16 MB PSS, and MemoryHigh at 1.5 times it (doc_accessibility.md, AX3, open

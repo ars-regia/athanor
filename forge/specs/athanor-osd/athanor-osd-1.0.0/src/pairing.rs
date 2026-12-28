@@ -5,7 +5,7 @@
 //! answer comes back with the prompt's id.
 
 use athanor_services::agents::{Kind, Prompt, Request};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::i18n::{tr, tr_with};
 
@@ -62,19 +62,26 @@ pub fn view(prompt: &Prompt) -> PairingView {
 
 /// Hands each prompt of `requests` to the surface through `views`, wrapped by `wrap` (`None`
 /// closes it), and each answer of `answers` back to athanor-sessiond, one prompt at a time: a
-/// prompt asked while another is open is answered no. An answer that names another prompt than
-/// the open one came late and is dropped. Ends when either channel closes; the open prompt's
-/// answer is then dropped, which athanor-sessiond takes as a no.
+/// prompt asked while another is open is answered no. The requests wait while `answered` is false,
+/// the compositor's answer still to come; without an output they do not, and the surface answers
+/// no. An answer that names another prompt than the open one came late and is dropped. Ends when
+/// a channel closes; the open prompt's answer is then dropped, which athanor-sessiond takes as a
+/// no.
 pub async fn relay<T>(
     mut requests: mpsc::Receiver<Request>,
     mut answers: mpsc::Receiver<(u32, bool)>,
+    mut answered: watch::Receiver<bool>,
     views: mpsc::Sender<T>,
     wrap: fn(Option<PairingView>) -> T,
 ) {
     let mut open: Option<(u32, oneshot::Sender<bool>)> = None;
     loop {
+        let shows = *answered.borrow_and_update();
         tokio::select! {
-            request = requests.recv() => match request {
+            changed = answered.changed() => if changed.is_err() {
+                break;
+            },
+            request = requests.recv(), if shows => match request {
                 Some(Request::Ask(prompt, reply)) => {
                     if open.is_some() {
                         // athanor-sessiond has already stopped waiting when a send fails.
@@ -151,17 +158,22 @@ mod tests {
     struct Relay {
         requests: mpsc::Sender<Request>,
         answers: mpsc::Sender<(u32, bool)>,
+        answered: watch::Sender<bool>,
         views: mpsc::Receiver<Option<PairingView>>,
     }
 
-    fn relayed() -> Relay {
+    fn relayed(answered: bool) -> Relay {
         let (requests, request_rx) = mpsc::channel(4);
         let (answers, answer_rx) = mpsc::channel(4);
         let (views, view_rx) = mpsc::channel(4);
-        tokio::spawn(relay(request_rx, answer_rx, views, |view| view));
+        let (answered, answered_rx) = watch::channel(answered);
+        tokio::spawn(relay(request_rx, answer_rx, answered_rx, views, |view| {
+            view
+        }));
         Relay {
             requests,
             answers,
+            answered,
             views: view_rx,
         }
     }
@@ -174,8 +186,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_prompt_waits_until_the_surface_can_show_it() {
+        let mut relay = relayed(false);
+        let mut first = ask(&relay, 1).await;
+        let mut second = ask(&relay, 2).await;
+        tokio::task::yield_now().await;
+        assert!(relay.views.try_recv().is_err(), "nothing to show it on");
+        for answer in [&mut first, &mut second] {
+            assert_eq!(answer.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+        }
+        relay.answered.send(true).unwrap();
+        assert_eq!(relay.views.recv().await.unwrap().unwrap().id, 1);
+        relay.answers.send((1, true)).await.unwrap();
+        assert_eq!(first.await, Ok(true));
+    }
+
+    /// The first output came after the program was ready: the compositor is asked again.
+    #[tokio::test]
+    async fn a_prompt_waits_while_the_compositor_is_asked_again() {
+        let mut relay = relayed(true);
+        tokio::task::yield_now().await;
+        relay.answered.send(false).unwrap();
+        tokio::task::yield_now().await;
+        let _answer = ask(&relay, 1).await;
+        tokio::task::yield_now().await;
+        assert!(relay.views.try_recv().is_err(), "no answer yet");
+        relay.answered.send(true).unwrap();
+        assert_eq!(relay.views.recv().await.unwrap().unwrap().id, 1);
+    }
+
+    #[tokio::test]
     async fn an_answer_goes_back_and_closes_the_prompt() {
-        let mut relay = relayed();
+        let mut relay = relayed(true);
         let answer = ask(&relay, 4).await;
         assert_eq!(relay.views.recv().await.unwrap().unwrap().id, 4);
         relay.answers.send((4, true)).await.unwrap();
@@ -185,7 +227,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_second_prompt_is_answered_no_and_a_late_answer_is_dropped() {
-        let mut relay = relayed();
+        let mut relay = relayed(true);
         let first = ask(&relay, 1).await;
         assert!(relay.views.recv().await.unwrap().is_some());
         let second = ask(&relay, 2).await;
@@ -202,7 +244,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_withdrawal_of_another_prompt_leaves_the_open_one() {
-        let mut relay = relayed();
+        let mut relay = relayed(true);
         let mut answer = ask(&relay, 7).await;
         assert!(relay.views.recv().await.unwrap().is_some());
         relay

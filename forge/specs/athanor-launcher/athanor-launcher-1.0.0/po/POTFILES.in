@@ -1,3 +1,4 @@
+src/i18n.rs
 src/ui/actions.rs
 ../../../../system/athanor-apps/src/entries.rs
 src/ui/mod.rs

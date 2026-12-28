@@ -88,6 +88,9 @@
 #   rig.sh card-e2e         the password card follows the pointer between two outputs, and a password typed there arrives whole: the greeter under athanor-sulphur, the lock under sway (card_e2e.py; run build-greeter, build-lock, build-compositor and build-toolkit first)
 #   rig.sh build-switcher   clippy, tests and release build of athanor-switcher into <out>/bin
 #   rig.sh switcher-e2e     athanor-switcher under athanor-sulphur as its unit, called with gdbus: quick presses activate by the order of use, 100 openings make and destroy their layer surface without a protocol error, and a call is refused while a fake logind reports the session locked or before it answers; then nested in sway, Alt+Tab and Alt+Shift+Tab pressed on sway's keyboard call it through athanor-sulphur's bindings (switcher_e2e.py; run build-switcher, build-compositor and build-compositor-client first)
+#   rig.sh build-osd        clippy, tests and release build of athanor-osd into <out>/bin
+#   rig.sh start-e2e [program...]  launcher, library and osd by default, each under athanor-sulphur as its unit: ready within 5 s once the compositor accepted a layer of it, with nothing on the screen; and from a unit with no line of the allow-list: never ready, no bus name, and an exit with an error that names the permission; then in a sway with no output, where they are ready at once and the osd's calls go on, a power-off after its 60 s through a fake logind (start_e2e.py; run build-compositor and each program's build first)
+#   rig.sh restart-e2e      the shell's units, as shipped, under a real user manager and session bus: a program that ends by itself on SIGTERM starts again, one that is stopped stays stopped, and the programs run again after the session bus ended and its socket started it (restart_e2e.py; run build-compositor first; it builds the eight programs)
 #   rig.sh build-overview   clippy, tests and release build of athanor-overview into <out>/bin
 #   rig.sh overview-e2e     athanor-overview under athanor-sulphur as its unit, called with gdbus: it owns its name and binds the workspace manager without a protocol error, every call is refused before a fake logind answers and while it reports the session locked, and answered otherwise, opening its layer surfaces and the hot corner; a second instance exits non-zero; as a unit with no line of the allow-list it keeps its name and refuses every call naming the missing globals; no libvulkan is mapped (overview_e2e.py; run build-overview and build-compositor first)
 #   rig.sh build-polkit-agent   clippy, tests and release build of athanor-polkit-agent into <out>/bin
@@ -206,7 +209,7 @@ in_rig() { # in_rig <image> <command...>
     local image=$1 opts=()
     shift
     case "$*" in
-    */repo/forge/test/shell/scene.sh*)
+    */repo/forge/test/shell/scene.sh* | */repo/forge/test/shell/restart_e2e.py*)
         require athanor-sulphur build-compositor
         opts+=(--systemd=always)
         ;;
@@ -1410,6 +1413,7 @@ launcher-e2e)
                      && python3 /repo/forge/test/shell/launcher_fixtures.py $fixtures \
                      && exec python3 /repo/forge/test/shell/bar_session.py --client athanor-launcher --log --unit"
     done
+    bash "$0" start-e2e launcher
     ;;
 launcher-window-preview)
     # doc_launcher.md, LA6: a window's preview carries its thumbnail (Task 10's capture).
@@ -2254,6 +2258,37 @@ switcher-e2e)
         RIG_HOLD="python3 -B /repo/forge/test/shell/switcher_e2e.py" \
         dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 switcher-e2e-nested -- \
         python3 /repo/forge/test/shell/cc_window.py 1
+    ;;
+build-osd)
+    mkdir -p "$out/bin" "$out/target"
+    podman run --rm --memory 6g --security-opt label=disable \
+        -v "$root:/repo:ro" -v "$out:/out" -v athanor-cargo-registry:/root/.cargo/registry "${cargo_cache[@]}" \
+        -e CARGO_TARGET_DIR=/out/target -w /repo "$(build_image)" \
+        bash -c 'cargo clippy --locked -p athanor-osd --all-targets -- -D warnings \
+                 && cargo test --locked -p athanor-osd \
+                 && cargo build --release --locked -p athanor-osd \
+                 && install -m 0755 /out/target/release/athanor-osd /out/bin/'
+    ;;
+start-e2e)
+    # What each program asks of the compositor before it is ready (start_e2e.py), with its line of
+    # the allow-list and from a unit without one. The scene's own client only holds the scene open.
+    programs=("${@:2}")
+    [ "${#programs[@]}" -gt 0 ] || programs=(launcher library osd)
+    for program in "${programs[@]}"; do
+        require "athanor-$program" "build-$program"
+    done
+    in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=2 \
+        RIG_HOLD="python3 -B /repo/forge/test/shell/start_e2e.py ${programs[*]}" \
+        dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 start-e2e -- sleep 600
+    ;;
+restart-e2e)
+    # The eight programs whose units say how they start again, built here: only the units are at
+    # test, so each program's own clippy and tests stay with its build-<program>.
+    for program in bar dock control-center launcher library settings wallpaper a11y; do
+        bash "$0" cargo build --release --locked -p "athanor-$program"
+        install -D -m 0755 "$out/target/release/athanor-$program" "$out/bin/athanor-$program"
+    done
+    in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/restart_e2e.py
     ;;
 build-overview)
     mkdir -p "$out/bin" "$out/target"
