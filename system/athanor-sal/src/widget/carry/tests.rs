@@ -521,6 +521,16 @@ fn a_press_is_under_way_until_its_release_or_the_pointer_leaves() {
 }
 
 #[test]
+fn a_space_held_is_a_press_under_way() {
+    let mut ui = focused(&["a"], Keys::Set, "a", "Connect");
+    assert!(!ui.press_under_way());
+    ui.key(Key::Text(" ".into()));
+    assert!(ui.press_under_way());
+    ui.release_key(Key::Text(" ".into()));
+    assert!(!ui.press_under_way());
+}
+
+#[test]
 fn a_press_and_a_held_space_act_on_their_own_item_or_on_none() {
     let point = |ui: &Ui, id: WidgetId| {
         let r = ui.widget(id).rect;
