@@ -290,7 +290,7 @@ msgid "power;battery;charge;energy;profile;suspend;sleep;blank;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:135
-#: src/pages/keyboard.rs:698
+#: src/pages/keyboard.rs:722
 msgid "Keyboard"
 msgstr ""
 
@@ -472,7 +472,6 @@ msgid "Switch input source"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/shortcuts.rs:76
-#: src/pages/keyboard.rs:901
 msgid "Control center"
 msgstr ""
 
@@ -1086,7 +1085,7 @@ msgstr ""
 msgid "Colour filter"
 msgstr ""
 
-#: src/pages/accessibility.rs:304 src/pages/keyboard.rs:337
+#: src/pages/accessibility.rs:304 src/pages/keyboard.rs:341
 msgid "In milliseconds"
 msgstr ""
 
@@ -1131,7 +1130,7 @@ msgstr ""
 msgid "Hearing"
 msgstr ""
 
-#: src/pages/accessibility.rs:403 src/pages/keyboard.rs:293
+#: src/pages/accessibility.rs:403 src/pages/keyboard.rs:297
 msgid "Typing"
 msgstr ""
 
@@ -1152,7 +1151,7 @@ msgstr ""
 msgid "{} ms"
 msgstr ""
 
-#: src/pages/accessibility.rs:421 src/pages/keyboard.rs:343
+#: src/pages/accessibility.rs:421 src/pages/keyboard.rs:347
 msgid "Repeat delay"
 msgstr ""
 
@@ -1161,7 +1160,7 @@ msgstr ""
 msgid "{} per second"
 msgstr ""
 
-#: src/pages/accessibility.rs:423 src/pages/keyboard.rs:363
+#: src/pages/accessibility.rs:423 src/pages/keyboard.rs:367
 msgid "Repeat rate"
 msgstr ""
 
@@ -1371,7 +1370,7 @@ msgstr ""
 msgid "Auto-hide"
 msgstr ""
 
-#: src/pages/desktop.rs:91 src/pages/displays.rs:689 src/pages/keyboard.rs:302
+#: src/pages/desktop.rs:91 src/pages/displays.rs:689 src/pages/keyboard.rs:306
 msgid "None"
 msgstr ""
 
@@ -1595,125 +1594,125 @@ msgstr ""
 msgid "Reverting in {seconds} seconds"
 msgstr ""
 
-#: src/pages/keyboard.rs:235
+#: src/pages/keyboard.rs:239
 msgid "Layouts"
 msgstr ""
 
-#: src/pages/keyboard.rs:241
+#: src/pages/keyboard.rs:245
 #, rust-format
 msgid "The layouts cannot be listed: {}"
 msgstr ""
 
-#: src/pages/keyboard.rs:263
+#: src/pages/keyboard.rs:267
 #, rust-format
 msgid "Layout {}"
 msgstr ""
 
-#: src/pages/keyboard.rs:271 src/pages/keyboard.rs:442
+#: src/pages/keyboard.rs:275 src/pages/keyboard.rs:452
 msgid "Remove"
 msgstr ""
 
-#: src/pages/keyboard.rs:280
+#: src/pages/keyboard.rs:284
 msgid "Choose a layout"
 msgstr ""
 
-#: src/pages/keyboard.rs:285
+#: src/pages/keyboard.rs:289
 msgid "Add a layout"
 msgstr ""
 
-#: src/pages/keyboard.rs:303
+#: src/pages/keyboard.rs:307
 msgid "Right Alt"
 msgstr ""
 
-#: src/pages/keyboard.rs:304
+#: src/pages/keyboard.rs:308
 msgid "Menu"
 msgstr ""
 
-#: src/pages/keyboard.rs:305
+#: src/pages/keyboard.rs:309
 msgid "Right Ctrl"
 msgstr ""
 
-#: src/pages/keyboard.rs:306
+#: src/pages/keyboard.rs:310
 msgid "Right Super"
 msgstr ""
 
-#: src/pages/keyboard.rs:307
+#: src/pages/keyboard.rs:311
 msgid "Caps Lock"
 msgstr ""
 
-#: src/pages/keyboard.rs:308
+#: src/pages/keyboard.rs:312
 msgid "Print Screen"
 msgstr ""
 
-#: src/pages/keyboard.rs:328
+#: src/pages/keyboard.rs:332
 msgid "Compose key"
 msgstr ""
 
-#: src/pages/keyboard.rs:329
+#: src/pages/keyboard.rs:333
 msgid "Press it, then two keys, for a character such as é"
 msgstr ""
 
-#: src/pages/keyboard.rs:357
+#: src/pages/keyboard.rs:361
 msgid "Repeats per second"
 msgstr ""
 
-#: src/pages/keyboard.rs:377
+#: src/pages/keyboard.rs:381
 msgid "Login screen"
 msgstr ""
 
-#: src/pages/keyboard.rs:380
+#: src/pages/keyboard.rs:384
 msgid "Waiting for the system"
 msgstr ""
 
-#: src/pages/keyboard.rs:381
+#: src/pages/keyboard.rs:385
 msgid "Sent to the system"
 msgstr ""
 
-#: src/pages/keyboard.rs:383
+#: src/pages/keyboard.rs:387
 msgid "Use these layouts and options when you sign in"
 msgstr ""
 
-#: src/pages/keyboard.rs:389
+#: src/pages/keyboard.rs:393
 msgid "System keyboard"
 msgstr ""
 
-#: src/pages/keyboard.rs:391
+#: src/pages/keyboard.rs:395
 msgid "Apply"
 msgstr ""
 
-#: src/pages/keyboard.rs:397
+#: src/pages/keyboard.rs:401
 msgid "Shortcuts"
 msgstr ""
 
-#: src/pages/keyboard.rs:406
+#: src/pages/keyboard.rs:410
 #, rust-format
 msgid "The shortcuts cannot be read: {}"
 msgstr ""
 
-#: src/pages/keyboard.rs:427
+#: src/pages/keyboard.rs:431
 msgid "Press the new shortcut"
 msgstr ""
 
-#: src/pages/keyboard.rs:535
+#: src/pages/keyboard.rs:558
 msgid "A shortcut needs a key besides Super, Ctrl, Alt or Shift"
 msgstr ""
 
-#: src/pages/keyboard.rs:537
+#: src/pages/keyboard.rs:560
 #, rust-format
 msgid "{} is not a shortcut"
 msgstr ""
 
-#: src/pages/keyboard.rs:539
+#: src/pages/keyboard.rs:562
 #, rust-format
 msgid "{} is used by {}"
 msgstr ""
 
-#: src/pages/keyboard.rs:581
+#: src/pages/keyboard.rs:605
 #, rust-format
 msgid "{} can be reassigned, not removed"
 msgstr ""
 
-#: src/pages/keyboard.rs:713
+#: src/pages/keyboard.rs:737
 #, rust-format
 msgid "The keyboard settings cannot be read: {}"
 msgstr ""
@@ -2066,7 +2065,7 @@ msgstr ""
 msgid "Same picture on every display"
 msgstr ""
 
-#: src/window.rs:101 src/window.rs:471
+#: src/window.rs:101 src/window.rs:476
 msgid "Settings"
 msgstr ""
 
@@ -2082,14 +2081,14 @@ msgstr ""
 msgid "No results"
 msgstr ""
 
-#: src/window.rs:474 src/window.rs:475
+#: src/window.rs:479 src/window.rs:480
 msgid "Your account"
 msgstr ""
 
-#: src/window.rs:484 src/window.rs:485 src/window.rs:489
+#: src/window.rs:489 src/window.rs:490 src/window.rs:494
 msgid "This device"
 msgstr ""
 
-#: src/window.rs:504
+#: src/window.rs:509
 msgid "Groups"
 msgstr ""
