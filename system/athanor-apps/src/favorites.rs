@@ -3,7 +3,7 @@
 //! changed only under the file's lock (`athanor_layout::favorites::update`), so the bar
 //! and the dock writing at once lose neither change.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
 use athanor_layout::favorites::{self, FavoritesError};
@@ -17,9 +17,19 @@ enum State {
     Unavailable,
 }
 
+/// What the person has to be told about the favourites file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// The file cannot be read, or is rejected: nothing is pinned from it or written to it.
+    Read,
+    /// A change could not be saved: the file, and what the store holds, stay as they were.
+    Write,
+}
+
 pub struct Store {
     file: Option<PathBuf>,
     state: RefCell<State>,
+    failure: Cell<Option<Failure>>,
 }
 
 impl Store {
@@ -43,6 +53,7 @@ impl Store {
         vendor: &Path,
         installed: impl Fn(&str) -> bool,
     ) -> Store {
+        let mut failure = None;
         let state = match &file {
             None => State::Unavailable,
             Some(path) => match favorites::load_or_import(path, cosmic, vendor) {
@@ -59,6 +70,7 @@ impl Store {
                 }),
                 Err(err) => {
                     tracing::error!(error = %err, file = %path.display(), "the favourites are unavailable; the file is left as it is");
+                    failure = Some(Failure::Read);
                     State::Unavailable
                 }
             },
@@ -66,7 +78,13 @@ impl Store {
         Store {
             file,
             state: RefCell::new(state),
+            failure: Cell::new(failure),
         }
+    }
+
+    /// The failure not yet told, once.
+    pub fn take_failure(&self) -> Option<Failure> {
+        self.failure.take()
     }
 
     /// The favourites now; `None` while they are unavailable.
@@ -86,6 +104,10 @@ impl Store {
             Ok(ids) => State::Loaded(ids.unwrap_or_default()),
             Err(err) => {
                 tracing::error!(error = %err, file = %file.display(), "the favourites are unavailable; the file is left as it is");
+                // Told as it starts, not at each event of a file still rejected.
+                if *self.state.borrow() != State::Unavailable {
+                    self.failure.set(Some(Failure::Read));
+                }
                 State::Unavailable
             }
         };
@@ -110,6 +132,10 @@ impl Store {
             }
             Err(err) => {
                 tracing::error!(error = %err, "the favourites were not changed");
+                self.failure.set(Some(match favorites::read(file) {
+                    Ok(_) => Failure::Write,
+                    Err(_) => Failure::Read,
+                }));
                 false
             }
         }
@@ -234,5 +260,35 @@ mod tests {
         assert!(!store.change(|list| favorites::pinned(list, A)));
         store.reload();
         assert_eq!(store.ids(), None);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_told_once() {
+        let file = scratch("told-read");
+        fs::write(&file, BROKEN).expect("break");
+        let broken = store(&file);
+        assert_eq!(broken.take_failure(), Some(Failure::Read), "at start");
+        assert_eq!(broken.take_failure(), None);
+        broken.reload();
+        assert_eq!(broken.take_failure(), None, "still the same failure");
+
+        favorites::save(&file, &ids(&[A])).expect("fix");
+        let store = store(&file);
+        fs::write(&file, BROKEN).expect("break");
+        store.reload();
+        assert_eq!(store.take_failure(), Some(Failure::Read), "while running");
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_saved_is_told_and_changes_nothing() {
+        let file = scratch("told-write");
+        favorites::save(&file, &ids(&[A])).expect("save");
+        let store = store(&file);
+        // A directory where the writers' lock file goes: no writer can save, root included.
+        fs::create_dir(file.with_file_name(".favorites.toml.lock")).expect("lock");
+        assert!(!store.change(|list| favorites::pinned(list, B)));
+        assert_eq!(store.take_failure(), Some(Failure::Write));
+        assert_eq!(store.ids(), Some(ids(&[A])));
+        assert_eq!(favorites::read(&file).expect("read"), Some(ids(&[A])));
     }
 }
