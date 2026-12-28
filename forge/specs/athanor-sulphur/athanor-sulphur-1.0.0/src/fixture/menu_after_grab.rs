@@ -495,39 +495,45 @@ impl Started {
     const ALL: [Self; 3] = [Self::Drag, Self::Move, Self::Resize];
 }
 
-/// A client's window, with a menu that has the keyboard, opened on a press still held.
+/// A client's window with a press still held, and the menu opened on it, which has the keyboard.
 struct Pressed {
     client: Local,
     toplevel: xdg_toplevel::XdgToplevel,
     device: wl_data_device::WlDataDevice,
     /// The window's surface in the compositor.
     root: WlSurface,
-    menu: Popup,
+    menu: Option<Popup>,
     /// The press.
     serial: u32,
 }
 
 impl Pressed {
     fn new(run: &mut Running) -> Self {
+        let mut pressed = Self::with_no_menu(run);
+        let (_, xdg) = pressed.client.window.clone().expect("a window");
+        let parent = PopupParent::Popup(&xdg);
+        let serial = Some(pressed.serial.into());
+        pressed.menu = Some(open_popup(run, &mut pressed.client, parent, serial));
+        assert!(menu_has_keyboard(run), "the menu has the keyboard");
+        assert!(menu_has_pointer(run), "and the pointer");
+        pressed
+    }
+
+    fn with_no_menu(run: &mut Running) -> Self {
         let mut client = Local::connect(run, None);
         let toplevel = client.toplevel(run);
         let seat = client.seat.clone().expect("a seat");
         let manager: wl_data_device_manager::WlDataDeviceManager = client.bind(3);
         let device = manager.get_data_device(&seat, &client.queue.handle(), ());
-        let (_, xdg) = client.window.clone().expect("a window");
         let id = client.id.clone().expect("an id");
         let root = surface_of(&window_of(run, &id));
         let serial = Self::press(run, &mut client, (60.0, 60.0));
-        let parent = PopupParent::Popup(&xdg);
-        let menu = open_popup(run, &mut client, parent, Some(serial.into()));
-        assert!(menu_has_keyboard(run), "the menu has the keyboard");
-        assert!(menu_has_pointer(run), "and the pointer");
         Self {
             client,
             toplevel,
             device,
             root,
-            menu,
+            menu: None,
             serial,
         }
     }
@@ -652,11 +658,73 @@ fn a_drag_from_inside_a_menu_leaves_it_open() {
     let under = pointer.current_focus();
     assert!(under.is_some(), "the press is on a surface");
     assert_ne!(under.as_ref(), Some(&first.root), "the menu's");
-    let origin = first.menu.2.clone();
+    let (_, _, origin) = first.menu.clone().expect("a menu");
     first.start(&mut run, Started::Drag, serial, &origin);
     first.assert_untouched(&run, "held");
     release(&mut run);
     first.client.roundtrip(&mut run);
     first.assert_untouched(&run, "released");
     run.stop();
+}
+
+/// How far a move takes the window of `pressed`, or a resize its size, with the pointer 4 by 3
+/// from the press at the request and 30 by 20 from it after.
+fn followed(run: &mut Running, mut pressed: Pressed, started: Started) -> (i32, i32) {
+    let (surface, _) = pressed.client.window.clone().expect("a window");
+    let id = pressed.client.id.clone().expect("an id");
+    let window = window_of(run, &id);
+    let toplevel = window.toplevel().expect("a toplevel").clone();
+    let size = window.geometry().size;
+    let corner = location_of(run, &id);
+    let press = corner.to_f64() + Point::from((60.0, 60.0));
+
+    let at = press + Point::from((4.0, 3.0));
+    run.state.pointer_to(at, InputTime::now());
+    pressed.start(run, started, pressed.serial, &surface);
+    let at = press + Point::from((30.0, 20.0));
+    run.state.pointer_to(at, InputTime::now());
+
+    let moved = location_of(run, &id) - corner;
+    let asked = toplevel.with_pending_state(|state| state.size);
+    release(run);
+    let pointer = run.state.seat.get_pointer().expect("a pointer");
+    assert!(!pointer.is_grabbed(), "the release ends {started:?}");
+    match started {
+        Started::Resize => {
+            let asked = asked.expect("a size");
+            (asked.w - size.w, asked.h - size.h)
+        }
+        _ => (moved.x, moved.y),
+    }
+}
+
+/// A move from the press that opened a menu starts where the pointer is at the request: the
+/// menu's grab does not hold where the press was.
+#[test]
+fn a_move_from_the_press_of_a_menu_follows_the_pointer() {
+    let mut run = Running::start(None);
+    let pressed = Pressed::new(&mut run);
+    assert_eq!(followed(&mut run, pressed, Started::Move), (26, 17));
+    run.stop();
+}
+
+/// A resize from the press that opened a menu starts where the pointer is, as a move does.
+#[test]
+fn a_resize_from_the_press_of_a_menu_follows_the_pointer() {
+    let mut run = Running::start(None);
+    let pressed = Pressed::new(&mut run);
+    assert_eq!(followed(&mut run, pressed, Started::Resize), (26, 17));
+    run.stop();
+}
+
+/// With no menu, a move and a resize start where the press was.
+#[test]
+fn a_move_or_a_resize_with_no_menu_starts_at_its_press() {
+    for started in [Started::Move, Started::Resize] {
+        let mut run = Running::start(None);
+        let pressed = Pressed::with_no_menu(&mut run);
+        let followed = followed(&mut run, pressed, started);
+        assert_eq!(followed, (30, 20), "{started:?}");
+        run.stop();
+    }
 }

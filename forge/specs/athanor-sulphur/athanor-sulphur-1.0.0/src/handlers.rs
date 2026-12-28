@@ -964,7 +964,11 @@ impl State {
         });
         let grabbed = match (pointer, touch) {
             (Some(pointer), _) => {
-                let start = pointer.grab_start_data()?;
+                let mut start = pointer.grab_start_data()?;
+                // A menu's grab does not hold where its press was: Smithay starts it at (0, 0).
+                if pointer.with_grab(|_, grab| grab.is::<PopupPointerGrab<Self>>()) == Some(true) {
+                    start.location = pointer.current_location();
+                }
                 Grabbed::Pointer(pointer, start)
             }
             (None, Some(touch)) => {
