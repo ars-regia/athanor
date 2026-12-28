@@ -22,7 +22,8 @@ pub fn follow(settings: &gio::Settings, send: impl Fn(bool) + 'static) {
 pub enum Unmet {
     /// The compositor did not take it.
     Refused(String),
-    /// The compositor took it, and the setting that keeps it was not written.
+    /// The compositor took it, and the setting that keeps it was not written: the key is
+    /// locked. dconf writes to the disk later, and tells no failure there.
     NotSaved(String),
 }
 
