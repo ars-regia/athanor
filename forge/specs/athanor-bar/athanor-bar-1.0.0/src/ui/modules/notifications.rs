@@ -145,6 +145,9 @@ struct Service {
     unread: Cell<bool>,
     /// The list popover is open: it says what failed. Closed, a failure is a notification.
     list_open: Cell<bool>,
+    /// The new text of the popups replaced on screen, to announce: the card keeps its node, so
+    /// a screen reader would not read it again.
+    replaced: RefCell<Vec<(u32, String)>>,
     early: RefCell<VecDeque<(String, glib::Variant)>>,
     held: RefCell<Held>,
     /// Bumped whenever `held` changes: the cards drawn from it are drawn again.
@@ -219,6 +222,7 @@ impl Service {
                 failed: RefCell::default(),
                 unread: Cell::default(),
                 list_open: Cell::default(),
+                replaced: RefCell::default(),
                 early: RefCell::new(VecDeque::new()),
                 held: RefCell::new(Held::default()),
                 revision: Cell::new(0),
@@ -454,6 +458,19 @@ impl Service {
     }
 
     fn arrived(&self, notice: Notice) {
+        let id = notice.id;
+        let changed = self.popups.borrow().visible().contains(&id)
+            && self
+                .held
+                .borrow()
+                .get(id)
+                .is_some_and(|old| (title(old), &old.body) != (title(&notice), &notice.body));
+        if changed {
+            let text = format!("{}\n{}", title(&notice), notice.body);
+            let mut replaced = self.replaced.borrow_mut();
+            replaced.retain(|(of, _)| *of != id);
+            replaced.push((id, text.trim_end().to_owned()));
+        }
         self.place(&notice);
         let evicted = self.held.borrow_mut().arrived(notice);
         self.bump();
@@ -1388,6 +1405,17 @@ impl Notifications {
             };
             card(&mut ui, Ui::ROOT, notice, Place::Popup, paint, &mut acts);
         }
+        let mut read = Vec::new();
+        self.service.replaced.borrow_mut().retain(|(id, text)| {
+            let here = ids.contains(id);
+            if here {
+                read.push(text.clone());
+            }
+            !here
+        });
+        if !read.is_empty() {
+            ui.announce(&read.join("\n"), athanor_sal::Priority::Polite);
+        }
         (ui, acts)
     }
 
@@ -1582,6 +1610,7 @@ impl Module for Notifications {
                 },
             );
         }
+        self.service.replaced.borrow_mut().clear();
     }
 
     fn surface_event(&mut self, surface: SurfaceId, event: &Event) {
@@ -1923,6 +1952,37 @@ mod tests {
                     None,
                     "gone at a popup's action too"
                 );
+            });
+        });
+    }
+
+    /// A popup on screen whose text is replaced keeps its node, so the new text is announced,
+    /// once, and not again while it stays the same.
+    #[test]
+    fn a_replaced_popup_with_new_text_is_read() {
+        live(|service, _| {
+            module(&service, |module, cx| {
+                let around = Around {
+                    theme: cx.theme,
+                    rtl: false,
+                    top: true,
+                    covered: None,
+                    popover: false,
+                };
+                let shown = |body: &str| {
+                    let mut shown = notice(1, body);
+                    shown.popup_ms_left = 5000;
+                    shown
+                };
+                let mut read = |body: &str| {
+                    service.arrived(shown(body));
+                    let (ui, _) = module.popups(&around, &[1], 1);
+                    ui.announcement().map(|(text, _)| text.to_owned())
+                };
+                assert_eq!(read("40%"), None, "a new popup is read as it appears");
+                assert_eq!(read("40%"), None, "the same text");
+                assert_eq!(read("41%").as_deref(), Some("A message\n41%"));
+                assert_eq!(read("41%"), None, "once");
             });
         });
     }
