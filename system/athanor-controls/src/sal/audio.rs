@@ -362,6 +362,16 @@ impl Streams {
     /// voice, which is a stream, moves nothing when it starts or stops. A row never passes from
     /// one stream to another in the same turn, where the focus on it would follow unannounced.
     fn show(&mut self, ui: &mut Ui, streams: &[Stream]) {
+        let leaves_with_the_focus = self.rows.iter().any(|row| {
+            ui.focus()
+                .is_some_and(|id| id == row.mute || Some(id) == row.slider)
+                && !streams.iter().any(|stream| Some(stream.index) == row.index)
+        });
+        if leaves_with_the_focus {
+            // The pointer's press is on the focus, which it moved there: it ends with the stream,
+            // or its release would act on the next one in the row.
+            ui.pointer_leave();
+        }
         ui.set_visible(self.section, !streams.is_empty());
         for stream in streams {
             if self.rows.iter().any(|row| row.index == Some(stream.index)) {
@@ -876,10 +886,10 @@ impl Page {
 
 #[cfg(test)]
 mod tests {
-    use athanor_sal::{Key, Theme};
+    use athanor_sal::{Key, PointerButton, Theme};
 
     use super::*;
-    use crate::sal::road;
+    use crate::sal::{middle, road};
 
     fn page() -> (Page, mpsc::UnboundedReceiver<AudioCommand>) {
         let (commands, received) = mpsc::unbounded_channel();
@@ -1493,8 +1503,80 @@ mod tests {
         );
     }
 
-    /// A row hidden when its stream left is another stream's afterwards: what the person began
-    /// on the first one does not pass to it.
+    /// A press or a Space held on a stream's control ends when the stream leaves: the stream that
+    /// takes its row, in the same place, hears nothing of the release, nor does it when the page
+    /// is built again in between.
+    #[test]
+    fn what_began_on_a_stream_that_left_does_not_reach_the_next_one_in_its_row() {
+        #[derive(Clone, Copy, Debug)]
+        enum Began {
+            Space,
+            Press,
+            Drag,
+        }
+        for began in [Began::Space, Began::Press, Began::Drag] {
+            for built_again in [false, true] {
+                let (mut page, mut received) = page();
+                let mut state = AudioState {
+                    streams: vec![stream(7, "Browser", 60.0, false)],
+                    ..speakers_and_headset()
+                };
+                publish(&page, state.clone());
+                let mut ui = Ui::new("Sound", Theme::default(), false);
+                page.build(&mut ui, Ui::ROOT, None, &Look::plain());
+                ui.layout();
+                let control = |page: &Page| {
+                    let row = &page.ids.as_ref().expect("built").streams.rows[0];
+                    match began {
+                        Began::Drag => row.slider.expect("the stream's slider"),
+                        Began::Space | Began::Press => row.mute,
+                    }
+                };
+                let first = control(&page);
+                let (x, y) = middle(&ui, first);
+                if let Began::Space = began {
+                    ui.set_focus(Some(first));
+                    assert_eq!(ui.key(Key::Text(" ".into())), None);
+                } else {
+                    // The volume the press itself sets is the first stream's.
+                    ui.pointer_press(x, y, PointerButton::Primary);
+                }
+                assert_eq!(ui.focus(), Some(first));
+
+                for streams in [vec![], vec![stream(9, "Browser", 30.0, false)]] {
+                    state.streams = streams;
+                    publish(&page, state.clone());
+                    assert_eq!(page.turn(&mut ui), Turn::Updated);
+                    ui.layout();
+                }
+                assert_eq!(control(&page), first, "the same row");
+                assert_eq!(middle(&ui, first), (x, y), "in the same place");
+                if built_again {
+                    let mut new = Ui::new("Sound", Theme::default(), false);
+                    page.build(&mut new, Ui::ROOT, None, &Look::plain());
+                    new.carry(&ui);
+                    new.layout();
+                    ui = new;
+                }
+                let (x, y) = middle(&ui, control(&page));
+                let events = match began {
+                    Began::Space => [None, ui.release_key(Key::Text(" ".into()))],
+                    Began::Press | Began::Drag => [
+                        ui.pointer_motion(x + 3.0, y),
+                        ui.pointer_release(x + 3.0, y, PointerButton::Primary),
+                    ],
+                };
+                for event in events.iter().flatten() {
+                    page.event(&mut ui, event);
+                }
+                let sent = received.try_recv().ok();
+                assert_eq!(sent, None, "{began:?}, built again: {built_again}");
+            }
+        }
+    }
+
+    /// A row hidden when its stream left is another stream's afterwards: the page built again
+    /// finds what the person began on it as that one's.
     #[test]
     fn a_row_taken_by_another_stream_is_no_longer_the_first_ones() {
         let (mut page, mut received) = page();
