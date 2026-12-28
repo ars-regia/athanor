@@ -15,6 +15,8 @@ ExecStart=/usr/bin/athanor-dock
 ExecStopPost=/usr/bin/athanor-dock --record-exit
 TimeoutStartSec=20s
 Restart=on-failure
+# GIO ends the program with SIGTERM when it loses a bus, which on-failure takes for a clean end.
+RestartForceExitStatus=SIGTERM
 # Every restart comes at once, so a crash costs under a second (doc_shell_standard.md, ST5,
 # recovery). No RestartSteps: systemd keeps counting restarts for the whole session, so the
 # third crash of a day would wait seconds. After five failures in ten minutes the program

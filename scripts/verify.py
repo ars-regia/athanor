@@ -6164,8 +6164,9 @@ WATCHDOG_SPAWN = re.compile(r"\bwatchdog::spawn(?:_with)?\s*\(")
 # nothing, passes, as a static reading cannot judge them.
 WATCHDOG_GLIB_LOOP = re.compile(r"\bglib::MainLoop::new\s*\(")
 WATCHDOG_SPAWN_WITH = re.compile(r"\bwatchdog::spawn_with\s*\(")
-# Any other ping in Rust: athanor-unit's notify call or the datagram itself, never a definition.
-WATCHDOG_PING = re.compile(r'(?<!fn )\bnotify_watchdog\s*\(|b"WATCHDOG=1"')
+# Any other ping in Rust: athanor-unit's notify call or the datagram itself, never a definition; and
+# watchdog::spawn_check, whose caller asks its bus itself, so it is no roundtrip for WATCHDOG_UNITS.
+WATCHDOG_PING = re.compile(r'(?<!fn )\bnotify_watchdog\s*\(|b"WATCHDOG=1"|\bwatchdog::spawn_check\s*\(')
 
 
 def watchdog_senders(root):

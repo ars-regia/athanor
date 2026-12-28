@@ -94,6 +94,11 @@ impl Attempt {
         self.attempt
     }
 
+    /// Whether the helper has asked for the field's text, which left the field then.
+    pub fn answered(&self) -> bool {
+        self.answered
+    }
+
     /// Reads the lines the socket holds, at most [`MAX_LINES`] in the whole attempt. At the
     /// first secret prompt, `answer` fills the
     /// `Secret` it is given with the field's text; nothing else calls it. `Some` is the end of
@@ -114,6 +119,12 @@ impl Attempt {
                 // no `nullok`, A2-23): a success before the answer is no helper this lock knows.
                 Ok(Line::Success) if self.answered => Outcome::Success,
                 Ok(Line::Success) => Outcome::EndOfStream,
+                // The helper refuses who asks before it starts PAM, with no word of it (LP8).
+                Ok(Line::Failure)
+                    if !self.answered && self.errors.is_empty() && self.info.is_empty() =>
+                {
+                    Outcome::Unjudged
+                }
                 Ok(Line::Failure) => Outcome::Failure,
                 Ok(Line::Unavailable) => Outcome::Unavailable,
                 Ok(Line::Error(text)) => {
@@ -464,6 +475,29 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_before_the_prompt_judged_no_password() {
+        let (mut attempt, mut helper) = attempt();
+        helper.write_all(b"FAILURE\n").expect("verdict");
+        let (ended, asked) = run(&mut attempt);
+        assert_eq!((ended.outcome, asked), (Outcome::Unjudged, 0));
+        assert!(!attempt.answered());
+        drop(attempt);
+        assert_eq!(read_all(helper), b"athanor-lock\n");
+    }
+
+    #[test]
+    fn a_failure_with_pams_text_is_pams_even_before_the_prompt() {
+        for text in ["PAM_ERROR_MSG", "PAM_TEXT_INFO"] {
+            let (mut attempt, mut helper) = attempt();
+            helper
+                .write_all(format!("{text} The account is locked\nFAILURE\n").as_bytes())
+                .expect("verdict");
+            let (ended, _) = run(&mut attempt);
+            assert_eq!(ended.outcome, Outcome::Failure, "{text}");
+        }
+    }
+
+    #[test]
     fn an_end_of_stream_ends_the_attempt() {
         let (mut attempt, mut helper) = attempt();
         helper.write_all(b"PAM_TEXT_INFO half a li").expect("text");
@@ -598,7 +632,7 @@ mod tests {
         helper.write_all(b"FAILURE\n").expect("verdict");
         drop(helper);
         assert_eq!(wakes(&mut event_loop), 1);
-        assert_eq!(run(&mut attempt).0.outcome, Outcome::Failure);
+        assert_eq!(run(&mut attempt).0.outcome, Outcome::Unjudged);
         drop(attempt);
         watch.release(1);
         // The release's ping, and the closed socket if its event comes before the swap.
@@ -638,7 +672,7 @@ mod tests {
         helper.write_all(b"FAILURE\n").expect("verdict");
         drop(helper);
         assert!(wakes(&mut event_loop) >= 1, "the verdict");
-        assert_eq!(run(&mut attempt).0.outcome, Outcome::Failure);
+        assert_eq!(run(&mut attempt).0.outcome, Outcome::Unjudged);
         // The turn that reads the verdict releases the socket and asks for the floor.
         let floor = Instant::now() + Duration::from_millis(300);
         watch.release(attempt.attempt());

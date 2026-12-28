@@ -92,11 +92,14 @@ impl Unit {
                 "a unit needs a program to run",
             )
         })?;
+        // The user manager expands `$` in each word of `argv` and turns `$$` into `$`; it takes
+        // the path of the program as it is.
+        let argv: Vec<String> = self.argv.iter().map(|arg| arg.replace('$', "$$")).collect();
         let mut properties: Vec<(&str, Variant)> = vec![
             ("Description", self.description.to_variant()),
             (
                 "ExecStart",
-                vec![(program.as_str(), self.argv.clone(), false)].to_variant(),
+                vec![(program.as_str(), argv, false)].to_variant(),
             ),
             ("Environment", self.environment.to_variant()),
             ("WorkingDirectory", self.working_directory.to_variant()),
@@ -284,6 +287,29 @@ mod tests {
             .unwrap()
             .print(false)
             .contains("ExtraFileDescriptors"));
+    }
+
+    #[test]
+    fn a_dollar_reaches_the_program_as_written() {
+        let unit = Unit {
+            name: "app-athanor-x@1.service".into(),
+            description: "X".into(),
+            argv: vec![
+                "/opt/${HOME}/x".into(),
+                "/home/u/${HOME}.txt".into(),
+                "/home/u/a$$b.txt".into(),
+            ],
+            environment: Vec::new(),
+            working_directory: "~".into(),
+            runtime_directory: None,
+        };
+        let text = unit.parameters(false).unwrap().print(false);
+        assert!(
+            text.contains(
+                "[('/opt/${HOME}/x', ['/opt/$${HOME}/x', '/home/u/$${HOME}.txt', '/home/u/a$$$$b.txt'], false)]"
+            ),
+            "{text}"
+        );
     }
 
     #[test]

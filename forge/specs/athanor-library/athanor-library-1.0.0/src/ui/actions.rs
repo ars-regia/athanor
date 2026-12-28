@@ -21,7 +21,7 @@ use gio::prelude::*;
 
 use super::{Change, Library, Look, Menu, Open};
 
-use crate::i18n::{tr, tr_with};
+use crate::i18n::{control_names, tr, tr_with};
 
 /// The most characters a popup's message asks room for before it wraps.
 const SAID_CHARS: u32 = 30;
@@ -343,6 +343,7 @@ fn rename_ui(
     said: Option<&str>,
 ) -> (Ui, WidgetId, WidgetId, Option<WidgetId>) {
     let mut ui = Ui::new(group, look.menu.clone(), rtl);
+    ui.set_control_names(control_names());
     let field = ui.field(Ui::ROOT, &tr("Group name"), typed);
     // A refused name is corrected, not typed again: the caret goes to its end.
     let anchor = if said.is_some() { typed.len() } else { 0 };

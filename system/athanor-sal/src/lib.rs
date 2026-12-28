@@ -20,6 +20,7 @@ mod icon_toggle;
 mod motion;
 mod password;
 mod popup;
+mod probe;
 mod range;
 pub(crate) mod render;
 mod shortcut;
@@ -39,6 +40,7 @@ pub use drop_down::DropDown;
 pub use icon::{IconTheme, Image, Symbolic, FALLBACK_ICON, MAX_IMAGE_SIDE};
 pub use icon_toggle::IconToggle;
 pub use motion::{Curve, Motion, Pose};
+pub use probe::LayerProbe;
 pub use render::Error;
 /// Lays a `Ui` out and draws it off screen; the test that searches what drawing a password
 /// field leaves in memory calls it from outside the crate.
