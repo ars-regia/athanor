@@ -63,13 +63,13 @@ pub fn look(appearance: &Appearance) -> Look {
 }
 
 impl Look {
-    /// A group's heading: `.layout-group-title`, 11.5 px semi-bold in `ink2`.
+    /// A group's heading: `.layout-group-title`, the small size, semi-bold in `ink2`.
     pub fn heading(&self, ui: &mut Ui, label: WidgetId) {
         self.small(ui, label, 600);
     }
 
-    /// A note under a group, or the status line: `.layout-note` and `.layout-status`, 11.5 px
-    /// in `ink2`.
+    /// A note under a group, or the status line: `.layout-note` and `.layout-status`, the
+    /// small size in `ink2`.
     pub fn note(&self, ui: &mut Ui, label: WidgetId) {
         self.small(ui, label, 400);
     }

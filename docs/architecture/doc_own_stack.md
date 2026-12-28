@@ -554,7 +554,12 @@ follows the one that takes its session off the greeter, and its manual items are
    compositor in `golden/own/` (maintainer decision, 2026-12-23), as must the four of #1994
    (proposed, to be approved by the maintainer with the pull request that records it),
    whose regions cover the whole of the shield's sheet; the rest of the second set
-   is recorded with the manual items at the end of 1.0 (#2095).
+   is recorded with the manual items at the end of 1.0 (#2095). *Amended on 2026-12-28 (proposed,
+   to be approved by the maintainer with the pull request that records it; #2230):* the twelve
+   cases of the layout chooser must also match their own captures under this compositor in
+   `golden/own/` (maintainer decision, 2026-12-28): the chooser draws its text at the shell's
+   default size, 14.67 px, where the frozen baseline holds 13 px, so its window and its buttons
+   differ and the regions of its entries cover the whole window.
 2. **OS4 and OS5 tested in the fixture of OS6:** each requirement of OS4, OS5 and OS12 to OS17 has a
    fixture test, the identity's limits and the trusted path included, and the bar shows its 8
    interactive widgets (7 under decision 28, the workspaces module hidden until the overview
