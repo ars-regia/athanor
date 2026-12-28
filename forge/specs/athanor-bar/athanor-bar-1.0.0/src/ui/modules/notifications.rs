@@ -1202,6 +1202,8 @@ fn card(
         ui.set_align(actions, [Align::End, Align::Start]);
         for action in &notice.actions {
             let button = ui.labelled_button(actions, &action.label, None, 0.0, &action.label);
+            // Its label may change, as "Pause" to "Play".
+            ui.set_key(button, &action.key);
             acts.buttons
                 .push((button, Act::Invoke(notice.id, action.key.clone())));
         }
@@ -2066,6 +2068,42 @@ mod tests {
                 service.arrived(shown("42%"));
                 assert_eq!(read("43%"), None, "a popup not drawn yet");
                 assert_eq!(read("44%").as_deref(), Some("A message\n44%"));
+            });
+        });
+    }
+
+    /// An action is its key: with another label it keeps the focus.
+    #[test]
+    fn a_renamed_action_keeps_the_focus() {
+        live(|service, _| {
+            module(&service, |module, cx| {
+                let around = Around {
+                    theme: cx.theme,
+                    rtl: false,
+                    top: true,
+                    covered: None,
+                    popover: false,
+                };
+                let mut draw = |label: &str| {
+                    let action = |key: &str, label: &str| notices::Action {
+                        key: key.into(),
+                        label: label.into(),
+                    };
+                    let mut shown = notice(1, "A song");
+                    shown.popup_ms_left = 5000;
+                    shown.actions = vec![action("toggle", label), action("next", "Next")];
+                    service.arrived(shown);
+                    let (ui, acts) = module.popups(&around, &[1], 1);
+                    let toggle = |(_, act): &&(WidgetId, Act)| matches!(act, Act::Invoke(_, key) if key == "toggle");
+                    let button = acts.buttons.iter().find(toggle).expect("its button").0;
+                    (ui, button)
+                };
+                let (mut old, button) = draw("Pause");
+                old.layout();
+                old.set_focus(Some(button));
+                let (mut new, button) = draw("Play");
+                new.carry(&old);
+                assert_eq!(new.focus(), Some(button));
             });
         });
     }
