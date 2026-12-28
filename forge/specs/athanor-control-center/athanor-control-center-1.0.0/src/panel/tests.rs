@@ -786,6 +786,63 @@ fn a_tile_without_its_icon_is_there_with_its_text() {
     });
 }
 
+const FAILED: &str = "The action did not complete.";
+
+/// Presses the tile `name`, whose action is refused: the tile goes back to `on`, and the panel
+/// says so until it leaves the screen.
+fn refused(panel: &mut Panel, icons: &mut Icons, name: &str, on: bool) {
+    let mut ui = view(panel, icons);
+    assert!(!says(&ui, FAILED));
+    let tile = named(&ui, name);
+    assert_eq!(ui.is_active(tile), on);
+    press(panel, &mut ui, tile);
+    assert_eq!(panel.turn(&mut ui, icons), Action::Done);
+    assert_eq!(ui.is_active(tile), on, "{name} goes back");
+    assert!(says(&ui, FAILED), "{name} was refused");
+    let mut ui = view(panel, icons);
+    assert!(says(&ui, FAILED), "the same view drawn again");
+    panel.closed(&mut ui);
+    assert!(!says(&ui, FAILED));
+    assert!(!says(&view(panel, icons), FAILED), "the next opening");
+}
+
+#[test]
+fn an_airplane_mode_the_kernel_refuses_is_said_and_put_back() {
+    on_context(|_| {
+        let (_, path) = fake_rfkill(1);
+        // Open for reading alone: every write is refused.
+        let device = Rfkill::new(File::open(&path).expect("the fake rfkill opens"));
+        let mut panel = Panel::new(None, Some(device), false, false);
+        let mut icons = Icons::new(Theme::default().text);
+        refused(&mut panel, &mut icons, "Airplane mode", false);
+        std::fs::remove_file(&path).ok();
+    });
+}
+
+#[test]
+fn a_night_light_that_cannot_be_written_is_said_and_put_back() {
+    on_context(|_| {
+        let mut panel = Panel::new(None, None, false, false);
+        let settings = crate::night_light::tests::settings_over(&gio::null_settings_backend_new());
+        panel.night_light = Some(night_light::Tile::over(settings));
+        let mut icons = Icons::new(Theme::default().text);
+        refused(&mut panel, &mut icons, "Night light", false);
+    });
+}
+
+#[test]
+fn a_command_whose_model_ended_is_said_and_put_back() {
+    on_context(|context| {
+        let rig = rig();
+        drop(rig.network_commands);
+        let mut icons = Icons::new(Theme::default().text);
+        let mut panel = Panel::new(Some(rig.services.clone()), None, false, false);
+        rig.network.send(Some(wifi_state())).unwrap();
+        settle(context);
+        refused(&mut panel, &mut icons, "Wi-Fi", true);
+    });
+}
+
 #[test]
 fn without_the_models_only_dark_mode_shows_and_a_page_says_it_is_unavailable() {
     on_context(|_| {

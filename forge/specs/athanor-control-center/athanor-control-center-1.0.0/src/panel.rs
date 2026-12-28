@@ -10,7 +10,7 @@ use std::rc::Rc;
 use athanor_control_center::tiles::{present, Present, Snapshot};
 use athanor_control_center::Page;
 use athanor_controls::sal::audio::{self, MediaIcons};
-use athanor_controls::sal::widgets::Look;
+use athanor_controls::sal::widgets::{Failure, Look};
 use athanor_controls::sal::{battery, bluetooth, network, Turn};
 use athanor_controls::{bridge, Services};
 use athanor_sal::{Event, Kind, Rgba, TextStyle, Ui, WidgetId};
@@ -105,6 +105,7 @@ struct Ids {
     battery_icon: WidgetId,
     battery_level: WidgetId,
     settings: WidgetId,
+    failure: Failure,
 }
 
 /// The view the surface shows.
@@ -154,6 +155,8 @@ pub struct Panel {
     ids: Option<Ids>,
     /// The tiles the panel's view was built with.
     built: Vec<TileKind>,
+    /// The panel's view says that an action did not complete, until it leaves the screen.
+    failed: bool,
     media: Media,
     pages: Pages,
     back: Option<WidgetId>,
@@ -235,12 +238,13 @@ fn look(icons: &mut Icons, secondary: Rgba) -> Look<'_> {
     }
 }
 
-fn send<T>(tx: Option<&tokio::sync::mpsc::UnboundedSender<T>>, command: T) {
-    if let Some(tx) = tx {
-        if tx.send(command).is_err() {
-            tracing::debug!("a model ended; the command is dropped");
-        }
+/// Sends `command` to its model: whether the model takes it.
+fn send<T>(tx: Option<&tokio::sync::mpsc::UnboundedSender<T>>, command: T) -> bool {
+    let taken = tx.is_some_and(|tx| tx.send(command).is_ok());
+    if !taken {
+        tracing::warn!("a model ended; the command is dropped");
     }
+    taken
 }
 
 impl Panel {
@@ -291,6 +295,7 @@ impl Panel {
             view: View::Panel,
             ids: None,
             built: Vec::new(),
+            failed: false,
             media: Media::default(),
             pages: Pages::default(),
             back: None,
@@ -365,7 +370,7 @@ impl Panel {
         self.back = None;
         ui.set_key(Ui::ROOT, self.view);
         match self.view {
-            View::Panel => self.build_panel(ui, parent, icons),
+            View::Panel => self.build_panel(ui, parent, icons, secondary),
             View::Page(page) => self.build_page(ui, parent, page, icons, secondary),
         }
         self.changed.set(false);
@@ -373,7 +378,7 @@ impl Panel {
         ui.set_focus(self.first());
     }
 
-    fn build_panel(&mut self, ui: &mut Ui, parent: WidgetId, icons: &mut Icons) {
+    fn build_panel(&mut self, ui: &mut Ui, parent: WidgetId, icons: &mut Icons, secondary: Rgba) {
         let here = self.present();
         self.built = self.shown_tiles(&here);
         // Two equal columns, in order, over the tiles shown: a tile that is not built leaves no
@@ -451,6 +456,10 @@ impl Panel {
             None => ui.add(footer, Kind::Button(settings_name.clone())),
         };
         ui.set_tooltip(settings, Some(&settings_name));
+        let failure = Failure::new(ui, parent, &look(icons, secondary));
+        if self.failed {
+            failure.restore(ui);
+        }
         self.ids = Some(Ids {
             first: tiles.first().map(|t| t.1),
             tiles,
@@ -462,6 +471,7 @@ impl Panel {
             battery_icon,
             battery_level,
             settings,
+            failure,
         });
     }
 
@@ -566,9 +576,13 @@ impl Panel {
         }
     }
 
-    /// The view left the screen: a page's note says nothing of the actions to come.
+    /// The view leaves the screen: its note says nothing of the actions to come.
     pub fn closed(&mut self, ui: &mut Ui) {
         let View::Page(page) = self.view else {
+            self.failed = false;
+            if let Some(ids) = &self.ids {
+                ids.failure.hide(ui);
+            }
             return;
         };
         let pages = &mut self.pages;
@@ -732,7 +746,7 @@ impl Panel {
     pub fn event(&mut self, ui: &mut Ui, event: &Event) -> Action {
         if let (Event::Clicked(id), Some(back)) = (event, self.back) {
             if *id == back {
-                return self.open(None);
+                return self.open(ui, None);
             }
         }
         if let View::Page(page) = self.view {
@@ -749,13 +763,16 @@ impl Panel {
             return Action::Done;
         }
         if let Some(command) = self.media.event(ui, event) {
-            send(self.services.as_ref().map(|s| &s.media.1), command);
+            if !send(self.services.as_ref().map(|s| &s.media.1), command) {
+                self.fail(ui);
+            }
             return Action::Done;
         }
         let Some(ids) = &self.ids else {
             return Action::Done;
         };
         let services = self.services.as_ref();
+        let mut taken = true;
         match *event {
             Event::Toggled(id) => {
                 if let Some(&(kind, tile, _)) = ids.tiles.iter().find(|t| t.1 == id) {
@@ -767,7 +784,7 @@ impl Panel {
                         let on = ui.is_active(id);
                         if let Some(name) = self.chosen(sink) {
                             let command = AudioCommand::Mute { sink, name, on };
-                            send(services.map(|s| &s.audio.1), command);
+                            taken = send(services.map(|s| &s.audio.1), command);
                         }
                     }
                 }
@@ -790,7 +807,7 @@ impl Panel {
                                 name,
                                 percent,
                             };
-                            send(services.map(|s| &s.audio.1), command);
+                            taken = send(services.map(|s| &s.audio.1), command);
                         }
                     }
                 }
@@ -801,7 +818,7 @@ impl Panel {
                             raw: backlight.raw(f64::from(percent)),
                             device: backlight.name,
                         };
-                        send(services.map(|s| &s.battery.1), command);
+                        taken = send(services.map(|s| &s.battery.1), command);
                     }
                 }
             }
@@ -816,24 +833,39 @@ impl Panel {
                     .into_iter()
                     .any(|row| row.as_ref().and_then(|r| r.arrow) == Some(id));
                 if let Some(page) = page.or(sound.then_some(Page::Audio)) {
-                    return self.open(Some(page));
+                    return self.open(ui, Some(page));
                 }
             }
             _ => {}
         }
+        if !taken {
+            self.fail(ui);
+        }
         Action::Done
     }
 
-    /// Shows `page`, or the panel: the surface builds the new view.
-    fn open(&mut self, page: Option<Page>) -> Action {
+    /// Shows `page`, or the panel, in place of the view on screen: the surface builds the new
+    /// one.
+    fn open(&mut self, ui: &mut Ui, page: Option<Page>) -> Action {
+        self.closed(ui);
         self.show(page);
         Action::Rebuild
+    }
+
+    /// Says that an action of the panel's view did not complete; the next turn puts its control
+    /// back to the model's state.
+    fn fail(&mut self, ui: &mut Ui) {
+        self.failed = true;
+        self.changed.set(true);
+        if let Some(ids) = &self.ids {
+            ids.failure.show(ui);
+        }
     }
 
     /// A tile was pressed, asking for `on`.
     fn pressed(&mut self, ui: &mut Ui, kind: TileKind, tile: WidgetId, on: bool) -> Action {
         let services = self.services.as_ref();
-        match kind {
+        let taken = match kind {
             TileKind::Wifi => send(services.map(|s| &s.network.1), NetworkCommand::Wireless(on)),
             TileKind::Bluetooth => send(
                 services.map(|s| &s.bluetooth.1),
@@ -842,20 +874,22 @@ impl Panel {
             TileKind::Airplane => {
                 // The tile follows the kernel's report, not the press: after a refused write it
                 // goes back to what the radios are.
-                if let Some(device) = &self.rfkill {
-                    if let Err(err) = device.set_blocked(on) {
-                        tracing::warn!(error = %err, "the radios were not blocked");
-                    }
-                }
                 self.changed.set(true);
+                let set = self.rfkill.as_ref().map(|device| device.set_blocked(on));
+                if let Some(Err(err)) = &set {
+                    tracing::warn!(error = %err, "the radios were not blocked");
+                }
+                !matches!(set, Some(Err(_)))
             }
             TileKind::Dark => return Action::SetDark(on),
             TileKind::NightLight => {
-                if let Some(Err(err)) = self.night_light.as_ref().map(night_light::Tile::press) {
-                    tracing::warn!(error = %err, "night light was not turned over");
-                }
                 // The tile follows the keys, not the press: after a refused write it stays.
                 self.changed.set(true);
+                let set = self.night_light.as_ref().map(night_light::Tile::press);
+                if let Some(Err(err)) = &set {
+                    tracing::warn!(error = %err, "night light was not turned over");
+                }
+                !matches!(set, Some(Err(_)))
             }
             TileKind::Profile => {
                 let next = self
@@ -865,13 +899,16 @@ impl Panel {
                     .profiles
                     .as_ref()
                     .and_then(|p| next_profile(&p.offered, &p.active));
-                if let Some(next) = next {
-                    let command = BatteryCommand::SetProfile(next.to_owned());
-                    send(services.map(|s| &s.battery.1), command);
-                }
                 // The tile shows the profile the service reports, so it goes back until then.
                 ui.set_active(tile, false);
+                next.is_none_or(|next| {
+                    let command = BatteryCommand::SetProfile(next.to_owned());
+                    send(services.map(|s| &s.battery.1), command)
+                })
             }
+        };
+        if !taken {
+            self.fail(ui);
         }
         Action::Done
     }
