@@ -346,7 +346,7 @@ fn toggle_control_center() {
         .await;
         modules::reported(
             result,
-            tr("The control center did not open"),
+            tr("The control center did not respond"),
             modules::notify_failed,
         );
     });

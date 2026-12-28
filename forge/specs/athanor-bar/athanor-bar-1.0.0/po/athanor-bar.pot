@@ -318,7 +318,7 @@ msgid "%A %-d %B %Y, %-I:%M %p"
 msgstr ""
 
 #: src/ui/bar.rs:348
-msgid "The control center did not open"
+msgid "The control center did not respond"
 msgstr ""
 
 #: src/ui/bar.rs:528
