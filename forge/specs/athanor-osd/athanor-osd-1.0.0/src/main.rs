@@ -144,7 +144,7 @@ fn main() -> ExitCode {
             PathBuf::from(BACKLIGHT_ROOT),
             PathBuf::from(LEDS_ROOT),
         );
-        // Beside the bus, which is served at once: a slow logind delays no call (M10).
+        // Beside the bus, which waits only for the compositor: a slow logind delays no call (M10).
         handle.spawn(hold_power_key(Buses::new(handle.clone())));
         let (keys, key_rx) = mpsc::channel(bus::KEYS);
         let (asks, ask_rx) = mpsc::channel(bus::ASKS);
