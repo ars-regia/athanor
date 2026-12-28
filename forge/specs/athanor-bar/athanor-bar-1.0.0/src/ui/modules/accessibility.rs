@@ -288,6 +288,15 @@ impl AccessModule {
         self.say_failed(tr_with("“{name}” could not be changed.", "name", name))
     }
 
+    /// `apply` may fail after it wrote the key, on what it writes next: with the contrast `now`
+    /// as asked there is nothing to say.
+    fn contrast_failed(&mut self, on: bool, now: bool) -> Reply {
+        if on == now {
+            return Reply::Stay;
+        }
+        self.not_changed(&tr("High contrast"))
+    }
+
     fn say_failed(&mut self, message: String) -> Reply {
         self.failed = Some(message);
         self.unread = true;
@@ -364,7 +373,7 @@ impl Module for AccessModule {
         if widget == widgets.high_contrast {
             if let Err(err) = appearance::apply(|choice| choice.high_contrast = on, theme::write) {
                 tracing::error!(error = %err, "cannot switch high contrast");
-                return self.not_changed(&tr("High contrast"));
+                return self.contrast_failed(on, Appearance::read().high_contrast);
             }
         } else if Some(widget) == widgets.reader {
             if let Some(key) = &self.reader_key {
@@ -638,6 +647,18 @@ mod tests {
         assert_eq!(
             module.failed.as_deref(),
             Some("“Invert colours” changed, but the setting was not saved.")
+        );
+    }
+
+    #[test]
+    fn high_contrast_that_did_change_is_not_said_to_have_failed() {
+        let mut module = access();
+        assert!(matches!(module.contrast_failed(true, true), Reply::Stay));
+        assert_eq!(module.failed, None);
+        assert!(matches!(module.contrast_failed(true, false), Reply::Reopen));
+        assert_eq!(
+            module.failed.as_deref(),
+            Some("“High contrast” could not be changed.")
         );
     }
 
