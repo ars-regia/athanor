@@ -138,8 +138,12 @@ class Start:
             self.monitor = subprocess.Popen(
                 ["gdbus", "monitor", "--session", "--dest", self.name], stdout=out
             )
-        # gdbus prints whether the name has an owner once it watches it.
-        until(lambda: "does not have an owner" in self.owned(), 10)
+        # gdbus prints whether the name has an owner once it watches it. Without that line, "it
+        # never owned its name" would hold with nobody watching.
+        if not until(lambda: "does not have an owner" in self.owned(), 10):
+            sys.exit(
+                f"start_e2e.py: gdbus does not follow {self.name}: {self.owned()!r}"
+            )
         env = dict(os.environ, WAYLAND_DEBUG="1", NOTIFY_SOCKET=address, **environment)
         with self.trace.open("w", encoding="utf-8") as out:
             self.process = subprocess.Popen(
@@ -225,7 +229,9 @@ def ungranted(program):
         start.said,
     )
     expect(
-        f"{program}: it never owned {start.name}", not start.has_owned(), start.owned()
+        f"{program}: it never owned {start.name}",
+        start.monitor.poll() is None and not start.has_owned(),
+        (start.monitor.poll(), start.owned()),
     )
     expect(
         f"{program}: its log names the permission",

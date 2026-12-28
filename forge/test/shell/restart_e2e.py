@@ -309,9 +309,17 @@ def bus_ends():
     before = {program: fresh(program) for program in PROGRAMS}
     time.sleep(3)
     pids = {program: show(unit(program))["MainPID"] for program in PROGRAMS}
-    bus = show("dbus.service")["MainPID"]
+    state = show("dbus.service")
+    bus = state["MainPID"]
+    # Signalling 0 would end this script's own process group.
+    if bus == "0":
+        expect("the session bus runs before it is ended", False, state)
+        return
     os.kill(int(bus), signal.SIGKILL)
     for program in PROGRAMS:
+        if pids[program] == "0":
+            expect(f"{program}: it still runs before the bus is ended", False)
+            continue
         # A main process other than the one before: it ended, and its unit started again.
         expect(
             f"{program}: the bus ended, and its unit is active again",
