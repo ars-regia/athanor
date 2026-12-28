@@ -141,8 +141,17 @@ def press_again(lookup):
 def popover_open(app, Atspi, button):
     """Whether the bar says that `button`'s popover is open. Its content does not say it: while
     the bar replaces the popover, it is open and shows nothing."""
-    found = buttons(app, Atspi, button)
-    return bool(found) and found[0].get_state_set().contains(Atspi.StateType.EXPANDED)
+    state = []
+
+    def read():
+        found = buttons(app, Atspi, button)
+        if found:
+            state.append(found[0].get_state_set().contains(Atspi.StateType.EXPANDED))
+        return bool(found)
+
+    if not wait_for(read, 5):
+        raise RuntimeError(f"cannot read whether the popover of {button} is open")
+    return state[-1]
 
 
 def open_popover(app, Atspi, button, content):
