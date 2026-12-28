@@ -143,6 +143,14 @@ pub fn redraws<K: Clone + PartialEq>(
     drawn(before) != drawn(now)
 }
 
+/// What an entry's button stands for across a redraw ([`Ui::set_key`]): its application, and
+/// the window of one that names none.
+fn identity<K>(entry: &Entry<K>) -> (&str, Option<&K>) {
+    let app = entry.desktop_id.as_deref().unwrap_or(&entry.app_id);
+    let unnamed = entry.windows.first().filter(|_| entry.app_id.is_empty());
+    (app, unnamed.map(|window| &window.id))
+}
+
 /// The entries' buttons of one surface, with the states they were drawn from.
 #[derive(Default)]
 pub struct Row {
@@ -172,6 +180,7 @@ impl Row {
                 ui.set_description(button, Some(&tr("Running")));
             }
             ui.set_has_popup(button, true);
+            ui.set_key(button, identity(entry));
             buttons.push(button);
         }
         Row {
@@ -425,6 +434,7 @@ pub fn menu_act(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use athanor_sal::{Event, PointerButton, Theme};
 
     #[test]
     fn a_reset_empties_the_cache_and_tints_the_next_images_with_the_new_ink() {
@@ -449,6 +459,92 @@ mod tests {
         // Unavailable favourites, or an entry without a desktop id: no row.
         assert!(pin_act(None, Some(id)).is_none());
         assert!(pin_act(Some(Vec::new()), None).is_none());
+    }
+
+    /// A pinned entry without windows, installed under `name`.
+    fn pinned_state(stem: &str, name: &str) -> State {
+        let entry = Entry {
+            desktop_id: Some(format!("{stem}.desktop")),
+            app_id: stem.to_owned(),
+            pinned: true,
+            windows: Vec::new(),
+        };
+        (entry, info("mail-client", name))
+    }
+
+    /// The row of `states` on widgets of its own, laid out.
+    fn drawn(states: &[State]) -> (Ui, Row) {
+        let mut ui = Ui::new("Dock", Theme::default(), false);
+        let mut icons = Icons::new("Adwaita", Rgba::rgb(0, 0, 0));
+        let row = Row::build(&mut ui, Ui::ROOT, states, &mut icons, 48, 1, Side::Bottom);
+        ui.layout();
+        (ui, row)
+    }
+
+    /// A point of `ui` on `widget`.
+    fn point_on(ui: &Ui, widget: WidgetId) -> (f32, f32) {
+        let (width, height) = ui.size();
+        (0..height as u32)
+            .step_by(4)
+            .flat_map(|y| {
+                (0..width as u32)
+                    .step_by(4)
+                    .map(move |x| (x as f32, y as f32))
+            })
+            .find(|&(x, y)| ui.hit(x, y) == Some(widget))
+            .expect("the button is on the surface")
+    }
+
+    /// An application is pinned before the one the person is on, whose entry is edited too:
+    /// the rows before and after, and the button of that application in each.
+    fn rebuilt() -> ((Ui, WidgetId), (Ui, WidgetId)) {
+        let (old, before) = drawn(&[pinned_state("org.example.Files", "Files")]);
+        let (new, after) = drawn(&[
+            pinned_state("org.example.Mail", "Mail"),
+            pinned_state("org.example.Files", "Document Files"),
+        ]);
+        ((old, before.buttons[0]), (new, after.buttons[1]))
+    }
+
+    #[test]
+    fn the_focus_stays_on_its_application_when_the_row_is_drawn_again() {
+        let ((mut old, on), (mut new, now)) = rebuilt();
+        old.set_focus(Some(on));
+        new.carry(&old);
+        assert_eq!(new.focus(), Some(now));
+    }
+
+    #[test]
+    fn a_click_under_way_stays_on_its_application_when_the_row_is_drawn_again() {
+        let ((mut old, on), (mut new, now)) = rebuilt();
+        let (x, y) = point_on(&old, on);
+        old.pointer_press(x, y, PointerButton::Primary);
+        new.carry(&old);
+        let (x, y) = point_on(&new, now);
+        assert_eq!(
+            new.pointer_release(x, y, PointerButton::Primary),
+            Some(Event::Clicked(now))
+        );
+    }
+
+    #[test]
+    fn a_window_that_names_no_application_is_told_apart_by_its_id() {
+        let unnamed = |id: u32| {
+            let window = Open {
+                id,
+                app_id: String::new(),
+                title: String::new(),
+                activated: false,
+                minimized: false,
+            };
+            Entry {
+                desktop_id: None,
+                app_id: String::new(),
+                pinned: false,
+                windows: vec![window],
+            }
+        };
+        assert_ne!(identity(&unnamed(1)), identity(&unnamed(2)));
     }
 
     fn info(icon: &str, name: &str) -> Option<DesktopAppInfo> {
