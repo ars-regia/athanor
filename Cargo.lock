@@ -629,7 +629,7 @@ dependencies = [
  "athanor-unit",
  "calloop",
  "tracing",
- "zbus 5.19.0",
+ "zbus 6.9.0",
 ]
 
 [[package]]

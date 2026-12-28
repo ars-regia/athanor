@@ -11149,14 +11149,7 @@ def check_trusted_refs():
 # A member's own version of a crate of `[workspace.dependencies]` that cannot take the workspace's,
 # by manifest: dependency -> (reason, issue or ADR). An entry is a decision, not a tolerance. An
 # entry that matches no own version fails, so the list only shrinks.
-OWN_VERSIONS = {
-    "forge/specs/athanor-layout-chooser/athanor-layout-chooser-1.0.0/Cargo.toml": {
-        # athanor-sal's accesskit_unix already links zbus 5 on async-io; the workspace's zbus 6
-        # with its tokio feature would add a second zbus and a tokio runtime to the binary.
-        "zbus": ("zbus 5 with the blocking API, the one accesskit_unix runs, not the workspace's "
-                 "zbus 6 on tokio", "#1130"),
-    },
-}
+OWN_VERSIONS = {}
 
 
 def workspace_dep_problems(root):
