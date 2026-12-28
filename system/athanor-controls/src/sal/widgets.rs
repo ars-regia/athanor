@@ -92,19 +92,29 @@ pub fn column(ui: &mut Ui, parent: WidgetId) -> WidgetId {
     column
 }
 
-/// The note under a page's content that says an action the person took did not complete. It
-/// shows until the page is hidden, and assistive technologies announce it.
+/// The note under a page that says an action the person took did not complete. It shows until
+/// the page is hidden, and assistive technologies announce it.
 pub struct Failure {
     page: WidgetId,
     pub(crate) note: WidgetId,
 }
 
 impl Failure {
-    /// Adds the note, hidden, as the last child of `page`, the page's column, a secondary line
-    /// of `look`.
+    /// Adds the note, hidden, a secondary line of `look`: the last child of `page`, the page's
+    /// column, or, when its surface scrolls it, under the scroll, where a long page cannot push
+    /// the note out of view.
     pub fn new(ui: &mut Ui, page: WidgetId, look: &Look) -> Failure {
+        let mut under = page;
+        let mut at = Some(page);
+        while let Some(id) = at {
+            let widget = ui.widget(id);
+            at = widget.parent;
+            if matches!(widget.kind, athanor_sal::Kind::Scroll { .. }) {
+                under = at.unwrap_or(under);
+            }
+        }
         let note = ui.add(
-            page,
+            under,
             athanor_sal::Kind::Label(tr("The action did not complete.")),
         );
         look.note(ui, note);

@@ -728,6 +728,51 @@ mod tests {
         assert_eq!(ui.widget(wifi).rect.y, before - 50.0);
     }
 
+    /// The refusal of a press on the first row of a long page is not below what is on screen,
+    /// whether the page stays or is built again.
+    #[test]
+    fn a_refusal_is_in_view_on_a_page_that_its_surface_scrolls() {
+        let (commands, _received) = mpsc::unbounded_channel();
+        let service = Service::new(commands);
+        let networks = |count: usize| {
+            let networks = (0..count).map(|n| network(&format!("Network {n}"), Security::Open));
+            Some(state(networks.collect(), vec![]))
+        };
+        service.state.replace(networks(40));
+        let mut page = Page::with(Rc::new(service), false);
+        let build = |page: &mut Page| {
+            let mut ui = Ui::new("t", Theme::default(), false);
+            let view = ui.scroll(Ui::ROOT, 400.0);
+            page.build(&mut ui, view, &mut Look::plain());
+            (ui, view)
+        };
+        let in_view = |page: &Page, ui: &mut Ui, view: WidgetId| {
+            ui.layout();
+            let (note, view) = (ids(page).failure.note, ui.widget(view).rect);
+            let r = ui.widget(note).rect;
+            // Beside the scroll, or in the part of it that shows.
+            let whole = ui.widget(Ui::ROOT).rect;
+            ui.is_visible(note)
+                && r.y >= view.y
+                && r.bottom() <= whole.bottom()
+                && whole.h < view.h + 100.0
+        };
+        let (mut ui, view) = build(&mut page);
+        page.service.failed();
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        assert!(in_view(&page, &mut ui, view), "the page stays");
+
+        page.closed(&mut ui);
+        let (mut ui, _) = build(&mut page);
+        page.service.failed();
+        page.service.state.replace(networks(39));
+        page.service.changed();
+        assert_eq!(page.turn(&mut ui), Turn::Rebuild);
+        let (mut again, view) = build(&mut page);
+        again.carry(&ui);
+        assert!(in_view(&page, &mut again, view), "the page is built again");
+    }
+
     #[test]
     fn a_press_on_an_open_saved_or_connected_network_sends_the_command() {
         let mut saved = network("Saved", Security::Personal { sae: false });
