@@ -96,7 +96,7 @@ fn width(look: &Look) -> f32 {
 }
 
 /// The window's frame: the sidebar, with its search and its list of pages, and the page beside
-/// it, returned as the window, the search, the list and the page.
+/// it, returned as the window, the search, the list's holder and the page.
 fn frame(look: &Look, rtl: bool) -> (Ui, WidgetId, WidgetId, WidgetId) {
     let mut ui = Ui::new(&tr("Settings"), look.theme.clone(), rtl);
     ui.min_width = width(look);
@@ -109,10 +109,22 @@ fn frame(look: &Look, rtl: bool) -> (Ui, WidgetId, WidgetId, WidgetId) {
     let side = ui.add(body, Kind::Column);
     let search = ui.field(side, &tr("Search settings"), "");
     ui.set_placeholder(search, &tr("Search settings"));
-    let nav = ui.list(side, &tr("Pages"));
+    let holder = ui.add(side, Kind::Column);
+    ui.set_fill(holder, true);
     let page = ui.add(body, Kind::Column);
     ui.set_fill(page, true);
-    (ui, search, nav, page)
+    (ui, search, holder, page)
+}
+
+/// The list of pages, empty, alone in `holder`: in a scrolling view where it may not fit.
+fn list(ui: &mut Ui, holder: WidgetId, look: &Look) -> WidgetId {
+    ui.remove_children(holder);
+    let mut parent = holder;
+    if let Some(most) = look.list_height() {
+        parent = ui.scroll(holder, most);
+        ui.set_natural_height(parent, true);
+    }
+    ui.list(parent, &tr("Pages"))
 }
 
 /// Settings' window and what it shows. The process outlives the window (SE5): a `Show` while
@@ -129,6 +141,8 @@ pub struct Settings {
     /// The token of the `Show` that opened the window, spent at its first turn.
     opening_token: Option<String>,
     search: WidgetId,
+    /// What holds the list of pages, or the view it scrolls in.
+    holder: WidgetId,
     nav: WidgetId,
     /// The search the sidebar was last filled with.
     query: String,
@@ -170,7 +184,8 @@ impl Settings {
         shows: Rc<RefCell<VecDeque<Show>>>,
         state_dir: Option<PathBuf>,
     ) -> Self {
-        let (mut ui, search, nav, page) = frame(&look, rtl);
+        let (mut ui, search, holder, page) = frame(&look, rtl);
+        let nav = list(&mut ui, holder, &look);
         let mut settings = Self {
             registry,
             look,
@@ -180,6 +195,7 @@ impl Settings {
             closed: false,
             opening_token: None,
             search,
+            holder,
             nav,
             query: String::new(),
             nav_rows: Vec::new(),
@@ -418,9 +434,26 @@ impl Settings {
         let Some(appearance) = self.appearance.take() else {
             return;
         };
+        let room = self.look.room;
         self.look = look::look(&appearance);
+        self.look.room = room;
         ui.theme = self.look.theme.clone();
         ui.min_width = width(&self.look);
+        self.redraw(ui);
+    }
+
+    /// Draws the open window again when the screens leave its views another height: `room`.
+    fn follow_screens(&mut self, ui: &mut Ui, room: f32) {
+        let heights = |look: &Look| (look.view_height(), look.list_height());
+        let before = heights(&self.look);
+        self.look.room = room;
+        if heights(&self.look) != before {
+            self.redraw(ui);
+        }
+    }
+
+    fn redraw(&mut self, ui: &mut Ui) {
+        self.nav = list(ui, self.holder, &self.look);
         self.refill_nav(ui);
         self.draw_page(ui);
     }
@@ -565,8 +598,9 @@ impl Settings {
     /// The next window, at `target`: its widgets built anew, the registry and what was read of
     /// the hardware kept from the first (SE5).
     fn window_at(&mut self, target: Target) -> Ui {
-        let (mut ui, search, nav, page) = frame(&self.look, self.rtl);
-        (self.search, self.nav, self.page) = (search, nav, page);
+        let (mut ui, search, holder, page) = frame(&self.look, self.rtl);
+        (self.search, self.holder, self.page) = (search, holder, page);
+        self.nav = list(&mut ui, holder, &self.look);
         self.closed = false;
         self.fill_nav(&mut ui, "");
         self.navigate(&mut ui, target);
@@ -655,6 +689,13 @@ impl Application for Settings {
     /// Opens the next window at the first `Show` since the last one closed, then applies the
     /// `Show` calls and the answers of the services that came since.
     fn turn(&mut self, shell: &mut Shell) {
+        // The lowest screen's: a window is not told which one it opens on. With no screen left,
+        // the last one's.
+        let heights = shell
+            .outputs()
+            .filter_map(|output| Some(output.logical_size?.1));
+        let lowest = heights.filter(|&height| height > 0).min();
+        let room = lowest.map_or(self.look.room, look::room);
         if self.closed {
             let Some((target, token)) = take_show(&self.registry, &self.shows) else {
                 return;
@@ -663,6 +704,7 @@ impl Application for Settings {
             // The last window's answers go first, so the new one never draws a trust state or a
             // name read before it, and shows "Not verified" until the service answers again.
             self.look = look::look(&Appearance::read());
+            self.look.room = room;
             *self.info.borrow_mut() = Info::default();
             info::fetch(&self.info);
             let ui = self.window_at(target);
@@ -677,6 +719,11 @@ impl Application for Settings {
             }
         }
         let Some(window) = self.window else {
+            // The first window, not drawn yet: it takes its height before that.
+            let first = shell.surfaces().next();
+            if let Some(ui) = first.and_then(|first| shell.ui_mut(first)) {
+                self.follow_screens(ui, room);
+            }
             return;
         };
         if shell.ui(window).is_none() {
@@ -698,6 +745,7 @@ impl Application for Settings {
         }
         self.update(ui, shows.is_empty());
         self.follow_appearance(ui);
+        self.follow_screens(ui, room);
         self.follow_presence(ui);
     }
 }
@@ -1383,13 +1431,15 @@ mod tests {
                 font_size: 22.0,
                 ..Appearance::default()
             });
+            // The window draws its own title bar.
+            ui.add_title_bar();
             settings.follow_appearance(&mut ui);
+            settings.follow_screens(&mut ui, look::room(720));
             settings.navigate(&mut ui, Target::Landing);
             let (width, height) = ui.layout();
             assert!(width <= 1280.0, "{width} wide");
-            // 720 less the 56 that the bar keeps free of windows in its deepest preset, float: a
-            // 32 px button, 2 px above and below it, and the island's margins of 6 and 14.
-            let most = 664.0;
+            // 720 less the 56 of the bar and the 72 of the dock (look.rs, `BESIDE_VIEW`).
+            let most = 592.0;
             let mut failures = Vec::new();
             if height > most {
                 failures.push(format!("landing: the window is {height} high"));
@@ -1418,6 +1468,143 @@ mod tests {
             }
             assert!(failures.is_empty(), "{failures:#?}");
         });
+    }
+
+    /// The window at `font_size` on `target`, after its first turn on a screen `screen` logical
+    /// pixels high, or before it. About is long enough to scroll.
+    fn sized(target: Target, font_size: f32, screen: Option<i32>) -> (Settings, Ui) {
+        let mut settings = settings(target);
+        settings.about(info::Hardware {
+            processor: None,
+            memory: None,
+            graphics: vec!["GPU".into(); 12],
+            disk: None,
+        });
+        let mut ui = settings.ui.take().expect("not started");
+        ui.add_title_bar();
+        settings.follow()(Appearance {
+            font_size,
+            ..Appearance::default()
+        });
+        settings.follow_appearance(&mut ui);
+        if let Some(screen) = screen {
+            settings.follow_screens(&mut ui, look::room(screen));
+        }
+        ui.layout();
+        (settings, ui)
+    }
+
+    /// The scrolling view that holds `id`, if any.
+    fn view_of(ui: &Ui, id: WidgetId) -> Option<WidgetId> {
+        std::iter::successors(Some(id), |&at| ui.widget(at).parent)
+            .find(|&at| matches!(ui.widget(at).kind, Kind::Scroll { .. }))
+    }
+
+    /// A screen that has the room changes nothing, at any text size, nor does a low one at the
+    /// default size: the same widgets keep their place.
+    #[test]
+    fn a_screen_with_room_changes_nothing() {
+        let normal = Appearance::default().font_size;
+        let normals = [480, 600, 720, 1080].map(|screen| (normal, screen));
+        let larges = [820, 1080, 1440].map(|screen| (22.0, screen));
+        for (size, screen) in normals.into_iter().chain(larges) {
+            let places = |(settings, ui): (Settings, Ui)| {
+                assert_eq!(view_of(&ui, settings.nav), None, "the list does not scroll");
+                let all = under(&ui, Ui::ROOT).into_iter();
+                all.map(|id| format!("{:?}", ui.widget(id).rect))
+                    .collect::<Vec<_>>()
+            };
+            let about = Target::Page("about");
+            assert_eq!(
+                places(sized(about, size, Some(screen))),
+                places(sized(about, size, None)),
+                "{size} px on {screen}"
+            );
+        }
+    }
+
+    /// On 720 with "Large text" the list of pages scrolls: Tab reaches it, End its last page,
+    /// which comes into view, and the list keeps its name and its rows.
+    #[test]
+    fn the_last_page_of_the_list_comes_into_view() {
+        // The first view selects no page: a selected one is brought into view.
+        let (settings, mut ui) = sized(Target::Landing, 22.0, Some(720));
+        let view = view_of(&ui, settings.nav).expect("the list scrolls");
+        let last = settings.nav_rows.last().expect("a page").0;
+        let bottom = |ui: &Ui, id| ui.widget(id).rect.bottom();
+        assert!(
+            bottom(&ui, last) > bottom(&ui, view),
+            "out of view at first"
+        );
+        ui.set_focus(Some(settings.search));
+        ui.key(athanor_sal::Key::Tab);
+        assert!(settings
+            .nav_rows
+            .iter()
+            .any(|(row, _)| ui.focus() == Some(*row)));
+        ui.key(athanor_sal::Key::End);
+        ui.layout();
+        assert_eq!(ui.focus(), Some(last));
+        assert!(bottom(&ui, last) <= bottom(&ui, view) + 0.5, "in view");
+        assert!(matches!(&ui.widget(settings.nav).kind, Kind::List { .. }));
+        assert_eq!(ui.widget(settings.nav).children.len(), {
+            let (settings, ui) = sized(Target::Landing, 22.0, None);
+            ui.widget(settings.nav).children.len()
+        });
+    }
+
+    /// A screen that comes or goes while the window is open keeps the focus, the selected row and
+    /// the page's place, and the window takes the new height.
+    #[test]
+    fn another_screen_keeps_the_place_in_the_list() {
+        let (mut settings, mut ui) = sized(Target::Page("about"), 22.0, Some(1080));
+        let last = settings.nav_rows.len() - 1;
+        ui.set_focus(Some(settings.nav_rows[last].0));
+        let tall = ui.layout().1;
+        let offset = |settings: &Settings, ui: &Ui| {
+            under(ui, settings.page)
+                .into_iter()
+                .find_map(|id| match ui.widget(id).kind {
+                    Kind::Scroll { offset, .. } => Some((id, offset)),
+                    _ => None,
+                })
+                .expect("the page scrolls")
+        };
+        let rect = ui.widget(offset(&settings, &ui).0).rect;
+        ui.pointer_axis(rect.x + 1.0, rect.y + 1.0, 20.0);
+        ui.layout();
+        let place = offset(&settings, &ui).1;
+        assert!(place > 0.0, "the page is scrolled");
+        let selected = settings.current_row();
+        assert_eq!(ui.selected(settings.nav), selected);
+        for (screen, low) in [(720, true), (1080, false)] {
+            settings.follow_screens(&mut ui, look::room(screen));
+            assert_eq!(ui.layout().1 < tall, low, "{screen}");
+            assert_eq!(view_of(&ui, settings.nav).is_some(), low, "{screen}");
+            let row = settings.nav_rows[last].0;
+            assert_eq!(ui.focus(), Some(row), "{screen}");
+            assert_eq!(ui.selected(settings.nav), settings.current_row());
+            assert_eq!(offset(&settings, &ui).1, place, "{screen}");
+            if let Some(view) = view_of(&ui, row) {
+                let bottom = |id| ui.widget(id).rect.bottom();
+                assert!(bottom(row) <= bottom(view) + 0.5, "the row is in view");
+            }
+        }
+        assert_eq!(ui.layout().1, tall);
+    }
+
+    /// A search typed when the screen changes stays, with its hits in the list.
+    #[test]
+    fn another_screen_keeps_the_search() {
+        let (mut settings, mut ui) = sized(Target::Landing, 22.0, Some(1080));
+        ui.set_focus(Some(settings.search));
+        let _edited = ui.set_field_text(settings.search, "mouse");
+        settings.fill_nav(&mut ui, "mouse");
+        let hits = settings.nav_rows.len();
+        settings.follow_screens(&mut ui, look::room(720));
+        assert_eq!(ui.field_text(settings.search).as_deref(), Some("mouse"));
+        assert_eq!(ui.focus(), Some(settings.search));
+        assert_eq!(settings.nav_rows.len(), hits);
     }
 
     /// The widgets under `id`, one line each, indented by depth: what each is and shows, and

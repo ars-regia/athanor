@@ -12,17 +12,32 @@ const FONT_FAMILY: &str = "Inter";
 const BODY: f32 = 13.0;
 const SMALL: f32 = 11.5;
 
-/// The height of a page's scrolling view at the default text size, and the most it grows to:
-/// with its title and margins the window then fits beside the bar on 720 logical pixels, a
-/// 1080-high output at scale 1.5.
+/// The height of a page's scrolling view at the default text size, and the most it grows to.
 const VIEW_HEIGHT: f32 = 440.0;
 const VIEW_HEIGHT_MOST: f32 = 560.0;
+
+/// What a screen's height holds beside the view: the bar and the dock, which keep 56 and 72 px
+/// free of windows in the default preset, and the window's title bar, page title and margins at
+/// the largest text. The bar is a 32 px button, 2 px above and below it, and its island's margins
+/// of 6 and 14; the dock a 40 px icon, 6 px above and below it, and the same margins.
+/// shortcut: the default preset's sizes, as Settings cannot read what the surfaces keep free;
+/// read it when the compositor tells its clients.
+const BESIDE_VIEW: f32 = 56.0 + 72.0 + 132.0;
+
+/// The height that a screen `height` logical pixels high leaves a view: never under the default
+/// text's, as the window's own least height holds that view.
+pub fn room(height: i32) -> f32 {
+    (height as f32 - BESIDE_VIEW).clamp(VIEW_HEIGHT, VIEW_HEIGHT_MOST)
+}
 
 #[derive(Clone)]
 pub struct Look {
     pub theme: Theme,
     /// The text size over the default's, never under 1: what a length that holds text grows by.
     pub grow: f32,
+    /// The height that the lowest screen leaves a view ([`room`]); the most until a screen is
+    /// known.
+    pub room: f32,
     /// The secondary lines' ink: Calmo's `ink2`.
     secondary: Rgba,
 }
@@ -50,6 +65,7 @@ pub fn look(appearance: &Appearance) -> Look {
     Look {
         theme,
         grow: (appearance.font_size / Appearance::default().font_size).max(1.0),
+        room: VIEW_HEIGHT_MOST,
         secondary: Rgba(palette.ink2),
     }
 }
@@ -57,7 +73,13 @@ pub fn look(appearance: &Appearance) -> Look {
 impl Look {
     /// The height of a page's scrolling view.
     pub fn view_height(&self) -> f32 {
-        (VIEW_HEIGHT * self.grow).min(VIEW_HEIGHT_MOST)
+        (VIEW_HEIGHT * self.grow).min(self.room)
+    }
+
+    /// The most the list of pages takes before it scrolls, when it may not fit: on a low screen
+    /// with a larger text. The search above it is 2 px higher than what is above a page's view.
+    pub fn list_height(&self) -> Option<f32> {
+        (self.grow > 1.0 && self.room < VIEW_HEIGHT_MOST).then_some(self.room - 2.0)
     }
 
     /// A page's title: Calmo's `title-3`.
