@@ -1,0 +1,39 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: athanor-sessiond\n"
+"Report-Msgid-Bugs-To: forge@athanor.os\n"
+"Language: it\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: ../../../../system/athanor-sessiond/src/battery.rs:156
+msgid "Battery settings"
+msgstr "Impostazioni della batteria"
+
+#: ../../../../system/athanor-sessiond/src/battery.rs:160
+msgid "Battery low"
+msgstr "Batteria scarica"
+
+#: ../../../../system/athanor-sessiond/src/battery.rs:170
+msgid "Battery critically low"
+msgstr "Batteria quasi esaurita"
+
+#: ../../../../system/athanor-sessiond/src/battery.rs:171
+msgid "Connect the charger"
+msgstr "Collega il caricabatterie"
+
+#: ../../../../system/athanor-sessiond/src/battery.rs:178
+msgid "The computer will act soon to save its state"
+msgstr "Il computer sta per intervenire per salvare il suo stato"
+
+#: ../../../../system/athanor-sessiond/src/battery.rs:196
+#, rust-format
+msgid "{percent} % remaining, about {hours} h {minutes} min left"
+msgstr "{percent} % rimanente, circa {hours} h {minutes} min"
+
+#: ../../../../system/athanor-sessiond/src/battery.rs:201
+#, rust-format
+msgid "{percent} % remaining"
+msgstr "{percent} % rimanente"

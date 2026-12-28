@@ -1,0 +1,47 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the athanor-sessiond package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: athanor-sessiond\n"
+"Report-Msgid-Bugs-To: forge@athanor.os\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=CHARSET\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: ../../../../system/athanor-sessiond/src/battery.rs:156
+msgid "Battery settings"
+msgstr ""
+
+#: ../../../../system/athanor-sessiond/src/battery.rs:160
+msgid "Battery low"
+msgstr ""
+
+#: ../../../../system/athanor-sessiond/src/battery.rs:170
+msgid "Battery critically low"
+msgstr ""
+
+#: ../../../../system/athanor-sessiond/src/battery.rs:171
+msgid "Connect the charger"
+msgstr ""
+
+#: ../../../../system/athanor-sessiond/src/battery.rs:178
+msgid "The computer will act soon to save its state"
+msgstr ""
+
+#: ../../../../system/athanor-sessiond/src/battery.rs:196
+#, rust-format
+msgid "{percent} % remaining, about {hours} h {minutes} min left"
+msgstr ""
+
+#: ../../../../system/athanor-sessiond/src/battery.rs:201
+#, rust-format
+msgid "{percent} % remaining"
+msgstr ""

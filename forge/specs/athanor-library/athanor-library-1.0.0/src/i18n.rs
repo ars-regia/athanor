@@ -4,6 +4,7 @@
 use std::sync::OnceLock;
 
 use athanor_i18n::Catalog;
+use athanor_sal::ControlNames;
 
 pub const DOMAIN: &str = "athanor-library";
 
@@ -34,6 +35,26 @@ pub fn tr_with(msgid: &str, key: &str, value: &str) -> String {
     catalog().tr(msgid).replace(&format!("{{{key}}}"), value)
 }
 
+/// The names of the controls the toolkit adds to a surface with a field, in this language.
+pub fn control_names() -> ControlNames {
+    controls(catalog())
+}
+
+fn controls(catalog: &Catalog) -> ControlNames {
+    let tr = |msgid: &str| catalog.tr(msgid).to_string();
+    ControlNames {
+        minimize: tr("Minimize"),
+        minimize_description: tr("Minimize the window"),
+        close: tr("Close"),
+        close_description: tr("Close the window"),
+        cut: tr("Cut"),
+        copy: tr("Copy"),
+        paste: tr("Paste"),
+        delete: tr("Delete"),
+        select_all: tr("Select All"),
+    }
+}
+
 pub fn is_rtl() -> bool {
     static RTL: OnceLock<bool> = OnceLock::new();
     *RTL.get_or_init(|| {
@@ -42,4 +63,43 @@ pub fn is_rtl() -> bool {
             false
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn in_italian_no_name_of_the_toolkits_controls_is_english() {
+        let po = concat!(env!("CARGO_MANIFEST_DIR"), "/po/it.po");
+        let compiled = std::process::Command::new("msgfmt")
+            .args(["--check", "--output-file=-", po])
+            .output()
+            .expect("msgfmt on PATH");
+        assert!(
+            compiled.status.success(),
+            "{}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+        let italian = Catalog::parse(&compiled.stdout).expect("a catalogue");
+        let all = |names: ControlNames| {
+            [
+                names.minimize,
+                names.minimize_description,
+                names.close,
+                names.close_description,
+                names.cut,
+                names.copy,
+                names.paste,
+                names.delete,
+                names.select_all,
+            ]
+        };
+        for (english, translated) in all(ControlNames::default())
+            .into_iter()
+            .zip(all(controls(&italian)))
+        {
+            assert_ne!(translated, english);
+        }
+    }
 }

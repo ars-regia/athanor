@@ -14,6 +14,11 @@
 //! `handle-power-key` inhibitor while it runs, asked again until logind gives it, so the power
 //! key opens its dialog (M10).
 //!
+//! It takes its name once the compositor accepted a surface of its own on the overlay layer, or
+//! while no output is there to ask with, and ends with an error when the compositor refuses it.
+//! A dialog's call and a pairing prompt wait while that answer is awaited, and only then: with no
+//! output a power-off counts down unseen and is carried out, and a pairing is answered no.
+//!
 //! Two threads of its own, both started after Landlock: Tokio's, which serves the bus and runs
 //! the models and the keys' core, and the toolkit's loop on the main thread, with GLib's
 //! main context in it. The core hands what to show to the main thread over a channel, which a
@@ -38,7 +43,8 @@ use athanor_osd::dialog::Answer;
 use athanor_osd::logic::{self, Compositor, Core, Effect, Key, Part};
 use athanor_osd::pairing;
 use athanor_osd::{bus, confine, i18n, link};
-use athanor_sal::driver;
+use athanor_sal::driver::{self, Layer};
+use athanor_sal::LayerProbe;
 use athanor_services::agents::{self, Units};
 use athanor_services::audio::{self, AudioCommand, AudioState, ClientIdentity};
 use athanor_services::battery::{self, BatteryCommand, BatteryState, BACKLIGHT_ROOT, LEDS_ROOT};
@@ -52,7 +58,7 @@ use athanor_sulphur_client::glib_loop::GlibSource;
 use athanor_sulphur_client::Client;
 use athanor_unit::dirs::Dirs;
 use athanor_unit::{journal, sandbox};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use wayland_client::Connection;
 
 use session::Session;
@@ -111,6 +117,8 @@ fn main() -> ExitCode {
     let (answers, answer_rx) = mpsc::channel::<(u64, Answer)>(ANSWERS);
     let (pairing_answers, pairing_answer_rx) = mpsc::channel(PAIRING_ANSWERS);
     let pairing_views = views.clone();
+    let (ready, ready_rx) = oneshot::channel();
+    let (answered, answered_rx) = watch::channel(false);
     // Here, so the headset dialog's surface sends its answer to the model itself (OD19).
     let identity = ClientIdentity {
         name: "athanor-osd",
@@ -124,6 +132,7 @@ fn main() -> ExitCode {
         handle.spawn(pairing_prompts(
             Buses::new(handle.clone()),
             pairing_answer_rx,
+            answered_rx.clone(),
             pairing_views,
         ));
         // The model registers no secret agent: Wi-Fi passwords are athanor-polkit-agent's (LP12).
@@ -135,11 +144,15 @@ fn main() -> ExitCode {
             PathBuf::from(BACKLIGHT_ROOT),
             PathBuf::from(LEDS_ROOT),
         );
-        // Beside the bus, which is served at once: a slow logind delays no call (M10).
+        // Spawned, not awaited: a slow logind delays neither the bus name nor a call (M10).
         handle.spawn(hold_power_key(Buses::new(handle.clone())));
         let (keys, key_rx) = mpsc::channel(bus::KEYS);
         let (asks, ask_rx) = mpsc::channel(bus::ASKS);
         let (headsets, headset_rx) = mpsc::channel(bus::ASKS);
+        if ready_rx.await.is_err() {
+            tracing::error!("the overlay's loop ended before the compositor's answer");
+            return;
+        }
         // Held for the life of the service: dropping them releases the name.
         let _connections = match bus::serve(keys, asks, headsets).await {
             Ok(connections) => connections,
@@ -169,6 +182,7 @@ fn main() -> ExitCode {
         drive(
             Core::default(),
             (key_rx, ask_rx, headset_rx),
+            answered_rx,
             from_surface,
             models,
             session,
@@ -215,6 +229,11 @@ fn main() -> ExitCode {
     };
     // The thread's appearance watch, made before any surface calls `appearance::watch`.
     let watch = Watch::new();
+    let probe = LayerProbe::new(Layer::Overlay, "athanor-osd-probe", move || {
+        if ready.send(()).is_err() {
+            tracing::error!("the bus' task ended before the compositor's answer");
+        }
+    });
     let result = driver::run_with_both(
         Osd::new(
             inputs,
@@ -223,6 +242,7 @@ fn main() -> ExitCode {
             answers,
             pairing_answers,
             headset_commands,
+            (probe, answered),
         ),
         glib,
         watch,
@@ -239,11 +259,12 @@ fn main() -> ExitCode {
 
 /// Serves `os.athanor.PairingPrompt1` and attaches to athanor-sessiond's `os.athanor.Agents1`,
 /// admitting its owner as athanor-sessiond.service before anything is drawn (OD20, SD24), and
-/// relays its prompts to the surfaces. A failure leaves the prompt to the bar: athanor-sessiond
-/// refuses a request with no surface attached.
+/// relays its prompts to the surfaces, waiting while `answered` is false. A failure leaves
+/// the prompt to the bar: athanor-sessiond refuses a request with no surface attached.
 async fn pairing_prompts(
     buses: Buses,
     answers: mpsc::Receiver<(u32, bool)>,
+    answered: watch::Receiver<bool>,
     views: mpsc::Sender<Input>,
 ) {
     let started = async {
@@ -255,7 +276,7 @@ async fn pairing_prompts(
         Ok::<_, zbus::Error>(agents::surface(&handle, session, Arc::new(units)))
     };
     match started.await {
-        Ok(requests) => pairing::relay(requests, answers, views, Input::Pairing).await,
+        Ok(requests) => pairing::relay(requests, answers, answered, views, Input::Pairing).await,
         Err(error) => tracing::error!(%error, "the pairing prompts are not served"),
     }
 }
@@ -344,9 +365,11 @@ async fn hold_power_key(buses: Buses) {
 
 /// The keys' core: each key against the models' states, their changes, the compositor's events,
 /// and the clock of the timeout and the announcement. Ends when the bus, the audio model or the
-/// surfaces do; without the battery model, which ends without the system bus, the brightness
-/// keys say they are not available, and so do the airplane key without the network model and
-/// the media keys without the media model.
+/// surfaces do. The battery, network and media models follow their buses and services through
+/// every restart, and end only with the senders held here. A dialog's call waits in its queue
+/// while `answered` is false, the compositor's answer still to come. It does not wait for an
+/// output: with none, a power-off, a restart or a log-out counts down unseen and is carried out
+/// at the end of its time.
 async fn drive(
     mut core: Core,
     (mut keys, mut asks, mut headsets): (
@@ -354,6 +377,7 @@ async fn drive(
         mpsc::Receiver<bus::Asked>,
         mpsc::Receiver<bus::Headset>,
     ),
+    mut answered: watch::Receiver<bool>,
     from_surface: FromSurface,
     models: Models,
     mut session: Session,
@@ -383,6 +407,7 @@ async fn drive(
         let tick = countdown.unwrap_or(wake);
         // What goes to the surfaces beside the core's views: a dialog, or the outputs' numbers.
         let mut to_surfaces = None;
+        let shows = *answered.borrow_and_update();
         let effects = tokio::select! {
             key = keys.recv() => match key {
                 Some(Key::IdentifyOutputs) => {
@@ -402,7 +427,14 @@ async fn drive(
                     return;
                 }
             },
-            asked = asks.recv() => match asked {
+            changed = answered.changed() => {
+                if changed.is_err() {
+                    tracing::error!("the overlay's surfaces are gone");
+                    return;
+                }
+                Vec::new()
+            }
+            asked = asks.recv(), if shows => match asked {
                 Some((ask, reply)) => {
                     let opened = session.ask(ask).await;
                     let answer = opened.as_ref().map(|_| ()).map_err(Clone::clone);
@@ -417,7 +449,7 @@ async fn drive(
                     return;
                 }
             },
-            asked = headsets.recv() => match asked {
+            asked = headsets.recv(), if shows => match asked {
                 Some((card, reply)) => {
                     // The caller hears Ok once the question goes to the surfaces, unlocked; the
                     // surface still drops it while another dialog is open (`show_headset`).
@@ -548,5 +580,87 @@ async fn drive(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use athanor_osd::dialog::Ask;
+
+    use super::*;
+
+    /// The call reaches logind only then: without a bus the reply is an error, but no answer
+    /// comes before the surfaces can show the dialog, and the keys do not wait for it.
+    #[tokio::test]
+    async fn a_dialogs_call_waits_until_the_surfaces_can_show_it() {
+        let (keys, key_rx) = mpsc::channel(1);
+        let (asks, ask_rx) = mpsc::channel(1);
+        let (_headsets, headset_rx) = mpsc::channel(1);
+        let (answered, answered_rx) = watch::channel(false);
+        let (_compositor, compositor) = mpsc::channel(1);
+        let (_answers, answers) = mpsc::channel(1);
+        let (_audio, state) = watch::channel(AudioState::default());
+        let (_battery, battery) = watch::channel(BatteryState::default());
+        let (_network, network) = watch::channel(None);
+        let (_media, media) = watch::channel(MediaState::default());
+        let models = Models {
+            state,
+            commands: mpsc::unbounded_channel().0,
+            battery,
+            battery_commands: mpsc::unbounded_channel().0,
+            network,
+            network_commands: mpsc::unbounded_channel().0,
+            media,
+            media_commands: mpsc::unbounded_channel().0,
+        };
+        let (views, mut shown) = mpsc::channel(4);
+        tokio::spawn(async move {
+            drive(
+                Core::default(),
+                (key_rx, ask_rx, headset_rx),
+                answered_rx,
+                FromSurface {
+                    compositor,
+                    answers,
+                },
+                models,
+                Session::new(Buses::new(tokio::runtime::Handle::current())),
+                &views,
+            )
+            .await;
+        });
+
+        let (reply, mut answer) = oneshot::channel();
+        asks.send((Ask::PowerOff, reply)).await.unwrap();
+        for key in [Key::IdentifyOutputs, Key::DismissOutputIdentifiers] {
+            keys.send(key).await.unwrap();
+            assert!(matches!(shown.recv().await, Some(Input::Identify(_))));
+        }
+        assert_eq!(
+            answer.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty),
+            "the call waits"
+        );
+
+        answered.send(true).unwrap();
+        assert!(answer.await.is_ok(), "the call goes on");
+
+        // The first output came after the program was ready: the compositor is asked again.
+        answered.send(false).unwrap();
+        tokio::task::yield_now().await;
+        let (reply, mut answer) = oneshot::channel();
+        asks.send((Ask::PowerOff, reply)).await.unwrap();
+        tokio::task::yield_now().await;
+        for key in [Key::IdentifyOutputs, Key::DismissOutputIdentifiers] {
+            keys.send(key).await.unwrap();
+            assert!(matches!(shown.recv().await, Some(Input::Identify(_))));
+        }
+        assert_eq!(
+            answer.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty),
+            "a later call waits as well"
+        );
+        answered.send(true).unwrap();
+        assert!(answer.await.is_ok(), "and goes on");
     }
 }

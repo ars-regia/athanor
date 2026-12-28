@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""fake_systemd.py [--origin LIST] LOG - the user manager's transient units, faked for the rig: a
+"""fake_systemd.py [--origin LIST | --manager PID] LOG - the user manager's transient units, faked for the rig: a
 container without systemd cannot start one, and the launch path asks the user manager for each
 application it starts (doc_bar.md, BR2.3).
 
@@ -29,6 +29,10 @@ unit is recorded and never answered, as by a user manager that hangs; there is n
 unless a scene writes one. Each answer of GetUnitByPIDFD is a JSON line in LOG: {"origin": unit or
 null, "pid", "bus"}. With --origin it starts no unit: StartTransientUnit and Subscribe fail, as
 they do in a rig without the fake, so that only the origin check sees it.
+
+With --manager PID the user has a real systemd, PID, which answers for itself on the session bus
+(restart_e2e.py): only the system's systemd is faked, on the system bus, and it places PID in
+user@<uid>.service.
 """
 
 import json
@@ -149,8 +153,9 @@ def names(line, unit):
 class Origin:
     """The answers of --origin, on the session bus `session` and the system bus `system`."""
 
-    def __init__(self, session, system, lines, record):
+    def __init__(self, session, system, lines, record, manager):
         self.session, self.system = session, system
+        self.manager = manager
         self.lines = lines
         self.record = record
         self.units = {}
@@ -173,9 +178,9 @@ class Origin:
         finally:
             os.close(fd)
         if bus is self.system:
-            # The system's systemd knows one process of the user: this one, the user manager.
+            # The system's systemd knows one process of the user: the user manager.
             found = (
-                (f"user@{os.getuid()}.service", None) if pid == os.getpid() else None
+                (f"user@{os.getuid()}.service", None) if pid == self.manager else None
             )
         else:
             found = unit_of(pid)
@@ -213,7 +218,7 @@ class Origin:
         )
         if name == "MainPID":
             value = GLib.Variant(
-                "u", os.getpid() if cgroup is None else main_pid(cgroup)
+                "u", self.manager if cgroup is None else main_pid(cgroup)
             )
         elif name == "ExecStart" and executable:
             value = GLib.Variant(
@@ -351,20 +356,23 @@ class Manager:
 
 def main():
     args = sys.argv[1:]
-    origin = None
+    origin = user_manager = None
     if len(args) == 3 and args[0] == "--origin":
         origin, args = args[1], args[2:]
+    elif len(args) == 3 and args[0] == "--manager" and args[1].isdecimal():
+        user_manager, args = int(args[1]), args[2:]
     if len(args) != 1:
         print(__doc__, file=sys.stderr)
         return 2
     log = Path(args[0])
     log.write_text("", encoding="utf-8")
-    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    bus = None if user_manager else Gio.bus_get_sync(Gio.BusType.SESSION, None)
     manager = Manager(bus, log)
-    bus.register_object(
-        PATH, NODE.lookup_interface(MANAGER), manager.on_call, None, None
-    )
-    if origin is not None:
+    if bus is not None:
+        bus.register_object(
+            PATH, NODE.lookup_interface(MANAGER), manager.on_call, None, None
+        )
+    if origin is not None or user_manager:
         system = Gio.DBusConnection.new_for_address_sync(
             SYSTEM_BUS,
             Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
@@ -372,7 +380,10 @@ def main():
             None,
             None,
         )
-        manager.origin = Origin(bus, system, allow_list(origin), manager.record)
+        lines = allow_list(origin) if origin else []
+        manager.origin = Origin(
+            bus, system, lines, manager.record, user_manager or os.getpid()
+        )
 
         def on_system(_conn, _sender, _path, _iface, method, parameters, invocation):
             if method != "GetUnitByPIDFD":
@@ -392,7 +403,7 @@ def main():
                 file=sys.stderr,
             )
             return 1
-    owned = own(bus)
+    owned = 1 if bus is None else own(bus)
     if owned != 1:
         print(f"fake_systemd.py: RequestName answered {owned}", file=sys.stderr)
         return 1

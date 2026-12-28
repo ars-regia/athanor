@@ -6,7 +6,7 @@ Release:        1%{?athanor_content}%{?dist}
 Summary:        The Athanor session services, in place of cosmic-settings-daemon
 License:        GPL-3.0-or-later
 
-BuildRequires:  rust cargo gcc pkgconf-pkg-config glib2-devel
+BuildRequires:  rust cargo gcc pkgconf-pkg-config glib2-devel gettext
 # org.gnome.desktop.interface, whose keys the reset reads and resets through dconf's service.
 Requires:       gsettings-desktop-schemas dconf
 # wpctl, which applies WirePlumber's mono setting (SD15).
@@ -26,6 +26,12 @@ lasts, enabled for every user by a user preset.
 %build
 %set_build_flags
 cargo build --release --locked -p %{name}
+while IFS= read -r lang || [ -n "$lang" ]; do
+    case "$lang" in ""|\#*) continue ;; esac
+    mkdir -p "locale-build/$lang/LC_MESSAGES"
+    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-sessiond.mo" \
+        "forge/specs/athanor-sessiond/athanor-sessiond-1.0.0/po/$lang.po"
+done < forge/specs/athanor-sessiond/athanor-sessiond-1.0.0/po/LINGUAS
 
 %install
 install -D -m 0755 target/release/athanor-sessiond %{buildroot}/usr/bin/athanor-sessiond
@@ -35,8 +41,11 @@ install -D -m 0644 forge/specs/athanor-sessiond/athanor-sessiond-1.0.0/data/80-a
     %{buildroot}/usr/lib/systemd/user-preset/80-athanor-sessiond.preset
 install -D -m 0644 forge/specs/athanor-sessiond/athanor-sessiond-1.0.0/data/org.athanor.desktop.audio.gschema.xml \
     %{buildroot}/usr/share/glib-2.0/schemas/org.athanor.desktop.audio.gschema.xml
+mkdir -p %{buildroot}/usr/share/locale
+cp -a locale-build/. %{buildroot}/usr/share/locale/
+%find_lang athanor-sessiond
 
-%files
+%files -f athanor-sessiond.lang
 /usr/bin/athanor-sessiond
 /usr/lib/systemd/user/athanor-sessiond.service
 /usr/lib/systemd/user-preset/80-athanor-sessiond.preset

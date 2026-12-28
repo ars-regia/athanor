@@ -151,11 +151,13 @@ pub struct Notice {
 
 /// The notice for `level`, with the charge and the time left of `battery` when known.
 pub fn notice(level: Level, battery: Option<&Battery>, catalog: &Catalog) -> Notice {
-    let settings = vec![(SETTINGS_ACTION, catalog.tr("Battery settings").to_owned())];
+    // xgettext reads `tr` as a function, not as a method.
+    let tr = |msgid: &str| catalog.tr(msgid).to_owned();
+    let settings = vec![(SETTINGS_ACTION, tr("Battery settings"))];
     match level {
         Level::Low => Notice {
             icon: "battery-caution-symbolic",
-            summary: catalog.tr("Battery low").to_owned(),
+            summary: tr("Battery low"),
             body: battery
                 .map(|battery| remaining(battery, catalog))
                 .unwrap_or_default(),
@@ -165,17 +167,15 @@ pub fn notice(level: Level, battery: Option<&Battery>, catalog: &Catalog) -> Not
         },
         Level::Critical => Notice {
             icon: "battery-empty-symbolic",
-            summary: catalog.tr("Battery critically low").to_owned(),
-            body: catalog.tr("Connect the charger").to_owned(),
+            summary: tr("Battery critically low"),
+            body: tr("Connect the charger"),
             urgency: 2,
             resident: true,
             actions: settings,
         },
         Level::Action => Notice {
             icon: "battery-empty-symbolic",
-            summary: catalog
-                .tr("The computer will act soon to save its state")
-                .to_owned(),
+            summary: tr("The computer will act soon to save its state"),
             body: String::new(),
             urgency: 2,
             resident: false,
@@ -188,18 +188,17 @@ pub fn notice(level: Level, battery: Option<&Battery>, catalog: &Catalog) -> Not
 fn remaining(battery: &Battery, catalog: &Catalog) -> String {
     // At most 100 after `battery::battery`, so the cast cannot truncate.
     let percent = (battery.percent.round() as u32).to_string();
+    // xgettext reads `tr` as a function, not as a method.
+    let tr = |msgid: &str| catalog.tr(msgid).to_owned();
     match battery.seconds {
         Some(seconds) => {
             let (hours, minutes) = battery::hours_minutes(seconds);
-            catalog
-                .tr("{percent} % remaining, about {hours} h {minutes} min left")
+            tr("{percent} % remaining, about {hours} h {minutes} min left")
                 .replace("{percent}", &percent)
                 .replace("{hours}", &hours.to_string())
                 .replace("{minutes}", &minutes.to_string())
         }
-        None => catalog
-            .tr("{percent} % remaining")
-            .replace("{percent}", &percent),
+        None => tr("{percent} % remaining").replace("{percent}", &percent),
     }
 }
 
@@ -391,5 +390,43 @@ mod tests {
         );
         assert_eq!(action.urgency, 2);
         assert!(action.actions.is_empty());
+    }
+
+    #[test]
+    fn the_texts_are_in_italian_with_the_catalogue_of_the_package() {
+        let po = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../forge/specs/athanor-sessiond/athanor-sessiond-1.0.0/po/it.po"
+        );
+        let compiled = std::process::Command::new("msgfmt")
+            .args(["--check", "--output-file=-", po])
+            .output()
+            .expect("msgfmt on PATH");
+        assert!(
+            compiled.status.success(),
+            "{}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+        let catalog = Catalog::parse(&compiled.stdout).expect("a catalogue");
+        let battery = battery::battery(&device(DISCHARGING, 3)).expect("a battery");
+        let low = notice(Level::Low, Some(&battery), &catalog);
+        assert_eq!(low.summary, "Batteria scarica");
+        assert_eq!(low.body, "9 % rimanente, circa 1 h 5 min");
+        assert_eq!(low.actions[0].1, "Impostazioni della batteria");
+        let unknown = Battery {
+            seconds: None,
+            ..battery
+        };
+        assert_eq!(
+            notice(Level::Low, Some(&unknown), &catalog).body,
+            "9 % rimanente"
+        );
+        let critical = notice(Level::Critical, None, &catalog);
+        assert_eq!(critical.summary, "Batteria quasi esaurita");
+        assert_eq!(critical.body, "Collega il caricabatterie");
+        assert_eq!(
+            notice(Level::Action, None, &catalog).summary,
+            "Il computer sta per intervenire per salvare il suo stato"
+        );
     }
 }
