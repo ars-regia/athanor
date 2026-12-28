@@ -79,10 +79,10 @@ fn reads_icons_again(change: &Change) -> bool {
     matches!(change, Change::Appearance(_) | Change::Apps)
 }
 
-/// The size of `info`'s output in logical pixels: the compositor's, or its current mode at its
-/// scale; (0, 0) without either.
-fn logical_size(info: &OutputInfo) -> (i32, i32) {
-    info.logical_size.unwrap_or_else(|| {
+/// `info`'s output, of the size in logical pixels that the compositor gives it, or its current
+/// mode at its scale; (0, 0) without either.
+fn output_of(info: &OutputInfo) -> Output {
+    let (width, height) = info.logical_size.unwrap_or_else(|| {
         let scale = info.scale_factor.max(1);
         info.modes
             .iter()
@@ -90,7 +90,12 @@ fn logical_size(info: &OutputInfo) -> (i32, i32) {
             .map_or((0, 0), |mode| {
                 (mode.dimensions.0 / scale, mode.dimensions.1 / scale)
             })
-    })
+    });
+    Output {
+        connector: info.name.clone(),
+        width,
+        height,
+    }
 }
 
 /// Whether an output's change leaves its surface as it was built: the same placement, scale
@@ -254,7 +259,9 @@ type Act = Opener;
 
 /// One output's surface.
 struct Out {
-    info: OutputInfo,
+    output: Output,
+    scale: i32,
+    /// Where the surface was last drawn, which `build` alone decides.
     placement: Option<Placement>,
     island: Option<WidgetId>,
     acts: Vec<(WidgetId, Act)>,
@@ -270,6 +277,40 @@ struct Out {
 }
 
 impl Out {
+    fn new(output: Output, scale: i32) -> Out {
+        Out {
+            output,
+            scale,
+            placement: None,
+            island: None,
+            acts: Vec::new(),
+            row: Row::default(),
+            hide: None,
+            keyboard: false,
+            pointer: false,
+            redraw: false,
+        }
+    }
+
+    /// Takes its output's change, for which the dock's place is `placement`: whether the surface
+    /// is drawn again now. Under a press it is not, as the icons would move (see `Dock::turn`):
+    /// it keeps the placement on the screen, where that press opens its menu, until it is drawn.
+    fn change(
+        &mut self,
+        output: Output,
+        scale: i32,
+        placement: Option<Placement>,
+        held: bool,
+    ) -> bool {
+        let same = same_surface(
+            (self.placement, self.scale, self.output.height),
+            (placement, scale, output.height),
+        );
+        (self.output, self.scale) = (output, scale);
+        self.redraw |= !same && held;
+        !same && !held
+    }
+
     fn act(&self, widget: WidgetId) -> Option<Act> {
         self.acts
             .iter()
@@ -392,14 +433,8 @@ impl Dock {
         }
     }
 
-    fn place(&self, info: &OutputInfo) -> Option<Placement> {
-        let (width, height) = logical_size(info);
-        let output = Output {
-            connector: info.name.clone(),
-            width,
-            height,
-        };
-        placement::place(self.layout, &output, self.rtl)
+    fn place(&self, output: &Output) -> Option<Placement> {
+        placement::place(self.layout, output, self.rtl)
     }
 
     /// The entries now, each with its desktop entry.
@@ -448,8 +483,8 @@ impl Dock {
         let Some(out) = self.outs.get(&id) else {
             return;
         };
-        let (placement, scale) = (out.placement, out.info.scale_factor.clamp(1, 16) as u16);
-        let icon = look::icon_size(logical_size(&out.info).1);
+        let (placement, scale) = (self.place(&out.output), out.scale.clamp(1, 16) as u16);
+        let icon = look::icon_size(out.output.height);
         let pose = shell.pose(id);
         // Where the compositor offers the overlap and the dock can tell it its rectangle.
         let hides = self.overlaps.is_some()
@@ -498,6 +533,7 @@ impl Dock {
         let Some(out) = self.outs.get_mut(&id) else {
             return;
         };
+        out.placement = placement;
         out.island = island;
         out.acts = acts;
         out.row = row;
@@ -565,23 +601,12 @@ impl Dock {
             self.layout = layout;
         }
         self.favorites.reload();
-        let moved: Vec<SurfaceId> = self
-            .outs
-            .iter()
-            .filter(|(_, out)| self.place(&out.info) != out.placement)
-            .map(|(id, _)| *id)
-            .collect();
-        if moved.is_empty() {
+        let moved = |out: &Out| self.place(&out.output) != out.placement;
+        if self.outs.values().any(moved) {
+            self.rebuild_all(shell);
+        } else {
             self.stale = true;
-            return;
         }
-        for id in &moved {
-            let placement = self.outs.get(id).and_then(|out| self.place(&out.info));
-            if let Some(out) = self.outs.get_mut(id) {
-                out.placement = placement;
-            }
-        }
-        self.rebuild_all(shell);
     }
 
     /// Fades `id` to what intellihide says, from `from` (the pose now, when `None`). A hidden
@@ -691,7 +716,7 @@ impl Dock {
             let size = ((width.ceil() as i32).max(1), (height.ceil() as i32).max(1));
             let rect = intellihide::rectangle(
                 placement.anchor,
-                logical_size(&out.info),
+                (out.output.width, out.output.height),
                 size,
                 Rect { x, y, w, h },
             );
@@ -787,7 +812,7 @@ impl Dock {
         let Some(placement) = out.placement else {
             return;
         };
-        let scale = out.info.scale_factor.clamp(1, 16) as u16;
+        let scale = out.scale.clamp(1, 16) as u16;
         let mut ui = Ui::new(&row::menu_title(&state), self.look.menu.clone(), self.rtl);
         ui.set_control_names(i18n::control_names());
         let rows = row::menu(
@@ -876,42 +901,16 @@ impl Application for Dock {
             self.overlaps_asked = true;
             self.overlaps = Overlaps::bind(shell);
         }
-        let placement = self.place(output);
+        let (output, scale) = (output_of(output), output.scale_factor);
+        let placement = self.place(&output);
+        let held = shell.ui(surface).is_some_and(Ui::press_under_way);
         if let Some(out) = self.outs.get_mut(&surface) {
-            let same = same_surface(
-                (
-                    out.placement,
-                    out.info.scale_factor,
-                    logical_size(&out.info).1,
-                ),
-                (placement, output.scale_factor, logical_size(output).1),
-            );
-            out.info = output.clone();
-            if same {
-                return;
-            }
-            out.placement = placement;
-            // A redraw now would move the icons under the press (see `turn`).
-            if shell.ui(surface).is_some_and(Ui::press_under_way) {
-                out.redraw = true;
-                self.stale = true;
+            if !out.change(output, scale, placement, held) {
+                self.stale |= out.redraw;
                 return;
             }
         } else {
-            self.outs.insert(
-                surface,
-                Out {
-                    info: output.clone(),
-                    placement,
-                    island: None,
-                    acts: Vec::new(),
-                    row: Row::default(),
-                    hide: None,
-                    keyboard: false,
-                    pointer: false,
-                    redraw: false,
-                },
-            );
+            self.outs.insert(surface, Out::new(output, scale));
         }
         if self
             .menu
@@ -1116,6 +1115,31 @@ mod tests {
             !same_surface((None, 1, 1080), (None, 2, 1080)),
             "the scale changes"
         );
+    }
+
+    /// A press held while its output is rotated opens its menu from where the dock is drawn.
+    #[test]
+    fn an_output_change_under_a_press_leaves_the_placement_that_is_drawn() {
+        use athanor_dock::placement::Anchor;
+        let at = |anchor| {
+            Some(Placement {
+                anchor,
+                auto_hide: false,
+            })
+        };
+        let (left, bottom) = (at(Anchor::Left), at(Anchor::Bottom));
+        let output = |width, height| Output {
+            connector: None,
+            width,
+            height,
+        };
+        let mut out = Out::new(output(1920, 1080), 1);
+        out.placement = left;
+        assert!(!out.change(output(1080, 1920), 1, bottom, true));
+        assert_eq!((out.placement, out.redraw), (left, true));
+        assert_eq!(out.output, output(1080, 1920), "for the next drawing");
+        // Another change of the output once the button is up does not wait.
+        assert!(out.change(output(1080, 1900), 1, bottom, false));
     }
 
     #[test]
