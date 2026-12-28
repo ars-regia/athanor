@@ -132,6 +132,7 @@ class WatchdogTest(unittest.TestCase):
                 "checked": {
                     "main.rs": "fn main() { watchdog::spawn_with(&c, f); glib::MainLoop::new(None, false).run(); }\n"
                 },
+                "own-check": {"main.rs": "fn main() { watchdog::spawn_check(f); }\n"},
                 "hidden": {
                     "main.rs": 'fn main() { /* watchdog::spawn(&c) */ let _ = "watchdog::spawn(&c)"; }\n'
                 },
@@ -149,6 +150,7 @@ class WatchdogTest(unittest.TestCase):
                     "tested": None,
                     "library": "ping",
                     "timer": "ping",
+                    "own-check": "ping",
                     "hidden": None,
                     "glib": "unchecked",
                     "checked": "spawn",

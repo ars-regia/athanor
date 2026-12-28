@@ -4264,10 +4264,13 @@ impl Ui {
                 };
                 let cx = &mut self.text;
                 let before = field.selection();
+                // A key that deletes nothing, or whose character the field drops, is no edit; the
+                // length tells, and a password's is its masks': no copy of the text is kept.
+                let (selected, length) = (field.has_selection(), field.shown().len());
                 let edited = match &key {
                     Key::Text(s) => {
                         field.insert(cx, s);
-                        true
+                        selected || field.shown().len() != length
                     }
                     Key::Enter if multiline => {
                         field.insert(cx, "\n");
@@ -4283,11 +4286,11 @@ impl Ui {
                     }
                     Key::Backspace => {
                         field.backspace(cx);
-                        true
+                        field.shown().len() != length
                     }
                     Key::Delete => {
                         field.delete(cx);
-                        true
+                        field.shown().len() != length
                     }
                     Key::Left => {
                         field.left(cx);
@@ -4331,11 +4334,11 @@ impl Ui {
                     }
                     Key::ControlBackspace => {
                         field.delete_word(cx, true);
-                        true
+                        field.shown().len() != length
                     }
                     Key::ControlDelete => {
                         field.delete_word(cx, false);
-                        true
+                        field.shown().len() != length
                     }
                     Key::Undo => field.undo(cx),
                     Key::Redo => field.redo(cx),
@@ -8476,6 +8479,86 @@ mod tests {
         ui.set_focus(Some(button));
         let event = ui.press_key(Some(Key::Undo), Some(undo));
         assert_eq!(event, Some(Event::Accelerator(taken)));
+    }
+
+    #[test]
+    fn a_key_that_deletes_nothing_is_no_edit() {
+        let mut ui = Ui::new("Form", Theme::default(), false);
+        let fields = [
+            ui.field(Ui::ROOT, "Name", ""),
+            ui.typed_field(Ui::ROOT, "Answer"),
+            ui.password(Ui::ROOT, "Password"),
+            ui.trusted_password(Ui::ROOT, "Lock"),
+            ui.text_area(Ui::ROOT, "Notes", "", 3),
+        ];
+        ui.layout();
+        let back = [Key::Backspace, Key::ControlBackspace];
+        let ahead = [Key::Delete, Key::ControlDelete];
+        for field in fields {
+            ui.set_focus(Some(field));
+            let edited = Some(Event::Edited(field));
+            for key in back.iter().chain(&ahead) {
+                assert_eq!(ui.key(key.clone()), None, "{key:?} in an empty field");
+            }
+            for (to, nothing, something) in [(Key::Home, &back, &ahead), (Key::End, &ahead, &back)]
+            {
+                assert_eq!(ui.key(Key::Text("one two".into())), edited);
+                ui.key(to.clone());
+                for key in nothing {
+                    assert_eq!(ui.key(key.clone()), None, "{key:?} after {to:?}");
+                }
+                for key in something {
+                    assert_eq!(ui.key(key.clone()), edited, "{key:?} after {to:?}");
+                }
+                ui.set_field_text(field, "");
+            }
+        }
+    }
+
+    #[test]
+    fn a_selection_deleted_or_typed_over_is_an_edit() {
+        let mut ui = Ui::new("Form", Theme::default(), false);
+        let fields = [
+            ui.field(Ui::ROOT, "Name", ""),
+            ui.password(Ui::ROOT, "Password"),
+            // It keeps no selection: the caret alone moves.
+            ui.trusted_password(Ui::ROOT, "Lock"),
+        ];
+        ui.layout();
+        for field in fields {
+            ui.set_focus(Some(field));
+            let edited = Some(Event::Edited(field));
+            for key in [
+                Key::Backspace,
+                Key::ControlBackspace,
+                Key::Delete,
+                Key::ControlDelete,
+                Key::Text("d".into()),
+            ] {
+                assert_eq!(ui.key(Key::Text("abc".into())), edited);
+                ui.key(Key::SelectLeft);
+                assert_eq!(ui.key(key.clone()), edited, "{key:?}");
+                ui.set_field_text(field, "");
+            }
+        }
+    }
+
+    #[test]
+    fn a_character_a_password_field_drops_is_no_edit() {
+        let mut ui = Ui::new("Form", Theme::default(), false);
+        let fields = [
+            ui.password(Ui::ROOT, "Password"),
+            ui.trusted_password(Ui::ROOT, "Lock"),
+        ];
+        ui.layout();
+        for field in fields {
+            ui.set_focus(Some(field));
+            let edited = Some(Event::Edited(field));
+            assert_eq!(ui.key(Key::Text("\u{7}".into())), None);
+            assert_eq!(ui.key(Key::Text("a".into())), edited);
+            assert_eq!(ui.key(Key::Text("\u{7}".into())), None);
+            assert_eq!(ui.password_text(field), Some("a"));
+        }
     }
 
     #[test]
