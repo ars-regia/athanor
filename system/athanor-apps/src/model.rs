@@ -107,21 +107,34 @@ impl AppIndex {
 /// favourite claimed, in window order, and one per window without an app id. Windows are
 /// matched through `index`: a window joins the entry of the desktop id its app id resolves
 /// to, or, when either side has none, the entry of the same app id. A favourite with no
-/// window shows only when `index` holds its desktop id.
+/// window shows only when `index` holds its desktop id. Favourites that differ in ASCII case alone
+/// are one entry, in the place of the first, with the first desktop id that `index` holds.
 pub fn entries<K: Clone>(
     favorites: &[String],
     windows: &[Open<K>],
     index: &AppIndex,
 ) -> Vec<Entry<K>> {
-    let mut entries: Vec<Entry<K>> = favorites
-        .iter()
-        .map(|id| Entry {
+    let installed = |id: Option<&str>| id.is_some_and(|id| index.contains(id));
+    let mut entries: Vec<Entry<K>> = Vec::with_capacity(favorites.len());
+    for id in favorites {
+        let favorite = Entry {
             desktop_id: Some(id.clone()),
             app_id: id.strip_suffix(".desktop").unwrap_or(id).to_owned(),
             pinned: true,
             windows: Vec::new(),
-        })
-        .collect();
+        };
+        let known = entries.iter_mut().find(|entry| {
+            let known = entry.desktop_id.as_deref();
+            known.is_some_and(|known| known.eq_ignore_ascii_case(id))
+        });
+        match known {
+            None => entries.push(favorite),
+            Some(known) if !installed(known.desktop_id.as_deref()) && installed(Some(id)) => {
+                *known = favorite;
+            }
+            Some(_) => {}
+        }
+    }
     for window in windows {
         let resolved = index.resolve(&window.app_id);
         let joined = if window.app_id.is_empty() {
@@ -144,23 +157,16 @@ pub fn entries<K: Clone>(
             }),
         }
     }
-    entries.retain(|entry| {
-        !entry.windows.is_empty()
-            || entry
-                .desktop_id
-                .as_deref()
-                .is_some_and(|id| index.contains(id))
-    });
+    entries.retain(|entry| !entry.windows.is_empty() || installed(entry.desktop_id.as_deref()));
     entries
 }
 
-/// The index among `entries` of the entry `old` of the row `before` became, as a window's title,
-/// focus or application changes: the one of its application with one of its windows, else, when it
-/// is pinned and so in the row without a window too, the one with its own id or of its
-/// application, else the one with one of its windows, else the one of its application.
+/// The index among `entries` of the entry that `old` became, as a window's title, focus or
+/// application changes: the one of its application with one of its windows, else, when it is
+/// pinned and so in the row without a window too, the one of its application, else the one with
+/// one of its windows, else the one of its application.
 pub fn same_entry<'a, K: PartialEq + 'a>(
     old: &Entry<K>,
-    before: impl Iterator<Item = &'a Entry<K>> + Clone,
     entries: impl Iterator<Item = &'a Entry<K>> + Clone,
 ) -> Option<usize> {
     let has_window = |entry: &Entry<K>| {
@@ -174,17 +180,9 @@ pub fn same_entry<'a, K: PartialEq + 'a>(
         (Some(id), Some(was)) => id.eq_ignore_ascii_case(was),
         _ => !old.app_id.is_empty() && entry.app_id.eq_ignore_ascii_case(&old.app_id),
     };
-    // Favourites can differ in case alone, and the first has their windows: one that was in the
-    // row beside `old` is another entry, though it has them now.
-    let same_id = |entry: &Entry<K>| same_app(entry) && entry.desktop_id == old.desktop_id;
-    let other = |entry: &Entry<K>| {
-        let mut before = before.clone();
-        !same_id(entry) && before.any(|was| was.desktop_id == entry.desktop_id)
-    };
     entries
         .clone()
-        .position(|entry| same_app(entry) && has_window(entry) && !other(entry))
-        .or_else(|| entries.clone().position(same_id).filter(|_| old.pinned))
+        .position(|entry| same_app(entry) && has_window(entry))
         .or_else(|| entries.clone().position(same_app).filter(|_| old.pinned))
         .or_else(|| entries.clone().position(has_window))
         .or_else(|| entries.clone().position(same_app))
@@ -377,6 +375,31 @@ mod tests {
         );
     }
 
+    /// A file edited by hand can hold two spellings of an id.
+    #[test]
+    fn favourites_that_differ_in_case_alone_are_one_entry_with_the_installed_id() {
+        let favorites = list(&["Files.desktop", "mail.desktop", "files.desktop"]);
+        let cases: [(&[&str], &str); 4] = [
+            (&["files.desktop"], "files.desktop"),
+            (&["Files.desktop"], "Files.desktop"),
+            (&["Files.desktop", "files.desktop"], "Files.desktop"),
+            (&[], "Files.desktop"),
+        ];
+        for (installed, kept) in cases {
+            let mut apps = vec![("mail.desktop", None)];
+            apps.extend(installed.iter().map(|id| (*id, None)));
+            let found = entries(&favorites, &[open(1, "files")], &index(&apps));
+            assert_eq!(
+                shape(&found),
+                vec![(Some(kept), vec![1]), (Some("mail.desktop"), vec![])],
+                "{installed:?}"
+            );
+            assert_eq!(found[0].app_id, kept.trim_end_matches(".desktop"));
+        }
+        let found = entries(&favorites, &[], &index(&[("files.desktop", None)]));
+        assert_eq!(shape(&found), vec![(Some("files.desktop"), vec![])]);
+    }
+
     #[test]
     fn a_window_without_an_app_id_is_an_entry_of_its_own() {
         let found = entries(&[], &[open(1, ""), open(2, "")], &AppIndex::default());
@@ -497,11 +520,6 @@ mod tests {
         assert_eq!(got[0].windows.len(), 1);
     }
 
-    /// `same_entry` for a row where no two favourites differ in case alone.
-    fn same_entry(old: &Entry<u32>, entries: std::slice::Iter<Entry<u32>>) -> Option<usize> {
-        super::same_entry(old, [].iter(), entries)
-    }
-
     #[test]
     fn an_entry_is_found_again_by_its_window_then_by_its_application() {
         let apps = index(&[("a.desktop", None), ("b.desktop", None)]);
@@ -562,18 +580,6 @@ mod tests {
         windows[0].app_id = "b".to_owned();
         let after = entries(&pinned, &windows, &apps);
         assert_eq!(same_entry(&before[0], after.iter()), Some(0));
-
-        // Two favourites that differ in case alone trade places, and the first has the window.
-        let apps = index(&[("A.desktop", None), ("a.desktop", None)]);
-        let windows = [open(1, "a")];
-        let before = entries(&list(&["A.desktop", "a.desktop"]), &windows, &apps);
-        let after = entries(&list(&["a.desktop", "A.desktop"]), &windows, &apps);
-        let kept =
-            |before: &[Entry<u32>]| super::same_entry(&before[0], before.iter(), after.iter());
-        assert_eq!(kept(&before), Some(1), "by its id");
-        // One that joins the row before it takes its window, and is the entry.
-        let alone = entries(&list(&["A.desktop"]), &windows, &apps);
-        assert_eq!(kept(&alone), Some(0), "by its window");
     }
 
     #[test]

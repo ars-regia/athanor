@@ -228,6 +228,29 @@ mod tests {
         );
     }
 
+    /// The row shows the two as one entry (`model::entries`); only a change writes the file.
+    #[test]
+    fn two_spellings_of_an_id_stay_in_the_file_until_one_is_unpinned() {
+        const UPPER: &str = "Org.Example.Files.desktop";
+        const LOWER: &str = "org.example.files.desktop";
+        let file = scratch("spellings");
+        let text = format!("# mine\nschema = 1\nfavorites = [\"{UPPER}\", \"{A}\", \"{LOWER}\"]\n");
+        fs::write(&file, &text).expect("write");
+        let store = Store::load_with(
+            Some(file.clone()),
+            || None,
+            Path::new("/nonexistent/athanor-apps-vendor.toml"),
+            |id| id == LOWER,
+        );
+        store.reload();
+        assert_eq!(store.ids(), Some(ids(&[UPPER, A, LOWER])));
+        assert_eq!(fs::read_to_string(&file).expect("read"), text);
+        assert!(store.change(|list| Ok(favorites::moved(list, LOWER, A))));
+        assert_eq!(store.ids(), Some(ids(&[A, UPPER, LOWER])));
+        assert!(store.change(|list| Ok(favorites::unpinned(list, LOWER))));
+        assert_eq!(store.ids(), Some(ids(&[A])));
+    }
+
     #[test]
     fn a_replacement_that_cannot_be_saved_is_told_and_held_in_memory() {
         const FILES: &str = "com.system76.CosmicFiles.desktop";

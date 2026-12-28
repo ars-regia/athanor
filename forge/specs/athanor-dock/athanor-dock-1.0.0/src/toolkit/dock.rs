@@ -768,8 +768,7 @@ impl Dock {
             return;
         };
         // The row is as it was at the press: the click acts on the entry as it is now.
-        let before = out.row.states().iter().map(|(entry, _)| entry);
-        let now = model::same_entry(&old, before, states.iter().map(|(entry, _)| entry))
+        let now = model::same_entry(&old, states.iter().map(|(entry, _)| entry))
             .and_then(|at| states.get(at));
         let info = now.map_or(info, |(_, info)| info.clone());
         let Some(entry) = model::at_release(&old, now.map(|(entry, _)| entry.clone())) else {
