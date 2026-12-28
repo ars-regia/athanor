@@ -11,6 +11,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import gi_stub
+
+gi_stub.install()
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import start_e2e  # noqa: E402
 
