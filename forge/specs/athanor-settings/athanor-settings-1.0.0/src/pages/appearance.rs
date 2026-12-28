@@ -236,7 +236,8 @@ mod tests {
         };
         let accent = Accent::Red;
         assert_ne!(before.accent, accent);
-        let changes: [(&str, &dyn Fn(&mut Appearance)); 3] = [
+        type Change<'a> = (&'a str, &'a dyn Fn(&mut Appearance));
+        let changes: [Change; 3] = [
             ("scheme", &|choice| choice.dark = !before.dark),
             ("contrast", &|choice| {
                 choice.high_contrast = !before.high_contrast
