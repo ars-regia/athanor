@@ -13,8 +13,8 @@ const BODY: f32 = 13.0;
 const SMALL: f32 = 11.5;
 
 /// The height of a page's scrolling view at the default text size, and the most it grows to:
-/// with its title and margins the window then stays under 720 logical pixels, a 1080-high
-/// output at scale 1.5.
+/// with its title and margins the window then fits beside the bar on 720 logical pixels, a
+/// 1080-high output at scale 1.5.
 const VIEW_HEIGHT: f32 = 440.0;
 const VIEW_HEIGHT_MOST: f32 = 560.0;
 

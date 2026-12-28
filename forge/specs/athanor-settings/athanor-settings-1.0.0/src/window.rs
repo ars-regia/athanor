@@ -1385,9 +1385,15 @@ mod tests {
             });
             settings.follow_appearance(&mut ui);
             settings.navigate(&mut ui, Target::Landing);
-            let (width, _) = ui.layout();
+            let (width, height) = ui.layout();
             assert!(width <= 1280.0, "{width} wide");
+            // 720 less the 56 that the bar keeps free of windows in its deepest preset, float: a
+            // 32 px button, 2 px above and below it, and the island's margins of 6 and 14.
+            let most = 664.0;
             let mut failures = Vec::new();
+            if height > most {
+                failures.push(format!("landing: the window is {height} high"));
+            }
             for id in ids.into_iter().chain(["about", "appearance"]) {
                 // The models answer once the page has asked for them.
                 settings.navigate(&mut ui, Target::Page(id));
@@ -1399,7 +1405,7 @@ mod tests {
                 settings.update(&mut ui, true);
                 settings.navigate(&mut ui, Target::Page(id));
                 let (page_width, height) = ui.layout();
-                if page_width != width || height > 720.0 {
+                if page_width != width || height > most {
                     failures.push(format!("{id}: the window is {page_width} by {height}"));
                 }
                 let wide = under(&ui, Ui::ROOT).into_iter().any(|widget| {
