@@ -46,29 +46,29 @@ msgstr "Spazi di lavoro"
 msgid "{name} could not start"
 msgstr "Impossibile avviare {name}"
 
-#: ../../../../system/athanor-apps/src/entries.rs:214 src/toolkit/dock.rs:743
+#: ../../../../system/athanor-apps/src/entries.rs:214 src/toolkit/dock.rs:753
 msgid "The reason is in the system journal."
 msgstr "Il motivo è nel registro di sistema."
 
-#: ../../../../system/athanor-apps/src/sal.rs:180
+#: ../../../../system/athanor-apps/src/sal.rs:190
 msgid "Running"
 msgstr "In esecuzione"
 
-#: ../../../../system/athanor-apps/src/sal.rs:365
+#: ../../../../system/athanor-apps/src/sal.rs:396
 #, rust-format
 msgid "Minimise {title}"
 msgstr "Riduci a icona {title}"
 
-#: ../../../../system/athanor-apps/src/sal.rs:376
+#: ../../../../system/athanor-apps/src/sal.rs:407
 #, rust-format
 msgid "Close {title}"
 msgstr "Chiudi {title}"
 
-#: ../../../../system/athanor-apps/src/sal.rs:393
+#: ../../../../system/athanor-apps/src/sal.rs:424
 msgid "Open"
 msgstr "Apri"
 
-#: ../../../../system/athanor-apps/src/sal.rs:395
+#: ../../../../system/athanor-apps/src/sal.rs:426
 msgid "New Window"
 msgstr "Nuova finestra"
 
@@ -76,8 +76,8 @@ msgstr "Nuova finestra"
 msgid "Minimize"
 msgstr "Riduci a icona"
 
-#: src/i18n.rs:43
 #
+#: src/i18n.rs:43
 msgid "Minimize the window"
 msgstr "Riduci a icona la finestra"
 
@@ -109,28 +109,28 @@ msgstr "Elimina"
 msgid "Select All"
 msgstr "Seleziona tutto"
 
-#: src/toolkit/dock.rs:458 src/toolkit/dock.rs:845
+#: src/toolkit/dock.rs:461 src/toolkit/dock.rs:868
 msgid "Dock"
 msgstr "Dock"
 
-#: src/toolkit/dock.rs:738
+#: src/toolkit/dock.rs:748
 msgid "The favourites could not be read"
 msgstr "Impossibile leggere i preferiti"
 
-#: src/toolkit/dock.rs:739
 #
+#: src/toolkit/dock.rs:749
 msgid "The file is left as it is. The reason is in the system journal."
 msgstr "Il file resta com'è. Il motivo è nel registro di sistema."
 
-#: src/toolkit/dock.rs:742
+#: src/toolkit/dock.rs:752
 msgid "The favourites could not be saved"
 msgstr "Impossibile salvare i preferiti"
 
-#: src/toolkit/dock.rs:780
+#: src/toolkit/dock.rs:803
 msgid "Unpin from Dock"
 msgstr "Rimuovi dal dock"
 
-#: src/toolkit/dock.rs:782
+#: src/toolkit/dock.rs:805
 msgid "Pin to Dock"
 msgstr "Aggiungi al dock"
 
