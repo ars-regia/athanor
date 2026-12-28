@@ -23,7 +23,7 @@ pub enum Failure {
     /// The file cannot be read, or is rejected: nothing is pinned from it or written to it.
     Read,
     /// A change could not be saved: the file stays as it was. The store keeps what it held, or,
-    /// for a replaced favourite at start, holds the replacement.
+    /// at start, holds the replacement or the import.
     Write,
 }
 
@@ -35,8 +35,8 @@ pub struct Store {
 
 impl Store {
     /// `file` is `None` after a crash-loop give-up (SH8) or with no configuration
-    /// directory. A failed save of an import is logged by `load_or_import`, which still
-    /// returns the imported list.
+    /// directory. An import that cannot be saved is logged by `load_or_import`, held all the
+    /// same, and told (`Failure::Write`).
     pub fn load(file: Option<PathBuf>) -> Store {
         Store::load_with(
             file,
@@ -78,6 +78,10 @@ impl Store {
                 }
             },
         };
+        // Every save leaves the file in place: favourites without one are an unsaved import.
+        if matches!(state, State::Loaded(_)) && file.as_deref().is_some_and(|path| !path.exists()) {
+            failure = Some(Failure::Write);
+        }
         Store {
             file,
             state: RefCell::new(state),
@@ -220,6 +224,21 @@ mod tests {
             favorites::read(&file).expect("read"),
             Some(ids(&[FILES, A]))
         );
+    }
+
+    #[test]
+    fn an_import_that_cannot_be_saved_is_told_and_held_in_memory() {
+        let file = scratch("import-unsaved");
+        fs::create_dir(file.with_file_name(".favorites.toml.lock")).expect("lock");
+        let store = Store::load_with(
+            Some(file.clone()),
+            || Some(ids(&[A])),
+            Path::new("/nonexistent/athanor-apps-vendor.toml"),
+            |_| true,
+        );
+        assert_eq!(store.take_failure(), Some(Failure::Write));
+        assert_eq!(store.ids(), Some(ids(&[A])));
+        assert!(!file.exists());
     }
 
     #[test]
