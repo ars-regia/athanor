@@ -1,15 +1,14 @@
-//! The control center's surfaces (CC9): one layer surface per output, opened once and kept.
-//! Hidden, it is 1×1 on the background layer with nothing drawn, no input, no keyboard and out
-//! of the accessibility tree. Shown, it covers its output on the overlay layer and takes the
-//! keyboard, and draws the panel in an island at the corner next to the bar's button; a press
-//! outside the island, Escape, or the loss of the keyboard closes it.
+//! The control center's surface (CC9): one layer surface, opened when the panel is shown, on the
+//! output the compositor picks, its active one, and closed when it is hidden. It covers its
+//! output on the overlay layer and takes the keyboard, and draws the panel in an island at the
+//! corner next to the bar's button; a press outside the island, Escape, or the loss of the
+//! keyboard closes it.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use athanor_control_center::{anchor, focused_output, Page, Side, GAP};
+use athanor_control_center::{anchor, Page, Side, GAP};
 use athanor_layout::loader::Source;
 use athanor_layout::preset::PanelEdge;
 use athanor_sal::driver::{Anchor, KeyboardInteractivity, Layer, OutputInfo};
@@ -26,7 +25,7 @@ use crate::icons::Icons;
 use crate::panel::{Action, Panel, WIDTH};
 use crate::settings;
 
-/// The layer shell's namespace of every control center surface.
+/// The layer shell's namespace of the control center's surface.
 const NAMESPACE: &str = "athanor-control-center";
 /// How often the media section's position moves while a track plays.
 const TICK: Duration = Duration::from_secs(1);
@@ -44,16 +43,11 @@ pub enum Input {
     Tick,
 }
 
-/// One output's surface.
-#[derive(Default)]
-struct Output {
-    connector: Option<String>,
-    scale: u16,
-}
-
 /// The panel on screen.
 struct Shown {
     surface: SurfaceId,
+    /// The scale its icons are drawn at.
+    scale: u16,
     /// The surface has had the keyboard since the panel was shown, so losing it now is a loss
     /// of focus and not the keyboard not having arrived yet.
     focused: bool,
@@ -69,7 +63,6 @@ pub struct Center {
     appearance: Appearance,
     icons: Icons,
     panel: Panel,
-    outputs: HashMap<SurfaceId, Output>,
     shown: Option<Shown>,
 }
 
@@ -83,12 +76,6 @@ impl Center {
         probe: LayerProbe,
     ) -> Center {
         let appearance = Appearance::read();
-        if let Some(client) = &client {
-            // The focused window's output, where the panel opens.
-            if let Err(error) = client.watch_windows() {
-                tracing::warn!(%error, "the windows are not followed");
-            }
-        }
         {
             let inputs = inputs.clone();
             appearance::watch(move |appearance| {
@@ -112,32 +99,8 @@ impl Center {
             appearance,
             icons: Icons::new(tint),
             panel,
-            outputs: HashMap::new(),
             shown: None,
         }
-    }
-
-    /// The surface to show on: the one on the output the activated window entered first, else
-    /// the first one opened.
-    fn chosen(&self, shell: &Shell) -> Option<SurfaceId> {
-        let open: Vec<SurfaceId> = shell
-            .surfaces()
-            .filter(|id| self.outputs.contains_key(id))
-            .collect();
-        let connectors: Vec<Option<String>> = open
-            .iter()
-            .map(|id| self.outputs[id].connector.clone())
-            .collect();
-        let windows = self
-            .client
-            .as_deref()
-            .map(Client::windows)
-            .unwrap_or_default();
-        let activated = windows
-            .iter()
-            .find(|window| window.state.activated)
-            .map(|window| window.outputs.as_slice());
-        open.get(focused_output(activated, &connectors)).copied()
     }
 
     /// Shows the panel, or the page `page` names; a shown panel moves to that page.
@@ -151,28 +114,25 @@ impl Center {
             }
             return;
         }
-        let Some(surface) = self.chosen(shell) else {
+        if shell.outputs().next().is_none() {
             tracing::error!("no output to show the control center on");
             return;
-        };
+        }
         self.panel.show(page);
-        self.shown = Some(Shown {
-            surface,
-            focused: false,
-        });
-        self.rebuild(shell, surface);
-        for result in [
-            shell.set_layer(surface, &options(true, false)),
-            shell.set_accessible(surface, true),
-        ] {
-            if let Err(error) = result {
-                tracing::error!(%error, "the control center cannot show");
+        let scale = largest_scale(shell);
+        let mut ui = self.view(scale);
+        ui.announce(&tr("Control center"), athanor_sal::Priority::Polite);
+        match shell.open_layer(ui, options(false), None) {
+            Ok(surface) => {
+                self.shown = Some(Shown {
+                    surface,
+                    scale,
+                    focused: false,
+                });
+                self.bus.set_open(true);
             }
+            Err(error) => tracing::error!(%error, "the control center cannot show"),
         }
-        if let Some(ui) = shell.ui_mut(surface) {
-            ui.announce(&tr("Control center"), athanor_sal::Priority::Polite);
-        }
-        self.bus.set_open(true);
     }
 
     fn toggle(&mut self, shell: &mut Shell) {
@@ -188,17 +148,7 @@ impl Center {
             return;
         };
         self.leave_view(shell, shown.surface);
-        if let Some(ui) = shell.ui_mut(shown.surface) {
-            *ui = hidden(&self.appearance);
-        }
-        for result in [
-            shell.set_layer(shown.surface, &options(false, false)),
-            shell.set_accessible(shown.surface, false),
-        ] {
-            if let Err(error) = result {
-                tracing::error!(%error, "the control center cannot hide");
-            }
-        }
+        shell.close(shown.surface);
         self.bus.set_open(false);
     }
 
@@ -212,12 +162,20 @@ impl Center {
     /// Builds the view in a new `Ui` on `surface`: the same view keeps what the person began in
     /// it, and another one starts afresh.
     fn rebuild(&mut self, shell: &mut Shell, surface: SurfaceId) {
-        let scale = self.outputs.get(&surface).map_or(1, |output| output.scale);
+        let scale = largest_scale(shell);
+        if let Some(shown) = &mut self.shown {
+            shown.scale = scale;
+        }
+        let ui = self.view(scale);
+        shell.replace_ui(surface, ui);
+    }
+
+    /// The view the panel is on, its icons drawn for an output of `scale`.
+    fn view(&mut self, scale: u16) -> Ui {
         let edge = self.layout.layout().panel();
         self.icons
             .set(scale, theme(&self.appearance).text, is_rtl());
-        let ui = compose(&mut self.panel, &mut self.icons, &self.appearance, edge);
-        shell.replace_ui(surface, ui);
+        compose(&mut self.panel, &mut self.icons, &self.appearance, edge)
     }
 
     fn appearance(&mut self, shell: &mut Shell, appearance: Appearance) {
@@ -265,26 +223,14 @@ impl Center {
     }
 }
 
+/// The largest scale of the outputs: the compositor picks the one the panel opens on, and the
+/// toolkit does not name it.
+fn largest_scale(shell: &Shell) -> u16 {
+    let scale = |output: &OutputInfo| u16::try_from(output.scale_factor.clamp(1, 16)).unwrap_or(1);
+    shell.outputs().map(scale).max().unwrap_or(1)
+}
+
 impl Application for Center {
-    fn output(&mut self, _output: &OutputInfo) -> Option<(Ui, LayerOptions)> {
-        Some((hidden(&self.appearance), options(false, false)))
-    }
-
-    fn output_changed(&mut self, shell: &mut Shell, surface: SurfaceId, output: &OutputInfo) {
-        let entry = self.outputs.entry(surface).or_default();
-        entry.connector = output.name.clone();
-        let scale = output.scale_factor.clamp(1, 16) as u16;
-        let rescaled = entry.scale != scale;
-        entry.scale = scale;
-        let shown = self.shown.as_ref().is_some_and(|s| s.surface == surface);
-        if let Err(error) = shell.set_accessible(surface, shown) {
-            tracing::warn!(%error, "the surface stays in the accessibility tree");
-        }
-        if shown && rescaled {
-            self.rebuild(shell, surface);
-        }
-    }
-
     fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event) {
         if self.shown.as_ref().map(|s| s.surface) != Some(surface) {
             return;
@@ -308,7 +254,7 @@ impl Application for Center {
                 shown.focused = true;
                 // Exclusive keyboard mode never reports a loss of focus, so once the surface
                 // has the keyboard it asks for it on demand instead (CC9).
-                if let Err(error) = shell.set_layer(surface, &options(true, true)) {
+                if let Err(error) = shell.set_layer(surface, &options(true)) {
                     tracing::warn!(%error, "the panel keeps the keyboard exclusively");
                 }
             }
@@ -320,7 +266,7 @@ impl Application for Center {
 
     fn turn(&mut self, shell: &mut Shell) {
         if self.client.as_deref().is_some_and(Client::is_closed) {
-            tracing::warn!("the compositor client closed; the panel opens on the first output");
+            tracing::warn!("the compositor client closed; the panel cannot start Settings");
             self.client = None;
         }
         self.probe.turn(shell);
@@ -334,9 +280,12 @@ impl Application for Center {
                 Input::Tick => tick = true,
             }
         }
-        let Some(surface) = self.shown.as_ref().map(|s| s.surface) else {
+        let Some((surface, scale)) = self.shown.as_ref().map(|s| (s.surface, s.scale)) else {
             return;
         };
+        if scale != largest_scale(shell) {
+            self.rebuild(shell, surface);
+        }
         let Some(ui) = shell.ui_mut(surface) else {
             return;
         };
@@ -357,7 +306,6 @@ impl Application for Center {
 
     fn closed(&mut self, shell: &mut Shell, surface: SurfaceId) {
         self.probe.closed(shell, surface);
-        self.outputs.remove(&surface);
         if self.shown.as_ref().is_some_and(|s| s.surface == surface) {
             // Its output left with the panel on it.
             self.shown = None;
@@ -384,38 +332,20 @@ fn compose(panel: &mut Panel, icons: &mut Icons, appearance: &Appearance, edge: 
     ui
 }
 
-/// The surface shown or hidden (CC9): over the whole output on the overlay layer, with the
-/// keyboard, exclusively until it arrives; or 1×1 on the background layer with no input.
-fn options(shown: bool, focused: bool) -> LayerOptions {
-    let mut options = LayerOptions::new(if shown {
-        Layer::Overlay
-    } else {
-        Layer::Background
-    });
+/// The panel's surface (CC9): over the whole output on the overlay layer, with the keyboard,
+/// exclusively until it arrives.
+fn options(focused: bool) -> LayerOptions {
+    let mut options = LayerOptions::new(Layer::Overlay);
     options.namespace = NAMESPACE.to_owned();
     options.exclusive_zone = 0;
-    if shown {
-        options.anchor = Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT;
-        options.keyboard = if focused {
-            KeyboardInteractivity::OnDemand
-        } else {
-            KeyboardInteractivity::Exclusive
-        };
-        options.input_region = None;
+    options.anchor = Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT;
+    options.keyboard = if focused {
+        KeyboardInteractivity::OnDemand
     } else {
-        options.anchor = Anchor::empty();
-        options.keyboard = KeyboardInteractivity::None;
-        options.input_region = Some(Vec::new());
-    }
+        KeyboardInteractivity::Exclusive
+    };
+    options.input_region = None;
     options
-}
-
-/// A hidden surface's widgets: none, 1×1.
-fn hidden(appearance: &Appearance) -> Ui {
-    let mut ui = Ui::new("", theme(appearance), is_rtl());
-    ui.min_width = 1.0;
-    ui.min_height = 1.0;
-    ui
 }
 
 /// The panel's colours and measures from the toolkit's tokens (VL10): the shell's neutral
@@ -448,17 +378,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hidden_takes_nothing_and_shown_covers_the_output() {
-        let hidden = options(false, false);
-        assert_eq!(hidden.layer, Layer::Background);
-        assert_eq!(hidden.keyboard, KeyboardInteractivity::None);
-        assert_eq!(
-            hidden.input_region,
-            Some(Vec::new()),
-            "presses pass through"
-        );
-        assert_eq!(hidden.anchor, Anchor::empty());
-        let shown = options(true, false);
+    fn the_surface_covers_its_output_and_takes_the_keyboard() {
+        let shown = options(false);
+        assert_eq!(shown.namespace, NAMESPACE);
         assert_eq!(shown.layer, Layer::Overlay);
         assert_eq!(shown.keyboard, KeyboardInteractivity::Exclusive);
         assert_eq!(
@@ -468,13 +390,10 @@ mod tests {
         assert_eq!(shown.anchor, Anchor::all());
         assert_eq!(shown.exclusive_zone, 0, "the bar stays usable");
         assert_eq!(
-            options(true, true).keyboard,
+            options(true).keyboard,
             KeyboardInteractivity::OnDemand,
             "a loss of focus is reported once the keyboard came"
         );
-        for options in [hidden, shown] {
-            assert_eq!(options.namespace, NAMESPACE);
-        }
     }
 
     #[test]
