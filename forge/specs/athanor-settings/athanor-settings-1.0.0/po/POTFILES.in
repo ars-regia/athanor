@@ -1,3 +1,4 @@
+src/i18n.rs
 src/pages/about.rs
 src/pages/accessibility.rs
 src/pages/appearance.rs

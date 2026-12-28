@@ -86,14 +86,22 @@ pub enum First {
 
 /// The window's width: the widest page's, which a window drawn at the size of its widgets would
 /// otherwise take when the page changes (#1930). A page that needs more is a test failure.
+/// It grows with the text, up to what a 1920-wide output holds at scale 1.5.
 const WIDTH: f32 = 1040.0;
+const WIDTH_MOST: f32 = 1280.0;
+
+/// The window's width at `look`'s text size.
+fn width(look: &Look) -> f32 {
+    (WIDTH * look.grow).min(WIDTH_MOST)
+}
 
 /// The window's frame: the sidebar, with its search and its list of pages, and the page beside
 /// it, returned as the window, the search, the list and the page.
 fn frame(look: &Look, rtl: bool) -> (Ui, WidgetId, WidgetId, WidgetId) {
     let mut ui = Ui::new(&tr("Settings"), look.theme.clone(), rtl);
-    ui.min_width = WIDTH;
+    ui.min_width = width(look);
     ui.min_height = 560.0;
+    ui.set_control_names(crate::i18n::control_names());
     // SL3's split: the sidebar at its own width, the page taking the rest.
     // ponytail: no collapse into one column below 600 px, the window keeps its widgets' size.
     let body = ui.inline(Ui::ROOT, [0.0, 0.0]);
@@ -407,6 +415,7 @@ impl Settings {
         };
         self.look = look::look(&appearance);
         ui.theme = self.look.theme.clone();
+        ui.min_width = width(&self.look);
         self.refill_nav(ui);
         self.draw_page(ui);
     }
@@ -1262,6 +1271,110 @@ mod tests {
         );
     }
 
+    /// Every widget under `id` and `id` itself.
+    fn under(ui: &Ui, id: WidgetId) -> Vec<WidgetId> {
+        let mut all = vec![id];
+        let mut at = 0;
+        while let Some(&id) = all.get(at) {
+            all.extend(&ui.widget(id).children);
+            at += 1;
+        }
+        all
+    }
+
+    /// With "Large text" at its largest (1.5, 22 px) the window keeps one width, fits a
+    /// 1080-high output at scale 1.5, and no page is cut at the side. Each page draws the
+    /// rows of a machine that has what it reads.
+    #[test]
+    fn large_text_fits_every_page() {
+        use crate::pages::test_harness::{on_context, settle, Models};
+
+        // Set to measure in another language; unset, the pages speak English.
+        if std::env::var_os(athanor_i18n::OVERRIDE_VARIABLE).is_some() {
+            crate::i18n::init();
+        }
+        // Region and Date and Time come from their own tests, with the fake bus's answers.
+        let (region, bus, _, _region) = pages::region::tests::ready("large");
+        let time = crate::gsettings::testing::private(
+            "large-time",
+            &[(
+                "datetime.gschema.xml",
+                pages::datetime::tests::INTERFACE_SCHEMA,
+            )],
+            "/",
+        );
+        let (datetime, _) = pages::datetime::tests::ready_on(&bus, &time);
+        let (backgrounds, wallpaper) = pages::wallpaper::tests::tree("large-wallpaper");
+        let (sound, _, _sound) = pages::sound::tests::page("large", "/", &["freedesktop"]);
+        let (power, _, _power) = pages::power::tests::page("large", "/");
+        let (accessibility, _a11y) = pages::accessibility::tests::every_row("large-a11y");
+        let (desktop, _, _desktop) = pages::desktop::tests::page("large-desktop", "/");
+        let drawn: Vec<(&str, Box<dyn pages::Page>)> = vec![
+            ("region", Box::new(region)),
+            ("datetime", Box::new(datetime)),
+            (
+                "wallpaper",
+                pages::wallpaper::on(backgrounds, wallpaper.store()),
+            ),
+            ("sound", Box::new(sound)),
+            ("power", Box::new(power)),
+            ("accessibility", Box::new(accessibility)),
+            ("desktop", Box::new(desktop)),
+            (
+                "displays",
+                Box::new(pages::displays::tests::two_outputs("large-displays")),
+            ),
+            ("mouse", Box::new(pages::mouse::tests::page("large-mouse"))),
+            (
+                "keyboard",
+                Box::new(pages::keyboard::tests::page_on("large-keyboard")),
+            ),
+        ];
+        on_context(|context| {
+            let models = Models::new();
+            let mut settings =
+                settings(Target::Landing).with_services(Some(models.services.clone()));
+            let ids: Vec<&str> = drawn.iter().map(|(id, _)| *id).collect();
+            for (id, page) in drawn {
+                let at = settings.pages.iter_mut().find(|(at, _)| *at == id);
+                at.expect("a page of the registry").1 = page;
+            }
+            let mut ui = settings.ui.take().expect("not started");
+            settings.follow()(Appearance {
+                font_size: 22.0,
+                ..Appearance::default()
+            });
+            settings.follow_appearance(&mut ui);
+            settings.navigate(&mut ui, Target::Landing);
+            let (width, _) = ui.layout();
+            assert!(width <= 1280.0, "{width} wide");
+            let mut failures = Vec::new();
+            for id in ids.into_iter().chain(["about", "appearance"]) {
+                // The models answer once the page has asked for them.
+                settings.navigate(&mut ui, Target::Page(id));
+                models.audio.send_replace(pages::sound::tests::state());
+                models
+                    .battery
+                    .send_replace(pages::power::tests::on_battery());
+                settle(context);
+                settings.update(&mut ui, true);
+                settings.navigate(&mut ui, Target::Page(id));
+                let (page_width, height) = ui.layout();
+                if page_width != width || height > 720.0 {
+                    failures.push(format!("{id}: the window is {page_width} by {height}"));
+                }
+                let wide = under(&ui, Ui::ROOT).into_iter().any(|widget| {
+                    let rect = ui.widget(widget).rect;
+                    rect.x + rect.w > width + 0.5
+                });
+                if wide {
+                    failures.push(format!("{id}: cut at the side"));
+                }
+            }
+            assert!(failures.is_empty(), "{failures:#?}");
+        });
+    }
+
     /// The widgets under `id`, one line each, indented by depth: what each is and shows, and
     /// its text's weight and scale. Rects are left out: they follow the fonts installed.
     fn outline(ui: &Ui, id: WidgetId, depth: usize, out: &mut String) {
@@ -1340,7 +1453,12 @@ Group(\"Hardware\") 400@1.000
         let mut ui = settings.ui.take().expect("not started");
         settings.navigate(&mut ui, Target::Page("about"));
         let mut drawn = String::new();
-        for &child in &ui.widget(settings.page).children {
+        // The title, then the groups, which scroll under it.
+        let [title, view] = ui.widget(settings.page).children[..] else {
+            panic!("a title and a view");
+        };
+        outline(&ui, title, 0, &mut drawn);
+        for &child in &ui.widget(ui.widget(view).children[0]).children {
             outline(&ui, child, 0, &mut drawn);
         }
         assert_eq!(drawn, ABOUT);

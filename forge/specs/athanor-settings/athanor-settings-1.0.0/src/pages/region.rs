@@ -21,16 +21,20 @@ use glib::variant::ToVariant;
 use super::sysbus::{self, ACCOUNTS, ACCOUNTS_PATH, LOCALED, LOCALED_PATH};
 use super::{Bind, Bound, Ctx, Notifier, Page, RowSpec};
 use crate::gsettings::Store;
-use crate::i18n::tr;
+use crate::i18n::{msgid, tr, DOMAIN};
 use crate::row;
 
 const PAGE: &str = "region";
 const LOCALE_SCHEMA: &str = "org.gnome.system.locale";
-/// The height of the page's viewport, as the Accessibility page's.
-// shortcut: a fixed viewport, until Settings' window takes its height from the compositor
-// (SL3); a taller window still scrolls the page in 440 px.
-const VIEW_HEIGHT: f32 = 440.0;
-
+/// The suffixes after `@` of glibc's locale names that are words to translate: a script, a
+/// variant of a language, the currency.
+const MODIFIERS: [&str; 5] = [
+    msgid("latin"),
+    msgid("cyrillic"),
+    msgid("devanagari"),
+    msgid("valencia"),
+    msgid("euro"),
+];
 /// What a control of the page does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Control {
@@ -150,7 +154,11 @@ fn language_names(
                 inside.push(translate("iso_3166-1", territory));
             }
             if let Some((_, modifier)) = locale.split_once('@') {
-                inside.push(modifier.to_owned());
+                inside.push(if MODIFIERS.contains(&modifier) {
+                    translate(DOMAIN, modifier)
+                } else {
+                    modifier.to_owned()
+                });
             }
             if !inside.is_empty() {
                 name = format!("{name} ({})", inside.join(", "));
@@ -173,7 +181,7 @@ fn read_language_names() -> Result<HashMap<String, String>, String> {
         Ok(String::from_utf8_lossy(&listed.stdout).into_owned())
     };
     let (listing, all) = (locale("-av")?, locale("-a")?);
-    let catalogs = ["iso_639-3", "iso_3166-1"].map(|domain| {
+    let catalogs = ["iso_639-3", "iso_3166-1", DOMAIN].map(|domain| {
         let catalog = Catalog::load(domain).unwrap_or_else(|(path, error)| {
             tracing::warn!(%error, path = %path.display(), "names stay in English");
             Catalog::empty()
@@ -696,7 +704,7 @@ impl Page for Region {
             .map_or_else(|| tr("Language and Region"), |page| page.title.clone());
         let title = ui.add(column, Kind::Label(title));
         ctx.look.title(ui, title);
-        let view = ui.scroll(column, VIEW_HEIGHT);
+        let view = ui.scroll(column, ctx.look.view_height());
         let body = row::column(ui, view);
 
         let failed = [
@@ -842,7 +850,7 @@ impl Page for Region {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::gsettings::testing;
     use crate::pages::sysbus::fake::{pump, start, Fake};
@@ -867,13 +875,19 @@ mod tests {
     }
 
     /// A page on the fake services and a private keyfile, drawn once the services answered.
-    fn ready(name: &str) -> (Region, Fake, Harness, testing::Private) {
+    pub(crate) fn ready(name: &str) -> (Region, Fake, Harness, testing::Private) {
         let private = testing::private(
             name,
             &[("org.gnome.system.locale.gschema.xml", SCHEMA)],
             "/",
         );
         let fake = start(name);
+        let (page, harness) = ready_on(&fake, &private);
+        (page, fake, harness, private)
+    }
+
+    /// The same on a fake the caller holds: one thread can hold only one.
+    pub(crate) fn ready_on(fake: &Fake, private: &testing::Private) -> (Region, Harness) {
         let mut page = Region::new(
             Some(fake.client.clone()),
             Some(fake.client.clone()),
@@ -885,7 +899,7 @@ mod tests {
         let state = page.state.clone();
         pump(|| state.borrow().languages.is_some() && state.borrow().system.is_some());
         harness.draw(&mut page);
-        (page, fake, harness, private)
+        (page, harness)
     }
 
     fn calls(fake: &Fake, method: &str) -> Vec<(String, bool)> {
@@ -1140,6 +1154,7 @@ mod tests {
                 ("iso_3166-1", "Italy") => "Italia",
                 ("iso_3166-1", "Switzerland") => "Svizzera",
                 ("iso_3166-1", "Spain") => "Spagna",
+                ("athanor-settings", "valencia") => "valenciano",
                 _ => word,
             }
             .to_owned()
@@ -1150,7 +1165,7 @@ mod tests {
         assert_eq!(name("ca_ES.utf8"), Some("Catalano (Spagna)"));
         assert_eq!(
             name("ca_ES.utf8@valencia"),
-            Some("Catalano (Spagna, valencia)")
+            Some("Catalano (Spagna, valenciano)")
         );
     }
 

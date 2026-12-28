@@ -18,11 +18,6 @@ const PAGE: &str = "mouse";
 pub const SPEED_STEP: f64 = 0.1;
 /// The scroll speeds offered, as `scroll_factor`.
 pub const SCROLL_FACTORS: [f64; 5] = [0.5, 1.0, 1.5, 2.0, 3.0];
-/// The height of the page's viewport, as the Accessibility page's.
-// shortcut: a fixed viewport, until Settings' window takes its height from the compositor
-// (SL3); a taller window still scrolls the page in 440 px.
-const VIEW_HEIGHT: f32 = 440.0;
-
 const PROFILES: &[&str] = &["adaptive", "flat"];
 const STATES: &[&str] = &["enabled", "disabled", "disabled_on_external_mouse"];
 const TAP_MAPS: &[&str] = &["left_right_middle", "left_middle_right"];
@@ -351,7 +346,7 @@ impl Page for Mouse {
         for skipped in input.mouse.skipped.iter().chain(&input.touchpad.skipped) {
             tracing::warn!(%skipped, "input.toml: a key is shown at its default");
         }
-        let view = ui.scroll(column, VIEW_HEIGHT);
+        let view = ui.scroll(column, ctx.look.view_height());
         let body = row::column(ui, view);
         let Input { mouse, touchpad } = input;
         self.mouse(ctx, ui, body, &mouse);
@@ -408,8 +403,17 @@ fn speed(value: f64) -> f64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// The page on a preference store of its own.
+    pub(crate) fn page(name: &str) -> Mouse {
+        let dir = std::env::temp_dir().join(format!("athanor-{name}-{}", std::process::id()));
+        Mouse {
+            store: Ok(Store::at(dir)),
+            bound: Bound::default(),
+        }
+    }
 
     #[test]
     fn a_scroll_speed_between_the_choices_shows_the_nearest() {

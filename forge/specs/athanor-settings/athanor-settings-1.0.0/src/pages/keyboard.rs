@@ -29,10 +29,6 @@ use crate::row;
 const PAGE: &str = "keyboard";
 /// The step of the repeat delay slider, in milliseconds.
 const DELAY_STEP: f64 = 50.0;
-/// The height of the page's viewport, as the Accessibility page's.
-// shortcut: a fixed viewport, until Settings' window takes its height from the compositor
-// (SL3); a taller window still scrolls the page in 440 px.
-const VIEW_HEIGHT: f32 = 440.0;
 /// At most this many layouts, as LN9 and `keyboard::write` hold.
 pub const MAX_LAYOUTS: usize = 4;
 /// The keys the compose key can be, as `compose:<key>` of `evdev.xml`.
@@ -154,6 +150,9 @@ pub struct Keyboard {
     /// The bindings in force as drawn last, and what the conflict check takes of them.
     listing: Vec<Listed>,
     bindings: Vec<Binding>,
+    /// Each row's action and keys, in the order first drawn: a reassignment moves a binding in
+    /// the listing, and its row keeps its place among those of one action.
+    rows: Vec<(String, String)>,
     /// The controls drawn, what each does, and the last write refused, shown on its row until
     /// the next write succeeds.
     bound: Bound<Control>,
@@ -171,6 +170,7 @@ impl Keyboard {
             compose: Vec::new(),
             listing: Vec::new(),
             bindings: Vec::new(),
+            rows: Vec::new(),
             bound: Bound::default(),
         }
     }
@@ -433,13 +433,26 @@ impl Keyboard {
             );
             ui.set_fill(capture, true);
             ui.set_description(capture, Some(&title));
+            // Keyed by what the binding does, which a reassignment keeps, and its place among
+            // those that do the same: the focus stays with this one.
+            let action = identity(listed);
+            let row = (action.clone(), listed.keys().to_owned());
+            if !self.rows.contains(&row) {
+                self.rows.push(row.clone());
+            }
+            let nth = self
+                .rows
+                .iter()
+                .take_while(|held| **held != row)
+                .filter(|held| held.0 == action)
+                .count();
+            ui.set_key(capture, ("shortcut", action.clone(), nth));
             self.bound.push(capture, Control::Capture(at));
             if removable {
                 let remove = ui.add(controls, Kind::Button(tr("Remove")));
                 ui.set_fill(remove, true);
                 ui.set_description(remove, Some(&title));
-                // Two bindings may have one title: the focus stays with this one.
-                ui.set_key(remove, ("remove shortcut", identity(listed), listed.keys()));
+                ui.set_key(remove, ("remove shortcut", action, nth));
                 self.bound.push(remove, Control::RemoveShortcut(at));
             }
         }
@@ -513,9 +526,13 @@ impl Keyboard {
         let Some(listed) = self.listing.get(at) else {
             return;
         };
-        let result = self.reassign(listed, shortcut);
-        match result {
-            Ok(()) => {
+        let row = (identity(listed), listed.keys().to_owned());
+        match self.reassign(listed, shortcut) {
+            Ok(written) => {
+                let held = self.rows.iter_mut().find(|held| **held == row);
+                if let (Some(keys), Some(held)) = (written, held) {
+                    held.1 = keys;
+                }
                 self.bound.saved();
             }
             Err(error) => {
@@ -527,7 +544,8 @@ impl Keyboard {
         ctx.dirty.notify();
     }
 
-    fn reassign(&self, listed: &Listed, shortcut: &Shortcut) -> Result<(), String> {
+    /// The keys written, `None` when the binding already holds them.
+    fn reassign(&self, listed: &Listed, shortcut: &Shortcut) -> Result<Option<String>, String> {
         let keys = keys_of(shortcut)
             .ok_or_else(|| tr("A shortcut needs a key besides Super, Ctrl, Alt or Shift"))?;
         let combo = Combo::from_keys(&keys)
@@ -538,11 +556,11 @@ impl Keyboard {
                 .replacen("{}", &holder, 1),
         })?;
         if Combo::from_keys(listed.keys()).as_ref() == Some(&combo) {
-            return Ok(());
+            return Ok(None);
         }
         let store = self.store.as_ref().map_err(ToString::to_string)?;
         let mut table = listed.binding.clone();
-        table.insert("keys".to_owned(), Value::String(keys));
+        table.insert("keys".to_owned(), Value::String(keys.clone()));
         // One write: a refusal leaves the old keys bound and the new ones free.
         shortcuts::rebind(
             store,
@@ -550,7 +568,8 @@ impl Keyboard {
             listed.keys(),
             listed.origin == Origin::Default,
         )
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+        Ok(Some(keys))
     }
 
     /// Takes `listed`'s keys from its action: the user's binding goes, a default is disabled.
@@ -695,7 +714,7 @@ impl Page for Keyboard {
             .map_or_else(|| tr("Keyboard"), |page| page.title.clone());
         let title = ui.add(column, Kind::Label(title));
         ctx.look.title(ui, title);
-        let view = ui.scroll(column, VIEW_HEIGHT);
+        let view = ui.scroll(column, ctx.look.view_height());
         let body = row::column(ui, view);
         match keyboard::read() {
             Ok(xkb) => {
@@ -844,8 +863,17 @@ fn shortcut_of(keys: &str) -> Shortcut {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::pages::test_harness::Harness;
+
+    /// The page on a preference store of its own, with no localed.
+    pub(crate) fn page_on(name: &str) -> Keyboard {
+        let dir = std::env::temp_dir().join(format!("athanor-{name}-{}", std::process::id()));
+        let mut page = Keyboard::new(None);
+        page.store = Ok(Store::at(dir));
+        page
+    }
 
     #[test]
     fn a_slider_value_is_held_to_its_range() {
@@ -866,5 +894,47 @@ mod tests {
             key: None,
         };
         assert_eq!(keys_of(&alone), None);
+    }
+
+    // "Close the window" has two rows, Super+q and Alt+F4: the second one is rebound, so a
+    // focus that follows the row's place among them lands on the first.
+    #[test]
+    fn a_reassigned_binding_keeps_the_focus() {
+        let dir =
+            std::env::temp_dir().join(format!("athanor-settings-keys-{}", std::process::id()));
+        let _stale = std::fs::remove_dir_all(&dir);
+        let mut page = Keyboard::new(None);
+        page.store = Ok(Store::at(dir.clone()));
+        let mut harness = Harness::new();
+        harness.draw(&mut page);
+        let row = |page: &Keyboard, keys: &str| {
+            page.listing
+                .iter()
+                .position(|listed| Combo::from_keys(listed.keys()) == Combo::from_keys(keys))
+                .expect("the row")
+        };
+        let mut keys = "Alt+F4".to_owned();
+        for (capture, key) in [(true, "j"), (false, "k")] {
+            let at = row(&page, &keys);
+            let control = |at| match capture {
+                true => Control::Capture(at),
+                false => Control::RemoveShortcut(at),
+            };
+            let focused = page.bound.widget(control(at)).expect("the row's control");
+            harness.ui.set_focus(Some(focused));
+            let mut modifiers = KeyModifiers::default();
+            (modifiers.logo, modifiers.ctrl, modifiers.alt) = (true, true, true);
+            let shortcut = Shortcut {
+                modifiers,
+                key: Some(key.into()),
+            };
+            page.assign(&harness.ctx(), at, &shortcut);
+            assert_eq!(page.refusal(), None, "{key} is free");
+            harness.draw(&mut page);
+            keys = format!("Super+Ctrl+Alt+{key}");
+            let now = page.bound.widget(control(row(&page, &keys)));
+            assert_eq!(harness.ui.focus(), now, "capture: {capture}");
+        }
+        let _removed = std::fs::remove_dir_all(&dir);
     }
 }

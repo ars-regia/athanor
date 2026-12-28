@@ -4,6 +4,7 @@
 use std::sync::OnceLock;
 
 use athanor_i18n::Catalog;
+use athanor_sal::ControlNames;
 
 pub const DOMAIN: &str = "athanor-settings";
 
@@ -30,6 +31,26 @@ pub fn tr(msgid: &str) -> String {
     catalog().tr(msgid).to_string()
 }
 
+/// Marks `msgid` for the template, to be translated where it is used.
+pub const fn msgid(msgid: &'static str) -> &'static str {
+    msgid
+}
+
+/// The names the toolkit's own controls are read by, in the interface's language.
+pub fn control_names() -> ControlNames {
+    ControlNames {
+        minimize: tr("Minimize"),
+        minimize_description: tr("Minimize the window"),
+        close: tr("Close"),
+        close_description: tr("Close the window"),
+        cut: tr("Cut"),
+        copy: tr("Copy"),
+        paste: tr("Paste"),
+        delete: tr("Delete"),
+        select_all: tr("Select All"),
+    }
+}
+
 pub fn is_rtl() -> bool {
     static RTL: OnceLock<bool> = OnceLock::new();
     *RTL.get_or_init(|| {
@@ -38,4 +59,30 @@ pub fn is_rtl() -> bool {
             false
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_toolkits_controls_are_named_in_italian() {
+        let po = include_str!("../po/it.po");
+        for name in [
+            "Minimize",
+            "Minimize the window",
+            "Close",
+            "Close the window",
+            "Cut",
+            "Copy",
+            "Paste",
+            "Delete",
+            "Select All",
+        ] {
+            let entry = format!("msgid \"{name}\"\nmsgstr \"");
+            let text = po.split_once(&entry).map(|(_, rest)| rest.lines().next());
+            assert!(
+                text.flatten().is_some_and(|line| line.len() > 1),
+                "no Italian for {name:?}"
+            );
+        }
+    }
 }

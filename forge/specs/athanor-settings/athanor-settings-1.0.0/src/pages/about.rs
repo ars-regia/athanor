@@ -8,6 +8,7 @@ use athanor_trust_state::{Badge, ReadError, Reason, State};
 use super::{Ctx, Page};
 use crate::i18n::tr;
 use crate::info::{self, Hardware};
+use crate::row;
 
 /// A row of a read-only page: its label, and its value when one was read.
 type Line = (String, Option<String>);
@@ -72,8 +73,10 @@ impl Page for About {
 
         let title = ui.add(column, Kind::Label(title));
         ctx.look.title(ui, title);
+        let view = ui.scroll(column, ctx.look.view_height());
+        let body = row::column(ui, view);
         for (name, lines) in rows {
-            let group = ui.add(column, Kind::Group(name.clone()));
+            let group = ui.add(body, Kind::Group(name.clone()));
             let heading = ui.add(group, Kind::Label(name));
             ctx.look.heading(ui, heading);
             // ponytail: two labels side by side until Sal's preference row (SL4) reads them as

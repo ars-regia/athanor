@@ -38,8 +38,8 @@
  {
   "depth": 2,
   "role": "button",
-  "name": "Minimize",
-  "description": "Minimize the window",
+  "name": "Riduci a icona",
+  "description": "Riduci a icona la finestra",
   "states": [
    "enabled",
    "focusable",
@@ -53,8 +53,8 @@
  {
   "depth": 2,
   "role": "button",
-  "name": "Close",
-  "description": "Close the window",
+  "name": "Chiudi",
+  "description": "Chiudi la finestra",
   "states": [
    "enabled",
    "focusable",
