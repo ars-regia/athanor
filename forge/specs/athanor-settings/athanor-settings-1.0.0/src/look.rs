@@ -70,12 +70,12 @@ impl Look {
         ui.set_text_style(label, style);
     }
 
-    /// A group's heading, 11.5 px semi-bold in `ink2`.
+    /// A group's heading, semi-bold in `ink2`, `SMALL` to `BODY` of the body's size.
     pub fn heading(&self, ui: &mut Ui, label: WidgetId) {
         self.small(ui, label, 600);
     }
 
-    /// A secondary line, 11.5 px in `ink2`.
+    /// A secondary line in `ink2`, at the heading's size.
     pub fn note(&self, ui: &mut Ui, label: WidgetId) {
         self.small(ui, label, 400);
     }
