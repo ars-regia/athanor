@@ -11,7 +11,7 @@ msgstr ""
 #: ../../../../system/athanor-apps/src/entries.rs:95
 #: ../../../../system/athanor-apps/src/entries.rs:267
 #: ../../../../system/athanor-apps/src/entries.rs:269
-#: src/ui/modules/notifications.rs:908
+#: src/ui/modules/notifications.rs:952
 msgid "Unknown application"
 msgstr "Unknown application"
 
@@ -48,7 +48,7 @@ msgstr "Workspaces"
 msgid "{name} could not start"
 msgstr "{name} could not start"
 
-#: ../../../../system/athanor-apps/src/entries.rs:198 src/ui/modules/mod.rs:359
+#: ../../../../system/athanor-apps/src/entries.rs:198 src/ui/modules/mod.rs:370
 msgid "The reason is in the system journal."
 msgstr "The reason is in the system journal."
 
@@ -62,7 +62,7 @@ msgid "Minimise {title}"
 msgstr "Minimise {title}"
 
 #: ../../../../system/athanor-apps/src/sal.rs:367
-#: src/ui/modules/notifications.rs:1146
+#: src/ui/modules/notifications.rs:1210
 #, rust-format
 msgid "Close {title}"
 msgstr "Close {title}"
@@ -309,23 +309,23 @@ msgstr "%a %-d %b %-I:%M %p"
 msgid "%A %-d %B %Y, %-I:%M %p"
 msgstr "%A %-d %B %Y, %-I:%M %p"
 
-#: src/ui/bar.rs:348
+#: src/ui/bar.rs:349
 msgid "The control center did not respond"
 msgstr "The control center did not respond"
 
-#: src/ui/bar.rs:528
+#: src/ui/bar.rs:525
 msgid "Control center"
 msgstr "Control center"
 
-#: src/ui/bar.rs:567 src/ui/bar.rs:1214
+#: src/ui/bar.rs:564 src/ui/bar.rs:1215
 msgid "Bar"
 msgstr "Bar"
 
-#: src/ui/bar.rs:1144
+#: src/ui/bar.rs:1145
 msgid "Unpin from Bar"
 msgstr "Unpin from Bar"
 
-#: src/ui/bar.rs:1146
+#: src/ui/bar.rs:1147
 msgid "Pin to Bar"
 msgstr "Pin to Bar"
 
@@ -385,27 +385,27 @@ msgstr "Blue-yellow (tritanopia)"
 msgid "No colour filter"
 msgstr "No colour filter"
 
-#: src/ui/modules/accessibility.rs:187 src/ui/modules/accessibility.rs:307
+#: src/ui/modules/accessibility.rs:187 src/ui/modules/accessibility.rs:317
 msgid "Accessibility"
 msgstr "Accessibility"
 
-#: src/ui/modules/accessibility.rs:190 src/ui/modules/accessibility.rs:366
+#: src/ui/modules/accessibility.rs:190 src/ui/modules/accessibility.rs:297
 msgid "High contrast"
 msgstr "High contrast"
 
-#: src/ui/modules/accessibility.rs:197 src/ui/modules/accessibility.rs:372
+#: src/ui/modules/accessibility.rs:197 src/ui/modules/accessibility.rs:382
 msgid "Screen reader"
 msgstr "Screen reader"
 
-#: src/ui/modules/accessibility.rs:200 src/ui/modules/accessibility.rs:384
+#: src/ui/modules/accessibility.rs:200 src/ui/modules/accessibility.rs:394
 msgid "Magnifier"
 msgstr "Magnifier"
 
-#: src/ui/modules/accessibility.rs:201
+#: src/ui/modules/accessibility.rs:201 src/ui/modules/accessibility.rs:420
 msgid "Invert colours"
 msgstr "Invert colours"
 
-#: src/ui/modules/accessibility.rs:202 src/ui/modules/accessibility.rs:409
+#: src/ui/modules/accessibility.rs:202 src/ui/modules/accessibility.rs:422
 msgid "Colour filter"
 msgstr "Colour filter"
 
@@ -413,12 +413,12 @@ msgstr "Colour filter"
 msgid "Turn on"
 msgstr "Turn on"
 
-#: src/ui/modules/accessibility.rs:279
+#: src/ui/modules/accessibility.rs:280
 #, rust-format
 msgid "“{name}” changed, but the setting was not saved."
 msgstr "“{name}” changed, but the setting was not saved."
 
-#: src/ui/modules/accessibility.rs:287
+#: src/ui/modules/accessibility.rs:288
 #, rust-format
 msgid "“{name}” could not be changed."
 msgstr "“{name}” could not be changed."
@@ -521,36 +521,36 @@ msgstr "Input source"
 msgid "Layout {number}"
 msgstr "Layout {number}"
 
-#: src/ui/modules/notifications.rs:525
+#: src/ui/modules/notifications.rs:544
 msgid "The notification could not be closed."
 msgstr "The notification could not be closed."
 
-#: src/ui/modules/notifications.rs:526
+#: src/ui/modules/notifications.rs:545
 msgid "The action did not run."
 msgstr "The action did not run."
 
-#: src/ui/modules/notifications.rs:527
+#: src/ui/modules/notifications.rs:546
 msgid "Do not disturb could not be changed."
 msgstr "Do not disturb could not be changed."
 
-#: src/ui/modules/notifications.rs:1185 src/ui/modules/notifications.rs:1384
-#: src/ui/modules/notifications.rs:1442
+#: src/ui/modules/notifications.rs:1258 src/ui/modules/notifications.rs:1460
+#: src/ui/modules/notifications.rs:1519
 msgid "Notifications"
 msgstr "Notifications"
 
-#: src/ui/modules/notifications.rs:1195
+#: src/ui/modules/notifications.rs:1268
 msgid "Clear all"
 msgstr "Clear all"
 
-#: src/ui/modules/notifications.rs:1211
+#: src/ui/modules/notifications.rs:1284
 msgid "No notifications"
 msgstr "No notifications"
 
-#: src/ui/modules/notifications.rs:1245
+#: src/ui/modules/notifications.rs:1318
 msgid "Do not disturb"
 msgstr "Do not disturb"
 
-#: src/ui/modules/notifications.rs:1437
+#: src/ui/modules/notifications.rs:1514
 #, rust-format
 msgid "Notifications, {count} waiting"
 msgstr "Notifications, {count} waiting"
@@ -907,7 +907,7 @@ msgstr "Tiling"
 msgid "Tile windows"
 msgstr "Tile windows"
 
-#: src/ui/modules/tray.rs:809
+#: src/ui/modules/tray.rs:870
 msgid "System tray"
 msgstr "System tray"
 
