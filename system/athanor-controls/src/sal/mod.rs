@@ -42,3 +42,10 @@ fn keeps_its_controls(build: impl Fn(bool) -> (athanor_sal::Ui, Vec<athanor_sal:
         assert_eq!(after.focus(), Some(now[at]), "control {at}");
     }
 }
+
+/// The middle of `id`, where a pointer presses it.
+#[cfg(test)]
+fn middle(ui: &athanor_sal::Ui, id: athanor_sal::WidgetId) -> (f32, f32) {
+    let at = ui.widget(id).rect;
+    (at.x + at.w / 2.0, at.y + at.h / 2.0)
+}
