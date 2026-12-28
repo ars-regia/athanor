@@ -297,8 +297,9 @@ impl Panel {
         }
     }
 
-    pub fn view(&self) -> View {
-        self.view
+    /// Whether the view is already the one asked for: the page `page` names, else the panel.
+    pub fn shows(&self, page: Option<Page>) -> bool {
+        self.view == page.map_or(View::Panel, View::Page)
     }
 
     /// Shows the panel, or the page `page` names, from the next build on.

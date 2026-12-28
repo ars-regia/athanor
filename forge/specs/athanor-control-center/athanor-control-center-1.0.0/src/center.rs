@@ -141,7 +141,7 @@ impl Center {
     fn show(&mut self, shell: &mut Shell, page: Option<Page>) {
         if let Some(shown) = &self.shown {
             let surface = shown.surface;
-            if page.is_some_and(|page| self.panel.view() != crate::panel::View::Page(page)) {
+            if !self.panel.shows(page) {
                 self.leave_view(shell, surface);
                 self.panel.show(page);
                 self.rebuild(shell, surface, false);

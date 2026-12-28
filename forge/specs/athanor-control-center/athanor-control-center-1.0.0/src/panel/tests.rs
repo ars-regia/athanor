@@ -431,16 +431,16 @@ fn the_tiles_follow_their_models_and_send_the_persons_presses() {
         // An arrow opens the tile's page; Back returns to the panel.
         let arrow = named(&ui, "Open the Wi-Fi page");
         assert_eq!(press(&mut panel, &mut ui, arrow), Action::Rebuild);
-        assert_eq!(panel.view(), View::Page(Page::Network));
+        assert_eq!(panel.view, View::Page(Page::Network));
         let mut ui = view(&mut panel, &mut icons);
         let back = named(&ui, "Back");
         assert_eq!(panel.first(), Some(back), "the keyboard starts on Back");
         assert_eq!(press(&mut panel, &mut ui, back), Action::Rebuild);
-        assert_eq!(panel.view(), View::Panel);
+        assert_eq!(panel.view, View::Panel);
         let mut ui = view(&mut panel, &mut icons);
         let sound = named(&ui, "Open the Sound page");
         assert_eq!(press(&mut panel, &mut ui, sound), Action::Rebuild);
-        assert_eq!(panel.view(), View::Page(Page::Audio));
+        assert_eq!(panel.view, View::Page(Page::Audio));
         panel.show(None);
         let mut ui = view(&mut panel, &mut icons);
 
@@ -611,6 +611,16 @@ fn another_track_and_level_leave_the_buttons_beside_them_the_same() {
             assert_eq!(after.focus(), Some(named(&after, button)), "{button}");
         }
     });
+}
+
+#[test]
+fn asking_for_the_panel_leaves_the_page_on_screen() {
+    let mut panel = Panel::new(None, None, false, false);
+    assert!(panel.shows(None) && !panel.shows(Some(Page::Network)));
+    panel.show(Some(Page::Network));
+    assert!(panel.shows(Some(Page::Network)));
+    assert!(!panel.shows(Some(Page::Audio)));
+    assert!(!panel.shows(None), "the panel is not what is on screen");
 }
 
 #[test]
