@@ -1091,16 +1091,20 @@ impl Module for Tray {
         };
         let focus = old.focus();
         let came = rows.came();
-        for (was, now) in rows.before.iter().zip(rows.same()) {
+        let same = rows.same();
+        // The focused entry was replaced, or an insensitive one that the focus may wait for.
+        let on = |was: &Drawn| focus.is_none_or(|focus| focus == was.widget);
+        let replaced = |(was, now): (&Drawn, &Option<&Drawn>)| now.is_none() && on(was);
+        let lost = came && rows.before.iter().zip(&same).any(replaced);
+        for (at, (was, now)) in rows.before.iter().zip(same).enumerate() {
             let focused = focus == Some(was.widget);
+            // With no entry of its page left, a lost focus goes to none of them, and its place is
+            // remembered: without one, the menu opened again gives it to its first entry.
+            let now = now.filter(|_| !lost || !old.is_visible(was.widget));
             let Some(now) = now else {
                 // Removed, and nothing came: the focus goes to the next entry.
                 if came {
-                    old.set_key(was.widget, ("gone", was.id));
-                    // Nor does the focus wait for an insensitive entry that was replaced.
-                    if focused || focus.is_none() {
-                        old.set_focus(None);
-                    }
+                    old.set_key(was.widget, ("gone", at));
                 }
                 continue;
             };
@@ -1111,7 +1115,8 @@ impl Module for Tray {
             old.set_key(was.widget, (now.id, &now.label));
             let back = was.page.and_then(|page| old.widget(page).children.first());
             if let Some(&back) = back {
-                old.set_key(back, ("back", now.id));
+                let still = if lost { "gone" } else { "back" };
+                old.set_key(back, (still, now.id));
             }
             if focused && was.label != now.label {
                 old.pointer_leave();
