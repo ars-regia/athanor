@@ -90,7 +90,8 @@ impl Service {
 
     fn command(&self, command: AudioCommand) {
         if self.commands.send(command).is_err() {
-            tracing::debug!("the audio model ended; the command is dropped");
+            tracing::warn!("the audio model ended; the command is dropped");
+            self.failed();
         }
     }
 
@@ -1647,6 +1648,24 @@ mod tests {
         assert!(ui.is_visible(note));
         page.closed(&mut ui);
         assert!(!ui.is_visible(note));
+    }
+
+    /// A model that ended does nothing more: the switch goes back and the page says so.
+    #[test]
+    fn an_action_the_model_no_longer_takes_is_said_and_put_back() {
+        let (mut page, received) = page();
+        publish(&page, speakers_and_headset());
+        let mut ui = Ui::new("Sound", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, None, &Look::plain());
+        let ids = page.ids.as_ref().expect("built");
+        let (mute, note) = (ids.output.mute, ids.failure.note);
+        assert!(ui.is_active(mute), "the headset is muted");
+        drop(received);
+        let event = ui.activate(mute).expect("the switch turns");
+        assert!(page.event(&mut ui, &event));
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        assert!(ui.is_visible(note));
+        assert!(ui.is_active(mute), "still muted");
     }
 
     #[test]

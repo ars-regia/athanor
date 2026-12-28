@@ -23,11 +23,12 @@ pub struct Media {
     state: RefCell<MediaState>,
     refused: Cell<u32>,
     commands: mpsc::UnboundedSender<MediaCommand>,
+    failed: Rc<dyn Fn()>,
 }
 
 impl Media {
     /// `notify` runs when the state changed; `failed` when a player refused a command or did
-    /// not answer.
+    /// not answer, or when the model has ended.
     pub fn new(
         (states, commands): (
             watch::Receiver<MediaState>,
@@ -36,10 +37,12 @@ impl Media {
         notify: impl Fn() + 'static,
         failed: impl Fn() + 'static,
     ) -> Rc<Media> {
+        let failed: Rc<dyn Fn()> = Rc::new(failed);
         let media = Rc::new(Media {
             state: RefCell::new(MediaState::default()),
             refused: Cell::new(0),
             commands,
+            failed: failed.clone(),
         });
         let weak = Rc::downgrade(&media);
         bridge::follow(states, move |state| {
@@ -75,7 +78,32 @@ impl Media {
     /// of [`Media::new`] runs if the player refuses it or does not answer.
     pub fn command(&self, command: MediaCommand) {
         if self.commands.send(command).is_err() {
-            tracing::debug!("the media model ended; the command is dropped");
+            tracing::warn!("the media model ended; the command is dropped");
+            (self.failed)();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_the_model_no_longer_takes_is_a_failure() {
+        let context = glib::MainContext::new();
+        let failures = context.with_thread_default(|| {
+            let (_states, states) = watch::channel(MediaState::default());
+            let (commands, received) = mpsc::unbounded_channel();
+            let failures = Rc::new(Cell::new(0));
+            let counted = failures.clone();
+            let failed = move || counted.set(counted.get() + 1);
+            let media = Media::new((states, commands), || {}, failed);
+            media.command(MediaCommand::Next);
+            assert_eq!(failures.get(), 0, "taken");
+            drop(received);
+            media.command(MediaCommand::Next);
+            failures.get()
+        });
+        assert_eq!(failures.expect("the context is this thread's"), 1);
     }
 }
