@@ -73,7 +73,8 @@ impl Page for About {
 
         let title = ui.add(column, Kind::Label(title));
         ctx.look.title(ui, title);
-        let view = ui.scroll(column, ctx.look.view_height());
+        let view = ui.scroll(column, ctx.look.text_height());
+        ui.set_natural_height(view, true);
         let body = row::column(ui, view);
         for (name, lines) in rows {
             let group = ui.add(body, Kind::Group(name.clone()));
