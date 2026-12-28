@@ -245,7 +245,8 @@ impl Row {
     /// This row's button for the entry `old`'s `widget` showed (`model::same_entry`).
     pub fn same_entry(&self, old: &Row, widget: WidgetId) -> Option<WidgetId> {
         let (entry, _) = old.entry(widget)?;
-        let index = model::same_entry(entry, self.states.iter().map(|(entry, _)| entry))?;
+        let before = old.states.iter().map(|(entry, _)| entry);
+        let index = model::same_entry(entry, before, self.states.iter().map(|(entry, _)| entry))?;
         self.buttons.get(index).copied()
     }
 

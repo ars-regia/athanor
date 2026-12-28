@@ -154,12 +154,13 @@ pub fn entries<K: Clone>(
     entries
 }
 
-/// The index among `entries` of the entry `old` became, as a window's title, focus or application
-/// changes: when it is pinned, the one with its own id, else the one of its application with one
-/// of its windows, else, when it is pinned and so in the row without a window too, the one of its
+/// The index among `entries` of the entry `old` of the row `before` became, as a window's title,
+/// focus or application changes: the one of its application with one of its windows, else, when it
+/// is pinned and so in the row without a window too, the one with its own id or of its
 /// application, else the one with one of its windows, else the one of its application.
 pub fn same_entry<'a, K: PartialEq + 'a>(
     old: &Entry<K>,
+    before: impl Iterator<Item = &'a Entry<K>> + Clone,
     entries: impl Iterator<Item = &'a Entry<K>> + Clone,
 ) -> Option<usize> {
     let has_window = |entry: &Entry<K>| {
@@ -173,17 +174,17 @@ pub fn same_entry<'a, K: PartialEq + 'a>(
         (Some(id), Some(was)) => id.eq_ignore_ascii_case(was),
         _ => !old.app_id.is_empty() && entry.app_id.eq_ignore_ascii_case(&old.app_id),
     };
-    // Favourites can differ in case alone, and the first has their windows: the one written the
-    // same is the one, with them or not.
+    // Favourites can differ in case alone, and the first has their windows: one that was in the
+    // row beside `old` is another entry, though it has them now.
     let same_id = |entry: &Entry<K>| same_app(entry) && entry.desktop_id == old.desktop_id;
+    let other = |entry: &Entry<K>| {
+        let mut before = before.clone();
+        !same_id(entry) && before.any(|was| was.desktop_id == entry.desktop_id)
+    };
     entries
         .clone()
-        .position(same_id)
-        .filter(|_| old.pinned)
-        .or_else(|| {
-            let mut entries = entries.clone();
-            entries.position(|entry| same_app(entry) && has_window(entry))
-        })
+        .position(|entry| same_app(entry) && has_window(entry) && !other(entry))
+        .or_else(|| entries.clone().position(same_id).filter(|_| old.pinned))
         .or_else(|| entries.clone().position(same_app).filter(|_| old.pinned))
         .or_else(|| entries.clone().position(has_window))
         .or_else(|| entries.clone().position(same_app))
@@ -496,6 +497,11 @@ mod tests {
         assert_eq!(got[0].windows.len(), 1);
     }
 
+    /// `same_entry` for a row where no two favourites differ in case alone.
+    fn same_entry(old: &Entry<u32>, entries: std::slice::Iter<Entry<u32>>) -> Option<usize> {
+        super::same_entry(old, [].iter(), entries)
+    }
+
     #[test]
     fn an_entry_is_found_again_by_its_window_then_by_its_application() {
         let apps = index(&[("a.desktop", None), ("b.desktop", None)]);
@@ -562,7 +568,12 @@ mod tests {
         let windows = [open(1, "a")];
         let before = entries(&list(&["A.desktop", "a.desktop"]), &windows, &apps);
         let after = entries(&list(&["a.desktop", "A.desktop"]), &windows, &apps);
-        assert_eq!(same_entry(&before[0], after.iter()), Some(1));
+        let kept =
+            |before: &[Entry<u32>]| super::same_entry(&before[0], before.iter(), after.iter());
+        assert_eq!(kept(&before), Some(1), "by its id");
+        // One that joins the row before it takes its window, and is the entry.
+        let alone = entries(&list(&["A.desktop"]), &windows, &apps);
+        assert_eq!(kept(&alone), Some(0), "by its window");
     }
 
     #[test]

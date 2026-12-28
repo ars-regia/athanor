@@ -760,17 +760,16 @@ impl Dock {
 
     fn press(&mut self, shell: &mut Shell, surface: SurfaceId, button: WidgetId) {
         let client = self.client.clone();
-        let Some((old, info)) = self
-            .outs
-            .get(&surface)
-            .and_then(|out| out.entry(button))
-            .cloned()
-        else {
+        let states = self.states();
+        let Some(out) = self.outs.get(&surface) else {
+            return;
+        };
+        let Some((old, info)) = out.entry(button).cloned() else {
             return;
         };
         // The row is as it was at the press: the click acts on the entry as it is now.
-        let states = self.states();
-        let now = model::same_entry(&old, states.iter().map(|(entry, _)| entry))
+        let before = out.row.states().iter().map(|(entry, _)| entry);
+        let now = model::same_entry(&old, before, states.iter().map(|(entry, _)| entry))
             .and_then(|at| states.get(at));
         let info = now.map_or(info, |(_, info)| info.clone());
         let Some(entry) = model::at_release(&old, now.map(|(entry, _)| entry.clone())) else {
