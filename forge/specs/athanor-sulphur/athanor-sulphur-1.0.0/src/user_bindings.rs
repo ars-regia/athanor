@@ -213,6 +213,10 @@ fn resolve(keys: &str) -> Result<(u8, Keysym), String> {
     let mut mods = 0;
     let mut sym = None;
     for token in keys.split('+').map(str::trim) {
+        // xkbcommon panics on a NUL in a key's name.
+        if token.contains('\0') {
+            return Err(format!("{keys:?}: a NUL"));
+        }
         let bit = [
             ("super", SUPER),
             ("ctrl", CTRL),
@@ -541,6 +545,26 @@ mod tests {
         assert_eq!(
             action(&bindings, SUPER, Keysym::g),
             Some(Action::ToggleFloating)
+        );
+    }
+
+    /// A binding whose key has a NUL is skipped alone: in a name xkbcommon cannot take it, and
+    /// by itself it is no key. Another control character in a name only makes it no key's.
+    #[test]
+    fn a_nul_in_a_key_is_skipped_alone() {
+        let (bindings, skipped) = parse(
+            "schema = 1\n\
+             [[binding]]\nkeys = \"Super+\\u0000\"\naction = \"disable\"\n\
+             [[binding]]\nkeys = \"Super+Ret\\u0000urn\"\naction = \"disable\"\n\
+             [[binding]]\nkeys = \"Super+Ret\\turn\"\naction = \"disable\"\n\
+             [[binding]]\nkeys = \"Super+q\"\naction = \"workspace\"\nworkspace = 3\n",
+        )
+        .expect("read");
+        assert_eq!(skipped.len(), 3, "{skipped:?}");
+        assert!(skipped[2].ends_with("is not a key"), "{skipped:?}");
+        assert_eq!(
+            action(&bindings, SUPER, Keysym::q),
+            Some(Action::Workspace(3))
         );
     }
 

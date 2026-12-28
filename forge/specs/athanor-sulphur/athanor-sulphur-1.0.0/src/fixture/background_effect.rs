@@ -47,7 +47,7 @@ fn pattern(x: i32, y: i32) -> u8 {
 }
 
 /// A `width` by `height` buffer in `format` of `pixels`, four bytes each.
-fn shm_buffer(
+pub(super) fn shm_buffer(
     local: &mut Local,
     (width, height): (i32, i32),
     format: wl_shm::Format,

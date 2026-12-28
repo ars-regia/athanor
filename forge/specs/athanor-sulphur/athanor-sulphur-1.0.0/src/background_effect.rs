@@ -56,8 +56,8 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// The most rectangles a region's shape is worked out from, or kept as: past it, the region is
-/// its bounding box.
+/// The most rectangles a region's shape is worked out from, or kept as: past it, a region to blur
+/// is its bounding box, and a surface's opaque region is none.
 pub const MOST_RECTS: usize = 128;
 
 /// The most regions an output blurs in a frame, front to back: each costs a copy, seven passes
@@ -293,11 +293,32 @@ fn bounding<N: smithay::utils::Coordinate, K>(
     rects.into_iter().reduce(|a, b| a.merge(b))
 }
 
-/// The rectangles of `region`, added and subtracted in order, apart from one another: at most
-/// `MOST_RECTS`, past which the region is its bounding box.
+fn sized(rect: &Rectangle<i32, Logical>) -> bool {
+    rect.size.w > 0 && rect.size.h > 0
+}
+
+/// The rectangles of `region`, added and subtracted in order, apart from one another: none at all
+/// when they are more than `MOST_RECTS`, as given or at any step.
+pub fn pieces_of(region: &RegionAttributes) -> Option<Vec<Rectangle<i32, Logical>>> {
+    if region.rects.len() > MOST_RECTS {
+        return None;
+    }
+    let mut rects: Vec<Rectangle<i32, Logical>> = Vec::new();
+    for (kind, rect) in region.rects.iter().filter(|(_, rect)| sized(rect)) {
+        rects = Rectangle::subtract_rects_many(rects, [*rect]);
+        if matches!(kind, RectangleKind::Add) {
+            rects.push(*rect);
+        }
+        if rects.len() > MOST_RECTS {
+            return None;
+        }
+    }
+    Some(rects)
+}
+
+/// The pieces of `region`, or its bounding box when they are too many.
 pub fn shape_of(region: &RegionAttributes) -> Vec<Rectangle<i32, Logical>> {
-    let sized = |rect: &Rectangle<i32, Logical>| rect.size.w > 0 && rect.size.h > 0;
-    let whole = || {
+    pieces_of(region).unwrap_or_else(|| {
         bounding(
             region
                 .rects
@@ -307,21 +328,7 @@ pub fn shape_of(region: &RegionAttributes) -> Vec<Rectangle<i32, Logical>> {
         )
         .into_iter()
         .collect()
-    };
-    if region.rects.len() > MOST_RECTS {
-        return whole();
-    }
-    let mut rects: Vec<Rectangle<i32, Logical>> = Vec::new();
-    for (kind, rect) in region.rects.iter().filter(|(_, rect)| sized(rect)) {
-        rects = Rectangle::subtract_rects_many(rects, [*rect]);
-        if matches!(kind, RectangleKind::Add) {
-            rects.push(*rect);
-        }
-        if rects.len() > MOST_RECTS {
-            return whole();
-        }
-    }
-    rects
+    })
 }
 
 /// A region on an output: its bounding box, and its rectangles relative to it.

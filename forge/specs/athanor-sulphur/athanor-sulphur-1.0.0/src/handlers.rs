@@ -1,6 +1,7 @@
 //! Smithay's handler traits: what the compositor does when a client commits, maps a window,
 //! opens a popup, imports a dmabuf or asks for activation.
 
+use crate::background_effect::pieces_of;
 use crate::grabs::{kept_reachable, MoveGrab, ResizeGrab};
 use crate::layer::mapped;
 use crate::state::{is_full_screen, unconfined, ClientState, State};
@@ -23,7 +24,7 @@ use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::backend::protocol::ProtocolError;
 use smithay::reexports::wayland_server::backend::{ClientId, ObjectId};
 use smithay::reexports::wayland_server::protocol::{
-    wl_buffer, wl_output::WlOutput, wl_seat, wl_surface::WlSurface,
+    wl_buffer, wl_output::WlOutput, wl_region, wl_seat, wl_surface::WlSurface,
 };
 use smithay::reexports::wayland_server::{Client, DisplayHandle, Resource};
 use smithay::utils::{IsAlive, Logical, Point, Rectangle, Serial, Size, SERIAL_COUNTER};
@@ -31,7 +32,7 @@ use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
     add_blocker, add_destruction_hook, add_pre_commit_hook, get_parent, is_sync_subsurface,
     with_states, Barrier, Blocker, BlockerState, BufferAssignment, CompositorClientState,
-    CompositorHandler, CompositorState, SurfaceAttributes,
+    CompositorHandler, CompositorState, Damage, RectangleKind, RegionAttributes, SurfaceAttributes,
 };
 use smithay::wayland::dmabuf::{
     get_dmabuf, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
@@ -58,6 +59,7 @@ use smithay::wayland::shm::{ShmHandler, ShmState};
 use smithay::wayland::xdg_activation::{
     XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
 };
+use std::any::Any;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -86,6 +88,12 @@ pub const MAX_HELD_COMMITS: usize = 64;
 /// `MAX_HELD_COMMITS` at once, or several hundred keep a frame or two each, while it holds the
 /// copies a flooding client makes to about a thousand, a few megabytes at most.
 pub const MAX_RETAINED_COMMITS: usize = 1024;
+
+/// How many rectangles one `wl_region` may be sent, added or subtracted, the empty ones aside:
+/// Smithay keeps them all, and copies them to each surface the region is set on. A shaped window
+/// has about one for each row of the screen, so this is several for each row of the tallest, at
+/// some 320 KB a region.
+pub const REGION_RECTS: usize = 16384;
 
 /// `wl_display.error.no_memory`, the reason recorded for a client closed for holding too many
 /// commits. wayland-server sends no `wl_display.error` on `Client::kill`, and `post_error` reads
@@ -245,6 +253,34 @@ fn limits_changed(window: &Window) -> bool {
     kept.0.replace(limits) != limits
 }
 
+/// Keeps what `surface` is about to commit within what Smithay works out without overflow, and
+/// in a time that does not grow with the square of its opaque region.
+fn bound_pending(surface: &WlSurface) {
+    with_states(surface, |states| {
+        let mut attributes = states.cached_state.get::<SurfaceAttributes>();
+        let pending = attributes.pending();
+        // Past any output; a buffer under 65536 pixels a side loses none of it to overflow.
+        let usual = Rectangle::from_size((32768, 32768).into());
+        for damage in &mut pending.damage {
+            if matches!(damage, Damage::Surface(rect) if !usual.contains_rect(*rect)) {
+                *damage = Damage::Buffer(Rectangle::from_size((i32::MAX, i32::MAX).into()));
+            }
+        }
+        // Only a hint, so none when in too many pieces; Smithay moves one that starts outside in.
+        pending.opaque_region = pending
+            .opaque_region
+            .take()
+            .and_then(|region| pieces_of(&region))
+            .map(|pieces| RegionAttributes {
+                rects: pieces
+                    .into_iter()
+                    .filter_map(|piece| piece.intersection(usual))
+                    .map(|piece| (RectangleKind::Add, piece))
+                    .collect(),
+            });
+    });
+}
+
 impl CompositorHandler for State {
     fn compositor_state(&mut self) -> &mut CompositorState {
         &mut self.compositor_state
@@ -263,6 +299,7 @@ impl CompositorHandler for State {
 
     fn new_surface(&mut self, surface: &WlSurface) {
         add_pre_commit_hook::<Self, _>(surface, |state, dh, surface| {
+            bound_pending(surface);
             if state.queue_commit(surface) {
                 state.wait_for_fence(dh, surface);
                 state.pace(surface);
@@ -1896,9 +1933,38 @@ fn serial_since_focus(serial: Serial, enter: Serial, last_input: Option<Serial>)
 /// need this handler.
 impl smithay::wayland::xdg_toplevel_icon::XdgToplevelIconHandler for State {}
 
+/// Whether `request` takes `region` past `REGION_RECTS`: it is ignored, so the region stays as it
+/// was at the bound, and its window may take or miss clicks in the wrong places. The client is
+/// not closed for it: every X11 program is on the one connection of xwayland-satellite.
+fn region_refused<I: Resource>(state: &mut State, region: &I, request: &dyn Any) -> bool {
+    use wl_region::Request::{Add, Subtract};
+    let Some(Add { width, height, .. } | Subtract { width, height, .. }) = request.downcast_ref()
+    else {
+        return false;
+    };
+    // Smithay keeps no empty one.
+    if *width <= 0 || *height <= 0 {
+        return false;
+    }
+    let sent = state.region_rects.entry(region.id()).or_default();
+    if *sent < REGION_RECTS {
+        *sent = sent.saturating_add(1);
+        return false;
+    }
+    // One past the bound is a region already said to be there.
+    if *sent == REGION_RECTS {
+        *sent = sent.saturating_add(1);
+        tracing::warn!(
+            region = ?region.id(),
+            "a region has too many rectangles: the rest are ignored"
+        );
+    }
+    true
+}
+
 /// What `smithay::delegate_dispatch2!(State)` writes, with one step before Smithay's handler: a
 /// request `crate::layer::refused` or `crate::toplevel_drag::refused_selection` refuses ends its
-/// client and never reaches that handler.
+/// client and never reaches that handler, and neither does one `region_refused` ignores.
 impl<I, U> smithay::reexports::wayland_server::Dispatch<I, U> for State
 where
     I: Resource,
@@ -1916,6 +1982,7 @@ where
     ) {
         if crate::layer::refused(resource, &request)
             || crate::toplevel_drag::refused_selection(state, &request)
+            || region_refused(state, resource, &request)
         {
             return;
         }
@@ -1923,6 +1990,7 @@ where
     }
 
     fn destroyed(state: &mut Self, client: ClientId, resource: &I, data: &U) {
+        state.region_rects.remove(&resource.id());
         data.destroyed(state, client, resource);
     }
 }
