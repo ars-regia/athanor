@@ -17,6 +17,15 @@ pub fn follow(settings: &gio::Settings, send: impl Fn(bool) + 'static) {
     settings.connect_changed(Some(KEY), move |settings, _| send(settings.boolean(KEY)));
 }
 
+/// Why the change a row of the menu asked for did not go through.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unmet {
+    /// The compositor did not take it.
+    Refused(String),
+    /// The compositor took it, and the setting that keeps it was not written.
+    NotSaved(String),
+}
+
 /// The magnifier row, switched by the user: the state goes to the compositor whatever the key
 /// holds, and to the key. Super+= turns the magnifier on with the key false, and writing the
 /// value a key already holds is no change, so `send` is what turns it off then. A double send
@@ -25,11 +34,12 @@ pub fn switch(
     key: Option<&gio::Settings>,
     enabled: bool,
     send: impl FnOnce(bool) -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<(), Unmet> {
     let written = key.map_or(Ok(()), |key| {
         key.set_boolean(KEY, enabled).map_err(|err| err.to_string())
     });
-    send(enabled).and(written)
+    send(enabled).map_err(Unmet::Refused)?;
+    written.map_err(Unmet::NotSaved)
 }
 
 #[cfg(test)]
@@ -115,7 +125,7 @@ mod tests {
                 switch(None, false, send).expect("switched");
                 assert_eq!(*sent.borrow(), [false, true, false], "without the schema");
                 let refused = switch(Some(&settings), false, |_| Err("no compositor".into()));
-                assert_eq!(refused, Err("no compositor".to_string()));
+                assert_eq!(refused, Err(Unmet::Refused("no compositor".into())));
                 assert!(!settings.boolean(KEY), "the key is written all the same");
             })
             .expect("the context");

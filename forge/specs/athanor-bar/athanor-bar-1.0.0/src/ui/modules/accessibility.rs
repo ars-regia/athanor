@@ -7,6 +7,7 @@
 use std::rc::Rc;
 
 use athanor_bar::i18n::{tr, tr_with};
+use athanor_bar::magnifier::Unmet;
 use athanor_bar::{a11y_filter, magnifier, night_light, reduced_motion, screen_reader};
 use athanor_sal::{Event, Kind, Ui, WidgetId};
 use athanor_style::appearance::{self, Appearance};
@@ -271,8 +272,23 @@ impl Widgets {
 
 impl AccessModule {
     /// Keeps what could not be changed, for the menu drawn again with the switches as they are.
+    fn unmet(&mut self, name: &str, unmet: &Unmet) -> Reply {
+        match unmet {
+            Unmet::Refused(_) => self.not_changed(name),
+            Unmet::NotSaved(_) => self.say_failed(tr_with(
+                "“{name}” changed, but the setting was not saved.",
+                "name",
+                name,
+            )),
+        }
+    }
+
     fn not_changed(&mut self, name: &str) -> Reply {
-        self.failed = Some(tr_with("“{name}” could not be changed.", "name", name));
+        self.say_failed(tr_with("“{name}” could not be changed.", "name", name))
+    }
+
+    fn say_failed(&mut self, message: String) -> Reply {
+        self.failed = Some(message);
         self.unread = true;
         Reply::Reopen
     }
@@ -364,8 +380,8 @@ impl Module for AccessModule {
                     .map_err(|err| err.to_string())
             });
             if let Err(err) = sent {
-                tracing::error!(error = %err, "cannot switch the magnifier");
-                return self.not_changed(&tr("Magnifier"));
+                tracing::error!(error = ?err, "cannot switch the magnifier");
+                return self.unmet(&tr("Magnifier"), &err);
             }
         } else if Some(widget) == widgets.accept {
             self.aids.accept();
@@ -389,8 +405,8 @@ impl Module for AccessModule {
                     },
                 );
                 if let Err(err) = sent {
-                    tracing::error!(error = %err, "cannot change the screen filter");
-                    return self.not_changed(&tr("Colour filter"));
+                    tracing::error!(error = ?err, "cannot change the screen filter");
+                    return self.unmet(&tr("Colour filter"), &err);
                 }
             }
         }
@@ -540,7 +556,19 @@ mod tests {
             scale: 1,
             connector: None,
         };
-        let mut module = AccessModule {
+        let mut module = access();
+        module.not_changed("Magnifier");
+        let first = module.open(&mut cx).expect("a menu");
+        assert!(first.announcement().is_some(), "read as it appears");
+        let mut again = module.open(&mut cx).expect("a menu");
+        assert_eq!(again.announcement(), None, "read once");
+        module.event(&mut cx, &mut again, Event::Clicked(Ui::ROOT));
+        assert_eq!(module.failed, None);
+    }
+
+    /// The module with no compositor and no key.
+    fn access() -> AccessModule {
+        AccessModule {
             client: None,
             aids: aids::Service::default(),
             shown: String::new(),
@@ -551,13 +579,16 @@ mod tests {
             open: None,
             failed: None,
             unread: false,
-        };
-        module.not_changed("Magnifier");
-        let first = module.open(&mut cx).expect("a menu");
-        assert!(first.announcement().is_some(), "read as it appears");
-        let mut again = module.open(&mut cx).expect("a menu");
-        assert_eq!(again.announcement(), None, "read once");
-        module.event(&mut cx, &mut again, Event::Clicked(Ui::ROOT));
-        assert_eq!(module.failed, None);
+        }
+    }
+
+    #[test]
+    fn a_change_applied_and_not_saved_says_so() {
+        let mut module = access();
+        module.unmet("Magnifier", &Unmet::NotSaved("read only".into()));
+        assert_eq!(
+            module.failed.as_deref(),
+            Some("“Magnifier” changed, but the setting was not saved.")
+        );
     }
 }
