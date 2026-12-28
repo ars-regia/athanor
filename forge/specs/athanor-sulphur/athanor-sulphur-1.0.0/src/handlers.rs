@@ -12,7 +12,7 @@ use smithay::desktop::{
     PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window, WindowSurfaceType,
 };
 use smithay::input::dnd::GrabType;
-use smithay::input::keyboard::LedState;
+use smithay::input::keyboard::{KeyboardHandle, LedState};
 use smithay::input::pointer::{CursorImageStatus, Focus, GrabStartData, PointerHandle};
 use smithay::input::touch::{GrabStartData as TouchGrabStartData, TouchGrab, TouchHandle};
 use smithay::input::{Seat, SeatHandler, SeatState};
@@ -964,7 +964,11 @@ impl State {
         });
         let grabbed = match (pointer, touch) {
             (Some(pointer), _) => {
-                let start = pointer.grab_start_data()?;
+                let mut start = pointer.grab_start_data()?;
+                // A menu's grab does not hold where its press was: Smithay starts it at (0, 0).
+                if pointer.with_grab(|_, grab| grab.is::<PopupPointerGrab<Self>>()) == Some(true) {
+                    start.location = pointer.current_location();
+                }
                 Grabbed::Pointer(pointer, start)
             }
             (None, Some(touch)) => {
@@ -1153,6 +1157,31 @@ impl State {
         }
     }
 
+    /// Closes the popups of the last popup grab and forgets them, whatever their client does.
+    /// `unset_grab` and `set_grab` do neither: a popup left open would stay the seat's topmost
+    /// one, and Smithay ends with a protocol error the client whose popup then asks for a grab.
+    /// The focus is the caller's to move.
+    pub(crate) fn close_grabbed_popups(&mut self) {
+        if let Some(grab) = self.popup_grab.as_mut() {
+            grab.ungrab(PopupUngrabStrategy::All);
+        }
+    }
+
+    /// Ends the keyboard's grab, closing the popups it is of. Popups that hold the pointer alone
+    /// stay open. The keyboard leaves a popup before it closes: a client told of the close first
+    /// takes the keyboard to be back at the popup's parent, and shows the focus there.
+    pub(crate) fn end_keyboard_grab(&mut self, keyboard: &KeyboardHandle<Self>) {
+        let popups =
+            keyboard.with_grab(|_, grab| grab.is::<PopupKeyboardGrab<State>>()) == Some(true);
+        if keyboard.is_grabbed() {
+            keyboard.unset_grab(self);
+        }
+        if popups {
+            self.set_keyboard_focus(None);
+            self.close_grabbed_popups();
+        }
+    }
+
     /// Keeps a popup inside the output its root, a window or a layer surface, is shown on.
     pub fn unconstrain_popup(&self, popup: &PopupSurface) {
         let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(popup.clone())) else {
@@ -1279,6 +1308,7 @@ impl XdgShellHandler for State {
         match grabbed {
             Grabbed::Pointer(pointer, start) => {
                 let grab = MoveGrab::new(start, at, window, from);
+                self.close_grabbed_popups();
                 pointer.set_grab(self, grab, serial, Focus::Clear);
             }
             Grabbed::Touch(touch, start) => {
@@ -1312,6 +1342,7 @@ impl XdgShellHandler for State {
         match grabbed {
             Grabbed::Pointer(pointer, start) => {
                 let grab = ResizeGrab::new(start, at, window, edges, from);
+                self.close_grabbed_popups();
                 pointer.set_grab(self, grab, serial, Focus::Clear);
             }
             Grabbed::Touch(touch, start) => {
@@ -1544,8 +1575,8 @@ impl XdgShellHandler for State {
             self.eis_focusing(grab.current_grab().as_ref());
             keyboard.set_focus(self, grab.current_grab(), serial);
             keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
-            self.popup_grab = Some(grab.clone());
         }
+        self.popup_grab = Some(grab.clone());
         if let Some(pointer) = pointer {
             let previous = grab.previous_serial().unwrap_or_else(|| grab.serial());
             if pointer.is_grabbed() && !(pointer.has_grab(serial) || pointer.has_grab(previous)) {
@@ -1649,7 +1680,7 @@ enum Grabbed {
 }
 
 impl Grabbed {
-    /// Where the press or the touch was.
+    /// Where the press or the touch was, or the pointer at the request, for a menu's press.
     fn location(&self) -> Point<f64, Logical> {
         match self {
             Self::Pointer(_, start) => start.location,

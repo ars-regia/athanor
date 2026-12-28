@@ -454,6 +454,9 @@ struct Client {
     entered_keys: Vec<u32>,
     /// The protocol id of the surface of each `wl_keyboard.enter`, in order.
     keyboard_entered: Vec<u32>,
+    /// The `wl_keyboard` enters and leaves and the `popup_done` events, in order, each with the
+    /// protocol id of its surface or its popup.
+    menu_log: Vec<(&'static str, u32)>,
     /// The keymaps the client was sent.
     keymaps: usize,
     /// The size of the last keymap the client was sent, which tells two keymaps apart.
@@ -704,7 +707,6 @@ delegate_noop!(Client: ignore wl_surface::WlSurface);
 delegate_noop!(Client: ignore wl_shm::WlShm);
 delegate_noop!(Client: ignore wl_buffer::WlBuffer);
 delegate_noop!(Client: xdg_positioner::XdgPositioner);
-delegate_noop!(Client: ignore xdg_popup::XdgPopup);
 delegate_noop!(Client: ignore wl_seat::WlSeat);
 delegate_noop!(Client: ignore wl_output::WlOutput);
 delegate_noop!(Client: zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1);
@@ -883,6 +885,21 @@ impl Dispatch<xdg_activation_token_v1::XdgActivationTokenV1, ()> for Client {
     }
 }
 
+impl Dispatch<xdg_popup::XdgPopup, ()> for Client {
+    fn event(
+        client: &mut Self,
+        popup: &xdg_popup::XdgPopup,
+        event: xdg_popup::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_popup::Event::PopupDone = event {
+            client.menu_log.push(("done", popup.id().protocol_id()));
+        }
+    }
+}
+
 impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
     fn event(
         client: &mut Self,
@@ -912,8 +929,12 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
             }
             wl_keyboard::Event::Enter { surface, keys, .. } => {
                 client.keyboard_entered.push(surface.id().protocol_id());
+                client.menu_log.push(("enter", surface.id().protocol_id()));
                 let (keys, _) = keys.as_chunks::<4>();
                 client.entered_keys = keys.iter().copied().map(u32::from_ne_bytes).collect();
+            }
+            wl_keyboard::Event::Leave { surface, .. } => {
+                client.menu_log.push(("leave", surface.id().protocol_id()));
             }
             wl_keyboard::Event::Keymap { size, .. } => {
                 client.keymaps += 1;
@@ -14777,6 +14798,8 @@ mod positions;
 // 2026-12-03).
 #[cfg(test)]
 mod active_output;
+#[cfg(test)]
+mod menu_after_grab;
 #[cfg(test)]
 mod popup_grab;
 

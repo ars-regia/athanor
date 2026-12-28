@@ -114,6 +114,8 @@ impl SessionLockHandler for State {
         self.aids_quiet_changed();
         self.text_input_focus(None);
         self.set_keyboard_focus(None);
+        // After the keyboard left them, as in `end_keyboard_grab`.
+        self.close_grabbed_popups();
         self.refresh_pointer();
         self.refresh_tools();
         self.lock_taken();

@@ -134,8 +134,9 @@ pub struct State {
 
     pub space: Space<Window>,
     pub popups: PopupManager,
-    /// The last popup grab that took the keyboard: a popup destroyed under it hands the keyboard
-    /// to the grab's current popup (`popup_destroyed`).
+    /// The last popup grab: a popup destroyed under it hands the keyboard, if the grab took it,
+    /// to the grab's current popup (`popup_destroyed`), and the compositor closes its popups
+    /// where it ends the grab itself (`close_grabbed_popups`).
     pub popup_grab: Option<PopupGrab<Self>>,
     pub seat: Seat<Self>,
     /// The serial of the newest key or button event sent to a client.
