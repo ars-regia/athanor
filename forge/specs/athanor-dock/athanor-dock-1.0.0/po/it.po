@@ -9,8 +9,8 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 #: ../../../../system/athanor-apps/src/entries.rs:95
-#: ../../../../system/athanor-apps/src/entries.rs:249
-#: ../../../../system/athanor-apps/src/entries.rs:251
+#: ../../../../system/athanor-apps/src/entries.rs:282
+#: ../../../../system/athanor-apps/src/entries.rs:284
 msgid "Unknown application"
 msgstr "Applicazione sconosciuta"
 
@@ -25,7 +25,7 @@ msgid "{app} ({count} windows)"
 msgstr "{app} ({count} finestre)"
 
 #: ../../../../system/athanor-apps/src/entries.rs:127
-#: ../../../../system/athanor-apps/src/entries.rs:307
+#: ../../../../system/athanor-apps/src/entries.rs:340
 msgid "Untitled window"
 msgstr "Finestra senza titolo"
 
@@ -41,46 +41,96 @@ msgstr "Applicazioni"
 msgid "Workspaces"
 msgstr "Spazi di lavoro"
 
-#: ../../../../system/athanor-apps/src/entries.rs:196
+#: ../../../../system/athanor-apps/src/entries.rs:213
 #, rust-format
 msgid "{name} could not start"
 msgstr "Impossibile avviare {name}"
 
-#: ../../../../system/athanor-apps/src/entries.rs:197
+#: ../../../../system/athanor-apps/src/entries.rs:214 src/toolkit/dock.rs:743
 msgid "The reason is in the system journal."
 msgstr "Il motivo è nel registro di sistema."
 
-#: ../../../../system/athanor-apps/src/sal.rs:163
+#: ../../../../system/athanor-apps/src/sal.rs:180
 msgid "Running"
 msgstr "In esecuzione"
 
-#: ../../../../system/athanor-apps/src/sal.rs:306
+#: ../../../../system/athanor-apps/src/sal.rs:365
 #, rust-format
 msgid "Minimise {title}"
 msgstr "Riduci a icona {title}"
 
-#: ../../../../system/athanor-apps/src/sal.rs:317
+#: ../../../../system/athanor-apps/src/sal.rs:376
 #, rust-format
 msgid "Close {title}"
 msgstr "Chiudi {title}"
 
-#: ../../../../system/athanor-apps/src/sal.rs:334
+#: ../../../../system/athanor-apps/src/sal.rs:393
 msgid "Open"
 msgstr "Apri"
 
-#: ../../../../system/athanor-apps/src/sal.rs:336
+#: ../../../../system/athanor-apps/src/sal.rs:395
 msgid "New Window"
 msgstr "Nuova finestra"
 
-#: src/toolkit/dock.rs:451 src/toolkit/dock.rs:781
+#: src/i18n.rs:42
+msgid "Minimize"
+msgstr "Riduci a icona"
+
+#: src/i18n.rs:43
+#
+msgid "Minimize the window"
+msgstr "Riduci a icona la finestra"
+
+#: src/i18n.rs:44
+msgid "Close"
+msgstr "Chiudi"
+
+#: src/i18n.rs:45
+msgid "Close the window"
+msgstr "Chiudi la finestra"
+
+#: src/i18n.rs:46
+msgid "Cut"
+msgstr "Taglia"
+
+#: src/i18n.rs:47
+msgid "Copy"
+msgstr "Copia"
+
+#: src/i18n.rs:48
+msgid "Paste"
+msgstr "Incolla"
+
+#: src/i18n.rs:49
+msgid "Delete"
+msgstr "Elimina"
+
+#: src/i18n.rs:50
+msgid "Select All"
+msgstr "Seleziona tutto"
+
+#: src/toolkit/dock.rs:458 src/toolkit/dock.rs:845
 msgid "Dock"
 msgstr "Dock"
 
-#: src/toolkit/dock.rs:714
+#: src/toolkit/dock.rs:738
+msgid "The favourites could not be read"
+msgstr "Impossibile leggere i preferiti"
+
+#: src/toolkit/dock.rs:739
+#
+msgid "The file is left as it is. The reason is in the system journal."
+msgstr "Il file resta com'è. Il motivo è nel registro di sistema."
+
+#: src/toolkit/dock.rs:742
+msgid "The favourites could not be saved"
+msgstr "Impossibile salvare i preferiti"
+
+#: src/toolkit/dock.rs:780
 msgid "Unpin from Dock"
 msgstr "Rimuovi dal dock"
 
-#: src/toolkit/dock.rs:716
+#: src/toolkit/dock.rs:782
 msgid "Pin to Dock"
 msgstr "Aggiungi al dock"
 

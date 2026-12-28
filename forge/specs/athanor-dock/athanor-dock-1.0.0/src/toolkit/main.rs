@@ -57,18 +57,16 @@ fn main() -> ExitCode {
         .map_err(|err| err.to_string())
         .and_then(|connection| Client::connect_wayland(&connection).map_err(|err| err.to_string()));
     let client = match client {
-        Ok(client) => {
-            if let Err(err) = client.watch_windows() {
-                tracing::warn!(error = %err, "the windows are not followed");
-            }
-            Some(client)
-        }
+        Ok(client) => client,
         Err(err) => {
-            // No windows to list and no secure launch (SH1, BR2): no dock surface at all.
-            tracing::error!(error = %err, "no compositor client; the dock shows no surface");
-            None
+            // No windows to list and no secure launch (SH1, BR2): the unit fails and says so.
+            tracing::error!(error = %err, "no compositor client; the dock cannot run");
+            return ExitCode::FAILURE;
         }
     };
+    if let Err(err) = client.watch_windows() {
+        tracing::warn!(error = %err, "the windows are not followed");
+    }
     // The thread's appearance watch, made before any surface calls `appearance::watch`.
     let watch = Watch::new();
     let dock = dock::Dock::new(source, favorites_file, client);
