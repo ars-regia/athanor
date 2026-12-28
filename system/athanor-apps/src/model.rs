@@ -154,8 +154,9 @@ pub fn entries<K: Clone>(
     entries
 }
 
-/// The index among `entries` of the entry `old` became: the one with one of its windows, else
-/// the one of its application, as a window's title or focus changes.
+/// The index among `entries` of the entry `old` became, as a window's title, focus or application
+/// changes: the one of its application with one of its windows, else the one with one of its
+/// windows, else the one of its application.
 pub fn same_entry<'a, K: PartialEq + 'a>(
     old: &Entry<K>,
     entries: impl Iterator<Item = &'a Entry<K>> + Clone,
@@ -166,10 +167,12 @@ pub fn same_entry<'a, K: PartialEq + 'a>(
             .iter()
             .any(|window| old.windows.iter().any(|was| was.id == window.id))
     };
+    let same_app = |entry: &Entry<K>| entry.app_id.eq_ignore_ascii_case(&old.app_id);
     entries
         .clone()
-        .position(has_window)
-        .or_else(|| entries.clone().position(|entry| entry.app_id == old.app_id))
+        .position(|entry| same_app(entry) && has_window(entry))
+        .or_else(|| entries.clone().position(has_window))
+        .or_else(|| entries.clone().position(same_app))
 }
 
 pub fn primary<K: Copy>(entry: &Entry<K>) -> Primary<K> {
@@ -184,7 +187,7 @@ pub fn primary<K: Copy>(entry: &Entry<K>) -> Primary<K> {
 /// The entry that a click on the button of `old` acts on at its release, `now` being that entry
 /// then, `None` once it has left the row: a pinned app then launches. A click on an app that was
 /// not focused at the press shows its window and does not minimise it. A click that began as a
-/// minimise acts on that window alone: `None` once it is gone.
+/// minimise minimises that window alone, whatever took the focus since: `None` once it is gone.
 pub fn at_release<K: Copy + PartialEq>(old: &Entry<K>, now: Option<Entry<K>>) -> Option<Entry<K>> {
     let mut now = now.or_else(|| {
         old.pinned.then(|| Entry {
@@ -195,8 +198,10 @@ pub fn at_release<K: Copy + PartialEq>(old: &Entry<K>, now: Option<Entry<K>>) ->
         })
     })?;
     match primary(old) {
-        Primary::Minimize(id) if !now.windows.iter().any(|window| window.id == id) => return None,
-        Primary::Minimize(_) => {}
+        Primary::Minimize(id) => {
+            now.windows.retain(|window| window.id == id);
+            now.windows.first_mut()?.activated = true;
+        }
         _ => {
             if let [window] = now.windows.as_mut_slice() {
                 window.activated = false;
@@ -265,9 +270,16 @@ mod tests {
             activated: true,
             ..open(2, "a")
         };
-        assert_eq!(acts(&shown, Some(entry(true, vec![other]))), None);
+        let replaced = entry(true, vec![other.clone()]);
+        assert_eq!(acts(&shown, Some(replaced)), None);
         assert_eq!(acts(&shown, Some(idle.clone())), None);
         assert_eq!(acts(&shown, None), None);
+        // Another window that opens under the press, and takes the focus, changes nothing.
+        let opened = vec![open(1, "a"), other];
+        assert_eq!(
+            acts(&shown, Some(entry(true, opened))),
+            Some(Primary::Minimize(1))
+        );
         // Gone meanwhile from behind another: a pinned app launches, anything else does nothing.
         let behind = entry(true, vec![open(1, "a")]);
         assert_eq!(acts(&behind, Some(idle)), Some(Primary::Launch));
@@ -470,6 +482,23 @@ mod tests {
         assert_eq!(same_entry(&before[0], pinned.iter()), Some(0));
         let gone = entries(&[], &[titled(2, "b", "one")], &apps);
         assert_eq!(same_entry(&before[0], gone.iter()), None);
+        // The application's id is the same in any case, as `entries` joins it.
+        let cased = entries(&[], &[titled(4, "A", "two")], &apps);
+        assert_eq!(same_entry(&before[0], cased.iter()), Some(0));
+    }
+
+    #[test]
+    fn an_entry_that_loses_a_window_to_another_application_stays_itself() {
+        let apps = index(&[("a.desktop", None), ("b.desktop", None)]);
+        let mut windows = [
+            titled(1, "b", "one"),
+            titled(2, "a", "one"),
+            titled(3, "a", "two"),
+        ];
+        let before = entries(&[], &windows, &apps);
+        windows[1].app_id = "b".to_owned();
+        let after = entries(&[], &windows, &apps);
+        assert_eq!(same_entry(&before[1], after.iter()), Some(1));
     }
 
     #[test]
