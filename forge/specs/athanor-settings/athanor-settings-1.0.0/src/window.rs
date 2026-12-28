@@ -1404,7 +1404,7 @@ mod tests {
                 }
                 let wide = under(&ui, Ui::ROOT).into_iter().any(|widget| {
                     let rect = ui.widget(widget).rect;
-                    rect.x + rect.w > width + 0.5
+                    rect.x < -0.5 || rect.x + rect.w > width + 0.5
                 });
                 if wide {
                     failures.push(format!("{id}: cut at the side"));
