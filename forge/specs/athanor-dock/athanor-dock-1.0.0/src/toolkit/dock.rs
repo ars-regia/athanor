@@ -1008,7 +1008,18 @@ impl Application for Dock {
             }
         }
         shell.set_reduced_motion(!self.animations);
-        let changes = std::mem::take(&mut *self.queue.borrow_mut());
+        // A redraw carries a press with the point it was made at, while the centred island
+        // moves: the next motion would be a drag of another icon. Every change waits for the
+        // release or the leave, whose event brings the next turn.
+        let held = self
+            .outs
+            .keys()
+            .any(|id| shell.ui(*id).is_some_and(Ui::press_under_way));
+        let changes = if held {
+            Vec::new()
+        } else {
+            std::mem::take(&mut *self.queue.borrow_mut())
+        };
         for change in changes {
             if let Change::Appearance(current) = &change {
                 self.look = look::look(current);
@@ -1032,7 +1043,7 @@ impl Application for Dock {
                 Change::Reveal(id) => self.reveal(shell, id, autohide::Event::Timer),
             }
         }
-        if self.stale && self.menu.is_none() && self.dragging.is_none() {
+        if self.stale && !held && self.menu.is_none() && self.dragging.is_none() {
             self.refresh(shell);
         }
         self.follow_overlaps(shell);
