@@ -115,9 +115,9 @@ msgstr ""
 
 #: ../../../../system/athanor-controls/src/sal/audio.rs:1811
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:1056
-#: ../../../../system/athanor-controls/src/sal/network.rs:874
-#: ../../../../system/athanor-controls/src/sal/widgets.rs:108
-#: ../../../../system/athanor-controls/src/sal/widgets.rs:122
+#: ../../../../system/athanor-controls/src/sal/network.rs:954
+#: ../../../../system/athanor-controls/src/sal/widgets.rs:118
+#: ../../../../system/athanor-controls/src/sal/widgets.rs:132
 msgid "The action did not complete."
 msgstr ""
 
@@ -193,57 +193,57 @@ msgstr ""
 msgid "Nearby devices"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:127
-#: ../../../../system/athanor-controls/src/sal/network.rs:1068
+#: ../../../../system/athanor-controls/src/sal/network.rs:129
+#: ../../../../system/athanor-controls/src/sal/network.rs:1148
 #, rust-format
 msgid "{network}, connected"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:128
+#: ../../../../system/athanor-controls/src/sal/network.rs:130
 #, rust-format
 msgid "{network}, connecting"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:129
+#: ../../../../system/athanor-controls/src/sal/network.rs:131
 #, rust-format
 msgid "{network}, needs Settings"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:130
+#: ../../../../system/athanor-controls/src/sal/network.rs:132
 #, rust-format
 msgid "{network}, secured"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:245
+#: ../../../../system/athanor-controls/src/sal/network.rs:248
 #: ../../../../system/athanor-settings-core/src/registry.rs:130
 msgid "Network"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:251
+#: ../../../../system/athanor-controls/src/sal/network.rs:254
 msgid "Wi-Fi"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:252
-#: ../../../../system/athanor-controls/src/sal/network.rs:491
-#: ../../../../system/athanor-controls/src/sal/network.rs:735
+#: ../../../../system/athanor-controls/src/sal/network.rs:255
+#: ../../../../system/athanor-controls/src/sal/network.rs:502
+#: ../../../../system/athanor-controls/src/sal/network.rs:815
 msgid "Turned off by the hardware switch"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:255
-#: ../../../../system/athanor-controls/src/sal/network.rs:761
+#: ../../../../system/athanor-controls/src/sal/network.rs:258
+#: ../../../../system/athanor-controls/src/sal/network.rs:841
 msgid "No networks found"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:264
+#: ../../../../system/athanor-controls/src/sal/network.rs:275
 #: ../../../../system/athanor-settings-core/src/shortcuts.rs:169
 msgid "Airplane mode"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:481
+#: ../../../../system/athanor-controls/src/sal/network.rs:492
 msgid "Wired: connected"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:482
+#: ../../../../system/athanor-controls/src/sal/network.rs:493
 msgid "Wired: not connected"
 msgstr ""
 
