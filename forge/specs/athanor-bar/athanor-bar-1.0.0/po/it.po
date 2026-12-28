@@ -11,7 +11,7 @@ msgstr ""
 #: ../../../../system/athanor-apps/src/entries.rs:95
 #: ../../../../system/athanor-apps/src/entries.rs:267
 #: ../../../../system/athanor-apps/src/entries.rs:269
-#: src/ui/modules/notifications.rs:952
+#: src/ui/modules/notifications.rs:958
 msgid "Unknown application"
 msgstr "Applicazione sconosciuta"
 
@@ -62,7 +62,7 @@ msgid "Minimise {title}"
 msgstr "Riduci a icona {title}"
 
 #: ../../../../system/athanor-apps/src/sal.rs:367
-#: src/ui/modules/notifications.rs:1210
+#: src/ui/modules/notifications.rs:1222
 #, rust-format
 msgid "Close {title}"
 msgstr "Chiudi {title}"
@@ -521,36 +521,36 @@ msgstr "Sorgente di input"
 msgid "Layout {number}"
 msgstr "Layout {number}"
 
-#: src/ui/modules/notifications.rs:544
+#: src/ui/modules/notifications.rs:550
 msgid "The notification could not be closed."
 msgstr "Non è stato possibile chiudere la notifica."
 
-#: src/ui/modules/notifications.rs:545
+#: src/ui/modules/notifications.rs:551
 msgid "The action did not run."
 msgstr "L'azione non è stata eseguita."
 
-#: src/ui/modules/notifications.rs:546
+#: src/ui/modules/notifications.rs:552
 msgid "Do not disturb could not be changed."
 msgstr "Non è stato possibile cambiare “Non disturbare”."
 
-#: src/ui/modules/notifications.rs:1258 src/ui/modules/notifications.rs:1460
-#: src/ui/modules/notifications.rs:1519
+#: src/ui/modules/notifications.rs:1270 src/ui/modules/notifications.rs:1472
+#: src/ui/modules/notifications.rs:1531
 msgid "Notifications"
 msgstr "Notifiche"
 
-#: src/ui/modules/notifications.rs:1268
+#: src/ui/modules/notifications.rs:1280
 msgid "Clear all"
 msgstr "Cancella tutto"
 
-#: src/ui/modules/notifications.rs:1284
+#: src/ui/modules/notifications.rs:1296
 msgid "No notifications"
 msgstr "Nessuna notifica"
 
-#: src/ui/modules/notifications.rs:1318
+#: src/ui/modules/notifications.rs:1330
 msgid "Do not disturb"
 msgstr "Non disturbare"
 
-#: src/ui/modules/notifications.rs:1514
+#: src/ui/modules/notifications.rs:1526
 #, rust-format
 msgid "Notifications, {count} waiting"
 msgstr "Notifiche, {count} in attesa"
@@ -907,7 +907,7 @@ msgstr "Affiancamento"
 msgid "Tile windows"
 msgstr "Affianca le finestre"
 
-#: src/ui/modules/tray.rs:870
+#: src/ui/modules/tray.rs:955
 msgid "System tray"
 msgstr "Vassoio di sistema"
 
