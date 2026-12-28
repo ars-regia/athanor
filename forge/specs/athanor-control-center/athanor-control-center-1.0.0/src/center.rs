@@ -14,7 +14,7 @@ use athanor_layout::loader::Source;
 use athanor_layout::preset::PanelEdge;
 use athanor_sal::driver::{Anchor, KeyboardInteractivity, Layer, OutputInfo};
 use athanor_sal::{
-    Align, Application, Event, Kind, LayerOptions, Rgba, Shell, SurfaceId, Theme, Ui,
+    Align, Application, Event, Kind, LayerOptions, LayerProbe, Rgba, Shell, SurfaceId, Theme, Ui,
 };
 use athanor_style::appearance::{self, Appearance};
 use athanor_style::sal;
@@ -60,6 +60,8 @@ struct Shown {
 }
 
 pub struct Center {
+    /// The compositor's leave to use the overlay layer, asked before the bus name is taken.
+    probe: LayerProbe,
     inputs: Rc<RefCell<Vec<Input>>>,
     client: Option<Rc<Client>>,
     layout: Source,
@@ -78,6 +80,7 @@ impl Center {
         layout: Source,
         bus: Rc<Bus>,
         panel: Panel,
+        probe: LayerProbe,
     ) -> Center {
         let appearance = Appearance::read();
         if let Some(client) = &client {
@@ -101,6 +104,7 @@ impl Center {
         }
         let tint = Rgba(sal::palette(&appearance).ink);
         Center {
+            probe,
             inputs,
             client: client.map(Rc::new),
             layout,
@@ -319,6 +323,7 @@ impl Application for Center {
             tracing::warn!("the compositor client closed; the panel opens on the first output");
             self.client = None;
         }
+        self.probe.turn(shell);
         let inputs = std::mem::take(&mut *self.inputs.borrow_mut());
         let mut tick = false;
         for input in inputs {
@@ -342,7 +347,16 @@ impl Application for Center {
         self.act(shell, surface, action);
     }
 
-    fn closed(&mut self, _shell: &mut Shell, surface: SurfaceId) {
+    fn drawn(&mut self, shell: &mut Shell, surface: SurfaceId) {
+        self.probe.drawn(shell, surface);
+    }
+
+    fn output_left(&mut self, _shell: &mut Shell, _output: &OutputInfo) {
+        self.probe.output_left();
+    }
+
+    fn closed(&mut self, shell: &mut Shell, surface: SurfaceId) {
+        self.probe.closed(shell, surface);
         self.outputs.remove(&surface);
         if self.shown.as_ref().is_some_and(|s| s.surface == surface) {
             // Its output left with the panel on it.
