@@ -139,8 +139,10 @@ class Start:
                 ["gdbus", "monitor", "--session", "--dest", self.name], stdout=out
             )
         # gdbus prints whether the name has an owner once it watches it. Without that line, "it
-        # never owned its name" would hold with nobody watching.
-        if not until(lambda: "does not have an owner" in self.owned(), 10):
+        # never owned its name" would hold with nobody watching, and an owner from before would
+        # pass for this program.
+        unowned = until(lambda: "does not have an owner" in self.owned(), 10)
+        if not unowned or self.has_owned():
             sys.exit(
                 f"start_e2e.py: gdbus does not follow {self.name}: {self.owned()!r}"
             )
@@ -203,9 +205,14 @@ def granted(program):
         until(start.ready, 5),
         (start.owned(), start.said, start.log()[-2000:]),
     )
+    shown = picture()
+    # A program may draw a moment after it said that it is ready.
+    time.sleep(1)
+    later = picture()
     expect(
         f"{program}: it draws nothing on the screen",
-        until(lambda: picture() == before, 3),
+        shown == before and later == before,
+        f"unchanged when ready: {shown == before}, 1 s later: {later == before}",
     )
     expect(
         f"{program}: it asked for a layer and still runs",
@@ -218,16 +225,19 @@ def granted(program):
 def ungranted(program):
     start = Start(program, f"rig-{program}-ungranted.service")
     code = start.wait(15)
+    # gdbus writes what the bus tells it a moment later.
+    time.sleep(1)
     expect(
         f"{program}: without the permission it exits with an error within 15 s",
         code is not None and code > 0,
         code,
     )
-    expect(
-        f"{program}: it never said that it was ready",
-        not start.has_notified(),
-        start.said,
-    )
+    if start.notifies:
+        expect(
+            f"{program}: it never said that it was ready",
+            not start.has_notified(),
+            start.said,
+        )
     expect(
         f"{program}: it never owned {start.name}",
         start.monitor.poll() is None and not start.has_owned(),
@@ -336,19 +346,25 @@ def calls_without_an_output(display):
         after in ([COUNTDOWN], [COUNTDOWN + 1]),
         after,
     )
-    seen, carried_out = len(start.log()), len(lines("PowerOff"))
+    seen, carried_out = len(start.log()), len(after)
     sway("create_output")
     # As long as a countdown that started now would run.
     until(lambda: len(lines("PowerOff")) > carried_out, COUNTDOWN + 5)
+    shown = start.log()[seen:]
     expect(
         "osd: an output connected later opens no dialog for the old calls",
-        not DIALOG.search(start.log()[seen:]),
-        DIALOG.findall(start.log()[seen:]),
+        # The layer it asks for at the first output says that it saw this one.
+        ".get_layer_surface(" in shown and not DIALOG.search(shown),
+        DIALOG.findall(shown) or shown[-2000:],
     )
     expect(
         "osd: nor does it start their countdown",
-        len(lines("PowerOff")) == carried_out,
-        [round(line[0] - time.monotonic()) for line in lines("PowerOff")],
+        # Without the fake logind nobody would write a second power-off.
+        len(lines("PowerOff")) == carried_out and session.poll() is None,
+        (
+            [round(line[0] - time.monotonic()) for line in lines("PowerOff")],
+            session.poll(),
+        ),
     )
     expect("osd: it still runs", start.process.poll() is None, start.process.poll())
     start.close()

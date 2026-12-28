@@ -37,6 +37,8 @@ CGROUPS = Path("/sys/fs/cgroup")
 # GIO ends these with SIGTERM when it loses the session bus; the others exit 1 when they lose
 # their bus name.
 ENDED_BY_SIGTERM = ("bar", "dock", "wallpaper", "a11y")
+# These write a crash-loop record at each start; the others keep none.
+COUNTED = ("bar", "dock", "control-center", "launcher", "library")
 # Each must be in /out/bin.
 PROGRAMS = (
     "bar",
@@ -117,9 +119,13 @@ def ends(program):
     return path.read_text(encoding="utf-8").split("\n")[:-1] if path.exists() else []
 
 
+def record(program):
+    return RUNTIME / f"athanor-{program}" / "failures"
+
+
 def counted(program):
     """The failures in the program's crash-loop record."""
-    path = RUNTIME / f"athanor-{program}" / "failures"
+    path = record(program)
     text = path.read_text(encoding="utf-8") if path.exists() else ""
     return sum(line.strip().isdigit() for line in text.splitlines())
 
@@ -270,7 +276,7 @@ def fresh(program):
     name = unit(program)
     systemctl("stop", name)
     systemctl("reset-failed", name, check=False)
-    (RUNTIME / f"athanor-{program}" / "failures").unlink(missing_ok=True)
+    record(program).unlink(missing_ok=True)
     before = len(ends(program))
     systemctl("start", name, check=False)
     if not running(name):
@@ -283,6 +289,7 @@ def ends_by_itself(program):
     before = fresh(program)
     pid = show(name)["MainPID"]
     if pid == "0":
+        expect(f"{program}: it runs before its SIGTERM", False, report(program, before))
         return
     os.kill(int(pid), signal.SIGTERM)
     expect(
@@ -338,11 +345,19 @@ def bus_ends():
             running(unit(program)),
             report(program, before[program]),
         )
+        # One that starts over and over can be up at that moment.
+        restarts = int(show(unit(program))["NRestarts"])
         expect(
-            f"{program}: the bus ended, and its crash-loop counter is under the reduced state's",
-            counted(program) < 5,
-            counted(program),
+            f"{program}: the bus ended, and it started again fewer than 5 times",
+            restarts < 5,
+            restarts,
         )
+        if program in COUNTED:
+            expect(
+                f"{program}: the bus ended, and its crash-loop counter is under the reduced state's",
+                record(program).exists() and counted(program) < 5,
+                f"{record(program)}: exists={record(program).exists()}, failures={counted(program)}",
+            )
 
 
 def main():
