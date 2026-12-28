@@ -1003,6 +1003,15 @@ impl Module for Tray {
             return;
         };
         let focus = old.focus();
+        // Two entries that lose their words at once are no renaming: an application that gives
+        // ids by position shows other entries in their place. A line that takes no click may
+        // change with the renamed entry, as a player's state does.
+        let gone = rows.before.iter().filter(|was| {
+            old.is_sensitive(was.widget) && !rows.now.iter().any(|now| now.label == was.label)
+        });
+        if gone.count() > 1 {
+            return;
+        }
         for was in &rows.before {
             let Some(now) = rows.now.iter().find(|now| now.id == was.id) else {
                 continue;
@@ -1347,6 +1356,25 @@ mod tests {
                 &[item(1, "Open"), item(2, "Pause"), item(3, "Quit")],
             );
             assert_ne!(shifted.focus(), Some(rows[0]));
+
+            // Every word is new: other entries took the ids.
+            let (mut ui, rows) = draw(None, &[item(1, "Alice"), item(2, "Bob"), item(3, "Quit")]);
+            ui.set_focus(Some(rows[0]));
+            let (other, rows) = draw(
+                Some(&mut ui),
+                &[item(1, "Carol"), item(2, "Dave"), item(3, "Quit")],
+            );
+            assert_ne!(other.focus(), Some(rows[0]));
+
+            // A line that takes no click tells the state: it changes with the entry's name.
+            let state = |label: &str| Row {
+                enabled: false,
+                ..item(3, label)
+            };
+            let (mut ui, rows) = draw(None, &[item(1, "Pause"), state("Playing")]);
+            ui.set_focus(Some(rows[0]));
+            let (stopped, rows) = draw(Some(&mut ui), &[item(1, "Play"), state("Paused")]);
+            assert_eq!(stopped.focus(), Some(rows[0]));
 
             let list = |label: &str| Row {
                 submenu: true,
