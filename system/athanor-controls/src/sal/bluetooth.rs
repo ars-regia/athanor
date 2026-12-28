@@ -353,8 +353,7 @@ struct Ids {
     paired: WidgetId,
     nearby_title: WidgetId,
     nearby: WidgetId,
-    /// Each device's row, in the order of the state the page was built with: the paired ones,
-    /// then the nearby ones.
+    /// Each device's row, in the order of [`Page::devices`].
     rows: Vec<(WidgetId, Device)>,
     /// How many of `rows` are paired.
     paired_rows: usize,
@@ -461,23 +460,18 @@ impl Page {
         let nearby_title = ui.add(list, Kind::Label(tr("Nearby devices")));
         look.note(ui, nearby_title);
         let nearby = column(ui, list);
-        let (paired_devices, nearby_devices) = self
-            .service
-            .state
-            .borrow()
-            .as_ref()
-            .map(|state| (state.paired.clone(), state.nearby.clone()))
-            .unwrap_or_default();
-        let paired_rows = paired_devices.len();
+        let (devices, paired_rows) = self.devices();
         let icons = icon_images(look, bluetooth::ICONS);
-        let nearby_devices = nearby_devices.into_iter().filter(|_| self.pairing);
-        let rows = (paired_devices.into_iter().map(|device| (paired, device)))
-            .chain(nearby_devices.map(|device| (nearby, device)))
-            .map(|(list, device)| {
+        let rows = devices
+            .into_iter()
+            .enumerate()
+            .map(|(place, device)| {
+                let list = if place < paired_rows { paired } else { nearby };
                 // The kind's icon, then the name, as the GTK row's box.
                 let name = device_name(&device);
                 let icon = icon_image(&icons, device.icon);
                 let row = ui.labelled_button(list, &name, icon, look.icon_size, &name);
+                ui.set_key(row, &device.path);
                 (row, device)
             })
             .collect();
@@ -513,39 +507,56 @@ impl Page {
         page
     }
 
+    /// The devices to show, the paired ones and then, on a page that pairs, the nearby ones,
+    /// and how many are paired. While the page is on screen a device keeps the place of its
+    /// row, whatever the model's order becomes, and one that came since is after the others: no
+    /// row moves from under the pointer. The next opening has the model's order.
+    fn devices(&self) -> (Vec<Device>, usize) {
+        let state = self.service.state.borrow();
+        let Some(state) = state.as_ref() else {
+            return (Vec::new(), 0);
+        };
+        let shown = self.ids.as_ref().filter(|_| self.shown);
+        let shown = shown.map_or(&[][..], |ids| ids.rows.as_slice());
+        let place = |device: &Device| {
+            let place = shown.iter().position(|(_, d)| d.path == device.path);
+            place.unwrap_or(usize::MAX)
+        };
+        let mut devices = state.paired.clone();
+        devices.sort_by_key(place);
+        let paired = devices.len();
+        if self.pairing {
+            let mut nearby = state.nearby.clone();
+            nearby.sort_by_key(place);
+            devices.append(&mut nearby);
+        }
+        (devices, paired)
+    }
+
     /// Shows what changed since the last call: a new state or request, a device's new label,
     /// connection or icon in its row, and a failure as the note under the page. A device that
-    /// came, went or moved asks for the page to be built again.
+    /// came or went asks for the page to be built again.
     pub fn turn(&mut self, ui: &mut Ui) -> Turn {
         let now = (self.service.states.get(), self.service.failures.get());
         if now == self.seen {
             return Turn::Unchanged;
         }
+        let (devices, paired) = self.devices();
         let rebuild = self.ids.as_mut().is_some_and(|ids| {
-            let state = self.service.state.borrow();
-            let (paired, nearby) = state.as_ref().map_or((&[][..], &[][..]), |s| {
-                (s.paired.as_slice(), s.nearby.as_slice())
-            });
-            let nearby = if self.pairing { nearby } else { &[] };
-            if ids.paired_rows != paired.len()
-                || !ids
-                    .rows
-                    .iter()
-                    .map(|(_, d)| &d.path)
-                    .eq(paired.iter().chain(nearby).map(|d| &d.path))
-            {
+            let rows = ids.rows.iter().map(|(_, d)| &d.path);
+            if ids.paired_rows != paired || !rows.eq(devices.iter().map(|d| &d.path)) {
                 return true;
             }
             // The same devices: a new icon, label or connection is set in place.
-            for ((id, shown), device) in ids.rows.iter_mut().zip(paired.iter().chain(nearby)) {
+            for ((id, shown), device) in ids.rows.iter_mut().zip(devices) {
                 if shown.icon != device.icon {
                     ui.set_image(*id, icon_image(&ids.icons, device.icon));
                 }
-                if shown != device {
-                    let name = device_name(device);
+                if *shown != device {
+                    let name = device_name(&device);
                     ui.set_text(*id, &name);
                     ui.set_shown_text(*id, &name);
-                    shown.clone_from(device);
+                    *shown = device;
                 }
             }
             false
@@ -843,8 +854,8 @@ mod tests {
     }
 
     /// A device that connects, takes a new label or shows another icon keeps its row, which
-    /// keeps the keyboard focus on the row the person just pressed; a device that comes, goes
-    /// or moves builds the rows again (#1248).
+    /// keeps the keyboard focus on the row the person just pressed; a device that comes or goes
+    /// builds the rows again (#1248).
     #[test]
     fn a_device_that_connects_keeps_its_row_and_a_new_device_rebuilds_them() {
         let shown = |ui: &Ui, row| match &ui.widget(row).kind {
@@ -918,10 +929,6 @@ mod tests {
 
         for (now, why) in [
             (
-                vec![mouse.clone(), device("Headphones", true)],
-                "another order",
-            ),
-            (
                 vec![
                     mouse.clone(),
                     device("Headphones", true),
@@ -937,6 +944,78 @@ mod tests {
             ui = Ui::new("t", Theme::default(), false);
             page.build(&mut ui, Ui::ROOT, &mut Look::plain());
         }
+    }
+
+    /// A row is its device's: the focus, a held Space and a press stay on it when another
+    /// device comes above and its own text changes.
+    #[test]
+    fn a_device_keeps_what_the_person_began_on_its_row() {
+        crate::sal::keeps_a_row(|later| {
+            let mut devices = vec![device("Keyboard", later)];
+            if later {
+                devices.insert(0, device("Headphones", true));
+            }
+            let (mut page, _received) = page(state(devices));
+            let mut ui = Ui::new("t", Theme::default(), false);
+            page.build(&mut ui, Ui::ROOT, &mut Look::plain());
+            let keyboard = ids(&page).rows.iter().find(|(_, d)| d.label == "Keyboard");
+            let row = keyboard.expect("the keyboard's row").0;
+            (ui, row)
+        });
+    }
+
+    /// The model lists the connected devices first. While the page is on screen its rows stay
+    /// where they are all the same, and a new device comes after them; the next opening has
+    /// the model's order.
+    #[test]
+    fn the_rows_stay_in_place_until_the_next_opening() {
+        let order = |page: &Page| -> Vec<String> {
+            let rows = ids(page).rows.iter();
+            rows.map(|(_, device)| device.label.clone()).collect()
+        };
+        let publish = |page: &Page, paired: Vec<Device>, near: &[&str]| {
+            let mut now = state(paired);
+            now.discovering = true;
+            now.nearby = near.iter().map(|label| nearby(label)).collect();
+            page.service.state.replace(Some(now));
+            page.service.changed();
+        };
+        let (service, _received) = service(state(Vec::new()));
+        let mut page = Page::with(service, true);
+        let two = vec![device("Headphones", false), device("Keyboard", false)];
+        publish(&page, two, &["Speaker", "Watch"]);
+        let mut ui = Ui::new("t", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, &mut Look::plain());
+        let keyboard = ids(&page).rows[1].0;
+
+        let swapped = vec![device("Keyboard", true), device("Headphones", false)];
+        publish(&page, swapped.clone(), &["Speaker", "Watch"]);
+        assert_eq!(page.turn(&mut ui), Turn::Updated, "another order");
+        let shown = ["Headphones", "Keyboard", "Speaker", "Watch"];
+        assert_eq!(order(&page), shown);
+        assert!(
+            matches!(&ui.widget(keyboard).kind, Kind::LabelledButton { text, .. } if text == "Keyboard, connected")
+        );
+
+        // The watch is paired and a new device is nearby: each at the end of its list.
+        let mut paired = swapped;
+        paired.insert(0, device("Watch", true));
+        publish(&page, paired, &["Amplifier", "Speaker"]);
+        assert_eq!(page.turn(&mut ui), Turn::Rebuild);
+        let mut ui = Ui::new("t", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, &mut Look::plain());
+        assert_eq!(
+            order(&page),
+            ["Headphones", "Keyboard", "Watch", "Speaker", "Amplifier"]
+        );
+
+        page.dropped();
+        let mut ui = Ui::new("t", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, &mut Look::plain());
+        assert_eq!(
+            order(&page),
+            ["Watch", "Keyboard", "Headphones", "Amplifier", "Speaker"]
+        );
     }
 
     #[test]
