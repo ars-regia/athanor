@@ -265,6 +265,8 @@ struct Out {
     keyboard: bool,
     /// The pointer is on the surface; it says so only at its enter, so a new `Hide` is told.
     pointer: bool,
+    /// The output changed under a press: `refresh` draws the surface again after it.
+    redraw: bool,
 }
 
 impl Out {
@@ -495,6 +497,7 @@ impl Dock {
         out.island = island;
         out.acts = acts;
         out.row = row;
+        out.redraw = false;
         // The overlap object, and with it the state, outlives a rebuild: the compositor sends
         // an answer only when it changes. Starting in auto-hide and switching to it both make
         // a new one here (ST6).
@@ -537,9 +540,10 @@ impl Dock {
         let changed: Vec<SurfaceId> = self
             .outs
             .iter_mut()
-            .filter(|(_, out)| out.placement.is_some())
+            .filter(|(_, out)| out.redraw || out.placement.is_some())
             .filter_map(|(id, out)| {
-                let drawn = row::redraws(out.row.states(), &states)
+                let drawn = out.redraw
+                    || row::redraws(out.row.states(), &states)
                     || (out.row.states() != states.as_slice()
                         && !out.row.relabel(&states, shell.ui_unseen_mut(*id)));
                 drawn.then_some(*id)
@@ -890,6 +894,12 @@ impl Application for Dock {
                 return;
             }
             out.placement = placement;
+            // A redraw now would move the icons under the press (see `turn`).
+            if shell.ui(surface).is_some_and(Ui::press_under_way) {
+                out.redraw = true;
+                self.stale = true;
+                return;
+            }
         } else {
             self.outs.insert(
                 surface,
@@ -902,6 +912,7 @@ impl Application for Dock {
                     hide: None,
                     keyboard: false,
                     pointer: false,
+                    redraw: false,
                 },
             );
         }
