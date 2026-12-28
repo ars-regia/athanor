@@ -65,23 +65,43 @@ pub fn is_rtl() -> bool {
 mod tests {
     #[test]
     fn the_toolkits_controls_are_named_in_italian() {
+        // Every field, so that a name Sal adds does not compile until it is listed here.
+        let athanor_sal::ControlNames {
+            minimize,
+            minimize_description,
+            close,
+            close_description,
+            cut,
+            copy,
+            paste,
+            delete,
+            select_all,
+        } = super::control_names();
         let po = include_str!("../po/it.po");
-        for name in [
-            "Minimize",
-            "Minimize the window",
-            "Close",
-            "Close the window",
-            "Cut",
-            "Copy",
-            "Paste",
-            "Delete",
-            "Select All",
+        // With no catalog loaded each name is its msgid.
+        for (name, msgid) in [
+            (minimize, "Minimize"),
+            (minimize_description, "Minimize the window"),
+            (close, "Close"),
+            (close_description, "Close the window"),
+            (cut, "Cut"),
+            (copy, "Copy"),
+            (paste, "Paste"),
+            (delete, "Delete"),
+            (select_all, "Select All"),
         ] {
-            let entry = format!("msgid \"{name}\"\nmsgstr \"");
-            let text = po.split_once(&entry).map(|(_, rest)| rest.lines().next());
+            assert_eq!(name, msgid);
+            let line = format!("msgid \"{msgid}\"");
+            let entry = po
+                .split("\n\n")
+                .find(|entry| entry.lines().any(|at| at == line));
             assert!(
-                text.flatten().is_some_and(|line| line.len() > 1),
-                "no Italian for {name:?}"
+                entry.is_some_and(|entry| {
+                    let fuzzy = |at: &str| at.starts_with("#,") && at.contains("fuzzy");
+                    let text = |at: &str| at.starts_with("msgstr \"") && at != "msgstr \"\"";
+                    entry.lines().any(text) && !entry.lines().any(fuzzy)
+                }),
+                "no Italian for {msgid:?}"
             );
         }
     }
