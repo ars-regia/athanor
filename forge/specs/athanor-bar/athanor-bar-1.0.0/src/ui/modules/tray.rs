@@ -1005,9 +1005,12 @@ impl Module for Tray {
         let focus = old.focus();
         // Two entries that lose their words at once are no renaming: an application that gives
         // ids by position shows other entries in their place. A line that takes no click may
-        // change with the renamed entry, as a player's state does.
+        // change with the renamed entry, as a player's state does, and so may the entries of a
+        // closed submenu, as its songs.
         let gone = |was: &&Drawn| {
-            old.is_sensitive(was.widget) && !rows.now.iter().any(|now| now.label == was.label)
+            old.is_visible(was.widget)
+                && old.is_sensitive(was.widget)
+                && !rows.now.iter().any(|now| now.label == was.label)
         };
         if rows.before.iter().filter(gone).count() > 1 {
             // Nor is it a removal, after which the focus goes to the next entry.
@@ -1380,6 +1383,17 @@ mod tests {
             ui.set_focus(Some(rows[0]));
             let (stopped, rows) = draw(Some(&mut ui), &[item(1, "Play"), state("Paused")]);
             assert_eq!(stopped.focus(), Some(rows[0]));
+
+            // So does an entry of a closed submenu, which the person does not see.
+            let queue = |song: &str| Row {
+                submenu: true,
+                children: vec![Entry::Item(item(4, song))],
+                ..item(3, "Queue")
+            };
+            let (mut ui, rows) = draw(None, &[item(1, "Pause"), queue("First song")]);
+            ui.set_focus(Some(rows[0]));
+            let (next, rows) = draw(Some(&mut ui), &[item(1, "Play"), queue("Second song")]);
+            assert_eq!(next.focus(), Some(rows[0]), "a closed submenu's song");
 
             let list = |label: &str| Row {
                 submenu: true,
