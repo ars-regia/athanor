@@ -228,7 +228,8 @@ fn menu(cx: &Cx, state: &State) -> (Ui, Widgets) {
         }
     }
     for (radio, filter) in &filters {
-        ui.set_key(*radio, filter_label(*filter));
+        // By the filter itself: its words change with the language.
+        ui.set_key(*radio, format!("{filter:?}"));
     }
     let widgets = Widgets {
         high_contrast,
@@ -406,7 +407,12 @@ impl Module for AccessModule {
                 );
                 if let Err(err) = sent {
                     tracing::error!(error = ?err, "cannot change the screen filter");
-                    return self.unmet(&tr("Colour filter"), &err);
+                    let control = if Some(widget) == widgets.inverted {
+                        tr("Invert colours")
+                    } else {
+                        tr("Colour filter")
+                    };
+                    return self.unmet(&control, &err);
                 }
             }
         }
@@ -580,6 +586,59 @@ mod tests {
             failed: None,
             unread: false,
         }
+    }
+
+    /// The shipped filter keys on a backend that takes no write.
+    fn unwritable_filter_keys() -> gio::Settings {
+        let dir = std::env::temp_dir().join(format!("athanor-bar-a11y-row-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("the schema directory");
+        std::fs::write(
+            dir.join("org.athanor.desktop.a11y.gschema.xml"),
+            include_str!(
+                "../../../../../athanor-system-config/SOURCES/usr/share/glib-2.0/schemas/org.athanor.desktop.a11y.gschema.xml"
+            ),
+        )
+        .expect("the schema");
+        let status = std::process::Command::new("glib-compile-schemas")
+            .arg(&dir)
+            .status()
+            .expect("glib-compile-schemas");
+        assert!(status.success(), "glib-compile-schemas: {status}");
+        let source = gio::SettingsSchemaSource::from_directory(&dir, None, false).expect("source");
+        let backend = gio::null_settings_backend_new();
+        a11y_filter::settings(Some(&source), Some(&backend)).expect("the keys")
+    }
+
+    #[test]
+    fn a_failure_of_invert_colours_names_it() {
+        let mut icons = Icons::new("Adwaita", Theme::default().text);
+        let theme = Theme::default();
+        let mut cx = Cx {
+            icons: &mut icons,
+            theme: &theme,
+            secondary: theme.text,
+            rtl: false,
+            top: true,
+            scale: 1,
+            connector: None,
+        };
+        let state = State {
+            reader: None,
+            compositor: Some(Accessibility::default()),
+            offer: None,
+            failed: None,
+        };
+        let (mut ui, widgets) = menu(&cx, &state);
+        let inverted = widgets.inverted.expect("the switch");
+        let mut module = access();
+        module.filter_keys = Some(unwritable_filter_keys());
+        module.open = Some(widgets);
+        ui.set_active(inverted, true);
+        module.event(&mut cx, &mut ui, Event::Toggled(inverted));
+        assert_eq!(
+            module.failed.as_deref(),
+            Some("“Invert colours” changed, but the setting was not saved.")
+        );
     }
 
     #[test]
