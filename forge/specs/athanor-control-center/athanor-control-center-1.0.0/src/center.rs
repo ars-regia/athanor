@@ -166,7 +166,11 @@ impl Center {
         if let Some(shown) = &mut self.shown {
             shown.scale = scale;
         }
-        let ui = self.view(scale);
+        let mut ui = self.view(scale);
+        // What no assistive technology heard yet, as the panel's name while it opens.
+        if let Some((text, priority)) = shell.ui(surface).and_then(Ui::announcement) {
+            ui.announce(text, priority);
+        }
         shell.replace_ui(surface, ui);
     }
 
@@ -283,7 +287,11 @@ impl Application for Center {
         let Some((surface, scale)) = self.shown.as_ref().map(|s| (s.surface, s.scale)) else {
             return;
         };
-        if scale != largest_scale(shell) {
+        // The height the compositor configured, what the bar and the dock leave of the output;
+        // 0 before.
+        let height = shell.ui(surface).map_or(0.0, |ui| ui.min_height);
+        let resized = height > 0.0 && self.panel.set_height(height);
+        if resized || scale != largest_scale(shell) {
             self.rebuild(shell, surface);
         }
         let Some(ui) = shell.ui_mut(surface) else {
@@ -413,42 +421,48 @@ mod tests {
         assert_eq!(theme.font_size, appearance.font_size, "the user's text");
     }
 
-    /// With "Large text" at its largest (1.5, 22 px) the panel and every page fit a 720-high
-    /// screen, which a 1080-high output at scale 1.5 is, and nothing reaches past the panel.
+    /// With the text as it ships and with "Large text" at its largest (1.5, 22 px), the panel and
+    /// every page fit a 720-high screen, which a 1080-high output at scale 1.5 is, between the
+    /// bar and the dock, with the note of a failure shown; and nothing reaches past the panel.
     #[test]
     fn large_text_fits_the_panel_and_every_page() {
         use crate::panel::tests;
 
-        let large = Appearance {
-            font_size: 22.0,
+        let sized = |font_size| Appearance {
+            font_size,
             ..Appearance::default()
         };
-        assert_eq!(theme(&large).font_size, 22.0);
+        let sizes = [Appearance::default(), sized(22.0)];
+        assert_eq!(theme(&sizes[1]).font_size, 22.0);
         // Set to measure in another language; unset, the panel speaks English.
         if std::env::var_os(athanor_i18n::OVERRIDE_VARIABLE).is_some() {
             crate::i18n::init();
         }
         tests::on_context(|context| {
             let (rig, mut panel) = tests::full(context);
-            let mut icons = Icons::new(theme(&large).text);
+            assert!(panel.set_height(592.0), "a low screen");
+            let mut icons = Icons::new(theme(&sizes[0]).text);
             let mut failures = Vec::new();
             let views = || std::iter::once(None).chain(Page::ALL.map(Some));
-            for (page, crowded) in views()
-                .map(|page| (page, false))
-                .chain(views().map(|page| (page, true)))
-            {
+            let each = |crowded| {
+                views().flat_map(move |page| sizes.map(|appearance| (page, appearance, crowded)))
+            };
+            for (page, appearance, crowded) in each(false).chain(each(true)) {
                 if crowded {
                     tests::crowd(&rig, context);
                 }
                 panel.show(page);
-                compose(&mut panel, &mut icons, &large, PanelEdge::Top);
+                compose(&mut panel, &mut icons, &appearance, PanelEdge::Top);
                 // A page's models answer once it has asked for them.
                 tests::settle(context);
-                let mut ui = compose(&mut panel, &mut icons, &large, PanelEdge::Top);
+                let mut ui = compose(&mut panel, &mut icons, &appearance, PanelEdge::Top);
+                let (_, quiet) = ui.layout();
+                tests::show_failure(&mut ui);
                 let (width, height) = ui.layout();
-                eprintln!("{page:?}: {width} by {height}");
-                if width > 1280.0 || height > 720.0 {
-                    failures.push(format!("{page:?}: {width} by {height}"));
+                let size = appearance.font_size;
+                eprintln!("{page:?} at {size}: {width} by {height}, {quiet} without the note");
+                if width > 1280.0 || height > 592.0 {
+                    failures.push(format!("{page:?} at {size}: {width} by {height}"));
                 }
                 let island = ui.widget(ui.widget(Ui::ROOT).children[0]).rect;
                 for id in tests::shown(&ui).into_iter().skip(1) {
@@ -478,6 +492,70 @@ mod tests {
                 }
             }
             assert!(failures.is_empty(), "{failures:#?}");
+        });
+    }
+
+    /// Where "Large text" leaves no room for all of the panel, the keyboard brings each control
+    /// into view, and the wheel over a slider scrolls and leaves its value. Where there is room
+    /// the panel has no scroll, and a page grows as high as ever.
+    #[test]
+    fn a_panel_too_high_for_its_screen_scrolls_to_every_control() {
+        use crate::panel::tests;
+
+        let large = Appearance {
+            font_size: 22.0,
+            ..Appearance::default()
+        };
+        let most = |ui: &Ui| {
+            tests::shown(ui)
+                .into_iter()
+                .find_map(|id| match ui.widget(id).kind {
+                    Kind::Scroll { height, .. } => Some((id, height)),
+                    _ => None,
+                })
+        };
+        tests::on_context(|context| {
+            let (_rig, mut panel) = tests::full(context);
+            let mut icons = Icons::new(theme(&large).text);
+            for (height, appearance) in [(952.0, large), (592.0, Appearance::default())] {
+                panel.set_height(height);
+                let ui = compose(&mut panel, &mut icons, &appearance, PanelEdge::Top);
+                assert_eq!(most(&ui), None, "{height} high");
+            }
+            panel.set_height(952.0);
+            panel.show(Some(Page::Network));
+            let ui = compose(&mut panel, &mut icons, &large, PanelEdge::Top);
+            assert_eq!(most(&ui).map(|page| page.1), Some(560.0));
+
+            panel.show(None);
+            panel.set_height(592.0);
+            let mut ui = compose(&mut panel, &mut icons, &large, PanelEdge::Top);
+            tests::show_failure(&mut ui);
+            ui.layout();
+            let view = ui.widget(most(&ui).expect("the panel scrolls").0).rect;
+            let controls = tests::shown(&ui).into_iter();
+            let controls = controls.filter(|&id| ui.widget(id).is_focusable());
+            let mut left: Vec<_> = controls.collect();
+            let slider = left.iter().copied().find(|&id| ui.value(id).is_some());
+            let slider = slider.expect("a slider");
+            let (at, value) = (ui.widget(slider).rect, ui.value(slider));
+            assert!(ui.pointer_axis(at.x + at.w / 2.0, at.y + at.h / 2.0, 20.0));
+            let moved = at.y - ui.widget(slider).rect.y;
+            assert!((moved - 20.0).abs() < 0.5, "{moved} px");
+            assert_eq!(ui.value(slider), value, "the wheel moves the view alone");
+            for _ in 0..=left.len() {
+                ui.key(athanor_sal::Key::Tab);
+                let focus = ui.focus().expect("a control has the focus");
+                let rect = ui.widget(focus).rect;
+                assert!(
+                    rect.y >= view.y && rect.y + rect.h <= view.y + view.h + 0.5,
+                    "{:?} is out of view",
+                    tests::text(&ui, focus)
+                );
+                left.retain(|&id| id != focus);
+            }
+            let missed: Vec<_> = left.iter().map(|&id| tests::text(&ui, id)).collect();
+            assert!(missed.is_empty(), "Tab never reached {missed:?}");
         });
     }
 

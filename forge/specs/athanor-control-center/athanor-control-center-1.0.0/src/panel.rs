@@ -10,7 +10,7 @@ use std::rc::Rc;
 use athanor_control_center::tiles::{present, Present, Snapshot};
 use athanor_control_center::Page;
 use athanor_controls::sal::audio::{self, MediaIcons};
-use athanor_controls::sal::widgets::{Failure, Look};
+use athanor_controls::sal::widgets::{column, Failure, Look};
 use athanor_controls::sal::{battery, bluetooth, network, Turn};
 use athanor_controls::{bridge, Services};
 use athanor_sal::{Event, Kind, Rgba, TextStyle, Ui, WidgetId};
@@ -19,6 +19,7 @@ use athanor_services::battery::{self as battery_model, BatteryCommand, BatterySt
 use athanor_services::bluetooth::{BluetoothCommand, BluetoothState};
 use athanor_services::media::MediaState;
 use athanor_services::network::{Link, NetworkCommand, NetworkState};
+use athanor_style::appearance::Appearance;
 use athanor_style::sal;
 
 use crate::airplane::Rfkill;
@@ -29,9 +30,18 @@ use crate::night_light;
 
 /// The width of the panel, as GTK's `width-request` on it (CC4).
 pub const WIDTH: f32 = 360.0;
-/// The most a page grows to before it scrolls: under its header and beside the bar it fits a
-/// 720-high screen with "Large text" at its largest.
+/// The most a page grows to before it scrolls.
 const PAGE_HEIGHT: f32 = 560.0;
+/// What the surface holds beside the panel's controls: the island's margins and padding, 40, and
+/// the note of a failure, 33 with "Large text" at its largest.
+const BESIDE_PANEL: f32 = 73.0;
+/// What it holds beside a page: the same, and the page's header with the room under it, 44.
+const BESIDE_PAGE: f32 = BESIDE_PANEL + 44.0;
+/// The height from which no view needs less than it takes, whatever the size of the text.
+const ENOUGH: f32 = PAGE_HEIGHT + BESIDE_PAGE;
+/// The least height the panel fits with the text as it ships, 518 beside [`BESIDE_PANEL`]: a
+/// 720-high screen has 592 between the bar and the dock.
+const PANEL_FITS: f32 = 592.0;
 /// How far the focus ring reaches past a control: the scroll of a page cuts what is past it.
 const RING: f32 = 3.0;
 
@@ -165,6 +175,8 @@ pub struct Panel {
     media: Media,
     pages: Pages,
     back: Option<WidgetId>,
+    /// The height of the surface, up to [`ENOUGH`]: the last one's until the next is configured.
+    height: f32,
 }
 
 fn on_off(on: bool) -> String {
@@ -243,6 +255,14 @@ fn look(icons: &mut Icons, secondary: Rgba) -> Look<'_> {
     }
 }
 
+/// A scroll under `parent`, as high as what it holds up to `most`, with room for the focus ring:
+/// where to add what it holds.
+fn scroll(ui: &mut Ui, parent: WidgetId, most: f32) -> WidgetId {
+    let view = ui.scroll(parent, most);
+    ui.set_natural_height(view, true);
+    ui.inline(view, [RING; 2])
+}
+
 /// Sends `command` to its model: whether the model takes it.
 fn send<T>(tx: Option<&tokio::sync::mpsc::UnboundedSender<T>>, command: T) -> bool {
     let taken = tx.is_some_and(|tx| tx.send(command).is_ok());
@@ -304,7 +324,14 @@ impl Panel {
             media: Media::default(),
             pages: Pages::default(),
             back: None,
+            height: ENOUGH,
         }
+    }
+
+    /// The surface is `height` high: whether the view must be built again for it.
+    pub fn set_height(&mut self, height: f32) -> bool {
+        let height = height.min(ENOUGH);
+        std::mem::replace(&mut self.height, height) != height
     }
 
     /// Whether the view is already the one asked for: the page `page` names, else the panel.
@@ -386,6 +413,16 @@ impl Panel {
     fn build_panel(&mut self, ui: &mut Ui, parent: WidgetId, icons: &mut Icons, secondary: Rgba) {
         let here = self.present();
         self.built = self.shown_tiles(&here);
+        let large = ui.theme.font_size > Appearance::default().font_size;
+        let fits = if large { ENOUGH } else { PANEL_FITS };
+        let parent = if self.height < fits {
+            let view = scroll(ui, parent, self.height - BESIDE_PANEL);
+            let controls = column(ui, view);
+            ui.set_spacing(controls, Some(ui.theme.gap));
+            controls
+        } else {
+            parent
+        };
         // Two equal columns, in order, over the tiles shown: a tile that is not built leaves no
         // hole, and the keyboard meets the tiles in the order they are drawn.
         let grid = ui.add(parent, Kind::Column);
@@ -550,9 +587,7 @@ impl Panel {
             ui.add(parent, Kind::Label(note));
             return;
         };
-        let parent = ui.scroll(parent, PAGE_HEIGHT);
-        ui.set_natural_height(parent, true);
-        let parent = ui.inline(parent, [RING; 2]);
+        let parent = scroll(ui, parent, self.height - BESIDE_PAGE);
         let pages = &mut self.pages;
         match page {
             Page::Network => {

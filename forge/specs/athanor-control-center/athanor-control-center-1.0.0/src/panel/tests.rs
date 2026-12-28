@@ -122,6 +122,19 @@ pub(crate) fn text(ui: &Ui, id: WidgetId) -> Option<&str> {
     }
 }
 
+/// Shows the view's note that an action did not complete, as a failure does.
+pub(crate) fn show_failure(ui: &mut Ui) {
+    let said = tr("The action did not complete.");
+    let mut stack = vec![Ui::ROOT];
+    while let Some(id) = stack.pop() {
+        if text(ui, id) == Some(&said) {
+            return ui.set_visible(id, true);
+        }
+        stack.extend(&ui.widget(id).children);
+    }
+    panic!("the view has no note of a failure");
+}
+
 fn says(ui: &Ui, wanted: &str) -> bool {
     shown(ui).into_iter().any(|id| text(ui, id) == Some(wanted))
 }
