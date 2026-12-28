@@ -144,8 +144,8 @@ class StartTest(unittest.TestCase):
                 self.assertEqual(failures, wanted)
 
     def dock_failures(self, pictures, ends_within_the_second=False):
-        """What fails when the screen is `pictures`, a letter each: two for the dock that is
-        drawn, then three for each of the two that are not."""
+        """What fails when the screen is `pictures`, a letter each: three for each dock, the
+        first of which is drawn."""
         failures = []
         with (
             mock.patch.object(start_e2e, "dock_start") as started,
@@ -174,18 +174,22 @@ class StartTest(unittest.TestCase):
         ]
         for pictures, wanted in (("aaa", []), ("aab", drew), ("aba", drew)):
             with self.subTest(pictures):
-                self.assertEqual(self.dock_failures("ab" + pictures * 2), wanted)
+                self.assertEqual(self.dock_failures("abb" + pictures * 2), wanted)
 
-    def test_a_dock_that_is_not_on_the_screen_fails(self):
-        self.assertEqual(
-            self.dock_failures("aa" + "aaa" * 2),
-            ["dock, float preset, dock visible: it is on the screen"],
-        )
+    def test_a_dock_that_is_not_on_the_screen_or_leaves_it_fails(self):
+        for pictures in ("aaa", "aba"):
+            with self.subTest(pictures):
+                self.assertEqual(
+                    self.dock_failures(pictures + "aaa" * 2),
+                    ["dock, float preset, dock visible: it stays on the screen"],
+                )
 
     def test_a_dock_that_ends_a_moment_after_it_is_ready_fails(self):
         self.assertEqual(
-            self.dock_failures("ab" + "aaa" * 2, ends_within_the_second=True),
+            self.dock_failures("abb" + "aaa" * 2, ends_within_the_second=True),
             [
+                "dock, float preset, dock visible: it asked for the probe of its permission and"
+                " still runs",
                 "dock, float preset, dock none: it asked for the probe of its permission and"
                 " still runs",
                 "dock, bar preset, dock by the preset: it asked for the probe of its permission"
