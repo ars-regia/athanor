@@ -395,6 +395,9 @@ impl Streams {
                 .is_some_and(|index| !streams.iter().any(|stream| stream.index == index))
             {
                 row.index = None;
+                // A stream that comes back with this number may take another row: two widgets
+                // with one key would both lose the focus.
+                ui.set_key(row.row, ("left", row.row));
             }
         }
         for row in &self.rows {
@@ -1578,12 +1581,16 @@ mod tests {
     }
 
     /// A row hidden when its stream left is another stream's afterwards: the page built again
-    /// finds what the person began on it as that one's.
+    /// finds what the person began on it as that one's, also when the row that stream had before
+    /// is still there, hidden.
     #[test]
     fn a_row_taken_by_another_stream_is_no_longer_the_first_ones() {
         let (mut page, mut received) = page();
         let mut state = AudioState {
-            streams: vec![stream(7, "Browser", 60.0, false)],
+            streams: vec![
+                stream(7, "Browser", 60.0, false),
+                stream(9, "Browser", 30.0, false),
+            ],
             ..speakers_and_headset()
         };
         publish(&page, state.clone());
