@@ -166,7 +166,8 @@ async fn settle(
         }
         None
     };
-    let answer = tokio::time::timeout_at((job.connected + limits.check).into(), answer).await;
+    let left = limits.check.saturating_sub(job.connected.elapsed());
+    let answer = tokio::time::timeout(left, answer).await;
     let admitted = match answer {
         Ok(Some(admitted)) => admitted,
         Ok(None) => {
