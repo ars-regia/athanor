@@ -860,7 +860,16 @@ impl Osd {
         if let Some(ui) = shell.ui_mut(id) {
             *ui = hidden(&self.appearance);
         }
+        // A fade still under way would go on over what the surface shows next.
+        let still = Motion {
+            from: Pose::REST,
+            to: Pose::REST,
+            duration: Duration::ZERO,
+            curve: Curve(sal::motion::CURVE),
+            reduced: Duration::ZERO,
+        };
         for result in [
+            shell.animate(id, still),
             shell.set_layer(id, &options(false)),
             shell.set_accessible(id, false),
         ] {
@@ -1693,6 +1702,29 @@ mod tests {
         let glib = athanor_sulphur_client::glib_loop::GlibSource::new().expect("GLib's loop");
         athanor_sal::driver::run_with(Scene { osd, step, until }, glib).expect("a compositor");
         ticks.remove();
+    }
+
+    #[test]
+    #[ignore = "needs a compositor: run it with forge/test/shell/with-display.sh"]
+    fn a_dialog_over_a_fading_overlay_stays_opaque() {
+        let fade = Duration::from_millis(500);
+        let (mut at, mut step) = (Instant::now(), 0);
+        play(move |osd, shell, id| {
+            match step {
+                0 => osd.show(shell, level(45.0, 100.0)),
+                1 if at.elapsed() > fade => {
+                    osd.leave(shell);
+                    osd.show_dialog(shell, &power_off(10, false), None);
+                }
+                2 if at.elapsed() > fade => {
+                    assert_eq!(shell.pose(id), Some(Pose::REST));
+                    return true;
+                }
+                _ => return false,
+            }
+            (at, step) = (Instant::now(), step + 1);
+            false
+        });
     }
 
     #[test]
