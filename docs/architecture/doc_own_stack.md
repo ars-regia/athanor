@@ -424,6 +424,14 @@ per workspace the automatic tiling the bar's toggle turns on and off, as cosmic-
 (OS2: the bar's toggle is shipped behaviour, F-bar-34). How the own compositor's tiling lays out
 windows is written in the plan that implements it, against cosmic-comp's as the reference, and any
 departure from it is an entry in the register. Any other model enters through the register (CO2).
+*Amended on 2026-12-29 (proposed, to be approved by the maintainer with the pull request that
+records it):* an `xdg_activation_v1` token lasts ten seconds. It ends earlier when a key other than
+a modifier, a button, a finger or a pen press goes to another client, when a token of another
+client moves the keyboard to that client, or when the user moves the focus: to another workspace,
+to the tile beside, to a layer surface, or by activating, minimising or restoring a window from the
+shell. A focus that moves on its own ends no token, nor does a client that raises the window that
+has the keyboard. The X11 applications, which reach the compositor through one connection (OS4),
+are one client here.
 
 **OS13. Key bindings.** The compositor binds by default the keys the approved documents name: Super
 for the launcher, except while sticky keys are on, when Super alone latches and shows nothing and
@@ -1339,6 +1347,12 @@ compositor and that the own compositor did not yet offer:
       and a popup's border follows the same rule from the popup's geometry, so a popup that covers
       its window's border carries its own. It is cut to the output alone, since a client can place
       a popup in a layer surface's zone, past the window area, where nothing need cover it.
+      *Amended on 2026-12-29 (proposed, to be approved by the maintainer with the pull request that
+      records it):* only a frame covers a border. What a confined window or popup paints past its
+      frame, within the margin left for a shadow, lies under the border of every window and popup
+      that stands below it, and shows only on an area that shows some of its frame; elsewhere the
+      surface is cut to its frame. When an output shows more than 32 windows and popups, each
+      confined one is drawn in its frame alone, which bounds the work a client can ask for.
     - **Together.** The outline stands outside the border, so a confined window with the focus
       shows the accent around the three lines and the agent's window shows the accent alone. The
       difference is one of shape, whatever the accent, and the two marks together are 3 px wider
@@ -1395,7 +1409,10 @@ compositor and that the own compositor did not yet offer:
       shows its own plate at its own corner. A client can draw text right beside a plate, so a
       plate's name is only what lies inside its rim; that residual is accepted, as no overlay
       without a frame the client cannot reach avoids it. A window too small for the plate's inset shows its
-      rim cut to what is visible. A window outside a security context shows none; a confined window whose context
+      rim cut to what is visible. *Amended on 2026-12-29
+      (proposed, to be approved by the maintainer with the pull request that records it):* the
+      corner is that of the part, shown by the output's window area, of the rectangle its border
+      surrounds. A window outside a security context shows none; a confined window whose context
       names nothing, an X11 window's included, shows the plate empty, as it does when the font
       cannot be read, so that no bordered window shows what the real prompt shows. The key's release, a switch to a text console or the
       session's lock ends it, and while the session is locked no plate is drawn, as no mark is. The text is drawn from one font file of the image, Adwaita Sans (VL6),
