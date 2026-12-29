@@ -277,13 +277,15 @@ impl Widgets {
             .map(|(_, filter)| (inverted, *filter))
     }
 
-    /// The compositor's state as the switches show it.
+    /// The compositor's state as the switches show it; no filter is chosen under one that has no
+    /// name here.
     fn state(&self, ui: &Ui) -> Option<Accessibility> {
-        let (inverted, filter) = self.screen_filter(ui)?;
+        let magnifier = ui.is_active(self.magnifier?);
+        let chosen = self.filters.iter().find(|(radio, _)| ui.is_active(*radio));
         Some(Accessibility {
-            magnifier: self.magnifier.is_some_and(|widget| ui.is_active(widget)),
-            inverted,
-            filter,
+            magnifier,
+            inverted: self.inverted.is_some_and(|widget| ui.is_active(widget)),
+            filter: chosen.map_or(ScreenFilter::Unknown, |(_, filter)| *filter),
             ..Accessibility::default()
         })
     }
@@ -304,6 +306,11 @@ impl AccessModule {
                 ))
             }
         }
+    }
+
+    /// What the menu drawn now shows: what was just asked for, else what the compositor `said`.
+    fn shown_once(&mut self, said: Option<Accessibility>) -> Option<Accessibility> {
+        self.asked.take().or(said)
     }
 
     fn not_changed(&mut self, name: &str) -> Reply {
@@ -358,13 +365,14 @@ impl Module for AccessModule {
     }
 
     fn open(&mut self, cx: &mut Cx) -> Option<Ui> {
+        let said = self
+            .client
+            .as_ref()
+            .and_then(|client| client.accessibility());
+        let compositor = self.shown_once(said);
         let state = State {
             reader: self.reader_key.as_ref(),
-            compositor: self.asked.take().or_else(|| {
-                self.client
-                    .as_ref()
-                    .and_then(|client| client.accessibility())
-            }),
+            compositor,
             offer: self.aids.offer(),
             failed: self.failed.clone(),
         };
@@ -477,6 +485,7 @@ impl Module for AccessModule {
     fn closed(&mut self) {
         self.open = None;
         self.failed = None;
+        self.asked = None;
     }
 
     fn heard(&mut self, event: &Compositor) -> Option<String> {
@@ -682,6 +691,56 @@ mod tests {
             let on = widgets.inverted.map(|widget| ui.is_active(widget));
             assert_eq!(on, Some(true), "with the bar at the top: {top}");
         }
+    }
+
+    /// What the person asked for goes before the compositor's old state, once; a refused change
+    /// and a menu closed keep nothing.
+    #[test]
+    fn the_state_asked_for_is_shown_once_and_never_after_a_refusal() {
+        let asked = Accessibility {
+            magnifier: true,
+            ..Accessibility::default()
+        };
+        let old = Some(Accessibility::default());
+        let mut module = access();
+        module.asked = Some(asked);
+        assert_eq!(module.shown_once(old), Some(asked));
+        assert_eq!(module.shown_once(old), old);
+        module.unmet("Magnifier", &Unmet::Refused(String::new()), Some(asked));
+        assert_eq!(module.shown_once(old), old, "refused");
+        module.asked = Some(asked);
+        module.closed();
+        assert_eq!(module.shown_once(old), old, "closed");
+    }
+
+    /// A filter that this crate cannot name leaves every choice empty: the switches beside it
+    /// still say what they show.
+    #[test]
+    fn the_switches_are_read_under_a_filter_without_a_name() {
+        let mut icons = Icons::new("Adwaita", Theme::default().text);
+        let theme = Theme::default();
+        let cx = Cx {
+            icons: &mut icons,
+            theme: &theme,
+            secondary: theme.text,
+            rtl: false,
+            top: true,
+            scale: 1,
+            connector: None,
+        };
+        let shown = Accessibility {
+            magnifier: true,
+            filter: ScreenFilter::Unknown,
+            ..Accessibility::default()
+        };
+        let state = State {
+            reader: None,
+            compositor: Some(shown),
+            offer: None,
+            failed: None,
+        };
+        let (ui, widgets) = menu(&cx, &state);
+        assert_eq!(widgets.state(&ui), Some(shown));
     }
 
     /// A change the menu could not make is said on a line, which a screen reader reads.
