@@ -1,9 +1,12 @@
-//! How a client ties a surface to another: a popup placed by its positioner's numbers, and a
-//! popup's parent. Whatever the numbers and the links, the compositor answers.
+//! How a client ties a surface to another: a popup placed by its positioner's numbers, a popup's
+//! parent and an imported parent. Whatever the numbers and the links, the compositor answers.
 
 use super::devices::protocol_error;
 use super::*;
 use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
+use wayland_protocols::xdg::foreign::zv2::client::{
+    zxdg_exporter_v2, zxdg_imported_v2, zxdg_importer_v2,
+};
 use xdg_positioner::{Anchor, ConstraintAdjustment, Gravity, XdgPositioner};
 
 /// How long the compositor may take over one test's requests: a request it never finishes fails
@@ -392,6 +395,31 @@ fn a_layer_surfaces_popup_and_its_submenu_are_shown() {
             local.frames(&mut run, 3);
             assert_eq!(popups_on(&root), 2, "margin {margin}");
         }
+        run.stop();
+    });
+}
+
+/// A window that imports itself is not its own parent.
+#[test]
+fn a_window_is_not_its_own_imported_parent() {
+    answered(|| {
+        let mut run = Running::start(None);
+        let mut local = Local::connect(&mut run, None);
+        let window = local.another(&mut run, "window");
+        let qh = local.queue.handle();
+        let exporter: zxdg_exporter_v2::ZxdgExporterV2 = local.bind(1);
+        let _exported = exporter.export_toplevel(&window.surface, &qh, ());
+        local.pump(&mut run, "a handle", |client, _| {
+            client.devices.handle.is_some()
+        });
+        let handle = local.client.devices.handle.clone().expect("a handle");
+        let importer: zxdg_importer_v2::ZxdgImporterV2 = local.bind(1);
+        let imported = importer.import_toplevel(handle, &qh, ());
+        imported.set_parent_of(&window.surface);
+        let error = protocol_error(&mut run, &mut local);
+        assert_eq!(error.object_interface, "zxdg_imported_v2");
+        assert_eq!(error.code, zxdg_imported_v2::Error::InvalidSurface as u32);
+        Local::connect(&mut run, None).roundtrip(&mut run);
         run.stop();
     });
 }
