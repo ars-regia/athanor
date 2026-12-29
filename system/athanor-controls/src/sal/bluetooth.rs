@@ -535,14 +535,26 @@ impl Page {
 
     /// Shows what changed since the last call: a new state or request, a device's new label,
     /// connection or icon in its row, and a failure as the note under the page. A device that
-    /// came or went asks for the page to be built again.
+    /// came or went, or one with the focus as Bluetooth is turned off, asks for the page to be
+    /// built again.
     pub fn turn(&mut self, ui: &mut Ui) -> Turn {
         let now = (self.service.states.get(), self.service.failures.get());
         if now == self.seen {
             return Turn::Unchanged;
         }
         let (devices, paired) = self.devices();
+        let off = self
+            .service
+            .state
+            .borrow()
+            .as_ref()
+            .is_some_and(|state| !state.powered);
         let rebuild = self.ids.as_mut().is_some_and(|ids| {
+            // Hidden in place, the row with the focus would give it to the switch, which a key
+            // meant for the device would turn on again.
+            if off && ids.rows.iter().any(|(id, _)| ui.focus() == Some(*id)) {
+                return true;
+            }
             let rows = ids.rows.iter().map(|(_, d)| &d.path);
             if ids.paired_rows != paired || !rows.eq(devices.iter().map(|d| &d.path)) {
                 return true;
@@ -851,6 +863,37 @@ mod tests {
         ])));
         page.service.changed();
         assert_eq!(page.turn(&mut ui), Turn::Rebuild);
+    }
+
+    /// A key meant for a device as Bluetooth is turned off elsewhere does not turn it on again.
+    #[test]
+    fn a_device_hidden_with_the_focus_gives_it_to_no_other_control() {
+        let (mut page, _received) = page(state(vec![device("Headphones", true)]));
+        let mut ui = Ui::new("t", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, &mut Look::plain());
+        ui.set_focus(Some(ids(&page).rows[0].0));
+        let mut off = state(vec![device("Headphones", false)]);
+        off.powered = false;
+        page.service.state.replace(Some(off));
+        page.service.changed();
+        assert_eq!(page.turn(&mut ui), Turn::Rebuild);
+        let mut again = Ui::new("t", Theme::default(), false);
+        let back = again.add(Ui::ROOT, Kind::Button("Back".to_owned()));
+        page.build(&mut again, Ui::ROOT, &mut Look::plain());
+        again.set_focus(Some(back));
+        again.carry(&ui);
+        assert_eq!(again.focus(), None);
+        // The person on the switch keeps the focus there, in place, both ways.
+        let power = ids(&page).power;
+        again.set_focus(Some(power));
+        for powered in [true, false] {
+            let mut now = state(vec![device("Headphones", false)]);
+            now.powered = powered;
+            page.service.state.replace(Some(now));
+            page.service.changed();
+            assert_eq!(page.turn(&mut again), Turn::Updated);
+            assert_eq!(again.focus(), Some(power));
+        }
     }
 
     /// A device that connects, takes a new label or shows another icon keeps its row, which
