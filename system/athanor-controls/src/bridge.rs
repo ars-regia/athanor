@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use athanor_bus_api::osd1;
 use athanor_services::agents::{self, Request, Units};
 use athanor_services::audio::ClientIdentity;
 use athanor_services::{Bus, Buses};
@@ -17,6 +18,9 @@ use crate::Services;
 
 /// How long `PairDevice` waits for athanor-sessiond to take the request.
 const PAIR_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long `SetAirplane` waits for athanor-osd: past its own deadline, whose error says more.
+const AIRPLANE_TIMEOUT: Duration =
+    athanor_services::airplane::DEADLINE.saturating_add(Duration::from_secs(5));
 /// The pairing prompts handed to the main context at most while it is behind.
 const PROMPTS: usize = 4;
 
@@ -91,6 +95,41 @@ pub(crate) fn pair_device(device: String) -> Option<oneshot::Receiver<Result<(),
     Some(rx)
 }
 
+/// Asks athanor-osd for airplane mode (`os.athanor.Osd1.SetAirplane`, doc_osd.md OD4), for the
+/// bar's switch. The receiver gets why it was not set, once the radios have answered; `None`
+/// without the models' runtime.
+pub(crate) fn set_airplane(on: bool) -> Option<oneshot::Receiver<Result<(), String>>> {
+    let (handle, buses) = runtime()?;
+    let (tx, rx) = oneshot::channel();
+    handle.spawn(async move {
+        // The page that asked may have gone: then no one waits for the answer.
+        tx.send(airplane(&buses, on).await).ok();
+    });
+    Some(rx)
+}
+
+async fn airplane(buses: &Buses, on: bool) -> Result<(), String> {
+    let body = (on,);
+    let call = async {
+        let connection = buses.connection(Bus::Session).await?;
+        connection
+            .call_method(
+                Some(osd1::NAME),
+                osd1::PATH,
+                Some(osd1::INTERFACE),
+                "SetAirplane",
+                &body,
+            )
+            .await
+    };
+    match tokio::time::timeout(AIRPLANE_TIMEOUT, call).await {
+        Ok(answer) => answer
+            .map(|_| ())
+            .map_err(|err: zbus::Error| err.to_string()),
+        Err(_) => Err("athanor-osd did not answer in time".to_owned()),
+    }
+}
+
 /// The pairing prompts athanor-sessiond asks of this process, which serves
 /// `os.athanor.PairingPrompt1` on the models' session connection and admits the owner of
 /// `os.athanor.Agents1` as athanor-sessiond.service before it draws anything (SD24). Started
@@ -146,4 +185,51 @@ pub(crate) fn drain<T: 'static>(mut rx: mpsc::Receiver<T>, handle: impl Fn(T) + 
             handle(item);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::net::UnixStream;
+
+    use zbus::connection::Builder;
+
+    use super::*;
+
+    /// athanor-osd, whose Bluetooth does not go off.
+    struct Osd(mpsc::UnboundedSender<bool>);
+
+    #[zbus::interface(name = "os.athanor.Osd1")]
+    impl Osd {
+        fn set_airplane(&self, on: bool) -> zbus::fdo::Result<()> {
+            self.0.send(on).expect("the test reads it");
+            if on {
+                return Err(zbus::fdo::Error::Failed("Bluetooth stayed on".into()));
+            }
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn the_switch_asks_athanor_osd_and_hears_its_answer() {
+        let (ours, theirs) = UnixStream::pair().expect("a pair of sockets");
+        let (asked, mut was_asked) = mpsc::unbounded_channel();
+        let osd = Builder::unix_stream(theirs)
+            .server(zbus::Guid::generate())
+            .p2p()
+            .serve_at(osd1::PATH, Osd(asked))
+            .build();
+        let bar = Builder::unix_stream(ours).p2p().build();
+        let (osd, bar) = tokio::join!(osd, bar);
+        let osd = osd.expect("athanor-osd");
+        let buses = Buses::with(bar.expect("the bar"));
+
+        let refused = airplane(&buses, true).await.expect_err("a radio refused");
+        assert!(refused.contains("Bluetooth stayed on"), "{refused}");
+        assert_eq!(airplane(&buses, false).await, Ok(()));
+        assert_eq!(was_asked.try_recv(), Ok(true));
+        assert_eq!(was_asked.try_recv(), Ok(false));
+
+        osd.close().await.expect("athanor-osd stops");
+        assert!(airplane(&buses, true).await.is_err(), "no athanor-osd");
+    }
 }

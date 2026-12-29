@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use athanor_sal::{Event, Image, Kind, Ui, WidgetId};
 use athanor_services::network::{self, Link, Network, NetworkCommand, NetworkState, Security, Vpn};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use super::widgets::{column, heading, icon_image, icon_images, switch_row, Failure, Look};
 use super::Turn;
@@ -80,6 +80,29 @@ impl Service {
 
     fn failed(&self) {
         self.failures.set(self.failures.get() + 1);
+    }
+
+    /// What athanor-osd answers of airplane mode: a refusal, or no answer, is a failure the
+    /// page shows, and the switch goes back to the state.
+    fn heard(self: &Rc<Self>, taken: Option<oneshot::Receiver<Result<(), String>>>) {
+        let Some(taken) = taken else {
+            self.failed();
+            self.changed();
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let refused = match taken.await {
+                Ok(Ok(())) => return,
+                Ok(Err(err)) => err,
+                Err(_) => "the models' runtime ended".to_owned(),
+            };
+            tracing::warn!(error = %refused, "airplane mode was not set");
+            if let Some(service) = weak.upgrade() {
+                service.failed();
+                service.changed();
+            }
+        });
     }
 
     fn send(&self, command: NetworkCommand) {
@@ -199,8 +222,8 @@ impl Page {
     }
 
     /// The page of a surface that has its own airplane control, as the control center: this
-    /// switch only turns off Wi-Fi and mobile data through NetworkManager, where a panel's tile
-    /// blocks every radio.
+    /// switch asks athanor-osd, which turns the radios off through their services, where a
+    /// panel's tile has the kernel block every radio.
     pub fn without_airplane(services: &Services) -> Page {
         Page::with(Service::get(services), false)
     }
@@ -398,8 +421,7 @@ impl Page {
                     .send(NetworkCommand::Wireless(ui.is_active(id)));
             }
             Hit::Airplane(id) => {
-                self.service
-                    .send(NetworkCommand::Airplane(ui.is_active(id)));
+                self.service.heard(bridge::set_airplane(ui.is_active(id)));
             }
             Hit::Vpn(vpn, id) => self.service.switch_vpn(&vpn, ui.is_active(id)),
             Hit::Network(network, device) => self.pressed(&network, &device),
@@ -819,13 +841,16 @@ mod tests {
             received.try_recv(),
             Ok(NetworkCommand::Wireless(false))
         ));
-        if let Some(airplane) = airplane {
-            click(&mut page, &mut ui, airplane);
-            assert!(matches!(
-                received.try_recv(),
-                Ok(NetworkCommand::Airplane(true))
-            ));
-        }
+        // athanor-osd's to carry out, never this page's own model's; with no runtime to ask it
+        // on, the press is a failure the page shows.
+        click(
+            &mut page,
+            &mut ui,
+            airplane.expect("the page has the switch"),
+        );
+        assert!(received.try_recv().is_err());
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        assert!(ui.is_visible(ids(&page).failure.note));
         click(&mut page, &mut ui, off);
         assert!(matches!(
             received.try_recv(),
@@ -837,6 +862,39 @@ mod tests {
             received.try_recv(),
             Ok(NetworkCommand::Deactivate(active)) if active == "/active/home"
         ));
+    }
+
+    /// What athanor-osd answers: nothing to say when the radios answered; the note, and the
+    /// switch back at the state, when one refused or no answer came.
+    #[test]
+    fn airplane_mode_that_a_radio_refused_shows_the_failure_note() {
+        for (answer, noted) in [
+            (Some(Ok(())), false),
+            (Some(Err("Bluetooth stayed on".to_owned())), true),
+            (None, true),
+        ] {
+            let (mut page, _received, mut ui) = page(state(vec![], vec![]));
+            let airplane = ids(&page).airplane.expect("the page has the switch");
+            ui.set_active(airplane, true);
+            let context = glib::MainContext::new();
+            let heard = context.with_thread_default(|| {
+                let (tx, rx) = oneshot::channel();
+                page.service.heard(Some(rx));
+                match &answer {
+                    Some(answer) => tx.send(answer.clone()).ok(),
+                    None => Some(drop(tx)),
+                };
+                while context.iteration(false) {}
+            });
+            heard.expect("the context is this thread's");
+            page.turn(&mut ui);
+            assert_eq!(
+                ui.is_visible(ids(&page).failure.note),
+                noted,
+                "{answer:?}: the note"
+            );
+            assert_eq!(ui.is_active(airplane), !noted, "{answer:?}: the switch");
+        }
     }
 
     /// A network whose strength, link or saved connection changes keeps its row, which keeps
