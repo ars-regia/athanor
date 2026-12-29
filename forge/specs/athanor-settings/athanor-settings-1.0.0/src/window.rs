@@ -320,7 +320,11 @@ impl Settings {
     /// Shows `target` and writes it as the current target (SE5), once its page has drawn: a
     /// page that aborts while it draws is not reopened at every restart.
     fn navigate(&mut self, ui: &mut Ui, target: Target) {
-        self.on_page(|page, _| page.leave());
+        // Not through `on_page`, which passes over a page that is no longer present.
+        let left = self.current.page();
+        if let Some((_, page)) = self.pages.iter_mut().find(|(id, _)| Some(*id) == left) {
+            page.leave();
+        }
         // Laid out empty, or the next page would take the scrolled place and the focus of this one.
         ui.remove_children(self.page);
         ui.layout();
@@ -622,13 +626,13 @@ impl Application for Settings {
             }
             Event::Activated(id) if id == self.search => {
                 if let Some(&(_, target)) = self.nav_rows.first() {
-                    self.navigate(ui, target);
+                    self.go(ui, target);
                 }
             }
             Event::Selected(id) | Event::Clicked(id) if self.link(id).is_some() => {
                 if let Some(target) = self.link(id) {
                     if target != self.current {
-                        self.navigate(ui, target);
+                        self.go(ui, target);
                     }
                 }
             }
@@ -678,17 +682,29 @@ impl Application for Settings {
         let Some(ui) = shell.ui_mut(window) else {
             return;
         };
-        for show in &shows {
-            let target = resolve(&self.registry, &show.target);
-            self.navigate(ui, target);
-        }
-        self.update(ui, shows.is_empty());
+        self.take_shows(ui, &shows);
         self.follow_appearance(ui);
         self.follow_presence(ui);
     }
 }
 
 impl Settings {
+    /// Goes where each of `shows` leads, and takes what came since the last turn.
+    fn take_shows(&mut self, ui: &mut Ui, shows: &[Show]) {
+        for show in shows {
+            let target = resolve(&self.registry, &show.target);
+            self.go(ui, target);
+        }
+        self.update(ui, shows.is_empty());
+    }
+
+    /// Leaves the open page for `target`, where a `Show` or the person leads.
+    fn go(&mut self, ui: &mut Ui, target: Target) {
+        // The page's answers first: leaving it drops a refusal that it has not said.
+        self.update(ui, false);
+        self.navigate(ui, target);
+    }
+
     /// Takes what came since the last turn, the identity read, the page's answers and the keys
     /// changed elsewhere, and draws the open page again when they call for it.
     fn update(&mut self, ui: &mut Ui, quiet: bool) {
@@ -1009,6 +1025,92 @@ mod tests {
             *page = Box::new(Late(flag.clone()));
         }
         (settings, flag)
+    }
+
+    /// A page with a refusal to say, which leaving it drops: at its next turn, or as it is drawn
+    /// again.
+    struct Refused {
+        present: Rc<Cell<bool>>,
+        refused: Rc<Cell<bool>>,
+        at_turn: bool,
+    }
+
+    impl pages::Page for Refused {
+        fn leave(&mut self) {
+            self.refused.set(false);
+        }
+
+        fn refusal(&mut self) -> Option<String> {
+            (!self.at_turn && self.refused.take()).then(|| "Refused".to_owned())
+        }
+
+        fn present(&self, _: &Ctx) -> bool {
+            self.present.get()
+        }
+
+        fn draw(&mut self, _: &Ctx, _: &mut Ui, _: WidgetId) {}
+
+        fn turn(&mut self, _: &Ctx, ui: &mut Ui) -> Turn {
+            if self.at_turn && self.refused.take() {
+                ui.announce("Refused", Priority::Polite);
+            }
+            Turn::Unchanged
+        }
+    }
+
+    /// Settings open on Mouse, replaced by a [`Refused`] page, with the page's two flags.
+    fn with_refused_mouse(at_turn: bool) -> (Settings, Rc<Cell<bool>>, Rc<Cell<bool>>) {
+        let mut settings = settings(Target::Page("mouse"));
+        let (present, refused) = (Rc::new(Cell::new(true)), Rc::new(Cell::new(true)));
+        if let Some((_, page)) = settings.pages.iter_mut().find(|(id, _)| *id == "mouse") {
+            *page = Box::new(Refused {
+                present: present.clone(),
+                refused: refused.clone(),
+                at_turn,
+            });
+        }
+        (settings, present, refused)
+    }
+
+    #[test]
+    fn a_page_that_goes_is_left_with_its_refusal() {
+        let (mut settings, present, refused) = with_refused_mouse(true);
+        let mut ui = settings.ui.take().expect("not started");
+        present.set(false);
+        settings.follow_presence(&mut ui);
+        assert_eq!(settings.current, Target::Landing);
+        assert!(
+            !refused.get(),
+            "nothing old is said when the page comes back"
+        );
+    }
+
+    #[test]
+    fn a_refusal_that_comes_as_its_page_is_left_is_said() {
+        let mut unsaid = Vec::new();
+        for target in ["mouse", "about"] {
+            for (at_turn, shown) in [(true, true), (true, false), (false, true), (false, false)] {
+                let (mut settings, _, _) = with_refused_mouse(at_turn);
+                let mut ui = settings.ui.take().expect("not started");
+                if !at_turn {
+                    settings.dirty.notify();
+                }
+                if shown {
+                    let show = Show {
+                        target: target.to_owned(),
+                        token: None,
+                    };
+                    settings.take_shows(&mut ui, &[show]);
+                } else {
+                    settings.go(&mut ui, Target::Page(target));
+                }
+                assert_eq!(settings.current, Target::Page(target));
+                if ui.announcement() != Some(("Refused", Priority::Polite)) {
+                    unsaid.push(format!("{target}, at turn: {at_turn}, Show: {shown}"));
+                }
+            }
+        }
+        assert!(unsaid.is_empty(), "{unsaid:#?}");
     }
 
     #[test]
