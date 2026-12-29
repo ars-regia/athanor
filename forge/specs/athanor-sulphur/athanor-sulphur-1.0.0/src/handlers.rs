@@ -13,7 +13,7 @@ use smithay::desktop::{
     PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window, WindowSurfaceType,
 };
 use smithay::input::dnd::GrabType;
-use smithay::input::keyboard::{KeyboardHandle, LedState};
+use smithay::input::keyboard::{KeyboardHandle, Keysym, LedState};
 use smithay::input::pointer::{CursorImageStatus, Focus, GrabStartData, PointerHandle};
 use smithay::input::touch::{GrabStartData as TouchGrabStartData, TouchGrab, TouchHandle};
 use smithay::input::{Seat, SeatHandler, SeatState};
@@ -1165,20 +1165,19 @@ impl State {
             .retain_tokens(|_, token| client.is_some() && token.client_id.as_ref() == client);
     }
 
-    /// The client whose surface has the keyboard.
-    fn keyboard_client(&self) -> Option<ClientId> {
-        self.seat
+    /// `keep_tokens_of` for the press of a key, `syms` its symbols, sent to the client with the
+    /// keyboard. With none it is sent to nobody, and drops nothing; nor does a modifier, which
+    /// alone does nothing in that client: Super before Super+Space.
+    pub(crate) fn key_pressed_in_focus(&mut self, syms: &[Keysym]) {
+        if syms.iter().any(|sym| sym.is_modifier_key()) {
+            return;
+        }
+        let focus = self
+            .seat
             .get_keyboard()
-            .and_then(|keyboard| keyboard.current_focus())
-            .and_then(|surface| surface.client())
-            .map(|client| client.id())
-    }
-
-    /// `keep_tokens_of` for a key press sent to the client with the keyboard. With none it is
-    /// sent to nobody, and drops nothing.
-    pub(crate) fn key_pressed_in_focus(&mut self) {
-        if let Some(client) = self.keyboard_client() {
-            self.keep_tokens_of(Some(&client));
+            .and_then(|keyboard| keyboard.current_focus());
+        if let Some(client) = focus.and_then(|surface| surface.client()) {
+            self.keep_tokens_of(Some(&client.id()));
         }
     }
 
@@ -1921,15 +1920,9 @@ impl XdgActivationHandler for State {
                 {
                     self.unminimise(&window);
                 }
+                // It ends no other token: a program still starting is the user's choice too.
                 if let Some(window) = self.window_for(&surface) {
-                    let before = self.keyboard_client();
                     self.focus(&window);
-                    // Another client has the keyboard now, and nothing takes it back. A client
-                    // that raises its own window with it, which takes no press, ends no token:
-                    // it could end a launcher's.
-                    if self.keyboard_client() != before {
-                        self.keep_tokens_of(data.client_id.as_ref());
-                    }
                 }
             }
         }

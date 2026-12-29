@@ -111,6 +111,24 @@ fn every_press_in_another_client_ends_a_token() {
     assert!(kept.is_empty(), "a token holds after a press: {kept:?}");
 }
 
+/// A key two keyboards hold goes to the focus once: its second press reaches no client, and
+/// ends no token.
+#[test]
+fn a_press_sent_to_nobody_ends_no_token() {
+    let mut run = Running::start(None);
+    let mut local = Local::connect(&mut run, None);
+    local.toplevel(&mut run);
+    let (mut other, _) = beside(&mut run, &local);
+    let typist = VirtualKeyboard::new(&mut other, &mut run, None);
+    key(&mut run.state, KEY_Q, true);
+    let token = own_token(&mut run, &mut local);
+    let window = window_of(&run, other.id.as_ref().expect("an id"));
+    run.state.focus(&window);
+    typist.key(&mut other, &mut run, KEY_Q, true);
+    assert!(granted(&run, &token), "the press is sent to nobody");
+    run.stop();
+}
+
 /// Another workspace ends every token; the one already shown ends none.
 #[test]
 fn another_workspace_ends_a_token() {
@@ -209,10 +227,10 @@ fn moving_the_focus_ends_a_token() {
     assert!(kept.is_empty(), "a token holds after: {kept:?}");
 }
 
-/// A window started from the bar keeps the keyboard it was given: a token the client that had it
-/// made between the click and that window's activation ends there.
+/// Two programs start together from two clients, and each takes the keyboard when it is ready:
+/// the activation of the first is no press, and leaves the other's token.
 #[test]
-fn an_activation_ends_the_tokens_of_other_clients() {
+fn an_activation_ends_no_token_of_another_client() {
     let mut run = Running::start(None);
     let mut bar = Local::connect(&mut run, None);
     bar.bar(&mut run, 30);
@@ -225,7 +243,9 @@ fn an_activation_ends_the_tokens_of_other_clients() {
     let started = started_window(&mut run, Some(first));
     assert_eq!(keyboard_focus(&run), Some(started), "started");
     assert!(granted(&run, &second), "the bar's other program starts too");
-    assert!(!granted(&run, &own), "nothing takes the keyboard back");
+    assert!(granted(&run, &own), "so does the other client's");
+    let last = started_window(&mut run, Some(own));
+    assert_eq!(keyboard_focus(&run), Some(last), "the last one ready");
     run.stop();
 }
 

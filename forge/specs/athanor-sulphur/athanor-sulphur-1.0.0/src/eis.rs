@@ -1055,7 +1055,10 @@ impl State {
             keys.state.update_key(code, xkb::KeyDirection::Up);
             KeyState::Released
         };
-        let mask = keys.mask();
+        let (mask, syms) = (keys.mask(), keys.raw_syms(code));
+        if pressed {
+            self.key_pressed_in_focus(&syms);
+        }
         self.eis_send_key(code, key_state, mask, time);
     }
 
@@ -1083,7 +1086,6 @@ impl State {
         let serial = SERIAL_COUNTER.next_serial();
         if key_state == KeyState::Pressed {
             self.grab_serials.press = Some(serial);
-            self.key_pressed_in_focus();
             // A key a client gets cancels a hardware Super alone, as an injected button does;
             // with no keyboard focus none is sent, and the tap stays pending (decision 33).
             if keyboard.current_focus().is_some() {

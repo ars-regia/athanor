@@ -120,13 +120,14 @@ impl State {
         let locked = keyboard.modifier_state().serialized.locked;
         // One of Orca's virtual modifiers, pressed or let go: it changes no modifier.
         let mut virtual_modifier = false;
-        // A modifier alone does nothing in the client it is sent to: Super before Super+Space.
-        let mut modifier = false;
+        let mut pressed = Vec::new();
+        // Not for a key another source holds already.
+        let mut sent_now = true;
         // Let go, it changed the locked modifiers (Caps Lock): those before its press.
         let mut relock = None;
         let filtered =
             keyboard.input_intercept(source, self, code, key_state, |state, modifiers, handle| {
-                modifier = handle.raw_syms().iter().any(|sym| sym.is_modifier_key());
+                pressed = handle.raw_syms().to_vec();
                 let found = match key_state {
                     KeyState::Pressed if state.greeter.is_some() => {
                         bindings::find_in_greeter(modifiers, &handle)
@@ -245,6 +246,7 @@ impl State {
             // A key another source holds already: there is nothing to send, so no serial.
             None => {
                 to = None;
+                sent_now = false;
                 None
             }
         };
@@ -257,8 +259,8 @@ impl State {
                     KeyState::Pressed => {
                         self.grab_serials.key_press = sent;
                         // An input method's grab takes the key for the focus, as `to` does not say.
-                        if !modifier {
-                            self.key_pressed_in_focus();
+                        if sent_now {
+                            self.key_pressed_in_focus(&pressed);
                         }
                     }
                     KeyState::Released => self.grab_serials.key_release = sent,

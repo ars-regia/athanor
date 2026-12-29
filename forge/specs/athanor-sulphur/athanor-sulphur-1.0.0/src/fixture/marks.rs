@@ -21,7 +21,7 @@ delegate_noop!(Client: wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1);
 
 /// The factory accent, which the outline takes before a theme is read, as wide as
 /// `focus_theme::FACTORY_WIDTH`.
-const ACCENT: [u8; 4] = [0x91, 0x41, 0xac, 255];
+pub(super) const ACCENT: [u8; 4] = [0x91, 0x41, 0xac, 255];
 const OUTLINE: i32 = 3;
 /// The divider of Calmo's light, normal-contrast theme, which the divider takes before a theme is read.
 const DIVIDER: [u8; 4] = [0xc3, 0xc5, 0xd1, 255];
@@ -29,7 +29,7 @@ pub(super) const BLACK: [u8; 4] = [0, 0, 0, 255];
 pub(super) const WHITE: [u8; 4] = [255, 255, 255, 255];
 const GREY: [u8; 4] = [0x80, 0x80, 0x80, 255];
 /// What the border's lines add around a window.
-const BORDER: i32 = 3;
+pub(super) const BORDER: i32 = 3;
 /// Where the tests put a window: on the first output, clear of its edges.
 const AT: (i32, i32) = (400, 300);
 

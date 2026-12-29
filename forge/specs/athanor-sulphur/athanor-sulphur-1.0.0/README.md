@@ -107,10 +107,9 @@ or, outside a security context, for a button press
 delivered to its own surface while that press is the latest input, with no later key, button,
 finger or pen press and no keyboard focus change; no client gets one while the session is locked,
 when a token restores, raises and focuses nothing. A token lasts ten seconds, and ends before them
-when a key other than a modifier, a button, finger or pen press goes to another client, when a
-token of another client moves the keyboard to that client, or when the user moves the focus: to another workspace, toward another window,
-to a layer surface, or by activating, minimising or restoring a window from the shell; a focus
-that moves on its own, as when a launcher closes, ends none. Leaving a workspace or minimising a window dismisses its popups, and a popup of a
+when a key other than a modifier, a button, finger or pen press goes to another client, or when the user moves the focus: to another workspace, toward another window,
+to a layer surface with Ctrl+Alt+Tab, or by activating, minimising or restoring a window from the shell; a focus
+that moves on its own, as when a launcher closes, ends none, nor does the activation of another window. Leaving a workspace or minimising a window dismisses its popups, and a popup of a
 window on an inactive workspace, minimised or drawing nothing grabs nothing. A window
 a move drops with its centre on another output joins that output's active workspace, and a
 window its output no longer shows after the outputs change is centred on that output, on the

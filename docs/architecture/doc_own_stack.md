@@ -426,11 +426,11 @@ windows is written in the plan that implements it, against cosmic-comp's as the 
 departure from it is an entry in the register. Any other model enters through the register (CO2).
 *Amended on 2026-12-29 (proposed, to be approved by the maintainer with the pull request that
 records it):* an `xdg_activation_v1` token lasts ten seconds. It ends earlier when a key other than
-a modifier, a button, a finger or a pen press goes to another client, when a token of another
-client moves the keyboard to that client, or when the user moves the focus: to another workspace,
-to the tile beside, to a layer surface, or by activating, minimising or restoring a window from the
-shell. A focus that moves on its own ends no token, nor does a client that raises the window that
-has the keyboard. The X11 applications, which reach the compositor through one connection (OS4),
+a modifier, a button, a finger or a pen press goes to another client, or when the user moves the
+focus: to another workspace, to the tile beside, to a layer surface with Ctrl+Alt+Tab, or by
+activating, minimising or restoring a window from the shell. A focus that moves on its own ends no
+token, nor does the activation of another window: of two programs started together, the last one
+ready has the keyboard. The X11 applications, which reach the compositor through one connection (OS4),
 are one client here.
 
 **OS13. Key bindings.** The compositor binds by default the keys the approved documents name: Super
@@ -1351,7 +1351,8 @@ compositor and that the own compositor did not yet offer:
       records it):* only a frame covers a border. What a confined window or popup paints past its
       frame, within the margin left for a shadow, lies under the border of every window and popup
       that stands below it, and shows only on an area that shows some of its frame; elsewhere the
-      surface is cut to its frame. When an output shows more than 32 windows and popups, each
+      surface is cut to its frame. A frame counts where it is, behind another window or a panel
+      too. When an output shows more than 32 windows and popups, each
       confined one is drawn in its frame alone, which bounds the work a client can ask for.
     - **Together.** The outline stands outside the border, so a confined window with the focus
       shows the accent around the three lines and the agent's window shows the accent alone. The

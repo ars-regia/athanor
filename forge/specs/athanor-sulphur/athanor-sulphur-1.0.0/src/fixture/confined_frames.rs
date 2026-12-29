@@ -2,9 +2,11 @@
 //! paints around its frame shows only where the frame does, and covers no border; and a name
 //! plate starts at the corner of the rectangle the border surrounds.
 
-use super::marks::{at, clear_the_fixture, confined, frame, paint, WHITE};
+use super::full_screen::enter;
+use super::marks::{at, clear_the_fixture, confined, frame, paint, ACCENT, BORDER, WHITE};
 use super::reveal::{context, hold, plate_of, shows_plate, INSET};
 use super::*;
+use crate::workspace::slide::{advance, DURATION};
 
 /// Where `confined` puts its window.
 const AT: (i32, i32) = (400, 300);
@@ -272,6 +274,94 @@ fn a_window_above_covers_a_border_kept_over_a_margin() {
     }
     assert_eq!(at(&shown, AT.0 + WIDTH + 1, AT.1 + 70), WHITE, "below");
     run.stop();
+}
+
+/// The outline of the window with the keyboard goes over the border of one below, though that
+/// border goes over the first's margin.
+#[test]
+fn a_border_kept_over_a_margin_stays_below_the_outline() {
+    let mut run = Running::start(None);
+    clear_the_fixture(&mut run);
+    let (_below, _kept) = confined(&mut run);
+    let (mut above, _toplevel) = confined(&mut run);
+    let (_, xdg) = above.window.clone().expect("a window");
+    xdg.set_window_geometry(MARGIN, MARGIN, SIDE, SIDE);
+    let painted = SIDE + 2 * MARGIN;
+    paint(&mut run, &mut above, painted, painted, [0, 0, 255, 255]);
+    let corner = (AT.0 + WIDTH / 2, AT.1 - 100);
+    put(&mut run, &above, corner);
+    let shown = frame(&mut run);
+    let outline = corner.0 - BORDER - 1;
+    assert_eq!(at(&shown, outline - 10, AT.1 - 2), WHITE, "the border");
+    assert_eq!(at(&shown, outline, AT.1 - 2), ACCENT, "the outline");
+    run.stop();
+}
+
+/// Half way through a workspace switch, the margin of a full-screen window that leaves covers no
+/// border of the workspace that comes in beside it.
+#[test]
+fn no_margin_of_a_full_screen_window_covers_a_border_in_a_slide() {
+    let mut run = Running::start(None);
+    clear_the_fixture(&mut run);
+    let list = workspaces_of(&run, 0);
+    // The context names the client of the fixture's window, which the next workspace does not show.
+    let context = sandbox(&run);
+    assert!(run.state.activate_workspace(list[1]));
+    advance(DURATION);
+    let mut beside = Local::connect(&mut run, Some(context));
+    let _kept = beside.toplevel(&mut run);
+    let inset = 10;
+    put(&mut run, &beside, (inset, AT.1));
+    assert!(run.state.activate_workspace(list[0]));
+    advance(DURATION);
+    let (mut full, toplevel) = confined(&mut run);
+    enter(&mut run, &mut full, &toplevel, None);
+    let (width, height) = (OUTPUTS[0].width, OUTPUTS[0].height);
+    let (_, xdg) = full.window.clone().expect("a window");
+    xdg.set_window_geometry(MARGIN, MARGIN, width, height);
+    let (across, down) = (width + 2 * MARGIN, height + 2 * MARGIN);
+    paint(&mut run, &mut full, across, down, [0, 0, 255, 255]);
+    assert!(run.state.activate_workspace(list[1]));
+    advance(DURATION / 2);
+    let shown = frame(&mut run);
+    let half = width / 2;
+    assert_eq!(at(&shown, half - 100, AT.1 + 50), RED, "the full screen");
+    let left = half + inset - 2;
+    let line = (AT.1 + 20..AT.1 + HEIGHT - 20).map(|y| (left, y));
+    assert_eq!(not_white(&shown, width, line), None, "the border beside");
+    run.stop();
+}
+
+/// What one frame costs with as many confined popups as keep their margins, each margin across
+/// the others' borders, and with none: a measure to read, not a bound.
+#[test]
+#[ignore = "a measure, run by hand"]
+fn measure_a_frame_of_crossed_margins() {
+    for popups in [0, 4, 8, 16, 30] {
+        for margin in [0, MARGIN] {
+            let mut run = Running::start(None);
+            clear_the_fixture(&mut run);
+            let (mut local, _toplevel) = confined(&mut run);
+            for n in 0..popups {
+                let offset = ((n % 6) * 90 - 300, (n / 6) * 90 - 200);
+                menu(&mut run, &mut local, offset, 100, margin);
+            }
+            frame(&mut run);
+            let mut taken: Vec<_> = (0..101)
+                .map(|_| {
+                    let started = Instant::now();
+                    frame(&mut run);
+                    started.elapsed()
+                })
+                .collect();
+            taken.sort();
+            println!(
+                "{popups} popups, margin {margin}: {:?} the middle frame, {:?} the longest",
+                taken[50], taken[100]
+            );
+            run.stop();
+        }
+    }
 }
 
 /// With more windows and popups on an output than keep their margins, every confined one is drawn

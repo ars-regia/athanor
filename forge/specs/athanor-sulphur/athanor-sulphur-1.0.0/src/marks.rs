@@ -1024,8 +1024,8 @@ fn border<R>(
 
 /// What a window or a popup already stacked draws over, in the output's pixels: `bordered`, its
 /// frame with its border if it has one, and `painted`, all of its tree when it is confined. What
-/// that paints past `bordered` is its margin, a shadow, which covers no border. `at` is where it
-/// starts among the elements.
+/// that paints past `bordered` is its margin, a shadow, which covers no border. `at` is where its
+/// tree starts among the elements, below its own marks.
 struct Cover {
     at: usize,
     bordered: Rectangle<i32, Physical>,
@@ -1050,14 +1050,15 @@ where
     R: Renderer + ImportAll + ImportMem,
     R::TextureId: Send + Clone + Texture + 'static,
 {
-    /// For the stack of `windows`.
-    fn of<'a>(windows: impl Iterator<Item = &'a Window>) -> Self {
+    /// For the stack of `windows`, the only one that shows them unless they are `apart` from the
+    /// others: a margin there would cover the borders of a stack this one knows nothing of.
+    fn of<'a>(windows: impl Iterator<Item = &'a Window>, apart: bool) -> Self {
         let shown: usize = windows
             .filter_map(Window::toplevel)
             .map(|toplevel| 1 + PopupManager::popups_for_surface(toplevel.wl_surface()).count())
             .sum();
         Self {
-            margins: shown <= MARGINED,
+            margins: shown <= MARGINED && !apart,
             stacked: Vec::new(),
             over: Vec::new(),
         }
@@ -1119,6 +1120,24 @@ where
     }
 }
 
+/// The four sides of `around`, `width` deep, which share no pixel.
+fn sides(around: Rectangle<i32, Physical>, width: i32) -> [Rectangle<i32, Physical>; 4] {
+    let Rectangle { loc, size } = around;
+    let (w, h) = (size.w.max(0), size.h.max(0));
+    let side = |x: i32, y: i32, w: i32, h: i32| {
+        Rectangle::new(loc + Point::from((x, y)), Size::from((w, h)))
+    };
+    let (top, left) = (width.min(h), width.min(w));
+    let (bottom, right) = (width.min(h - top), width.min(w - left));
+    let between = h - top - bottom;
+    [
+        side(0, 0, w, top),
+        side(0, h - bottom, w, bottom),
+        side(0, top, left, between),
+        side(w - right, top, right, between),
+    ]
+}
+
 /// The parts of `border` that lie under a margin of `covers` and under no `bordered`, each once,
 /// with where the frontmost of those margins starts among the elements.
 fn under_margins(
@@ -1141,7 +1160,7 @@ fn under_margins(
 }
 
 /// The part of `element` inside `cut`, in the output's pixels, if any. A mark drawn pixel for
-/// pixel (`Pixels`) belongs to no confined window's border and is left whole.
+/// pixel (`Pixels`) is no part of a border or of a client's tree, the only ones cut here.
 fn cut_to<R>(
     element: Stacked<R>,
     cut: Rectangle<i32, Physical>,
@@ -1169,7 +1188,7 @@ where
         Stacked::Corner(corner) => {
             CropRenderElement::from_element(corner, scale, cut).map(Stacked::CutCorner)
         }
-        other => Some(other),
+        _ => None,
     }
 }
 
@@ -1204,11 +1223,18 @@ fn border_over_margins<R>(
     R::TextureId: Send + Clone + Texture + 'static,
 {
     border(renderer, elements, surface, frame, cut, place);
-    for (at, part) in under_margins(&covers.stacked, place.bordered(frame)) {
-        let mut again = Vec::new();
-        border(renderer, &mut again, surface, frame, cut, place);
-        let again = cut_all(again, part, place);
-        covers.over.extend(again.into_iter().map(|line| (at, line)));
+    let Some(shown) = place.bordered(frame).intersection(place.physical(cut)) else {
+        return;
+    };
+    // As deep as the border's corners, whose arcs reach past its lines.
+    let deep = (WINDOW_RADIUS + BORDER_WIDTH).saturating_mul(place.pixels(1));
+    for side in sides(shown, deep) {
+        for (at, part) in under_margins(&covers.stacked, side) {
+            let mut again = Vec::new();
+            border(renderer, &mut again, surface, frame, cut, place);
+            let again = cut_all(again, part, place);
+            covers.over.extend(again.into_iter().map(|line| (at, line)));
+        }
     }
 }
 
@@ -1444,7 +1470,6 @@ fn window_elements<R>(
         let corner = moved(located.loc, at);
         let tree_at = less(corner, geometry.loc);
         let mut drawn = surface_tree(renderer, popup_surface, tree_at, place);
-        let front = elements.len();
         let tree = bbox_from_surface_tree(popup_surface, tree_at);
         if is_confined || confined(popup_surface) {
             // A popup with nothing mapped shows nothing to border.
@@ -1463,11 +1488,11 @@ fn window_elements<R>(
                     place,
                 );
                 // Its frame may show in the bar's zone alone, under the bar: `cut`, not the output.
-                drawn = covers.confined(drawn, front, frame, tree, cut, place);
+                drawn = covers.confined(drawn, elements.len(), frame, tree, cut, place);
             }
         } else if let Some(frame) = Rectangle::new(corner, geometry.size).intersection(tree) {
             let frame = place.physical(frame);
-            covers.push(front, frame, frame);
+            covers.push(elements.len(), frame, frame);
         }
         elements.extend(drawn);
     }
@@ -1476,7 +1501,6 @@ fn window_elements<R>(
     } else {
         located
     };
-    let front = elements.len();
     if is_confined {
         border_over_margins(renderer, elements, covers, surface, frame, cut, place);
     }
@@ -1537,6 +1561,8 @@ fn window_elements<R>(
         );
     }
     let drawn = surface_tree(renderer, surface, drawn_at, place);
+    // Past its own marks: the outline of a window in front goes over the borders behind it.
+    let front = elements.len();
     elements.extend(if is_confined {
         let tree = bbox_from_surface_tree(surface, drawn_at);
         covers.confined(drawn, front, frame, tree, cut, place)
@@ -1715,8 +1741,10 @@ where
     if let Some((window, place)) = lifted.zip(places.as_ref()) {
         if let Some(located) = space.element_geometry(window) {
             let by = shift(window);
-            // On its own: it fills the output, and nothing below shows around it.
-            let mut covers = Covers::of(std::iter::once(window));
+            // On its own: it fills the output, and nothing below shows around it but in a slide,
+            // where the windows of the workspace left stand beside it.
+            let sliding = by != Point::default();
+            let mut covers = Covers::of(std::iter::once(window), sliding);
             window_elements(
                 renderer,
                 &mut elements,
@@ -1746,7 +1774,7 @@ where
         // The workspaces left, out of the space, below the one activated.
         let leaving = slide.iter().flat_map(|shown| shown.leaving.iter().rev());
         windows.extend(leaving.map(|(window, located, by)| (window, *located, *by)));
-        let mut covers = Covers::of(windows.iter().map(|(window, ..)| *window));
+        let mut covers = Covers::of(windows.iter().map(|(window, ..)| *window), false);
         for (window, located, by) in windows {
             window_elements(
                 renderer,
@@ -1792,7 +1820,7 @@ where
         output: geometry,
         area: area.unwrap_or(geometry),
     };
-    let mut covers = Covers::of(windows.iter().map(|(window, _)| window));
+    let mut covers = Covers::of(windows.iter().map(|(window, _)| window), false);
     for (window, located) in windows {
         window_elements(
             renderer,
@@ -1812,6 +1840,24 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The four sides cover the border once, corners included, and nothing twice, however small
+    /// the rectangle is.
+    #[test]
+    fn the_sides_cover_the_ring_once() {
+        for (w, h) in [(100, 60), (10, 60), (100, 10), (7, 3), (0, 50)] {
+            let around = Rectangle::new(Point::from((-5, 8)), Size::from((w, h)));
+            let sides = super::sides(around, 6);
+            let area = |r: &Rectangle<i32, Physical>| r.size.w * r.size.h;
+            let inside = (w - 12).max(0) * (h - 12).max(0);
+            let covered: i32 = sides.iter().map(area).sum();
+            assert_eq!(covered, w * h - inside, "{w} by {h}");
+            for (n, side) in sides.iter().enumerate() {
+                assert!(area(side) == 0 || around.contains_rect(*side));
+                assert!(!sides[n + 1..].iter().any(|other| other.overlaps(*side)));
+            }
+        }
+    }
 
     fn rectangle(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Logical> {
         Rectangle::new((x, y).into(), (w, h).into())
