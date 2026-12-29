@@ -186,12 +186,16 @@ impl Center {
         if appearance == self.appearance {
             return;
         }
+        let resized = appearance.font_size != self.appearance.font_size;
         self.appearance = appearance;
         let ui = self.shown.as_ref().and_then(|s| shell.ui_mut(s.surface));
         self.panel.set_dark(ui, appearance.dark);
         // The icons are tinted with the text: the view is drawn again in the new colours.
         if let Some(surface) = self.shown.as_ref().map(|s| s.surface) {
             self.rebuild(shell, surface);
+            if let Some(ui) = shell.ui_mut(surface).filter(|_| resized) {
+                show_focus(ui);
+            }
         }
     }
 
@@ -334,7 +338,8 @@ impl Application for Center {
     }
 }
 
-/// Brings the focus of a view built again for a lower screen into its scroll.
+/// Brings the focus of a view built again for a lower screen, or for text of another size, into
+/// its scroll.
 fn show_focus(ui: &mut Ui) {
     if let Some(focus) = ui.focus() {
         ui.layout();
@@ -669,9 +674,9 @@ mod tests {
         });
     }
 
-    /// The screen gets lower under the panel: the control with the focus stays in view. With
-    /// text past the largest of "Large text", as `text-scaling-factor` allows, the panel scrolls
-    /// on a higher screen too.
+    /// The screen gets lower under the panel, or the text gets larger in it: the control with the
+    /// focus stays in view. With text past the largest of "Large text", as `text-scaling-factor`
+    /// allows, the panel scrolls on a higher screen too.
     #[test]
     fn a_lower_screen_or_larger_text_leaves_no_control_out_of_reach() {
         use crate::panel::tests;
@@ -687,25 +692,35 @@ mod tests {
         tests::on_context(|context| {
             let (_rig, mut panel) = tests::full(context);
             let mut icons = Icons::new(theme(&sized(22.0)).text);
-            panel.set_height(952.0);
-            let mut high = compose(&mut panel, &mut icons, &sized(22.0), PanelEdge::Top);
-            high.layout();
-            let last = tests::shown(&high).into_iter();
-            let last = last.filter(|&id| high.widget(id).is_focusable()).last();
-            high.set_focus(last);
-            panel.set_height(480.0);
-            let mut low = compose(&mut panel, &mut icons, &sized(22.0), PanelEdge::Top);
-            low.carry(&high);
-            show_focus(&mut low);
-            low.layout();
-            let view = low.widget(scroll(&low).expect("it scrolls")).rect;
-            let rect = low.widget(low.focus().expect("the focus stays")).rect;
-            let seen = rect.y >= view.y && rect.y + rect.h <= view.y + view.h + 0.5;
+            let normal = Appearance::default().font_size;
+            for (was, is) in [
+                ((952.0, 22.0), (480.0, 22.0)),
+                ((592.0, normal), (592.0, 22.0)),
+            ] {
+                panel.set_height(was.0);
+                let mut old = compose(&mut panel, &mut icons, &sized(was.1), PanelEdge::Top);
+                old.layout();
+                let last = tests::shown(&old).into_iter();
+                let last = last.filter(|&id| old.widget(id).is_focusable()).last();
+                old.set_focus(last);
+                panel.set_height(is.0);
+                let mut new = compose(&mut panel, &mut icons, &sized(is.1), PanelEdge::Top);
+                new.carry(&old);
+                let seen = |ui: &mut Ui| {
+                    ui.layout();
+                    let view = ui.widget(scroll(ui).expect("it scrolls")).rect;
+                    let rect = ui.widget(ui.focus().expect("the focus stays")).rect;
+                    rect.y >= view.y && rect.y + rect.h <= view.y + view.h + 0.5
+                };
+                assert!(!seen(&mut new), "{was:?} to {is:?} needs no scroll");
+                show_focus(&mut new);
+                assert!(seen(&mut new), "{was:?} to {is:?}");
+            }
 
             panel.set_height(952.0);
             let mut huge = compose(&mut panel, &mut icons, &sized(30.0), PanelEdge::Top);
             huge.layout();
-            assert_eq!((seen, scroll(&huge).is_some()), (true, true));
+            assert!(scroll(&huge).is_some());
         });
     }
 
