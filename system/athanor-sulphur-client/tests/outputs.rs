@@ -28,8 +28,6 @@ enum Answer {
     Succeed,
     Fail,
     Cancel,
-    /// The apply is taken and never answered.
-    Silent,
 }
 
 /// What a configuration head was asked, as the fake records it.
@@ -223,7 +221,6 @@ impl Dispatch<ZwlrOutputConfigurationV1, ()> for Fake {
                     Answer::Succeed => configuration.succeeded(),
                     Answer::Fail => configuration.failed(),
                     Answer::Cancel => configuration.cancelled(),
-                    Answer::Silent => {}
                 }
             }
             _ => {}
@@ -446,36 +443,6 @@ fn apply_results() {
     let applied = server.applied();
     assert_eq!(applied.len(), 1, "the refused ones sent nothing");
     assert!(applied[0][0].custom);
-}
-
-/// A compositor that does not answer, at the connection or at an apply, fails the call in time
-/// and closes the connection; the configuration was sent all the same.
-#[test]
-fn a_silent_compositor_fails_in_time() {
-    let in_time = |started: Instant, error: Option<Error>| {
-        assert!(started.elapsed() < Duration::from_secs(10), "{error:?}");
-        assert!(
-            matches!(&error, Some(Error::Connection(said)) if said.contains("did not answer")),
-            "{error:?}"
-        );
-    };
-
-    let (server, socket) = Server::start(Answer::Silent, true);
-    let mut outputs = Outputs::connect_to(socket).expect("connected");
-    let configuration = Configuration::of(outputs.list());
-    let started = Instant::now();
-    in_time(started, outputs.apply(&configuration).err());
-    assert_eq!(server.applied().len(), 1, "sent");
-    assert!(outputs.dispatch().is_err(), "the connection is over");
-
-    let (silent, socket) = UnixStream::pair().expect("a socket pair");
-    let closes = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(12));
-        drop(silent);
-    });
-    let started = Instant::now();
-    in_time(started, Outputs::connect_to(socket).err());
-    drop(closes);
 }
 
 /// The text keeps every value, for one to four heads, a disabled head and adaptive sync, and

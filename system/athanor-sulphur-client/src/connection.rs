@@ -507,7 +507,7 @@ fn read_initial(connection: &Connection, workspaces: bool) -> Result<Initial, Er
 
 /// Shuts the socket down under every clone of the connection, so that a thread blocked
 /// reading it wakes to a closed socket.
-pub(crate) fn shut_down(connection: &Connection) {
+fn shut_down(connection: &Connection) {
     let shut = connection
         .backend()
         .poll_fd()
