@@ -5251,6 +5251,7 @@ fn task5_bar_unit_and_executable_get_privileged_globals() {
 /// none of them, as its line is not one of the transient ones.
 #[test]
 fn task5_the_bar_s_line_waits_for_the_origin_check() {
+    use crate::origin::{start, Job, Refused, LIMITS};
     fn connect(run: &mut Running) -> Local {
         let (server_end, client_end) = UnixStream::pair().expect("socket pair");
         run.state.connect(server_end);
@@ -5259,18 +5260,62 @@ fn task5_the_bar_s_line_waits_for_the_origin_check() {
     let mut run = Running::start(None);
     assert!(!connect(&mut run).privileged(), "no origin check");
     let handle = run.event_loop.handle();
-    let refuse = |_: &crate::origin::Job| Err("refused".to_owned());
-    run.state.origin = Some(crate::origin::start(&handle, refuse, State::checked).expect("origin"));
+    let refuse = async |_: &Job| Err(Refused::Final("refused".to_owned()));
+    run.state.origin = Some(start(&handle, LIMITS, refuse, State::checked).expect("origin"));
     assert!(!connect(&mut run).privileged(), "refused");
-    let admit = |job: &crate::origin::Job| {
+    let admit = async |job: &Job| {
         assert_eq!(
             job.peer.identity.unit.as_deref(),
             Some("athanor-bar.service")
         );
         Ok(())
     };
-    run.state.origin = Some(crate::origin::start(&handle, admit, State::checked).expect("origin"));
+    run.state.origin = Some(start(&handle, LIMITS, admit, State::checked).expect("origin"));
     assert!(connect(&mut run).privileged(), "admitted");
+    run.stop();
+}
+
+/// A client whose check still has no answer at the limit is served, without the privileged
+/// globals (OS4): its connection is never closed, which would end the program.
+#[test]
+fn task5_a_check_without_an_answer_at_the_limit_grants_nothing() {
+    use crate::origin::{start, Job, Limits, Refused};
+    let mut run = Running::start(None);
+    let limits = Limits {
+        check: Duration::from_millis(50),
+        pause: Duration::from_millis(5),
+    };
+    let unanswered = async |_: &Job| Err(Refused::Unanswered("no answer".to_owned()));
+    let handle = run.event_loop.handle();
+    run.state.origin = Some(start(&handle, limits, unanswered, State::checked).expect("origin"));
+    let (server_end, client_end) = UnixStream::pair().expect("socket pair");
+    run.state.connect(server_end);
+    assert!(!Local::over(&mut run, client_end, None).privileged());
+    run.stop();
+}
+
+/// A client that finds no place for its check is served at once, without the privileged globals
+/// (OS4), while those before it still wait.
+#[test]
+fn task5_a_client_with_no_place_for_its_check_is_granted_nothing() {
+    use crate::origin::{start, Job, Limits};
+    let mut run = Running::start(None);
+    let limits = Limits {
+        check: Duration::from_secs(3600),
+        pause: Duration::from_millis(5),
+    };
+    let hang = async |_: &Job| std::future::pending().await;
+    let handle = run.event_loop.handle();
+    run.state.origin = Some(start(&handle, limits, hang, State::checked).expect("origin"));
+    // Twice the clients the check has places for.
+    let mut clients = Vec::new();
+    for _ in 0..64 {
+        let (server_end, client_end) = UnixStream::pair().expect("socket pair");
+        run.state.connect(server_end);
+        clients.push(client_end);
+    }
+    let last = clients.pop().expect("a client");
+    assert!(!Local::over(&mut run, last, None).privileged());
     run.stop();
 }
 
@@ -5306,8 +5351,7 @@ fn task5_another_file_at_the_bar_s_path_gets_standard_globals() {
 }
 
 /// Only a client that names an allow-listed executable and unit has its executable's file read:
-/// that read can block on the client's own file system, a stalled FUSE mount, and the
-/// compositor with it.
+/// that read reaches the client's own file system.
 #[test]
 fn task5_only_an_allow_listed_name_has_its_file_read() {
     let mut run = Running::start(None);
