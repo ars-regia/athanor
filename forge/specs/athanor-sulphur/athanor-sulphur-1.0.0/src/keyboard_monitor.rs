@@ -220,7 +220,8 @@ pub(crate) struct Monitor {
     /// The protected keys held, by xkb keycode: their release is sent to no client either.
     withheld: BTreeSet<u32>,
     full: Hush,
-    /// Where the signals go, on the connection now served; none until the first is, nor headless.
+    /// Where the signals go: the queue of the monitor's latest attempt to serve, which has no client
+    /// until the bus is reached; none where the monitor was not started, as in the fixture.
     pub events: Option<SyncSender<KeyEvent>>,
 }
 
@@ -657,7 +658,7 @@ pub(crate) fn hang_up(asking: Connection) {
 
 /// What the monitor's thread hands the event loop.
 enum Told {
-    /// The queue of the signals of the connection now served.
+    /// The queue of the signals of the attempt to serve that begins.
     Queue(SyncSender<KeyEvent>),
     Update(Update),
 }

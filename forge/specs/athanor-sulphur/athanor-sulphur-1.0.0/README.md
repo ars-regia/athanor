@@ -60,7 +60,8 @@ athanor-sulphur --headless --render-node /dev/dri/renderD128 --output 1920x1080 
 
 A manual `--headless` run, like the shell rig's, also asks the session bus for the name
 `org.freedesktop.a11y.Manager`, which Orca's keyboard commands need; if the session already has an
-owner, the compositor logs it and runs without Orca's commands.
+owner, the compositor logs it, runs without Orca's commands and asks again, so that it takes the
+name if that owner leaves it.
 
 On a render node it draws through GBM and GLES and offers `linux-dmabuf` (version 4, with
 feedback naming the node) and, when the node can wait on a syncobj, `linux-drm-syncobj-v1`.
@@ -499,8 +500,9 @@ requires (OS4), are served by `src/keyboard_monitor.rs` (#863):
   answered once it is admitted. The admission asks the bus, and reads the changes of names, on
   a second connection: zbus stops reading a connection while one of its queues is full, so the
   calls waiting on the first never block the answers the admission waits for. The signal goes to
-  its client alone. If the bus closes or the name's watch ends, every client is forgotten and
-  the monitor stops, logged: no stale grab outlives it.
+  its client alone. If the bus closes or the name's watch ends, every client is forgotten, logged:
+  no stale grab outlives it. The monitor then starts again on a new connection, after a pause that
+  grows to 5 seconds while the bus is away or the name has another owner.
 - Every call is admitted before it changes anything: its sender owns
   `org.gnome.Orca.KeyboardMonitor`, runs in the cgroup of `orca.service`, and runs an
   executable under `/usr` that is the very file at its path, read through the pidfd of
