@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use athanor_apps::entries::{self, Apps, State};
 use athanor_apps::favorites::Store;
+use athanor_apps::model::Entry;
 use athanor_apps::sal::{self as row, Icons, Press, Row};
 use athanor_bar::control_center::{NAME, PATH};
 use athanor_bar::i18n::{self, tr};
@@ -108,23 +109,12 @@ enum Act {
     ControlCenter,
 }
 
-/// Puts `ui` in the place of `current`, a bar drawn before, with the focus on `kept` and the
-/// press under way: a rebuild put off while a popover was open runs at the press that closes it.
-fn replace(current: &mut Ui, mut ui: Ui, kept: Option<WidgetId>) {
-    ui.menu_bar = true;
-    ui.carry_focus(current, kept);
-    ui.carry_press(current);
-    *current = ui;
-}
-
-/// The widget of `acts` that does what `focused` did among `old`.
-fn same_act(
-    old: &[(WidgetId, Act)],
-    focused: WidgetId,
-    acts: &[(WidgetId, Act)],
-) -> Option<WidgetId> {
-    let act = old.iter().find(|(w, _)| *w == focused)?.1;
-    acts.iter().find(|(_, a)| *a == act).map(|(w, _)| *w)
+/// Says which control each button of `acts` is, so that the bar drawn again keeps the focus
+/// and a press under way on it.
+fn identify(ui: &mut Ui, acts: &[(WidgetId, Act)]) {
+    for (widget, act) in acts {
+        ui.set_key(*widget, format!("{act:?}"));
+    }
 }
 
 /// One output's surface.
@@ -266,12 +256,26 @@ fn inside(layout: Layout) -> Side {
     }
 }
 
+/// Whether the control center can be started, as `ask` says once it answers.
+async fn control_center<E, A, P>(
+    ask: impl FnMut() -> A,
+    pause: impl FnMut(Duration) -> P,
+) -> Option<bool>
+where
+    E: std::fmt::Display,
+    A: std::future::Future<Output = Result<bool, E>>,
+    P: std::future::Future<Output = ()>,
+{
+    let what = "the session bus about the control center";
+    modules::ask_until(what, ask, || true, pause).await
+}
+
 /// Asks the session bus whether the control center can be started (CC1): its button shows
 /// only then.
 fn ask_control_center(queue: &Queue) {
     let queue = queue.clone();
     glib::spawn_future_local(async move {
-        let activatable = async {
+        let ask = || async {
             let bus = gio::bus_get_future(gio::BusType::Session).await?;
             let reply = bus::call(
                 &bus,
@@ -288,13 +292,9 @@ fn ask_control_center(queue: &Queue) {
                     .get::<(Vec<String>,)>()
                     .is_some_and(|(names,)| names.iter().any(|name| name == NAME)),
             )
-        }
-        .await;
-        match activatable {
-            Ok(present) => queue.borrow_mut().push(Change::ControlCenter(present)),
-            Err(err) => {
-                tracing::warn!(error = %err, "cannot tell whether the control center is installed; its button stays hidden")
-            }
+        };
+        if let Some(present) = control_center(ask, glib::timeout_future).await {
+            queue.borrow_mut().push(Change::ControlCenter(present));
         }
     });
 }
@@ -332,17 +332,23 @@ impl<S: Copy + PartialEq> PanelClosing<S> {
     }
 }
 
+/// Longer than a unit may take to start (systemd's 90 s by default): a control center starting
+/// cold answers, or the bus says it could not start it, before the bar calls it a failure.
+const TOGGLE_TIMEOUT_MS: i32 = 120_000;
+
 /// Shows or hides the control center (CC1), which answers on the session bus.
 fn toggle_control_center() {
     glib::spawn_future_local(async {
         let result = async {
             let bus = gio::bus_get_future(gio::BusType::Session).await?;
-            bus::call(&bus, NAME, PATH, NAME, "Toggle", None, bus::TIMEOUT_MS).await
+            bus::call(&bus, NAME, PATH, NAME, "Toggle", None, TOGGLE_TIMEOUT_MS).await
         }
         .await;
-        if let Err(err) = result {
-            tracing::error!(error = %err, "the control center did not toggle");
-        }
+        modules::reported(
+            result,
+            tr("The control center did not respond"),
+            modules::notify_failed,
+        );
     });
 }
 
@@ -493,7 +499,7 @@ impl Bar {
                 }
                 // The running line under an active entry, whatever the panel edge, as
                 // `button.bar-button.running.active`.
-                out.row = Some(Row::build(
+                let row = Row::build(
                     ui,
                     group,
                     states,
@@ -501,7 +507,9 @@ impl Bar {
                     row::ENTRY_ICON,
                     scale,
                     Side::Bottom,
-                ));
+                );
+                key_apps(ui, group, &row);
+                out.row = Some(row);
                 true
             }
             Module::ControlCenter => {
@@ -593,19 +601,17 @@ impl Bar {
         if let Err(err) = shell.set_layer(id, &options) {
             tracing::error!(error = %err, "cannot place the bar surface");
         }
-        let Some(current) = shell.ui_mut(id) else {
+        // Focus and a press under way stay on the control of the same action, or on the same
+        // running app's button: a rebuild would otherwise lose them.
+        identify(&mut ui, &out.acts);
+        ui.menu_bar = true;
+        let was = self.outs.get(&id).and_then(|out| out.row.as_ref());
+        if let (Some(was), Some(now), Some(old)) = (was, out.row.as_ref(), shell.ui_mut(id)) {
+            follow_app(old, was, now);
+        }
+        if shell.replace_ui(id, ui).is_none() {
             return;
-        };
-        // The focus stays on the control of the same action, or on the same running app's
-        // button: a rebuild while the user tabs along the bar would send it back to the start.
-        let kept = current
-            .focus()
-            .zip(self.outs.get(&id))
-            .and_then(|(focused, old)| {
-                same_act(&old.acts, focused, &out.acts)
-                    .or_else(|| out.row.as_ref()?.same_entry(old.row.as_ref()?, focused))
-            });
-        replace(current, ui, kept);
+        }
         self.outs.insert(id, out);
     }
 
@@ -955,7 +961,7 @@ impl Bar {
                 .is_some();
         let top = self.layout.panel() == PanelEdge::Top;
         let old = self.popover.as_ref().filter(|_| reopening);
-        let old = old.and_then(|p| shell.ui(p.popup));
+        let old = old.and_then(|p| shell.ui_mut(p.popup));
         let built = match (
             self.outs.get(&surface),
             self.modules.iter_mut().find(|(m, _)| *m == module),
@@ -1454,18 +1460,78 @@ fn carry(pending: Option<(String, Priority)>, ui: &mut Ui) {
 pub(crate) fn open_page(
     module: &mut dyn modules::Module,
     cx: &mut Cx,
-    old: Option<&Ui>,
+    old: Option<&mut Ui>,
 ) -> Option<Ui> {
     let mut ui = module.open(cx)?;
-    if let (Some(old), Some(kept)) = (old, module.kept_focus()) {
-        ui.carry_focus(old, Some(kept));
+    let kept = module.kept_focus();
+    if let Some(old) = old {
+        if let Some(kept) = kept {
+            ui.carry_focus(old, Some(kept));
+        }
+        module.follow(old, &ui);
     }
     Some(ui)
+}
+
+/// What a running application's button stands for: its desktop id, else its app_id, and for
+/// windows without one, each an application of its own, the first window. Pinning changes the
+/// `app_id` of an entry, and `model::entries` pairs ids ignoring ASCII case.
+fn app_key<K: Copy>(entry: &Entry<K>) -> (&'static str, String, Option<K>) {
+    let name = entry.desktop_id.as_deref().unwrap_or(&entry.app_id);
+    let first = entry.windows.first().map(|window| window.id);
+    (
+        "app",
+        name.to_ascii_lowercase(),
+        first.filter(|_| entry.app_id.is_empty()),
+    )
+}
+
+/// Keys the buttons of `row`, in `ui`'s `group`, each by its application.
+fn key_apps(ui: &mut Ui, group: WidgetId, row: &Row) {
+    for button in ui.widget(group).children.clone() {
+        if let Some((entry, _)) = row.entry(button) {
+            ui.set_key(button, app_key(entry));
+        }
+    }
+}
+
+/// Before the surface drawn with `now` replaces `old`, drawn with `was`: a focused application
+/// that `now` keys by another name takes that name, so the focus follows it.
+fn follow_app(old: &mut Ui, was: &Row, now: &Row) {
+    let Some(focused) = old.focus() else {
+        return;
+    };
+    let Some((entry, _)) = was.entry(focused) else {
+        return;
+    };
+    let key = app_key(entry);
+    if now.states().iter().any(|(entry, _)| app_key(entry) == key) {
+        return;
+    }
+    let Some((found, _)) = now
+        .same_entry(was, focused)
+        .and_then(|button| now.entry(button))
+    else {
+        return;
+    };
+    let key = app_key(found);
+    // The button that had the name, when two applications join, gives it up.
+    let parent = old.widget(focused).parent;
+    for other in parent.map_or_else(Vec::new, |group| old.widget(group).children.clone()) {
+        if was
+            .entry(other)
+            .is_some_and(|(entry, _)| app_key(entry) == key)
+        {
+            old.set_key(other, ("gone", other));
+        }
+    }
+    old.set_key(focused, key);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use athanor_apps::model::{self, AppIndex, Open as Window};
     use athanor_sal::{Kind, PointerButton, Theme};
 
     /// A popover reopened in the turn that announced on it, as the battery's is when a failure
@@ -1494,26 +1560,42 @@ mod tests {
     }
 
     /// A bar drawn again between a press and its release, as when the press closes a popover,
-    /// clicks the button pressed, and is still a menu bar (#2176).
+    /// clicks the button pressed (#2176), wherever the rebuild put it.
     #[test]
-    fn a_rebuilt_bar_keeps_the_click_under_way() {
-        let bar = |names: &[&str]| {
+    fn a_bar_drawn_again_keeps_the_click_on_the_same_action() {
+        let bar = |modules: &[Module]| {
             let mut ui = Ui::new("Bar", Theme::default(), false);
-            let mut last = Ui::ROOT;
-            for name in names {
-                last = ui.add(Ui::ROOT, Kind::Button((*name).into()));
+            let mut acts = Vec::new();
+            for &module in modules {
+                let button = ui.add(Ui::ROOT, Kind::Button(module.id().into()));
+                acts.push((button, Act::Popover(module)));
             }
+            identify(&mut ui, &acts);
             ui.layout();
+            let last = acts.last().expect("a button").0;
             let r = ui.widget(last).rect;
             (ui, last, (r.x + r.w / 2.0, r.y + r.h / 2.0))
         };
-        let (mut current, _, (x, y)) = bar(&["Sound"]);
-        current.pointer_press(x, y, PointerButton::Primary);
-        let (rebuilt, sound, (x, y)) = bar(&["Tiling", "Sound"]);
-        replace(&mut current, rebuilt, Some(sound));
-        assert!(current.menu_bar);
-        let released = current.pointer_release(x, y, PointerButton::Primary);
-        assert_eq!(released, Some(Event::Clicked(sound)));
+        let (mut before, _, (x, y)) = bar(&[Module::Power]);
+        before.pointer_press(x, y, PointerButton::Primary);
+        let (mut after, power, (x, y)) = bar(&[Module::Tiling, Module::Power]);
+        after.carry(&before);
+        let released = after.pointer_release(x, y, PointerButton::Primary);
+        assert_eq!(released, Some(Event::Clicked(power)));
+    }
+
+    /// The question is asked again until the bus answers, and once it did no more.
+    #[test]
+    fn the_control_center_is_asked_about_until_the_bus_answers() {
+        let calls = std::cell::Cell::new(0);
+        let present = gio::glib::MainContext::new().block_on(control_center(
+            || {
+                calls.set(calls.get() + 1);
+                std::future::ready((calls.get() > 3).then_some(true).ok_or("no reply"))
+            },
+            |_| std::future::ready(()),
+        ));
+        assert_eq!((present, calls.get()), (Some(true), 4));
     }
 
     #[test]
@@ -1562,29 +1644,6 @@ mod tests {
         assert!(!held.clicked(bar, Some((bar, 9))), "the click closes it");
     }
 
-    #[test]
-    fn a_rebuilt_bar_keeps_the_focus_on_the_control_of_the_same_action() {
-        let mut ui = Ui::new("Bar", Theme::default(), false);
-        let [a, b, c] =
-            ["Clock", "Power", "Tiling"].map(|n| ui.add(Ui::ROOT, Kind::Button(n.into())));
-        let old = [
-            (a, Act::Popover(Module::Clock)),
-            (b, Act::Popover(Module::Power)),
-        ];
-        // The rebuilt surface has a button before them, which moves their widgets.
-        let new = [
-            (a, Act::Popover(Module::Tiling)),
-            (b, Act::Popover(Module::Clock)),
-            (c, Act::Popover(Module::Power)),
-        ];
-        assert_eq!(same_act(&old, b, &new), Some(c));
-        assert_eq!(
-            same_act(&old, c, &new),
-            None,
-            "a widget with no action keeps none"
-        );
-    }
-
     /// A rebuilt bar is laid out across its configured width before a popover can open from
     /// it: at its natural width its end group sat beside the centre, and a popover opened in
     /// the same turn was placed there, left of its button (#2130).
@@ -1624,5 +1683,106 @@ mod tests {
             height, natural_height,
             "the width leaves the height, the layer's depth"
         );
+    }
+
+    fn window(id: u32, app_id: &str) -> Window<u32> {
+        Window {
+            id,
+            app_id: app_id.into(),
+            title: String::new(),
+            activated: false,
+            minimized: false,
+        }
+    }
+
+    /// The keys of the row's buttons, `installed` being the one desktop entry.
+    fn keys(
+        installed: &str,
+        favorites: &[&str],
+        windows: &[Window<u32>],
+    ) -> Vec<(&'static str, String, Option<u32>)> {
+        let index = AppIndex::new([(installed.to_owned(), None, true)]);
+        let favorites: Vec<String> = favorites.iter().map(|&id| id.to_owned()).collect();
+        let entries = model::entries(&favorites, windows, &index);
+        entries.iter().map(app_key).collect()
+    }
+
+    /// The focus stays on a running application that the row now keys by another name, also when
+    /// that name is another button's.
+    #[test]
+    fn a_running_app_that_changes_its_key_keeps_the_focus() {
+        let theme = Theme::default();
+        let mut icons = Icons::new("Adwaita", theme.text);
+        // No window ids: only athanor-sulphur-client makes one. `same_entry` then goes by app_id.
+        let mut draw = |apps: &[(Option<&str>, &str)]| {
+            let states: Vec<State> = apps
+                .iter()
+                .map(|&(desktop_id, app_id)| {
+                    let entry = Entry {
+                        desktop_id: desktop_id.map(str::to_owned),
+                        app_id: app_id.into(),
+                        pinned: true,
+                        windows: Vec::new(),
+                    };
+                    (entry, None)
+                })
+                .collect();
+            let mut ui = Ui::new("Bar", Theme::default(), false);
+            let group = ui.inline(Ui::ROOT, [0.0, 0.0]);
+            let side = Side::Bottom;
+            let row = Row::build(
+                &mut ui,
+                group,
+                &states,
+                &mut icons,
+                row::ENTRY_ICON,
+                1,
+                side,
+            );
+            key_apps(&mut ui, group, &row);
+            let buttons = ui.widget(group).children.clone();
+            (ui, row, buttons)
+        };
+        let before = [(Some("one"), "one"), (None, "two")];
+        // The desktop entry appears; then the application takes the name of the other button.
+        for after in [
+            &[(Some("one"), "one"), (Some("org.two"), "two")][..],
+            &[(Some("one"), "two")][..],
+        ] {
+            let (mut old, was, buttons) = draw(&before);
+            old.set_focus(Some(buttons[1]));
+            let (mut new, now, buttons) = draw(after);
+            follow_app(&mut old, &was, &now);
+            new.carry(&old);
+            assert_eq!(new.focus(), buttons.last().copied(), "{}", buttons.len());
+        }
+    }
+
+    /// Windows without an app_id are applications of their own: one is not the other's button.
+    #[test]
+    fn windows_without_an_app_id_are_told_apart() {
+        let unnamed = keys("foot.desktop", &[], &[window(1, ""), window(2, "")]);
+        assert_ne!(unnamed[0], unnamed[1]);
+        assert_eq!(
+            keys("foot.desktop", &[], &[window(1, "foot")]),
+            keys("foot.desktop", &[], &[window(2, "foot")])
+        );
+    }
+
+    /// Pinned, an entry is named after its desktop file; not pinned, after its window: the button
+    /// is the same, also when the two differ in case.
+    #[test]
+    fn an_entry_pinned_or_not_is_the_same_button() {
+        let windows = [window(1, "Code")];
+        for installed in ["code.desktop", "Code.desktop"] {
+            let unpinned = keys(installed, &[], &windows);
+            for favorite in ["code.desktop", "Code.desktop"] {
+                assert_eq!(
+                    keys(installed, &[favorite], &windows),
+                    unpinned,
+                    "{favorite}, {installed} installed"
+                );
+            }
+        }
     }
 }

@@ -33,7 +33,7 @@ fn surface(run: &mut Running, wire: &mut Wire) {
 }
 
 /// Whether the callback `id` is done.
-fn answered(wire: &Wire, id: u32) -> bool {
+pub(super) fn answered(wire: &Wire, id: u32) -> bool {
     wire.events
         .iter()
         .any(|(object, opcode, _)| (*object, *opcode) == (id, 0))

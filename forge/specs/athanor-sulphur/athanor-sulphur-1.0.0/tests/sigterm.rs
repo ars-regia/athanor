@@ -48,13 +48,28 @@ fn entries(dir: &Path) -> Vec<String> {
     names
 }
 
+/// The soft and the hard limit on open files of the process `pid`.
+fn open_files(pid: u32) -> (String, String) {
+    let limits = std::fs::read_to_string(format!("/proc/{pid}/limits")).expect("limits");
+    let line = limits
+        .lines()
+        .find_map(|l| l.strip_prefix("Max open files"));
+    let mut values = line
+        .expect("the limit")
+        .split_whitespace()
+        .map(String::from);
+    (values.next().expect("soft"), values.next().expect("hard"))
+}
+
 fn stops_cleanly_on(signal: &str) {
     let runtime =
         std::env::temp_dir().join(format!("athanor-sigterm-{}-{signal}", std::process::id()));
     std::fs::create_dir_all(&runtime).expect("runtime dir");
     let mut child = Killed(
-        Command::new(env!("CARGO_BIN_EXE_athanor-sulphur"))
-            .arg("--headless")
+        // With a soft limit on open files below the hard one, as a session manager gives it.
+        Command::new("sh")
+            .args(["-c", "ulimit -S -n 512 && exec \"$0\" --headless"])
+            .arg(env!("CARGO_BIN_EXE_athanor-sulphur"))
             .env("XDG_RUNTIME_DIR", &runtime)
             .env_remove("NOTIFY_SOCKET")
             // The headless backend serves Orca's keyboard monitor: it must not reach a developer's bus.
@@ -79,6 +94,8 @@ fn stops_cleanly_on(signal: &str) {
         }
     });
     wait_for("the compositor to listen", || heard.try_recv().ok());
+    let (soft, hard) = open_files(child.id());
+    assert_eq!(soft, hard, "the compositor raises its limit on open files");
     let sent = Command::new("kill")
         .arg(format!("-{signal}"))
         .arg(child.id().to_string())

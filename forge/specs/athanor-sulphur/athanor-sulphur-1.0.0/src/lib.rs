@@ -2,8 +2,7 @@
 //! C1). It runs nested, on the winit backend, in a parent compositor, headless, on virtual
 //! outputs drawn off screen (OS6), or on the monitors of the seat's GPU through DRM and KMS.
 
-// One function writes a client's wl_shm buffer through a raw pointer (`capture::copy_into`);
-// one reads a socket option the safe crates lack (`identity::so_peerpidfd`).
+// Each function that needs unsafe code allows it for itself, with its reason.
 #![deny(unsafe_code)]
 
 mod a11y;
@@ -44,6 +43,7 @@ mod look;
 mod magnifier_settings;
 mod marks;
 mod material;
+mod open_files;
 mod origin;
 mod output_management;
 mod output_power;
@@ -277,6 +277,7 @@ pub fn run() -> Result<(), Error> {
         }
         _ => None,
     };
+    open_files::raise();
     let plan = plan(&options);
     let mut event_loop: EventLoop<State> = EventLoop::try_new()?;
     // First, before any thread: see `shutdown::watch`.
@@ -409,6 +410,14 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Options, String> {
         options(args.iter().map(OsString::from)).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn the_soft_limit_on_open_files_is_the_hard_one() {
+        use smithay::reexports::rustix::process::{getrlimit, Resource};
+        super::open_files::raise();
+        let limit = getrlimit(Resource::Nofile);
+        assert_eq!(limit.current, limit.maximum);
     }
 
     #[test]

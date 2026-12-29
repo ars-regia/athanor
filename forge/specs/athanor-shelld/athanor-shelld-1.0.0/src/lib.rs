@@ -103,10 +103,9 @@ pub fn seed_dirs(store: &Store) -> Result<SeedDirs, Box<dyn Error>> {
 /// the bus and systemd ([`sender`]). The caller has proved the process single-threaded
 /// (`athanor_unit::sandbox::ensure_single_threaded`).
 ///
-/// The ruleset handles the filesystem rights of Landlock ABI 1 and requires the kernel to
-/// enforce them; rights of later ABIs, such as `truncate(2)` by path (ABI 3), are not
-/// handled, and sockets are left to the unit's `RestrictAddressFamilies=`. A read path that
-/// does not exist is skipped.
+/// The ruleset handles the filesystem rights of Landlock ABI 1 and truncation (ABI 3), and
+/// requires the kernel to enforce them; sockets are left to the unit's
+/// `RestrictAddressFamilies=`. A read path that does not exist is skipped.
 ///
 /// # Errors
 ///

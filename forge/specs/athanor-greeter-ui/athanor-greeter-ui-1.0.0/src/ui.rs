@@ -12,7 +12,8 @@
 //!
 //! The greetd conversation runs on a thread of its own and reaches the screen through
 //! [`crate::bridge`]. The password is typed into Sal's trusted field, lent once into a
-//! `Zeroizing<String>` when it is sent, and the field cleared ([`take_password`]).
+//! `Zeroizing<String>` when it is sent, and the field cleared ([`take_password`]). One that
+//! nobody submits leaves the field the same way, `TYPED` after its last change.
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -28,8 +29,10 @@ use athanor_style::appearance::Appearance;
 use athanor_style::sal;
 use athanor_style::variant::Variant;
 use athanor_trust_state::{ReadError, State};
+use athanor_unit::crash_loop::boottime;
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 use zeroize::Zeroizing;
 
 use crate::accounts::{typed_name_is_valid, Account};
@@ -67,6 +70,9 @@ const TEXT_CHARS: usize = 1024;
 /// How long greetd may keep the turn before the card says so. A wrong password takes PAM about
 /// 3 s.
 const SLOW_AFTER: Duration = Duration::from_secs(15);
+/// How many seconds a text that nobody submits stays in a password field after the last key that
+/// changed it, as at the lock (doc_lock_and_prompts.md, LP8).
+const TYPED: i64 = 120;
 
 /// The variant ATHANOR_GREETER_VARIANT names; light otherwise.
 fn initial_variant() -> Variant {
@@ -233,6 +239,19 @@ enum Ask {
     Question(String, bool),
 }
 
+/// The time of the text in a password field; its timer ends with it.
+struct Kept {
+    /// When the text leaves the field, in seconds on the greeter's `clock`.
+    until: i64,
+    timer: JoinHandle<()>,
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        self.timer.abort();
+    }
+}
+
 /// The widgets of the card's field row, built again at each question: a field's name is set
 /// when it is added.
 struct FieldRow {
@@ -240,6 +259,8 @@ struct FieldRow {
     field: WidgetId,
     /// Whether `field` is a password field, whose text [`take_password`] reads.
     secret: bool,
+    /// None while a password field is empty, and for a field that shows its text.
+    kept: Option<Kept>,
     submit: WidgetId,
     cancel: WidgetId,
 }
@@ -419,6 +440,8 @@ pub struct Greeter {
     step: u64,
     slow: bool,
     slow_after: Duration,
+    /// Seconds on a clock that counts a sleep too, [`boottime`]; the tests move it.
+    clock: fn() -> std::io::Result<i64>,
     turn: Turn,
     notices: Notices,
     /// Where the answer to PAM's open question goes, while one is open.
@@ -473,6 +496,7 @@ impl Greeter {
             step: 0,
             slow: false,
             slow_after: SLOW_AFTER,
+            clock: boottime,
             turn: Turn::default(),
             notices: Notices::default(),
             pending: None,
@@ -778,6 +802,7 @@ impl Greeter {
             back,
             field,
             secret,
+            kept: None,
             submit,
             cancel,
         })
@@ -979,6 +1004,62 @@ impl Greeter {
         });
     }
 
+    /// The text of the card's field, which is left empty and with no time running: the only way
+    /// a text is sent or dropped. A field built again starts the same way.
+    fn take_text(&mut self, ui: &mut Ui) -> Zeroizing<String> {
+        let Some(f) = self.widgets.as_mut().map(|w| &mut w.fields) else {
+            return Zeroizing::default();
+        };
+        f.kept = None;
+        if f.secret {
+            return take_password(ui, f.field);
+        }
+        let text = Zeroizing::new(ui.field_text(f.field).unwrap_or_default());
+        ui.set_field_text(f.field, "");
+        text
+    }
+
+    /// Takes from the password field a text whose time is over, before a key of the card or its
+    /// button acts on it (doc_lock_and_prompts.md, LP8); a clock that cannot be read keeps no
+    /// text. The field's own "Show Text" is Sal's and does not come here: it shows the text until
+    /// the timer's next second. The focus, the lines on the card and PAM's open question stay as
+    /// they are, and nothing is announced.
+    fn expire(&mut self, ui: &mut Ui) {
+        let kept = self.widgets.as_ref().and_then(|w| w.fields.kept.as_ref());
+        if kept.is_some_and(|kept| (self.clock)().map_or(true, |now| kept.until <= now)) {
+            drop(self.take_text(ui));
+            ui.layout();
+        }
+    }
+
+    /// The field's text changed: a password's time starts again, and an empty field has none.
+    /// The greeter's own lines go; PAM's stay until the next sign-in starts.
+    fn edited(&mut self, ui: &mut Ui) {
+        self.expire(ui);
+        if let Some(f) = self.widgets.as_mut().map(|w| &mut w.fields) {
+            // `password_text` is None for a field that shows its text.
+            let holds = ui.password_text(f.field).is_some_and(|t| !t.is_empty());
+            let (clock, screen) = (self.clock, self.screen.clone());
+            f.kept = holds.then(|| {
+                let until = clock().map_or(i64::MIN, |now| now.saturating_add(TYPED));
+                // A timer of tokio's stops while the computer sleeps, `clock` does not: it is
+                // read each second.
+                let timer = self.runtime.spawn(async move {
+                    while clock().is_ok_and(|now| now < until) {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                    screen.send(ToScreen::Typed);
+                });
+                Kept { until, timer }
+            });
+        }
+        if self.status.is_some() || self.error.is_some() {
+            self.status = None;
+            self.error = None;
+            self.show_lines(ui);
+        }
+    }
+
     /// A question of PAM's, put on the card in its words; its answer goes to `reply`.
     fn ask(&mut self, ui: &mut Ui, prompt: Prompt, reply: oneshot::Sender<Zeroizing<String>>) {
         let (text, secret) = match prompt {
@@ -996,6 +1077,7 @@ impl Greeter {
 
     /// Signs in, or answers the question PAM has open.
     fn sign_in(&mut self, ui: &mut Ui) {
+        self.expire(ui);
         let Some(w) = &self.widgets else {
             return;
         };
@@ -1008,35 +1090,27 @@ impl Greeter {
         if secret && ui.password_text(field).is_none_or(str::is_empty) {
             return;
         }
+        let mut typed = self.take_text(ui);
         // A question of PAM's is open: this is its answer, not a new sign-in.
         if let Some(reply) = self.pending.take() {
-            let answer = if secret {
-                take_password(ui, field)
-            } else {
-                let text = Zeroizing::new(ui.field_text(field).unwrap_or_default());
-                ui.set_field_text(field, "");
-                text
-            };
             self.wait(ui);
-            if reply.send(answer).is_err() {
+            if reply.send(typed).is_err() {
                 tracing::warn!("the sign-in ended before its question was answered");
             }
             return;
         }
+        // "Other user" has typed no password yet: PAM asks for it in its own words.
         let account = self.selected.and_then(|index| self.accounts.get(index));
-        let other = account.is_none();
-        let username = match account {
-            Some(account) => account.user.clone(),
-            None => ui.field_text(field).unwrap_or_default(),
+        let (username, secret) = match account {
+            Some(account) => (account.user.clone(), Some(typed)),
+            None => (std::mem::take(&mut *typed), None),
         };
-        if other && !typed_name_is_valid(&username) {
-            ui.set_field_text(field, "");
+        if secret.is_none() && !typed_name_is_valid(&username) {
             let text = tr("Enter a user name of at most 256 bytes, without control characters.");
             return self.show_error(ui, text);
         }
         // greetd still has the previous sign-in, which the person left: never two at once.
         let Some(sign_in) = self.turn.begin() else {
-            ui.set_field_text(field, "");
             self.status = None;
             self.show_error(
                 ui,
@@ -1045,11 +1119,6 @@ impl Greeter {
             self.refused = true;
             return;
         };
-        // "Other user" has typed no password yet: PAM asks for it in its own words.
-        let secret = (!other).then(|| take_password(ui, field));
-        if other {
-            ui.set_field_text(field, "");
-        }
         self.notices.start();
         self.error = None;
         self.status = Some(tr("Signing in…"));
@@ -1083,7 +1152,6 @@ impl Greeter {
         if w.list.is_none() || !self.turn.leave() {
             return;
         }
-        let field = w.fields.field;
         let row = w
             .rows
             .get(self.selected.unwrap_or(self.accounts.len()))
@@ -1093,7 +1161,7 @@ impl Greeter {
         self.slow = false;
         self.status = None;
         self.error = None;
-        ui.set_field_text(field, "");
+        drop(self.take_text(ui));
         self.on_list = true;
         self.show_card(ui);
         if let Some(row) = row {
@@ -1216,6 +1284,7 @@ impl Greeter {
                     ui.announce(&slow_text(), Priority::Polite);
                 }
             }
+            ToScreen::Typed => self.expire(ui),
             ToScreen::Power(which, failure) => {
                 self.show_error(ui, power_text(which, failure));
             }
@@ -1339,6 +1408,38 @@ impl Greeter {
                 screen.send(ToScreen::Power(which, failure));
             }
         });
+    }
+
+    /// A key before the focused widget has it: the list takes its own; a card, Escape.
+    fn pressed(&mut self, ui: &mut Ui, key: &Key, modifiers: KeyModifiers) -> bool {
+        self.expire(ui);
+        if self.on_list {
+            return self.list_key(ui, key, modifiers);
+        }
+        *key == Key::Escape && self.escape(ui)
+    }
+
+    /// What the person did with a widget of the card or of the list.
+    fn acted(&mut self, ui: &mut Ui, event: Event) {
+        let Some(w) = &self.widgets else {
+            return;
+        };
+        let f = &w.fields;
+        match event {
+            Event::Clicked(id) if id == f.back => self.go_back(ui),
+            Event::Clicked(id) if id == f.submit => self.sign_in(ui),
+            Event::Clicked(id) if id == f.cancel => self.cancel(ui),
+            Event::Activated(id) if id == f.field => self.sign_in(ui),
+            // A row chosen with the pointer opens its card; the keys are `list_key`'s.
+            Event::Selected(id) => {
+                if let Some(at) = w.rows.iter().position(|&row| row == id) {
+                    let index = (at < self.accounts.len()).then_some(at);
+                    self.open(ui, index);
+                }
+            }
+            Event::Edited(id) if id == f.field => self.edited(ui),
+            _ => {}
+        }
     }
 
     /// A key on the list: Enter opens the card of the row, the arrows move between the rows,
@@ -1504,14 +1605,7 @@ impl Application for Greeter {
         let Some(w) = &self.widgets else {
             return;
         };
-        let f = &w.fields;
-        let (back, field, submit, cancel) = (f.back, f.field, f.submit, f.cancel);
         let (contrast, suspend, restart, shutdown) = (w.contrast, w.suspend, w.restart, w.shutdown);
-        let row_index = |row| w.rows.iter().position(|&r| r == row);
-        let chosen = match &event {
-            Event::Selected(row) => row_index(*row),
-            _ => None,
-        };
         match event {
             Event::Clicked(id) if id == suspend => {
                 return self.power(Power::Suspend, zbus::Connection::system());
@@ -1528,32 +1622,11 @@ impl Application for Greeter {
             }
             _ => {}
         }
-        let Some(ui) = shell.ui_mut(surface) else {
-            return;
-        };
-        match event {
-            Event::Clicked(id) if id == back => self.go_back(ui),
-            Event::Clicked(id) if id == submit => self.sign_in(ui),
-            Event::Clicked(id) if id == cancel => self.cancel(ui),
-            Event::Activated(id) if id == field => self.sign_in(ui),
-            // A row chosen with the pointer opens its card; the keys are `list_key`'s.
-            Event::Selected(_) => {
-                if let Some(at) = chosen {
-                    let index = (at < self.accounts.len()).then_some(at);
-                    self.open(ui, index);
-                }
-            }
-            // Typing hides the greeter's own lines; PAM's stay until the next sign-in starts.
-            Event::Edited(id) if id == field && (self.status.is_some() || self.error.is_some()) => {
-                self.status = None;
-                self.error = None;
-                self.show_lines(ui);
-            }
-            _ => {}
+        if let Some(ui) = shell.ui_mut(surface) {
+            self.acted(ui, event);
         }
     }
 
-    /// The list takes its own keys; a card, Escape.
     fn key(
         &mut self,
         shell: &mut Shell,
@@ -1567,10 +1640,7 @@ impl Application for Greeter {
         let Some(ui) = shell.ui_mut(surface) else {
             return false;
         };
-        if self.on_list {
-            return self.list_key(ui, key, modifiers);
-        }
-        *key == Key::Escape && self.escape(ui)
+        self.pressed(ui, key, modifiers)
     }
 
     fn turn(&mut self, shell: &mut Shell) {
@@ -1664,8 +1734,11 @@ fn password_name(account: &Account) -> String {
 mod tests {
     use std::io::{Read, Write};
     use std::os::unix::net::{UnixListener, UnixStream};
+    use std::sync::atomic::{AtomicI64, Ordering};
+    use std::time::Instant;
 
     use greetd_ipc::{AuthMessageType, Response};
+    use tokio::task::AbortHandle;
 
     use super::*;
 
@@ -2164,6 +2237,282 @@ mod tests {
         greeter.ask(&mut ui, Prompt::Visible("Press Enter".into()), reply);
         greeter.sign_in(&mut ui);
         assert_eq!(answer.try_recv().expect("the answer").as_str(), "");
+    }
+
+    /// A key of the person's, by the driver's way: the greeter first, then the focused widget.
+    fn press(greeter: &mut Greeter, ui: &mut Ui, key: Key) {
+        if greeter.pressed(ui, &key, KeyModifiers::default()) {
+            return;
+        }
+        if let Some(event) = ui.key(key) {
+            greeter.acted(ui, event);
+        }
+    }
+
+    fn press_text(greeter: &mut Greeter, ui: &mut Ui, text: &str) {
+        for letter in text.chars() {
+            press(greeter, ui, Key::Text(letter.into()));
+        }
+    }
+
+    /// How many seconds the text in the field has left, None when no time runs.
+    fn left(greeter: &Greeter) -> Option<i64> {
+        let fields = &greeter.widgets.as_ref().expect("the widgets").fields;
+        let kept = fields.kept.as_ref();
+        kept.map(|kept| kept.until - boottime().expect("the clock"))
+    }
+
+    /// The text in the field has `left` seconds left from now on, as if the others had gone by.
+    fn leave(greeter: &mut Greeter, left: i64) {
+        let fields = &mut greeter.widgets.as_mut().expect("the widgets").fields;
+        let kept = fields.kept.as_mut().expect("a time runs");
+        kept.until = boottime().expect("the clock") + left;
+    }
+
+    /// The card's password field and its text.
+    fn password(greeter: &Greeter, ui: &Ui) -> String {
+        let field = greeter.widgets.as_ref().expect("the widgets").fields.field;
+        ui.password_text(field).expect("a password field").into()
+    }
+
+    #[test]
+    fn a_password_nobody_submits_leaves_the_field_after_two_minutes() {
+        let (mut greeter, _runtime, _ping) = greeter();
+        let mut ui = greeter.build().expect("the card");
+        assert_eq!(left(&greeter), None, "an empty field has no time");
+        press_text(&mut greeter, &mut ui, "hunter2");
+        // The clock is read again in `left`: a second may have ended meanwhile.
+        assert!(matches!(left(&greeter), Some(119 | 120)));
+        leave(&mut greeter, 2);
+        greeter.take(&mut ui, ToScreen::Typed);
+        assert_eq!(password(&greeter, &ui), "hunter2", "not before its time");
+        let field = greeter.widgets.as_ref().expect("the widgets").fields.field;
+        assert!(greeter.holds_card(&ui));
+        greeter.error = Some("Sign-in failed: no".into());
+        leave(&mut greeter, 0);
+        greeter.take(&mut ui, ToScreen::Typed);
+        assert_eq!(password(&greeter, &ui), "");
+        assert_eq!(left(&greeter), None);
+        assert_eq!(ui.focus(), Some(field), "ready to type in");
+        assert_eq!(ui.announcement(), None, "nothing interrupts the reader");
+        assert!(greeter.error.is_some(), "the message stays");
+        assert!(!greeter.holds_card(&ui), "the card follows the pointer");
+    }
+
+    #[test]
+    fn each_change_gives_the_password_its_whole_time_again() {
+        let (mut greeter, _runtime, _ping) = greeter();
+        let mut ui = greeter.build().expect("the card");
+        press_text(&mut greeter, &mut ui, "hunter2");
+        for key in [Key::Text("x".into()), Key::Backspace] {
+            leave(&mut greeter, 20);
+            press(&mut greeter, &mut ui, key);
+            assert!(matches!(left(&greeter), Some(119 | 120)));
+        }
+        // A key that changes nothing gives no time.
+        leave(&mut greeter, 20);
+        press(&mut greeter, &mut ui, Key::Left);
+        assert!(matches!(left(&greeter), Some(19 | 20)));
+        assert_eq!(password(&greeter, &ui), "hunter2");
+        // A field emptied by hand has none.
+        press(&mut greeter, &mut ui, Key::End);
+        for _ in "hunter2".chars() {
+            press(&mut greeter, &mut ui, Key::Backspace);
+        }
+        assert_eq!(left(&greeter), None);
+    }
+
+    #[test]
+    fn the_first_key_after_the_time_finds_an_empty_field() {
+        let (mut greeter, _runtime, _ping) = greeter_that_runs();
+        let greetd = greetd(&mut greeter, "after-the-time");
+        greetd.set_nonblocking(true).expect("the listener");
+        let mut ui = greeter.build().expect("the card");
+        press_text(&mut greeter, &mut ui, "hunter2");
+        leave(&mut greeter, 0);
+        press_text(&mut greeter, &mut ui, "n");
+        assert_eq!(password(&greeter, &ui), "n", "not joined to the old text");
+        // Enter and the button submit nothing.
+        for by_key in [true, false] {
+            leave(&mut greeter, 0);
+            if by_key {
+                press(&mut greeter, &mut ui, Key::Enter);
+            } else {
+                greeter.sign_in(&mut ui);
+            }
+            assert_eq!(password(&greeter, &ui), "");
+            assert!(!greeter.waiting && greetd.accept().is_err());
+            press_text(&mut greeter, &mut ui, "n");
+        }
+        // Nor does a change that comes with no key join the old text.
+        leave(&mut greeter, 0);
+        typed(&greeter, &mut ui, "nnew");
+        greeter.edited(&mut ui);
+        assert_eq!(password(&greeter, &ui), "");
+    }
+
+    #[test]
+    fn a_hidden_answer_leaves_the_field_and_its_question_stays_open() {
+        let (mut greeter, _runtime, _ping) = greeter();
+        let mut ui = greeter.build().expect("the card");
+        let (reply, mut answer) = oneshot::channel();
+        greeter.ask(&mut ui, Prompt::Secret("Code".into()), reply);
+        press_text(&mut greeter, &mut ui, "493021");
+        leave(&mut greeter, 0);
+        greeter.take(&mut ui, ToScreen::Typed);
+        assert_eq!(password(&greeter, &ui), "");
+        assert!(!greeter.waiting && greeter.notices.cancellable);
+        assert_eq!(
+            answer.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty),
+            "neither answered nor dropped"
+        );
+        press_text(&mut greeter, &mut ui, "118");
+        press(&mut greeter, &mut ui, Key::Enter);
+        assert_eq!(answer.try_recv().expect("the answer").as_str(), "118");
+    }
+
+    #[test]
+    fn a_user_name_and_a_visible_answer_stay_in_the_field() {
+        let (mut greeter, _runtime, _ping) = greeter();
+        let mut ui = greeter.build().expect("the card");
+        for question in [false, true] {
+            if question {
+                let (reply, _answer) = oneshot::channel();
+                greeter.ask(&mut ui, Prompt::Visible("Badge".into()), reply);
+            } else {
+                greeter.open(&mut ui, None);
+            }
+            press_text(&mut greeter, &mut ui, "rig");
+            assert_eq!(left(&greeter), None, "no time runs");
+            greeter.take(&mut ui, ToScreen::Typed);
+            let field = greeter.widgets.as_ref().expect("the widgets").fields.field;
+            assert_eq!(ui.field_text(field).as_deref(), Some("rig"));
+        }
+    }
+
+    #[test]
+    fn a_card_built_on_another_output_starts_with_no_text_and_no_time() {
+        let (mut greeter, _runtime, _ping) = greeter();
+        let mut ui = greeter.build().expect("the card");
+        press_text(&mut greeter, &mut ui, "hunter2");
+        leave(&mut greeter, 0);
+        let mut ui = greeter.build().expect("the card on another output");
+        assert_eq!(left(&greeter), None);
+        // The timer of the text left behind ends nothing here.
+        press_text(&mut greeter, &mut ui, "new");
+        greeter.take(&mut ui, ToScreen::Typed);
+        assert_eq!(password(&greeter, &ui), "new");
+        leave(&mut greeter, 0);
+        greeter.take(&mut ui, ToScreen::Typed);
+        assert_eq!(password(&greeter, &ui), "");
+    }
+
+    #[test]
+    fn a_sleep_that_outlasts_the_time_empties_the_field_about_a_second_later() {
+        static SLEPT: AtomicI64 = AtomicI64::new(0);
+        let (mut greeter, _runtime, _ping) = greeter_that_runs();
+        greeter.clock = || Ok(boottime()? + SLEPT.load(Ordering::Relaxed));
+        let mut ui = greeter.build().expect("the card");
+        press_text(&mut greeter, &mut ui, "hunter2");
+        let early = greeter.messages.recv_timeout(Duration::from_millis(1500));
+        assert!(early.is_err(), "not before its time");
+        SLEPT.store(120, Ordering::Relaxed);
+        let message = greeter.messages.recv_timeout(Duration::from_secs(20));
+        assert!(!greeter.take(&mut ui, message.expect("the timer's message")));
+        assert_eq!(password(&greeter, &ui), "");
+        // Seven keys, one timer: another would have sent within its next second.
+        let more = greeter.messages.recv_timeout(Duration::from_secs(3));
+        assert!(more.is_err(), "one timer, not seven");
+    }
+
+    #[test]
+    fn a_clock_that_cannot_be_read_keeps_no_text() {
+        let (mut greeter, _runtime, _ping) = greeter_that_runs();
+        greeter.clock = || Err(std::io::ErrorKind::Unsupported.into());
+        let mut ui = greeter.build().expect("the card");
+        press_text(&mut greeter, &mut ui, "h");
+        let message = greeter.messages.recv_timeout(Duration::from_secs(20));
+        assert!(!greeter.take(&mut ui, message.expect("the timer's message")));
+        assert_eq!(password(&greeter, &ui), "");
+    }
+
+    /// The timer of the text in the field, which holds one.
+    fn timer(greeter: &Greeter) -> AbortHandle {
+        let fields = &greeter.widgets.as_ref().expect("the widgets").fields;
+        let kept = fields.kept.as_ref().expect("a time runs");
+        kept.timer.abort_handle()
+    }
+
+    /// The field has no text, no time, and `timer`, which it had, has ended.
+    fn assert_no_time(greeter: &Greeter, ui: &Ui, timer: &AbortHandle) {
+        assert_eq!(password(greeter, ui), "");
+        assert_eq!(left(greeter), None);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !timer.is_finished() {
+            assert!(Instant::now() < deadline, "the timer still runs");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn no_time_runs_once_a_password_is_submitted() {
+        let (mut greeter, _runtime, _ping) = greeter_that_runs();
+        let greetd = greetd(&mut greeter, "submitted");
+        let mut ui = greeter.build().expect("the card");
+        press_text(&mut greeter, &mut ui, "hunter2");
+        let first = timer(&greeter);
+        press(&mut greeter, &mut ui, Key::Enter);
+        assert_no_time(&greeter, &ui, &first);
+        let (mut stream, _) = request(&greetd);
+        reply(&mut stream, &password_question());
+        assert_eq!(read(&mut stream)["response"], "hunter2", "sent whole");
+        // Nor once the card says that greetd still has the sign-in the person left.
+        greeter.go_back(&mut ui);
+        greeter.open(&mut ui, Some(0));
+        press_text(&mut greeter, &mut ui, "hunter2");
+        let second = timer(&greeter);
+        let submit = greeter.widgets.as_ref().expect("the widgets").fields.submit;
+        greeter.acted(&mut ui, Event::Clicked(submit));
+        assert!(greeter.refused);
+        assert_no_time(&greeter, &ui, &second);
+    }
+
+    #[test]
+    fn no_time_runs_once_a_question_is_answered() {
+        let (mut greeter, _runtime, _ping) = greeter_that_runs();
+        let mut ui = greeter.build().expect("the card");
+        let (reply, mut answer) = oneshot::channel();
+        greeter.ask(&mut ui, Prompt::Secret("Code".into()), reply);
+        press_text(&mut greeter, &mut ui, "493021");
+        let timer = timer(&greeter);
+        press(&mut greeter, &mut ui, Key::Enter);
+        assert_eq!(answer.try_recv().expect("the answer").as_str(), "493021");
+        assert_no_time(&greeter, &ui, &timer);
+    }
+
+    #[test]
+    fn no_time_runs_once_the_field_is_left_or_built_again() {
+        let (mut greeter, _runtime, _ping) = greeter_that_runs();
+        let mut ui = greeter.build().expect("the card");
+        press_text(&mut greeter, &mut ui, "hunter2");
+        let left_behind = timer(&greeter);
+        let back = greeter.widgets.as_ref().expect("the widgets").fields.back;
+        greeter.acted(&mut ui, Event::Clicked(back));
+        assert!(greeter.on_list);
+        assert_no_time(&greeter, &ui, &left_behind);
+        // The field of a question takes the place of the one with the text.
+        greeter.open(&mut ui, Some(0));
+        press_text(&mut greeter, &mut ui, "hunter2");
+        let replaced = timer(&greeter);
+        let (reply, _answer) = oneshot::channel();
+        greeter.ask(&mut ui, Prompt::Secret("Code".into()), reply);
+        assert_no_time(&greeter, &ui, &replaced);
+        // As does the card built on another output.
+        press_text(&mut greeter, &mut ui, "493021");
+        let moved = timer(&greeter);
+        let ui = greeter.build().expect("the card on another output");
+        assert_no_time(&greeter, &ui, &moved);
     }
 
     #[test]

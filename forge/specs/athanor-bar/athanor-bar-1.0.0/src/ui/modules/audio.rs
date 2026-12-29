@@ -244,7 +244,7 @@ mod tests {
                 assert_eq!(audio.refresh(&mut cx, &mut old), Reply::Reopen, "it grew");
 
                 // What Bar::open_popover builds for the reply, the popover it replaces at hand.
-                let mut new = open_page(&mut audio, &mut cx, Some(&old)).expect("the popover");
+                let mut new = open_page(&mut audio, &mut cx, Some(&mut old)).expect("the popover");
                 let next = button(&new, "Next track").expect("the media buttons");
                 assert_eq!(new.focus(), Some(next));
 

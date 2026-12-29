@@ -41,6 +41,7 @@ TimeoutStopSec=1
 # The image branch: glycin starts bubblewrap, which needs user namespaces, netlink and the
 # mount calls, and brings up its sandbox's loopback over rtnetlink.
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
 SystemCallFilter=@system-service @mount @privileged
 # glycin and bubblewrap need connect(2), so sockets are hidden by path: the nix daemon's is
 # the one filesystem socket outside /run.

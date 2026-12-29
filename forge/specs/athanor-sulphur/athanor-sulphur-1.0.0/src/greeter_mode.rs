@@ -80,11 +80,13 @@ impl Greeter {
 }
 
 /// The program's command: `program` alone, with the compositor's environment and
-/// `WAYLAND_DISPLAY` naming `socket`, no descriptor but 0, 1 and 2, and an empty signal mask.
+/// `WAYLAND_DISPLAY` naming `socket`, no descriptor but 0, 1 and 2, an empty signal mask, and the
+/// limit on open files the compositor was given.
 pub fn command(program: &Path, socket: &OsStr) -> Command {
     let mut command = Command::new(program);
     command.env("WAYLAND_DISPLAY", socket);
     start_clean(&mut command);
+    crate::open_files::give_back(&mut command);
     command
 }
 

@@ -14774,9 +14774,21 @@ mod null_arguments;
 #[cfg(test)]
 mod flood;
 
+// The limit on open files, the compositor's and its programs'.
+#[cfg(test)]
+mod open_files;
+
+// Files a client sends that no request takes (vendor/wayland-backend/PATCHES.md).
+#[cfg(test)]
+mod received_files;
+
 // Damage and regions past what the compositor can work with.
 #[cfg(test)]
 mod client_bounds;
+
+// Popups' positions and parents, and imported parents.
+#[cfg(test)]
+mod surface_links;
 
 // Decision 40: drag and drop between clients, and the drag icon.
 #[cfg(test)]

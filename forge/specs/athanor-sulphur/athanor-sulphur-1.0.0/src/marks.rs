@@ -43,8 +43,9 @@ const WINDOW_RADIUS: i32 = 15;
 /// How far a surface tree reaches past its geometry and is still taken for a shadow. An estimate
 /// (decision 31): beyond it, or beyond a quarter of the geometry, the border goes around the tree.
 const SHADOW_MARGIN: i32 = 64;
-/// Past every output: a client's tree can reach as far as an `i32` does, and a ring's sums must not.
-const FAR: i32 = 1 << 24;
+/// Past every output: a client's tree can reach as far as an `i32` does, and a ring's sums must not,
+/// nor a popup's (`handlers::bound_positioner`).
+pub const FAR: i32 = 1 << 24;
 /// The border's lines, outside first, each 1 px and each in its ring of a surface's `Rings`: the
 /// white one touches neither what lies around the window nor what the client paints.
 const BORDER: [(RingSlot, [f32; 4]); 3] = [
