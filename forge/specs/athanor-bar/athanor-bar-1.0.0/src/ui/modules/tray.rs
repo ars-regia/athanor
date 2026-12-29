@@ -1259,7 +1259,8 @@ mod tests {
 
     /// An entry is its dbusmenu id and its words: only that one keeps the focus, a press and its
     /// open submenu, and only in a menu whose other entries stayed in their order. In every other
-    /// case nothing has the focus, Enter runs nothing, and an arrow starts at the first entry.
+    /// case nothing has the focus, Enter runs nothing, and an arrow enters the menu again: Down
+    /// at the first entry, Up at the last.
     #[test]
     fn only_an_unchanged_entry_keeps_the_focus_and_its_submenu() {
         let ran = glib::MainContext::new().with_thread_default(|| {
