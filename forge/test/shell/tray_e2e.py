@@ -104,8 +104,12 @@ def changing_menu(app, Atspi, log):
         lines = log.read_text(encoding="utf-8").splitlines()
         return [line for line in lines if line.endswith(" clicked")]
 
+    def layouts():
+        return log.read_text(encoding="utf-8").count("GetLayout ")
+
     def change(step, shows):
         told.clear()
+        before = layouts()
         Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(
             "org.athanor.TestItem",
             "/StatusNotifierItem",
@@ -118,8 +122,8 @@ def changing_menu(app, Atspi, log):
             None,
         )
         check(
-            f"the open menu says {shows}",
-            pump(GLib, 5, lambda: shows in menu_items(app, Atspi)),
+            f"the open menu is read again and says {shows}",
+            pump(GLib, 5, lambda: layouts() > before and shows in menu_items(app, Atspi)),
             repr(sorted(menu_items(app, Atspi))),
         )
         settle()
@@ -139,6 +143,7 @@ def changing_menu(app, Atspi, log):
     check("the item takes the focus", bool(item) and focus(Atspi, GLib, item[0]))
     key("Menu")
     check("the Menu key opens its menu on the first entry", focused() == ["Open window"], repr(focused()))
+    check("and a screen reader is told of it", "Open window" in told, repr(told))
     change(1, "Delete all")
     nowhere("once two entries changed")
     change(2, "Erase all")
