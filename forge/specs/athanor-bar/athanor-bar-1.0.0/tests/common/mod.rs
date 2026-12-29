@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use gio::prelude::*;
 
-const LATE: Duration = Duration::from_millis(300);
+/// Long enough for a program to ask again before the answer.
+pub const LATE: Duration = Duration::from_millis(300);
 
 const NOTIFICATIONS: &str = r#"<node><interface name="org.freedesktop.Notifications">
   <method name="Notify"><arg type="s" direction="in"/><arg type="u" direction="in"/>
@@ -14,14 +15,19 @@ const NOTIFICATIONS: &str = r#"<node><interface name="org.freedesktop.Notificati
   <arg type="as" direction="in"/><arg type="a{sv}" direction="in"/><arg type="i" direction="in"/>
   <arg type="u" direction="out"/></method></interface></node>"#;
 
+/// The part of logind's session that the lock asks.
+pub const LOGIN_SESSION: &str = r#"<node><interface name="org.freedesktop.login1.Session">
+  <method name="Lock"/></interface></node>"#;
+
 /// Serves the interface of `xml` at `path` under `name`: each call is kept, and gets `answer`
-/// after `LATE`, in which a program can ask again.
+/// after `late`.
 pub fn serve(
     address: &str,
     name: &str,
     path: &str,
     xml: &str,
     answer: Option<glib::Variant>,
+    late: Duration,
 ) -> (gio::DBusConnection, Rc<RefCell<Vec<glib::Variant>>>) {
     let connection = gio::DBusConnection::for_address_sync(
         address,
@@ -40,7 +46,7 @@ pub fn serve(
             kept.borrow_mut().push(args);
             let answer = answer.clone();
             glib::spawn_future_local(async move {
-                glib::timeout_future(LATE).await;
+                glib::timeout_future(late).await;
                 invocation.return_value(answer.as_ref());
             });
         })
@@ -70,5 +76,6 @@ pub fn notices_on(address: &str) -> (gio::DBusConnection, Rc<RefCell<Vec<glib::V
         "/org/freedesktop/Notifications",
         NOTIFICATIONS,
         Some((1u32,).to_variant()),
+        LATE,
     )
 }

@@ -7,10 +7,7 @@ mod common;
 use std::time::Duration;
 
 use athanor_bar::{i18n::tr, logind};
-use common::{notices_on, serve};
-
-const LOGIN_SESSION: &str = r#"<node><interface name="org.freedesktop.login1.Session">
-  <method name="Lock"/></interface></node>"#;
+use common::{notices_on, serve, LATE, LOGIN_SESSION};
 
 #[test]
 fn a_lock_that_logind_does_not_take_is_told() {
@@ -65,6 +62,7 @@ fn a_lock_that_logind_does_not_take_is_told() {
         "/org/freedesktop/login1/session/auto",
         LOGIN_SESSION,
         None,
+        LATE,
     );
     context.block_on(logind::lock_or_tell());
     assert_eq!(locks.borrow().len(), 1, "logind takes the request");
