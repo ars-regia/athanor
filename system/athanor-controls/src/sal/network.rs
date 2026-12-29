@@ -357,20 +357,30 @@ impl Page {
     /// note under the page. A network or a VPN that came or went asks for the page to be
     /// built again; a network's new strength, link or saved connection only sets its row, and
     /// a VPN that connects or disconnects only sets its switch, which keeps the keyboard focus
-    /// on the control the person just pressed.
+    /// on the control the person just pressed. The page is also built again when a network or the
+    /// Wi-Fi switch can no longer be used, or can again: made insensitive in place, it would hand
+    /// the focus to another control, which a key on its way would act on. A page built again
+    /// gives it to none, and back to the same control once that works.
     pub fn turn(&mut self, ui: &mut Ui) -> Turn {
         let now = (self.service.states.get(), self.service.failures.get());
         if now == self.seen {
             return Turn::Unchanged;
         }
         let (device, wanted, vpns) = self.wanted();
+        let blocked = self
+            .service
+            .state
+            .borrow()
+            .as_ref()
+            .is_some_and(|state| state.hardware_blocked);
         let rebuild = self.ids.as_mut().is_some_and(|ids| {
             if ids.device != device
+                || ui.is_sensitive(ids.wifi) == blocked
                 || !ids
                     .rows
                     .iter()
-                    .map(|(_, n)| &n.ssid)
-                    .eq(wanted.iter().map(|(_, n)| &n.ssid))
+                    .map(|(_, n)| (&n.ssid, usable(n)))
+                    .eq(wanted.iter().map(|(_, n)| (&n.ssid, usable(n))))
                 || !ids
                     .vpn_rows
                     .iter()
@@ -389,7 +399,6 @@ impl Page {
                     let name = network_name(&network);
                     ui.set_text(*row, &name);
                     ui.set_shown_text(*row, &name);
-                    ui.set_sensitive(*row, usable(&network));
                     *shown = network;
                 }
             }
@@ -502,10 +511,6 @@ impl Page {
                 // person moves it.
                 let blocked = state.hardware_blocked;
                 let why = tr("Turned off by the hardware switch");
-                if blocked && ui.focus() == Some(ids.wifi) {
-                    // A key meant for this switch does not act on the control after it.
-                    ui.set_focus(None);
-                }
                 ui.set_sensitive(ids.wifi, !blocked);
                 ui.set_description(ids.wifi, blocked.then_some(why.as_str()));
                 ui.set_visible(ids.blocked, blocked && state.wifi.is_some());
@@ -835,36 +840,66 @@ mod tests {
         assert_eq!(ui.description(wifi), Some(why.as_str()));
 
         page.service.state.replace(Some(with(false)));
-        page.service.changed();
-        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        let ui = drawn_again(&mut page, &mut ui);
+        let wifi = ids(&page).wifi;
         assert!(!labels(&ui).contains(&why));
         assert!(ui.is_sensitive(wifi));
         assert_eq!(ui.description(wifi), None);
+    }
 
-        // A key meant for the switch as it is blocked does not act on the control after it.
-        ui.set_focus(Some(wifi));
-        assert_eq!(ui.focus(), Some(wifi));
-        page.service.state.replace(Some(with(true)));
+    /// The page drawn again for the state its model has now, in a view that starts on another
+    /// control, as the surfaces do at [`Turn::Rebuild`].
+    fn drawn_again(page: &mut Page, ui: &mut Ui) -> Ui {
         page.service.changed();
-        assert_eq!(page.turn(&mut ui), Turn::Updated);
-        assert_eq!(ui.focus(), None);
-
-        // Nor on the control a view starts on, when the networks leave and it is built again.
-        let mut on = with(false);
-        if let Some(wifi) = &mut on.wifi {
-            wifi.networks = vec![network("Athanor Lab", Security::Open)];
-        }
-        let (mut page, _received, mut ui) = self::page(on);
-        ui.set_focus(Some(ids(&page).wifi));
-        page.service.state.replace(Some(with(true)));
-        page.service.changed();
-        assert_eq!(page.turn(&mut ui), Turn::Rebuild);
+        assert_eq!(page.turn(ui), Turn::Rebuild);
         let mut again = Ui::new("t", Theme::default(), false);
         let back = again.add(Ui::ROOT, Kind::Button("Back".to_owned()));
         page.build(&mut again, Ui::ROOT, &mut Look::plain());
         again.set_focus(Some(back));
-        again.carry(&ui);
-        assert_eq!(again.focus(), None);
+        again.carry(ui);
+        again
+    }
+
+    /// A key meant for the Wi-Fi switch as the computer's own switch blocks it acts on no other
+    /// control, whatever the page shows next, and the focus is on it again once it works.
+    #[test]
+    fn the_blocked_wifi_switch_gives_the_focus_to_no_control_and_has_it_back() {
+        let with = |networks: Vec<Network>, blocked: bool| {
+            let mut state = state(networks, vec![vpn("Office VPN", None)]);
+            state.hardware_blocked = blocked;
+            state
+        };
+        let lab = || vec![network("Lab", Security::Open)];
+        let (mut page, _received, mut ui) = page(with(lab(), false));
+        ui.set_focus(Some(ids(&page).wifi));
+
+        page.service.state.replace(Some(with(lab(), true)));
+        let mut ui = drawn_again(&mut page, &mut ui);
+        assert_eq!(ui.focus(), None, "blocked, the networks still there");
+        page.service.state.replace(Some(with(vec![], true)));
+        let mut ui = drawn_again(&mut page, &mut ui);
+        assert_eq!(ui.focus(), None, "then the networks leave");
+        page.service.state.replace(Some(with(vec![], false)));
+        let ui = drawn_again(&mut page, &mut ui);
+        assert_eq!(ui.focus(), Some(ids(&page).wifi), "it works again");
+    }
+
+    /// A key meant for a network that now needs Settings does not join the one beside it.
+    #[test]
+    fn a_network_that_needs_settings_gives_the_focus_to_no_other() {
+        let with = |security| {
+            let networks = vec![network("Lab", security), network("Cafe", Security::Open)];
+            state(networks, vec![])
+        };
+        let (mut page, _received, mut ui) = page(with(Security::Open));
+        ui.set_focus(Some(ids(&page).rows[0].0));
+        page.service.state.replace(Some(with(Security::Other)));
+        let mut ui = drawn_again(&mut page, &mut ui);
+        assert!(!ui.is_sensitive(ids(&page).rows[0].0));
+        assert_eq!(ui.focus(), None);
+        page.service.state.replace(Some(with(Security::Open)));
+        let ui = drawn_again(&mut page, &mut ui);
+        assert_eq!(ui.focus(), Some(ids(&page).rows[0].0));
     }
 
     #[test]
@@ -1166,7 +1201,7 @@ mod tests {
         connected.active = Some("/active/cafe".to_owned());
         page.service.state.replace(Some(both(
             connected.clone(),
-            network("Lab", Security::Other),
+            network("Lab", Security::Open),
         )));
         page.service.changed();
         assert_eq!(
@@ -1181,7 +1216,6 @@ mod tests {
             &ui.widget(cafe).kind,
             Kind::LabelledButton { label, text, .. } if *label == name && *text == name
         ));
-        assert!(!ui.is_sensitive(lab), "a network that needs Settings");
         // The row's press acts on the state the update brought.
         click(&mut page, &mut ui, cafe);
         assert!(matches!(
