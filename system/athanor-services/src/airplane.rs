@@ -6,12 +6,14 @@
 //! ends, so leaving it powers those on again and no others, after a restart too.
 
 use std::collections::BTreeSet;
+use std::future::Future;
 use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use athanor_unit::atomic;
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::timeout;
@@ -208,8 +210,9 @@ impl Airplane {
         // Before the first adapter goes off: a stop in between must not lose it.
         self.save().await;
         let mut outcome = Ok(());
-        for path in powered {
-            if let Err(error) = bluez.power(&path, false).await {
+        let mut answers = bluez.power_all(powered, false);
+        while let Some((path, answer)) = answers.next().await {
+            if let Err(error) = answer {
                 // One that did not answer may still go off, and stays listed.
                 if refused(&error) {
                     self.adapters.remove(&path);
@@ -233,13 +236,13 @@ impl Airplane {
         let on = bluez.adapters(true);
         self.adapters.retain(|path| !on.contains(path));
         self.save().await;
-        let mut outcome = Ok(());
         // The list only chooses among BlueZ's own objects: no path of the file is called.
-        for path in bluez.adapters(false) {
-            if !self.adapters.contains(&path) {
-                continue;
-            }
-            if let Err(error) = bluez.power(&path, true).await {
+        let mut listed = bluez.adapters(false);
+        listed.retain(|path| self.adapters.contains(path));
+        let mut outcome = Ok(());
+        let mut answers = bluez.power_all(listed, true);
+        while let Some((path, answer)) = answers.next().await {
+            if let Err(error) = answer {
                 outcome = Err(format!("{path}: {error}"));
                 continue;
             }
@@ -349,6 +352,20 @@ impl Bluez {
         adapters.map(|(path, _)| path.clone()).collect()
     }
 
+    /// Asks all of `paths` at once, so that those that never answer take no longer than one.
+    /// Each comes with its answer, in the order in which they answer.
+    fn power_all(
+        &self,
+        paths: Vec<String>,
+        on: bool,
+    ) -> FuturesUnordered<impl Future<Output = (String, zbus::Result<()>)> + '_> {
+        let asked = paths.into_iter().map(move |path| async move {
+            let answer = self.power(&path, on).await;
+            (path, answer)
+        });
+        asked.collect()
+    }
+
     async fn power(&self, path: &str, on: bool) -> zbus::Result<()> {
         let body = (ADAPTER, "Powered", Variant::from(on));
         let call =
@@ -430,8 +447,11 @@ mod tests {
         powered: [bool; 2],
         /// The property whose writes are refused.
         refuse: Option<&'static str>,
-        /// The next write of `Powered` says that it was asked, waits for the release and fails.
-        hold: Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
+        /// Each of the next writes of `Powered` takes one: it says that it was asked, waits for
+        /// the release and fails.
+        hold: Vec<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
+        /// BlueZ never answers a write of `Powered`.
+        mute: bool,
     }
 
     impl Radios {
@@ -442,7 +462,8 @@ mod tests {
                 wanted: [true; 2],
                 powered: [true, false],
                 refuse: None,
-                hold: None,
+                hold: Vec::new(),
+                mute: false,
             }
         }
 
@@ -547,7 +568,11 @@ mod tests {
         /// (`property_set_mode_complete`, src/adapter.c).
         #[zbus(property)]
         async fn set_powered(&mut self, on: bool) -> zbus::fdo::Result<()> {
-            let hold = self.radios.lock().unwrap().hold.take();
+            let mute = self.radios.lock().unwrap().mute;
+            if mute {
+                std::future::pending::<()>().await;
+            }
+            let hold = self.radios.lock().unwrap().hold.pop();
             if let Some((asked, released)) = hold {
                 asked.send(()).expect("the test waits for it");
                 released.await.expect("the test releases it");
@@ -749,11 +774,12 @@ mod tests {
             said.expect("PropertiesChanged");
         }
 
-        /// The next write of `Powered` waits: what tells that it came, and what lets it fail.
+        /// One of the next writes of `Powered` waits: what tells that it came, and what lets it
+        /// fail.
         fn hold(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
             let (asked, was_asked) = oneshot::channel();
             let (release, released) = oneshot::channel();
-            self.radios.lock().unwrap().hold = Some((asked, released));
+            self.radios.lock().unwrap().hold.push((asked, released));
             (was_asked, release)
         }
 
@@ -975,24 +1001,31 @@ mod tests {
         assert_eq!(rig.listed(), None, "it refused: there is nothing to undo");
     }
 
-    /// A stop while another adapter is asked must not leave the one that refused in the list.
+    /// A stop while another adapter is silent must not leave the one that refused in the list.
     #[tokio::test(flavor = "current_thread")]
-    async fn an_adapter_that_refused_is_off_the_list_before_the_next_is_asked() {
+    async fn an_adapter_that_refused_is_off_the_list_while_another_is_silent() {
         let rig = radios_on().await;
         rig.power([true; 2]);
-        let (first_asked, refuse) = rig.hold();
+        let (one_asked, refuse) = rig.hold();
+        let (other_asked, release) = rig.hold();
         let answered = rig.ask(true).await;
-        timeout(WAIT, first_asked)
-            .await
-            .expect("asked in time")
-            .expect("BlueZ is running");
-        let (second_asked, release) = rig.hold();
+        for asked in [one_asked, other_asked] {
+            timeout(WAIT, asked)
+                .await
+                .expect("asked in time")
+                .expect("BlueZ is running");
+        }
+        let both = format!("{}\n{}\n", ADAPTERS[0], ADAPTERS[1]);
+        assert_eq!(rig.listed(), Some(both.clone()));
         refuse.send(()).expect("the write is still held");
-        timeout(WAIT, second_asked)
-            .await
-            .expect("asked in time")
-            .expect("BlueZ is running");
-        assert_eq!(rig.listed(), list(ADAPTERS[1]));
+        let shorter = async {
+            while rig.listed().as_ref() == Some(&both) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        timeout(WAIT, shorter).await.expect("off the list in time");
+        let left = rig.listed();
+        assert!(ADAPTERS.map(list).contains(&left), "{left:?}");
         release.send(()).expect("the write is still held");
         let answer = timeout(WAIT, answered).await.expect("in time");
         assert!(answer.expect("answered").is_err());
@@ -1191,7 +1224,7 @@ mod tests {
         requests: mpsc::Sender<Request>,
         radios: Shared,
         dir: StateDir,
-        _bluez: Connection,
+        bluez: Connection,
         _bus: TestBus,
     }
 
@@ -1210,7 +1243,7 @@ mod tests {
             requests: spawn(&Handle::current(), buses, states_rx, commands, file),
             radios,
             dir,
-            _bluez: adapters,
+            bluez: adapters,
             _bus: bus,
         }
     }
@@ -1248,6 +1281,64 @@ mod tests {
         fn powered(&self) -> [bool; 2] {
             self.radios.lock().unwrap().powered
         }
+
+        /// Three adapters that are on. The third goes on and off with the first.
+        async fn three_adapters(&self) {
+            self.radios.lock().unwrap().powered = [true; 2];
+            let third = FakeAdapter {
+                at: 0,
+                radios: self.radios.clone(),
+            };
+            let served = self.bluez.object_server().at("/org/bluez/hci2", third);
+            assert!(served.await.expect("served").is_none(), "a new object");
+        }
+
+        fn mute(&self) {
+            self.radios.lock().unwrap().mute = true;
+        }
+
+        fn listed(&self) -> usize {
+            let list = fs::read_to_string(self.dir.file()).unwrap_or_default();
+            list.lines().count()
+        }
+    }
+
+    /// [`WAIT`] is less than three adapters would take one after the other.
+    #[tokio::test(flavor = "current_thread")]
+    async fn adapters_that_never_answer_do_not_keep_airplane_mode_on() {
+        let mut played = played().await;
+        played.three_adapters().await;
+        let answered = played.ask(true).await;
+        let end = played.taken(true).await;
+        played.states.send_replace(Some(network(true)));
+        end.send(None).expect("awaited");
+        let answer = timeout(WAIT, answered).await.expect("in time");
+        assert_eq!(answer, Ok(Ok(())));
+        assert_eq!(played.listed(), 3);
+
+        played.mute();
+        let answered = played.ask(false).await;
+        let end = played.taken(false).await;
+        played.states.send_replace(Some(network(false)));
+        end.send(None).expect("awaited");
+        let answer = timeout(WAIT, answered).await.expect("in time");
+        assert!(answer.expect("answered").is_err());
+        assert!(!played.dir.file().exists(), "airplane mode is over");
+    }
+
+    /// They may still go off, so they stay listed.
+    #[tokio::test(flavor = "current_thread")]
+    async fn adapters_that_never_answer_take_no_longer_than_one_to_go_off() {
+        let mut played = played().await;
+        played.three_adapters().await;
+        played.mute();
+        let answered = played.ask(true).await;
+        let end = played.taken(true).await;
+        played.states.send_replace(Some(network(true)));
+        end.send(None).expect("awaited");
+        let answer = timeout(WAIT, answered).await.expect("in time");
+        assert!(answer.expect("answered").is_err());
+        assert_eq!(played.listed(), 3);
     }
 
     /// A state of before airplane mode comes after the request: it is not its end.
