@@ -991,7 +991,8 @@ build-shelld)
     ;;
 build-compositor)
     mkdir -p "$out/bin" "$out/target"
-    podman run --rm --memory 6g --security-opt label=disable \
+    # /dev/fuse: a test of the compositor mounts a file system whose server stalls.
+    podman run --rm --memory 6g --security-opt label=disable --device /dev/fuse \
         -v "$root:/repo:ro" -v "$out:/out" -v athanor-cargo-registry:/root/.cargo/registry "${cargo_cache[@]}" \
         -e CARGO_TARGET_DIR=/out/target -w /repo "$(build_image)" \
         bash -c 'cargo clippy --locked -p athanor-sulphur --all-targets -- -D warnings \
@@ -1128,7 +1129,8 @@ compositor-soak)
 cargo)
     shift
     mkdir -p "$out/target"
-    podman run --rm --memory 6g --security-opt label=disable \
+    # /dev/fuse: a test of the compositor mounts a file system whose server stalls.
+    podman run --rm --memory 6g --security-opt label=disable --device /dev/fuse \
         -v "$root:/repo:ro" -v "$out:/out" -v athanor-cargo-registry:/root/.cargo/registry "${cargo_cache[@]}" \
         ${RIG_CARGO_MUTANTS:+-v "$RIG_CARGO_MUTANTS:/usr/local/bin/cargo-mutants:ro"} \
         -e CARGO_TARGET_DIR=/out/target -e ATHANOR_REQUIRE_QALC -w /repo "$(build_image)" cargo "$@"

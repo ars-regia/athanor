@@ -1321,6 +1321,65 @@ fn eis_admission_refuses_a_silent_bus_within_its_bound() {
     );
 }
 
+/// The session bus can end and start again while the session lives: the service then takes its
+/// name again.
+#[test]
+fn eis_comes_back_with_the_bus() {
+    let run = Running::start(None);
+    let mut bus = Bus::start();
+    let (session, system) = (bus.address.clone(), bus.address.clone());
+    crate::eis::start_on(
+        &run.event_loop.handle(),
+        move || zbus::connection::Builder::address(session.as_str()),
+        move || zbus::connection::Builder::address(system.as_str()),
+    );
+    for when in ["at the start", "once the bus is back"] {
+        assert!(bus.owned(NAME), "{when}, the service has its name");
+        bus.restart();
+    }
+    run.stop();
+}
+
+/// While another process owns their names, the service and Orca's keyboard monitor try again and
+/// do not pile up connections; once the names are free, they take them.
+#[test]
+fn eis_and_the_keyboard_monitor_wait_for_their_names() {
+    let mut run = Running::start(None);
+    let bus = Bus::start();
+    let owner = bus.connect();
+    for name in [NAME, crate::keyboard_monitor::NAME] {
+        zbus::block_on(owner.request_name(name)).expect("the name");
+    }
+    let address = bus.address.clone();
+    let builder = move || zbus::connection::Builder::address(address.as_str());
+    let handle = run.event_loop.handle();
+    crate::eis::start_on(&handle, builder.clone(), builder.clone());
+    crate::keyboard_monitor::start_on(&handle, builder, crate::identity::Proc);
+    // Several rounds: the pauses between them are of 100, 200, 400 and 800 ms.
+    std::thread::sleep(Duration::from_secs(2));
+    let names = zbus::block_on(zbus::fdo::DBusProxy::new(&owner)).expect("the bus's proxy");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let names = zbus::block_on(names.list_names()).expect("the bus answers");
+        let connected = names.iter().filter(|name| name.starts_with(':')).count();
+        // The owner's, and the last the monitor served on: its thread of signals holds it until
+        // the loop has the queue of the next.
+        if connected <= 2 {
+            break;
+        }
+        run.event_loop
+            .dispatch(Some(Duration::ZERO), &mut run.state)
+            .expect("dispatch");
+        assert!(Instant::now() < deadline, "{connected} connections stay");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    for name in [NAME, crate::keyboard_monitor::NAME] {
+        zbus::block_on(owner.release_name(name)).expect("the name");
+        assert!(bus.owned(name), "{name} is taken once it is free");
+    }
+    run.stop();
+}
+
 /// Whether `fd` is close-on-exec, read from `/proc/self/fdinfo`.
 fn closes_on_exec(fd: i32) -> bool {
     let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{fd}")).expect("the fd's info");
