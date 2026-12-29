@@ -330,15 +330,18 @@ impl State {
     }
 
     /// Whether the surface that has the pointer, or the one it is a subsurface of, holds it
-    /// locked, whatever has come over it since.
+    /// locked, whatever has come over it since. Not once the keyboard has left it: the lock then
+    /// only waits for `refresh_constraint` to end it.
     pub(crate) fn pointer_locked(&self, pointer: &PointerHandle<Self>) -> bool {
         pointer.current_focus().is_some_and(|focus| {
             let root = root_of(focus, Point::default()).0;
-            with_pointer_constraint(&root, pointer, |constraint| {
-                constraint.is_some_and(|constraint| {
-                    constraint.is_active() && matches!(&*constraint, PointerConstraint::Locked(_))
+            self.has_keyboard(&root)
+                && with_pointer_constraint(&root, pointer, |constraint| {
+                    constraint.is_some_and(|constraint| {
+                        constraint.is_active()
+                            && matches!(&*constraint, PointerConstraint::Locked(_))
+                    })
                 })
-            })
         })
     }
 

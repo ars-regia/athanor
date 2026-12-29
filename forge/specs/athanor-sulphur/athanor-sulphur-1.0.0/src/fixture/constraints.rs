@@ -845,6 +845,29 @@ fn a_click_under_a_new_panel_keeps_a_lock() {
     }
 }
 
+/// A click that comes with the keyboard's move to another window, before the lock has ended,
+/// focuses the window it is sent to.
+#[test]
+fn a_click_right_after_the_keyboard_left_a_locked_window_focuses_it() {
+    let mut run = Running::start(None);
+    let (_typing, typed) = focused_window(&mut run);
+    let mut game = Game::start(&mut run);
+    run.state.space.map_element(typed.clone(), (700, 500), true);
+    game.aim(&mut run);
+    let (_lock, log) = game.lock(Lifetime::Persistent);
+    game.wait(&mut run, &log, &["locked"], "locked");
+    run.state.focus(&typed);
+    assert_eq!(keyboard_focus(&run), Some(surface_of(&typed)));
+    run.state
+        .button_input(BTN_LEFT, ButtonState::Pressed, InputTime::now());
+    let window = Some(game.server.clone());
+    let pointer = run.state.seat.get_pointer().expect("a pointer");
+    assert_eq!(pointer.current_focus(), window, "the click is the game's");
+    assert_eq!(keyboard_focus(&run), window, "and so is the keyboard");
+    release(&mut run);
+    run.stop();
+}
+
 /// A pen's tip focuses the window under the pen, not the one that holds the pointer locked.
 #[test]
 fn a_tip_down_under_a_lock_focuses_the_window_under_the_pen() {
