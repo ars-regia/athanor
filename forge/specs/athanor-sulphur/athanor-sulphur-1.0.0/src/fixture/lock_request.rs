@@ -14,9 +14,11 @@ use zbus::connection::Builder;
 use zbus::Connection;
 use zbus::OwnedVariant;
 
-/// The summary and the urgency of each notice.
+/// The summary and the urgency of a notice.
+type Notice = (String, Option<u8>);
+
 #[derive(Clone, Default)]
-struct Notices(Arc<Mutex<Vec<(String, Option<u8>)>>>);
+struct Notices(Arc<Mutex<Vec<Notice>>>);
 
 #[zbus::interface(name = "org.freedesktop.Notifications")]
 impl Notices {

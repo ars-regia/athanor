@@ -317,7 +317,7 @@ msgstr ""
 msgid "%A %-d %B %Y, %-I:%M %p"
 msgstr ""
 
-#: src/logind.rs:208
+#: src/logind.rs:220
 msgid "The screen did not lock"
 msgstr ""
 

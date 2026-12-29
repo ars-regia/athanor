@@ -32,23 +32,30 @@ async fn call(
     method: &str,
     args: Option<&glib::Variant>,
 ) -> Result<glib::Variant, glib::Error> {
-    // Two bounds, one for the connection and one for the call: a bus that accepts the
-    // connection and stays silent never ends the first on its own.
-    let connection = glib::future_with_timeout(TIMEOUT, gio::bus_get_future(bus))
-        .await
-        .map_err(|_| glib::Error::new(gio::IOErrorEnum::TimedOut, "the bus did not answer"))??;
-    connection
-        .call_future(
-            Some(name),
-            path,
-            interface,
-            method,
-            args,
-            None,
-            gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
-            TIMEOUT.as_millis() as i32,
-        )
-        .await
+    // One bound for the connection and the call: a bus that accepts the connection and stays
+    // silent never ends the first on its own.
+    glib::future_with_timeout(TIMEOUT, async {
+        gio::bus_get_future(bus)
+            .await?
+            .call_future(
+                Some(name),
+                path,
+                interface,
+                method,
+                args,
+                None,
+                gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
+                i32::MAX,
+            )
+            .await
+    })
+    .await
+    .unwrap_or_else(|_| {
+        Err(glib::Error::new(
+            gio::IOErrorEnum::TimedOut,
+            "no answer in time",
+        ))
+    })
 }
 
 /// Opens athanor-osd's dialog for `action`, which asks and then acts (doc_osd.md OD18); the
