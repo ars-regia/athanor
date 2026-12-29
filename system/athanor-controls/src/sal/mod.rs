@@ -18,7 +18,8 @@ pub enum Turn {
     /// It set its widgets to the model's state: the surface lays out and draws again.
     Updated,
     /// Its shape changed, a device came or went: the surface builds its widgets again, with a
-    /// new [`athanor_sal::Ui`] in which the page's `build` runs again.
+    /// new [`athanor_sal::Ui`] in which the page's `build` runs again, before its loop waits:
+    /// until then the page still reports a change.
     Rebuild,
 }
 

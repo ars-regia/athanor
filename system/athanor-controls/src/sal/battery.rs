@@ -104,10 +104,12 @@ struct Ids {
 /// it every event with [`Page::event`].
 pub struct Page {
     service: Rc<Service>,
-    /// The state and the failure the page shows last.
+    /// The state the page shows, and the last failure it said, or let go while off screen.
     seen: (u64, u64),
     /// A failure's note is on screen: a page built again, while the old one is, shows it too.
     noted: bool,
+    /// The page is on screen: built, and not closed or discarded since.
+    shown: bool,
     /// While a charge limit sent is unanswered, the model's count of answered limits when the
     /// hold began and the limits sent since: polkit's prompt can keep one for minutes, and
     /// meanwhile the switch stays where the person put it, whatever the model publishes, until
@@ -122,6 +124,7 @@ impl Page {
             service: Service::get(services),
             seen: (0, 0),
             noted: false,
+            shown: false,
             limit_sent: None,
             ids: None,
         }
@@ -189,7 +192,9 @@ impl Page {
             50.0,
         );
         let failure = Failure::new(ui, page, look);
-        if self.noted {
+        if self.shown && self.service.failures.get() != self.seen.1 {
+            self.noted |= failure.show(ui);
+        } else if self.noted {
             failure.restore(ui);
         }
         self.ids = Some(Ids {
@@ -205,6 +210,7 @@ impl Page {
             brightness,
             failure,
         });
+        self.shown = true;
         self.show(ui);
         page
     }
@@ -249,6 +255,7 @@ impl Page {
     /// The surface that showed the page closed: a page built again shows no note.
     pub fn discarded(&mut self) {
         self.noted = false;
+        self.shown = false;
     }
 
     /// Takes `event` if it is one of the page's widgets': whether it was.
@@ -382,6 +389,7 @@ mod tests {
             service,
             seen: (0, 0),
             noted: false,
+            shown: false,
             limit_sent: None,
             ids: None,
         };
@@ -880,5 +888,31 @@ mod tests {
         let mut next = Ui::new("Battery", Theme::default(), false);
         page.build(&mut next, Ui::ROOT, &Look::plain());
         assert_eq!(note(&page).map(|id| next.is_visible(id)), Some(false));
+    }
+
+    /// The surface builds the page again on its own, as for a new height, before `turn` saw the
+    /// refusal. One that came while the page was closed is another surface's to say.
+    #[test]
+    fn a_refusal_just_before_the_surface_builds_the_page_again_is_said() {
+        let (mut page, _) = page();
+        publish(&page, laptop());
+        let build = |page: &mut Page| {
+            let mut ui = Ui::new("Battery", Theme::default(), false);
+            page.build(&mut ui, Ui::ROOT, &Look::plain());
+            let note = page.ids.as_ref().map(|ids| ui.is_visible(ids.failure.note));
+            let said = ui.announcement().map(|(text, _)| text.to_owned());
+            (ui, note, said)
+        };
+        build(&mut page);
+        page.service.failed();
+        let (mut again, note, said) = build(&mut page);
+        assert_eq!(note, Some(true));
+        assert_eq!(said, Some(tr("The action did not complete.")));
+        assert_eq!(page.turn(&mut again), Turn::Unchanged, "said once");
+
+        page.discarded();
+        page.service.failed();
+        let (_, note, said) = build(&mut page);
+        assert_eq!((note, said), (Some(false), None));
     }
 }

@@ -613,13 +613,12 @@ pub struct Face {
 /// every event with [`Page::event`].
 pub struct Page {
     service: Rc<Service>,
-    /// The state and the failure the page shows last.
+    /// The state the page shows, and the last failure it said, or let go while off screen. One
+    /// that comes with a rebuild waits for the page built again: the surface drops the old
+    /// page's [`Ui`] unannounced.
     seen: (u64, u64),
     /// A failure's note is on screen: a page built again, while the old one is, shows it too.
     noted: bool,
-    /// A failure came with a rebuild: the surface drops the old page's [`Ui`] unannounced, so
-    /// the page built again announces it.
-    unheard: bool,
     /// The page is on screen: built, and not closed or discarded since.
     shown: bool,
     /// The page builds the media controls.
@@ -633,7 +632,6 @@ impl Page {
             service: Service::get(services),
             seen: (0, 0),
             noted: false,
-            unheard: false,
             shown: false,
             media: true,
             ids: None,
@@ -707,7 +705,8 @@ impl Page {
         let kept = kept.map_or(&[][..], |ids| ids.streams.rows.as_slice());
         let streams = Streams::build(ui, page, &self.service.state.borrow(), kept, title);
         let failure = Failure::new(ui, page, look);
-        if std::mem::take(&mut self.unheard) {
+        let now = (self.service.states.get(), self.service.failures.get());
+        if self.shown && now.1 != self.seen.1 {
             self.noted |= failure.show(ui);
         } else if self.noted {
             failure.restore(ui);
@@ -720,6 +719,7 @@ impl Page {
             failure,
         });
         self.shown = true;
+        self.seen = now;
         self.show(ui);
         page
     }
@@ -737,11 +737,11 @@ impl Page {
         if now == self.seen {
             return Turn::Unchanged;
         }
-        let failed = now.1 != self.seen.1;
         if self.show(ui) {
-            self.unheard |= failed && self.shown;
             return Turn::Rebuild;
         }
+        let failed = now.1 != self.seen.1;
+        self.seen = now;
         if let (true, Some(ids)) = (failed, &self.ids) {
             self.noted |= ids.failure.show(ui);
         }
@@ -759,7 +759,6 @@ impl Page {
     /// The surface that showed the page closed: a page built again shows no note.
     pub fn discarded(&mut self) {
         self.noted = false;
-        self.unheard = false;
         self.shown = false;
     }
 
@@ -857,7 +856,6 @@ impl Page {
 
     /// Shows the models' state. Whether the device rows must change.
     fn show(&mut self, ui: &mut Ui) -> bool {
-        self.seen = (self.service.states.get(), self.service.failures.get());
         let Some(ids) = &mut self.ids else {
             return false;
         };
@@ -909,7 +907,6 @@ mod tests {
             service,
             seen: (0, 0),
             noted: false,
-            unheard: false,
             shown: false,
             media: true,
             ids: None,
@@ -1852,6 +1849,38 @@ mod tests {
         let last = build(&mut page);
         assert!(!note(&page, &last));
         assert_eq!(last.announcement(), None);
+    }
+
+    /// The surface builds the page again on its own, as for a new height, before `turn` saw the
+    /// refusal.
+    #[test]
+    fn a_refusal_just_before_the_surface_builds_the_page_again_is_said() {
+        let (mut page, _received) = page();
+        publish(&page, speakers_and_headset());
+        let mut ui = Ui::new("Sound", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, None, &Look::plain());
+        page.service.failed();
+        let mut again = Ui::new("Sound", Theme::default(), false);
+        page.build(&mut again, Ui::ROOT, None, &Look::plain());
+        let note = page.ids.as_ref().map(|ids| ids.failure.note);
+        assert_eq!(note.map(|id| again.is_visible(id)), Some(true));
+        assert_eq!(
+            again.announcement().map(|(text, _)| text.to_owned()),
+            Some(tr("The action did not complete."))
+        );
+        assert_eq!(page.turn(&mut again), Turn::Unchanged, "said once");
+
+        // A refusal with a device that left waits for the page the surface builds.
+        let mut headset = speakers_and_headset();
+        headset.outputs.remove(0);
+        headset.refused = 1;
+        publish(&page, headset);
+        assert_eq!(page.turn(&mut again), Turn::Rebuild);
+        assert!(page.changed(), "not shown yet");
+        let mut third = Ui::new("Sound", Theme::default(), false);
+        page.build(&mut third, Ui::ROOT, None, &Look::plain());
+        assert!(third.announcement().is_some());
+        assert_eq!(page.turn(&mut third), Turn::Unchanged);
     }
 
     #[test]

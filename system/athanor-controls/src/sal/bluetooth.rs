@@ -378,13 +378,12 @@ struct Ids {
 pub struct Page {
     service: Rc<Service>,
     pairing: bool,
-    /// The state and the failure the page shows last.
+    /// The state the page shows, and the last failure it said, or let go while off screen. One
+    /// that comes with a rebuild waits for the page built again: the surface drops the old
+    /// page's [`Ui`] unannounced.
     seen: (u64, u64),
     /// A failure's note is on screen: a page built again, while the old one is, shows it too.
     noted: bool,
-    /// A failure came with a rebuild: the surface drops the old page's [`Ui`] unannounced, so
-    /// the page built again announces it.
-    unheard: bool,
     ids: Option<Ids>,
     /// Whether the page is on screen: built, and not closed since.
     shown: bool,
@@ -415,7 +414,6 @@ impl Page {
             pairing,
             seen: (0, 0),
             noted: false,
-            unheard: false,
             ids: None,
             shown: false,
             close: false,
@@ -480,7 +478,7 @@ impl Page {
         ui.set_visible(prompt, false);
 
         let failure = Failure::new(ui, page, look);
-        if std::mem::take(&mut self.unheard) {
+        if self.shown && self.service.failures.get() != self.seen.1 {
             self.noted |= failure.show(ui);
         } else if self.noted {
             failure.restore(ui);
@@ -573,14 +571,13 @@ impl Page {
             }
             false
         });
-        let failed = now.1 != self.seen.1;
         if rebuild {
-            self.unheard |= failed && self.shown;
             // The page built again keeps the keyboard's place of this one, so a new question
             // takes it here first.
             self.show_question(ui);
             return Turn::Rebuild;
         }
+        let failed = now.1 != self.seen.1;
         self.show(ui);
         if let (true, Some(ids)) = (failed, &self.ids) {
             self.noted |= ids.failure.show(ui);
@@ -592,7 +589,6 @@ impl Page {
     /// showed is declined and discovery stops with the last pairing page.
     pub fn closed(&mut self, ui: &mut Ui) {
         self.noted = false;
-        self.unheard = false;
         if let Some(ids) = &self.ids {
             ids.failure.hide(ui);
         }
@@ -604,7 +600,6 @@ impl Page {
     /// leaves the screen as [`Page::closed`] says, with no widgets left to set.
     pub fn dropped(&mut self) {
         self.noted = false;
-        self.unheard = false;
         self.ids = None;
         self.left();
     }
@@ -1149,6 +1144,24 @@ mod tests {
         page.build(&mut last, Ui::ROOT, &mut Look::plain());
         assert!(!note(&page, &last));
         assert_eq!(last.announcement(), None);
+    }
+
+    /// The surface builds the page again on its own, as for a new height, before `turn` saw the
+    /// refusal.
+    #[test]
+    fn a_refusal_just_before_the_surface_builds_the_page_again_is_said() {
+        let (mut page, _received) = page(state(vec![device("Keyboard", false)]));
+        let mut ui = Ui::new("t", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, &mut Look::plain());
+        page.service.failed();
+        let mut again = Ui::new("t", Theme::default(), false);
+        page.build(&mut again, Ui::ROOT, &mut Look::plain());
+        assert!(again.is_visible(ids(&page).failure.note));
+        assert_eq!(
+            again.announcement().map(|(text, _)| text.to_owned()),
+            Some(tr("The action did not complete."))
+        );
+        assert_eq!(page.turn(&mut again), Turn::Unchanged, "said once");
     }
 
     #[test]
