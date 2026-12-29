@@ -255,7 +255,7 @@ msgid "bluetooth;pairing;headphones;wireless;"
 msgstr "bluetooth;associazione;cuffie;senza fili;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:132
-#: src/pages/displays.rs:1042
+#: src/pages/displays.rs:1069
 msgid "Displays"
 msgstr "Schermi"
 
@@ -1330,7 +1330,7 @@ msgstr "In alto"
 msgid "Auto-hide"
 msgstr "Nascondi automaticamente"
 
-#: src/pages/desktop.rs:96 src/pages/displays.rs:853 src/pages/keyboard.rs:306
+#: src/pages/desktop.rs:96 src/pages/displays.rs:880 src/pages/keyboard.rs:306
 msgid "None"
 msgstr "Nessuno"
 
@@ -1386,173 +1386,173 @@ msgstr "Angolo attivo"
 msgid "Open the overview from the top corner of the screen"
 msgstr "Apri la panoramica dall'angolo superiore dello schermo"
 
-#: src/pages/displays.rs:223 src/pages/displays.rs:567
+#: src/pages/displays.rs:227 src/pages/displays.rs:594
 msgid "no connection to the compositor"
 msgstr "nessuna connessione al compositor"
 
-#: src/pages/displays.rs:511 src/pages/displays.rs:533
+#: src/pages/displays.rs:520 src/pages/displays.rs:542
 msgid "The previous settings could not be restored"
 msgstr "Non è stato possibile ripristinare le impostazioni precedenti"
 
-#: src/pages/displays.rs:529
+#: src/pages/displays.rs:538
 msgid "The previous settings could not be restored: each display is at its preferred mode"
 msgstr "Non è stato possibile ripristinare le impostazioni precedenti: ogni schermo è nella sua modalità preferita"
 
-#: src/pages/displays.rs:537
+#: src/pages/displays.rs:546
 msgid "The displays changed meanwhile: the previous settings return once they are connected as before"
 msgstr "Nel frattempo gli schermi sono cambiati: le impostazioni precedenti torneranno quando saranno collegati come prima"
 
-#: src/pages/displays.rs:601
+#: src/pages/displays.rs:628
 msgid "The displays do not answer: the previous settings return once they do"
 msgstr "Gli schermi non rispondono: le impostazioni precedenti torneranno quando risponderanno"
 
-#: src/pages/displays.rs:717
+#: src/pages/displays.rs:744
 msgid "At least one display stays on"
 msgstr "Almeno uno schermo resta acceso"
 
-#: src/pages/displays.rs:738
+#: src/pages/displays.rs:765
 msgid "The display did not answer: the change may still take effect"
 msgstr "Lo schermo non ha risposto: la modifica potrebbe ancora avere effetto"
 
-#: src/pages/displays.rs:740
+#: src/pages/displays.rs:767
 msgid "Not applied: the display refused it"
 msgstr "Non applicato: lo schermo lo ha rifiutato"
 
-#: src/pages/displays.rs:742
+#: src/pages/displays.rs:769
 msgid "Not applied: the displays changed meanwhile"
 msgstr "Non applicato: nel frattempo gli schermi sono cambiati"
 
-#: src/pages/displays.rs:744
+#: src/pages/displays.rs:771
 #, rust-format
 msgid "Not applied: {error}"
 msgstr "Non applicato: {error}"
 
-#: src/pages/displays.rs:792
+#: src/pages/displays.rs:819
 msgid "Use this display"
 msgstr "Usa questo schermo"
 
-#: src/pages/displays.rs:806
+#: src/pages/displays.rs:833
 #, rust-format
 msgid "{size} (recommended)"
 msgstr "{size} (consigliata)"
 
-#: src/pages/displays.rs:821
+#: src/pages/displays.rs:848
 msgid "Resolution"
 msgstr "Risoluzione"
 
-#: src/pages/displays.rs:839
+#: src/pages/displays.rs:866
 msgid "Refresh rate"
 msgstr "Frequenza di aggiornamento"
 
-#: src/pages/displays.rs:850
+#: src/pages/displays.rs:877
 msgid "Scale"
 msgstr "Scala"
 
-#: src/pages/displays.rs:853
+#: src/pages/displays.rs:880
 msgid "180°"
 msgstr "180°"
 
-#: src/pages/displays.rs:853
+#: src/pages/displays.rs:880
 msgid "270°"
 msgstr "270°"
 
-#: src/pages/displays.rs:853
+#: src/pages/displays.rs:880
 msgid "90°"
 msgstr "90°"
 
-#: src/pages/displays.rs:859
+#: src/pages/displays.rs:886
 msgid "Rotation"
 msgstr "Rotazione"
 
-#: src/pages/displays.rs:863
+#: src/pages/displays.rs:890
 msgid "Variable refresh rate"
 msgstr "Frequenza di aggiornamento variabile"
 
-#: src/pages/displays.rs:937
+#: src/pages/displays.rs:964
 msgid "Automatic"
 msgstr "Automatica"
 
-#: src/pages/displays.rs:989
+#: src/pages/displays.rs:1016
 #, rust-format
 msgid "left of {}"
 msgstr "a sinistra di {}"
 
-#: src/pages/displays.rs:990
+#: src/pages/displays.rs:1017
 #, rust-format
 msgid "right of {}"
 msgstr "a destra di {}"
 
-#: src/pages/displays.rs:991
+#: src/pages/displays.rs:1018
 #, rust-format
 msgid "above {}"
 msgstr "sopra {}"
 
-#: src/pages/displays.rs:992
+#: src/pages/displays.rs:1019
 #, rust-format
 msgid "below {}"
 msgstr "sotto {}"
 
-#: src/pages/displays.rs:994
+#: src/pages/displays.rs:1021
 msgid "at the bottom"
 msgstr "in basso"
 
-#: src/pages/displays.rs:994 src/pages/displays.rs:995
+#: src/pages/displays.rs:1021 src/pages/displays.rs:1022
 msgid "at the centre"
 msgstr "al centro"
 
-#: src/pages/displays.rs:994
+#: src/pages/displays.rs:1021
 msgid "at the top"
 msgstr "in alto"
 
-#: src/pages/displays.rs:995
+#: src/pages/displays.rs:1022
 msgid "at the left"
 msgstr "a sinistra"
 
-#: src/pages/displays.rs:995
+#: src/pages/displays.rs:1022
 msgid "at the right"
 msgstr "a destra"
 
-#: src/pages/displays.rs:996
+#: src/pages/displays.rs:1023
 msgid ", "
 msgstr ", "
 
-#: src/pages/displays.rs:997
+#: src/pages/displays.rs:1024
 msgid "The display cannot move there"
 msgstr "Lo schermo non può spostarsi lì"
 
-#: src/pages/displays.rs:1050
+#: src/pages/displays.rs:1077
 msgid "Keep these display settings?"
 msgstr "Mantenere queste impostazioni dello schermo?"
 
-#: src/pages/displays.rs:1058
+#: src/pages/displays.rs:1085
 msgid "Revert"
 msgstr "Ripristina"
 
-#: src/pages/displays.rs:1059
+#: src/pages/displays.rs:1086
 msgid "Keep"
 msgstr "Mantieni"
 
-#: src/pages/displays.rs:1074
+#: src/pages/displays.rs:1101
 msgid "No display found"
 msgstr "Nessuno schermo trovato"
 
-#: src/pages/displays.rs:1097
+#: src/pages/displays.rs:1124
 msgid "Arrangement"
 msgstr "Disposizione"
 
-#: src/pages/displays.rs:1104
+#: src/pages/displays.rs:1131
 msgid "Hide numbers"
 msgstr "Nascondi i numeri"
 
-#: src/pages/displays.rs:1106
+#: src/pages/displays.rs:1133
 msgid "Identify"
 msgstr "Identifica"
 
-#: src/pages/displays.rs:1108
+#: src/pages/displays.rs:1135
 msgid "Identify displays"
 msgstr "Identifica gli schermi"
 
-#: src/pages/displays.rs:1309
+#: src/pages/displays.rs:1336
 #, rust-format
 msgid "Reverting in {seconds} seconds"
 msgstr "Ripristino tra {seconds} secondi"

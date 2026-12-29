@@ -47,6 +47,10 @@ const VIEW_HEIGHT: f32 = 440.0;
 /// How long after a connection that failed the next is tried: each can hold the page for the two
 /// seconds a silent compositor is given.
 const AGAIN: Duration = Duration::from_secs(5);
+/// How long after a revert that was not answered it is sent again, in milliseconds: as [`AGAIN`]
+/// the first time and twice as long after each, up to the second. A compositor may take
+/// connections and answer no configuration, and each attempt holds the page.
+const RESEND_MS: (u64, u64) = (5_000, 60_000);
 
 /// What the page needs of the compositor: the heads, a configuration's apply, and the events.
 pub trait Link {
@@ -325,6 +329,9 @@ fn revert_file() -> Option<PathBuf> {
 struct Owed {
     /// The generation of the heads at the last attempt: a new one is worth another.
     tried: u64,
+    /// The pause after the last attempt, if it was not answered, and when it ends.
+    pause: u64,
+    after: u64,
     /// What the page says of it, for as long as it is owed.
     why: String,
 }
@@ -435,8 +442,8 @@ impl Keeper {
             })
     }
 
-    /// After a trial that was not applied: the file holds the trial still pending, if any, so
-    /// that a crash still reverts it, and is gone otherwise.
+    /// The file holds the trial still pending, if any, so that a crash still reverts it, and is
+    /// gone otherwise.
     fn keep_file(&self) {
         match &self.pending {
             Some(pending) => {
@@ -459,7 +466,9 @@ impl Keeper {
             return false;
         };
         if let Some(owed) = &self.owed {
-            return owed.tried != self.model.generation() && self.revert();
+            return (self.clock)() >= owed.after
+                && owed.tried != self.model.generation()
+                && self.revert();
         }
         match pending.decide((self.clock)(), answer) {
             Decision::Wait(_) => false,
@@ -533,29 +542,47 @@ impl Keeper {
                 self.end_with(tr("The previous settings could not be restored"));
             }
             Ok(Outcome::Cancelled) => {
-                return self.owe(tr(
-                    "The displays changed meanwhile: the previous settings return once they are connected as before",
-                ));
+                return self.owe(
+                    tr("The displays changed meanwhile: the previous settings return once they are connected as before"),
+                    0,
+                );
             }
-            Ok(Outcome::Unanswered) => return self.owe(unanswered()),
+            Ok(Outcome::Unanswered) => {
+                let last = self.owed.as_ref().map_or(0, |owed| owed.pause);
+                let pause = last.saturating_mul(2).clamp(RESEND_MS.0, RESEND_MS.1);
+                return self.owe(unanswered(), pause);
+            }
             Err(error) => {
                 tracing::warn!(%error, "the previous display configuration could not be sent");
-                return self.owe(unanswered());
+                return self.owe(unanswered(), 0);
             }
         }
         true
     }
 
-    /// Keeps the revert for the next change of the heads, because of `why`, spoken when it is not
-    /// what was said last. Whether that changed.
-    fn owe(&mut self, why: String) -> bool {
+    /// Keeps the revert for the next change of the heads, `pause` milliseconds from now at the
+    /// soonest, because of `why`, spoken when it is not what was said last. The file says that
+    /// the countdown is over, so a Settings started again does not ask what has its answer.
+    /// Whether what is said changed.
+    fn owe(&mut self, why: String, pause: u64) -> bool {
+        let now = (self.clock)();
+        let counting = self.pending.as_mut().filter(|it| it.deadline_ms > now);
+        if let Some(pending) = counting {
+            pending.deadline_ms = now;
+            self.keep_file();
+        }
         // Without connecting: a connection made now is the change that is waited for.
         let tried = self.model.generation.get();
         let news = self.owed.as_ref().is_none_or(|owed| owed.why != why);
         if news {
             self.unsaid = Some(why.clone());
         }
-        self.owed = Some(Owed { tried, why });
+        self.owed = Some(Owed {
+            tried,
+            pause,
+            after: now.saturating_add(pause),
+            why,
+        });
         news
     }
 
@@ -2140,6 +2167,7 @@ mod tests {
                 rig.fake.borrow_mut().heads = trial;
             }
             rig.answering(true);
+            rig.clock.set(rig.clock.get() + RESEND_MS.0);
             rig.harness.turn(&mut rig.page);
             assert_eq!(Configuration::of(&rig.fake.borrow().heads), before);
             assert_eq!(rig.sent(), if made { 2 } else { 3 });
@@ -2147,6 +2175,46 @@ mod tests {
             assert!(!rig.harness.labels().contains(&owed.to_owned()));
             assert!(!rig.file.exists());
         }
+    }
+
+    /// A compositor that takes connections and answers no configuration is asked less and less
+    /// often, each question holding the page.
+    #[test]
+    fn a_revert_never_answered_is_sent_less_and_less_often() {
+        let mut rig = rig("owed-pause", vec![head("eDP-1", 0)], false);
+        rig.harness.choose(&mut rig.page, "Scale", 2);
+        let trial = rig.fake.borrow().heads.clone();
+        rig.fake.borrow_mut().answers = std::iter::repeat_n(Outcome::Unanswered, 100).collect();
+        rig.click("Revert");
+        let mut at = Vec::new();
+        for second in 1..=200 {
+            rig.fake.borrow_mut().heads = trial.clone();
+            rig.clock.set(rig.clock.get() + 1_000);
+            let sent = rig.sent();
+            rig.page.keeper.borrow_mut().tick(None);
+            if rig.sent() > sent {
+                at.push(second);
+            }
+        }
+        assert_eq!(at, [5, 15, 35, 75, 135, 195]);
+    }
+
+    /// Settings starts again while a revert asked for before the deadline is owed: it is made,
+    /// and not asked about again.
+    #[test]
+    fn a_revert_owed_before_the_deadline_is_not_asked_again() {
+        let mut rig = rig("owed-restart", vec![head("eDP-1", 0)], false);
+        let before = Configuration::of(&rig.fake.borrow().heads);
+        rig.harness.choose(&mut rig.page, "Scale", 2);
+        rig.fake.borrow_mut().refusals = 1;
+        rig.click("Revert");
+        assert_eq!(rig.sent(), 1, "not sent");
+        let at = rig.clock.clone();
+        let model = Model::new(Some(Box::new(FakeLink(rig.fake.clone()))));
+        let mut restarted = Keeper::new(model, Some(rig.file.clone()), Rc::new(move || at.get()));
+        assert!(restarted.tick(None), "reverted at once");
+        assert_eq!((rig.sent(), rig.last_sent()), (2, before));
+        assert!(!rig.file.exists());
     }
 
     /// The deadline passes while no connection is made: the revert follows the first one.
