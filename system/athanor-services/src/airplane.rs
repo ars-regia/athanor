@@ -205,12 +205,10 @@ impl Airplane {
                 // One that did not answer may still go off, and stays listed.
                 if refused(&error) {
                     self.adapters.remove(&path);
+                    self.save().await;
                 }
                 outcome = Err(format!("{path}: {error}"));
             }
-        }
-        if outcome.is_err() {
-            self.save().await;
         }
         outcome
     }
@@ -959,6 +957,30 @@ mod tests {
         let answer = timeout(WAIT, answered).await.expect("in time");
         assert!(answer.expect("answered").is_err());
         assert_eq!(rig.listed(), None, "it refused: there is nothing to undo");
+    }
+
+    /// A stop while another adapter is asked must not leave the one that refused in the list.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_adapter_that_refused_is_off_the_list_before_the_next_is_asked() {
+        let rig = radios_on().await;
+        rig.power([true; 2]);
+        let (first_asked, refuse) = rig.hold();
+        let answered = rig.ask(true).await;
+        timeout(WAIT, first_asked)
+            .await
+            .expect("asked in time")
+            .expect("BlueZ is running");
+        let (second_asked, release) = rig.hold();
+        refuse.send(()).expect("the write is still held");
+        timeout(WAIT, second_asked)
+            .await
+            .expect("asked in time")
+            .expect("BlueZ is running");
+        assert_eq!(rig.listed(), list(ADAPTERS[1]));
+        release.send(()).expect("the write is still held");
+        let answer = timeout(WAIT, answered).await.expect("in time");
+        assert!(answer.expect("answered").is_err());
+        assert_eq!(rig.listed(), None);
     }
 
     #[tokio::test(flavor = "current_thread")]
