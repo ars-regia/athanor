@@ -298,8 +298,9 @@ pub struct Core {
     /// The network model's count of refused commands when the airplane target was set: past a
     /// refusal the key acts on the model's state.
     network_refused: u32,
-    /// An airplane state to show once the overlay on screen has been announced.
-    airplane_waits: bool,
+    /// An airplane state not yet announced, and when to show it if nothing else is to be
+    /// announced then.
+    outcome_at: Option<Instant>,
     /// The media model's last state.
     media: MediaState,
     /// The names of the seat's layouts, in group order.
@@ -555,7 +556,7 @@ impl Core {
         };
         self.airplane = Some((!seen, now));
         self.network_refused = network.refused;
-        self.airplane_waits = false;
+        self.outcome_at = None;
         let notice = airplane_notice(network);
         let shown = self.notify(notice, now);
         // The outcome is announced as it comes; this state only when none has come by then.
@@ -613,7 +614,7 @@ impl Core {
         let before = std::mem::replace(&mut self.network, network.cloned());
         let Some(network) = network else {
             self.airplane = None;
-            self.airplane_waits = false;
+            self.outcome_at = None;
             return Vec::new();
         };
         // Past its request's time a change is not the key's.
@@ -638,19 +639,14 @@ impl Core {
         let switched = before
             .as_ref()
             .is_some_and(|before| before.hardware_blocked != network.hardware_blocked);
-        let on_screen = matches!(
-            &self.shown,
-            Some(Showing::Notice(Notice {
-                topic: Topic::Airplane,
-                ..
-            }))
-        );
+        let on_screen = self.airplane_on_screen();
         let notice = airplane_notice(network);
-        if (switched || answered) && !on_screen && self.announce_at.is_some() {
-            // In its place now, the other overlay would never be announced.
-            self.airplane_waits = true;
-            Vec::new()
-        } else if switched || answered {
+        if switched || answered {
+            self.outcome_at = Some(now);
+            if !on_screen && self.announce_at.is_some() {
+                // In its place now, the other overlay would never be announced.
+                return Vec::new();
+            }
             vec![self.notify(notice, now)]
         } else if on_screen {
             self.shown = Some(Showing::Notice(notice.clone()));
@@ -658,6 +654,16 @@ impl Core {
         } else {
             Vec::new()
         }
+    }
+
+    fn airplane_on_screen(&self) -> bool {
+        matches!(
+            &self.shown,
+            Some(Showing::Notice(Notice {
+                topic: Topic::Airplane,
+                ..
+            }))
+        )
     }
 
     /// The model of `part` ended: what it told is forgotten, a level of it leaves, and its
@@ -695,9 +701,7 @@ impl Core {
         }
         self.shown = None;
         self.hide_at = None;
-        if !self.airplane_waits {
-            self.announce_at = None;
-        }
+        self.announce_at = None;
         Some(Effect::View(View::Hide))
     }
 
@@ -903,7 +907,8 @@ impl Core {
     pub fn deadline(&self) -> Option<Instant> {
         let hold = self.hold_until.filter(|_| !self.held.is_empty());
         let lights = self.lights_until.filter(|_| !self.held_lights.is_empty());
-        [self.hide_at, self.announce_at, hold, lights]
+        let outcome = self.outcome_at.filter(|_| self.announce_at.is_none());
+        [self.hide_at, self.announce_at, outcome, hold, lights]
             .into_iter()
             .flatten()
             .min()
@@ -936,16 +941,23 @@ impl Core {
             if let Some(text) = text {
                 effects.push(Effect::View(View::Announce(text)));
             }
-            let waited = std::mem::take(&mut self.airplane_waits);
-            if let Some(network) = self.network.as_ref().filter(|_| waited) {
-                let notice = airplane_notice(network);
-                effects.push(self.notify(notice, now));
-            }
+            // Another overlay was announced: the outcome shows later, as a notice in the same turn
+            // of the surface would drop that announcement.
+            let said = self.airplane_on_screen();
+            self.outcome_at = self
+                .outcome_at
+                .filter(|_| !said)
+                .and_then(|_| now.checked_add(ANNOUNCE_AFTER));
         }
         if self.hide_at.is_some_and(|at| at <= now) {
             self.hide_at = None;
             self.shown = None;
             effects.push(Effect::View(View::Hide));
+        }
+        if self.announce_at.is_none() && self.outcome_at.is_some_and(|at| at <= now) {
+            if let Some(notice) = self.network.as_ref().map(airplane_notice) {
+                effects.push(self.notify(notice, now));
+            }
         }
         effects
     }
@@ -1992,9 +2004,11 @@ mod tests {
         core.key(Key::VolumeUp, &audio, ms(500));
         let effects = core.observe_network(Some(&network(true, false)), ms(600));
         assert!(notice(&effects).is_none(), "the volume is still to be said");
-        let said = announced(&mut core, ms(5000));
-        assert_eq!(said.len(), 2, "{said:?}");
-        assert_eq!(said.last().map(String::as_str), Some("Airplane mode on"));
+        // Two times: a surface that takes both in one turn draws anew and drops the announcement.
+        let effects = core.tick(&audio, ms(800));
+        assert_eq!(effects.len(), 1, "{effects:?}");
+        assert!(matches!(&effects[0], Effect::View(View::Announce(_))));
+        assert_eq!(announced(&mut core, ms(5000)), ["Airplane mode on"]);
 
         // Without another key in between it shows at once.
         core.key(Key::ToggleAirplane, &audio, ms(6000));
@@ -2007,6 +2021,16 @@ mod tests {
         core.observe_network(Some(&network(true, false)), ms(12_600));
         core.observe(&AudioState::default(), ms(12_700));
         assert_eq!(announced(&mut core, ms(20_000)), ["Airplane mode on"]);
+
+        // The other key comes when the outcome is on screen and not yet said.
+        core.observe(&audio, ms(21_000));
+        core.key(Key::ToggleAirplane, &audio, ms(22_000));
+        core.observe_network(Some(&network(false, false)), ms(22_100));
+        core.key(Key::VolumeUp, &audio, ms(22_200));
+        let said = announced(&mut core, ms(30_000));
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert_eq!(said.last().map(String::as_str), Some("Airplane mode off"));
+        assert_eq!(core.deadline(), None);
     }
 
     #[test]
