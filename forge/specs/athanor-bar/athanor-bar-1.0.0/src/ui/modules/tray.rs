@@ -14,7 +14,7 @@ use std::time::Duration;
 use athanor_bar::dbusmenu::{self, Entry, Layout, Toggle};
 use athanor_bar::i18n::tr;
 use athanor_bar::tray::{self as sni, Item, Status, MAX_ITEMS};
-use athanor_sal::{Event, Image, Key, Kind, Theme, Ui, WidgetId};
+use athanor_sal::{Event, Image, Kind, Theme, Ui, WidgetId};
 use gio::prelude::*;
 
 use super::{Cx, Module, Reply, Start, Wake, Wakeup, ICON};
@@ -732,29 +732,14 @@ fn item_button(cx: &mut Cx, ui: &mut Ui, row: WidgetId, item: &Item) -> WidgetId
     button
 }
 
-/// An entry of the menu as drawn: its dbusmenu id, words and kind, the page it is on and, for a
+/// An entry of the menu as drawn: its dbusmenu id and words, the page it is on and, for a
 /// submenu, its own page.
 struct Drawn {
     widget: WidgetId,
     under: WidgetId,
     id: i32,
     label: String,
-    kind: std::mem::Discriminant<Toggle>,
     page: Option<WidgetId>,
-}
-
-impl Drawn {
-    fn is(&self, other: &Drawn) -> bool {
-        (self.id, &self.label) == (other.id, &other.label)
-    }
-}
-
-/// Whether `page`, or a submenu's page opened from it, is the one shown.
-fn is_open(ui: &Ui, drawn: &[Drawn], page: WidgetId) -> bool {
-    ui.is_visible(page)
-        || drawn.iter().any(|entry| {
-            entry.under == page && entry.page.is_some_and(|inner| is_open(ui, drawn, inner))
-        })
 }
 
 /// The entries of the open menu of `item`, and those of the drawing before of that menu.
@@ -765,58 +750,24 @@ struct Rows {
 }
 
 impl Rows {
-    /// Whether the menu has an entry that it had not: one that went may be the same under
-    /// another name, or replaced, and is not just removed.
-    fn came(&self) -> bool {
-        let new = |now: &Drawn| !self.before.iter().any(|was| was.is(now));
-        self.now.iter().any(new)
-    }
-
-    /// The one entry with other words, by its place: only when all the others have the same words
-    /// and kind in the same place, and it kept its id, or none did.
-    fn renamed(&self) -> Option<usize> {
-        let pairs = || self.before.iter().zip(&self.now);
-        let shape = |row: &Drawn| (row.kind, row.page.is_some());
-        let alike = self.before.len() == self.now.len()
-            && pairs().all(|(was, now)| shape(was) == shape(now));
-        let mut other = (0..)
-            .zip(pairs())
-            .filter(|(_, (was, now))| was.label != now.label);
-        let (at, (was, now)) = other.next().filter(|_| alike)?;
-        let same_id = was.id == now.id || pairs().all(|(was, now)| was.id != now.id);
-        (same_id && other.next().is_none()).then_some(at)
-    }
-
-    /// For each entry of the drawing before, the one that it certainly is in this drawing. An
-    /// application gives an entry any id and any words: the same two may be another entry's, as
-    /// "Connect" of another device where the ids follow the positions. So they count only while
-    /// the words that stay are in the same order, or nothing changed above the entry; so do
-    /// words that the menu has once before and after, under another id.
-    fn same(&self) -> Vec<Option<&Drawn>> {
+    /// For each entry of the drawing before, the place in this one of the entry with its id and
+    /// its words, when it is certainly the same. An application gives an entry any id and any
+    /// words: the same two may be another entry's, as "Connect" of another device where the ids
+    /// follow the positions. So they count only while the words that stay are in the same order,
+    /// or while the entry has its place and nothing changed above it.
+    fn same(&self) -> Vec<Option<usize>> {
         let count = |rows: &[Drawn], label: &str| rows.iter().filter(|r| r.label == label).count();
         let stay = |of: &'_ [Drawn], other: &[Drawn]| -> Vec<String> {
             let stays = of.iter().filter(|row| count(other, &row.label) > 0);
             stays.map(|row| row.label.clone()).collect()
         };
-        let renamed = self.renamed();
-        let ordered = !self.came()
-            || renamed.is_some()
-            || stay(&self.before, &self.now) == stay(&self.now, &self.before);
+        let ordered = stay(&self.before, &self.now) == stay(&self.now, &self.before);
         let find = |at: usize, was: &Drawn| {
-            if renamed == Some(at) {
-                return Some(at);
-            }
             let mut above = self.before.iter().zip(&self.now).take(at);
-            let trusted = ordered || above.all(|(was, now)| was.label == now.label);
-            let once = |rows: &[Drawn]| count(rows, &was.label) == 1;
-            let mut now = self.now.iter();
-            match now.position(|now| now.is(was)) {
-                Some(at) => trusted.then_some(at),
-                None if ordered && once(&self.before) && once(&self.now) => {
-                    self.now.iter().position(|now| now.label == was.label)
-                }
-                None => None,
-            }
+            let as_it_was = above.all(|(was, now)| was.label == now.label);
+            let is = |now: &Drawn| (now.id, &now.label) == (was.id, &was.label);
+            let found = self.now.iter().position(is);
+            found.filter(|&to| ordered || to == at && as_it_was)
         };
         // An entry of a submenu is the same only in the same submenu, which comes after it.
         let opener = |rows: &[Drawn], row: &Drawn| {
@@ -836,8 +787,7 @@ impl Rows {
                 *same = found;
             }
         }
-        let rows = same.into_iter();
-        rows.map(|to| self.now.get(to?)).collect()
+        same
     }
 }
 
@@ -911,7 +861,6 @@ fn add_entries(
             under: menu,
             id: item.id,
             label: item.label.clone(),
-            kind: std::mem::discriminant(&item.toggle),
             page: opened,
         });
         if !item.enabled {
@@ -1081,52 +1030,30 @@ impl Module for Tray {
         }
     }
 
-    /// The focus, a press and an open submenu follow the entry that [`Rows::same`] finds.
-    /// Renamed, as "Pause" to "Play", it keeps the focus and the submenu, while a press or a held
-    /// Space on it ends, for they were on the old words. Where no entry is certainly the same,
-    /// nothing has the focus: Enter would run another one.
-    fn follow(&mut self, old: &mut Ui, new: &Ui) {
+    /// The focus, a press and an open submenu stay with the entry that [`Rows::same`] finds.
+    /// Where the focus is lost, or may wait for an insensitive entry that is lost, nothing takes
+    /// it: Enter would run an entry that the person did not choose.
+    fn follow(&mut self, old: &mut Ui, _new: &Ui) {
         let Some((.., rows)) = &self.menu else {
             return;
         };
         let focus = old.focus();
-        let came = rows.came();
         let same = rows.same();
-        // The focused entry was replaced, or an insensitive one that the focus may wait for.
-        let on = |was: &Drawn| focus.is_none_or(|focus| focus == was.widget);
-        let replaced = |(was, now): (&Drawn, &Option<&Drawn>)| now.is_none() && on(was);
-        let lost = came && rows.before.iter().zip(&same).any(replaced);
-        for (at, (was, now)) in rows.before.iter().zip(same).enumerate() {
-            let focused = focus == Some(was.widget);
-            // With no entry of its page left, a lost focus goes to none of them, and its place is
-            // remembered: without one, the menu opened again gives it to its first entry.
-            let now = now.filter(|_| !lost || !old.is_visible(was.widget));
-            let Some(now) = now else {
-                // Removed, and nothing came: the focus goes to the next entry.
-                if came {
-                    old.set_key(was.widget, ("gone", at));
-                }
-                continue;
-            };
-            let open = |page| is_open(old, &rows.before, page);
-            if was.label != now.label && !focused && !was.page.is_some_and(open) {
-                continue;
-            }
-            old.set_key(was.widget, (now.id, &now.label));
-            let back = was.page.and_then(|page| old.widget(page).children.first());
-            if let Some(&back) = back {
-                let still = if lost { "gone" } else { "back" };
-                old.set_key(back, (still, now.id));
-            }
-            if focused && was.label != now.label {
-                old.pointer_leave();
-                if was.page.is_none() {
-                    // Its click goes nowhere.
-                    let _ = old.release_key(Key::Text(" ".into()));
-                } else {
-                    // shortcut: the ring shows after a click too; a Space released would open
-                    // the submenu. End the Space alone once athanor-sal has a way to.
-                    old.carry_focus(new, focus);
+        // An entry, and the first control of the page it opens, which goes back to it.
+        let parts = |ui: &Ui, was: &Drawn| {
+            let children = was.page.map(|page| &ui.widget(page).children);
+            [Some(was.widget), children.and_then(|c| c.first().copied())]
+        };
+        let rows = || rows.before.iter().zip(&same);
+        let lost = rows().any(|(was, now)| {
+            now.is_none() && (focus.is_none() || parts(old, was).contains(&focus))
+        });
+        for (at, (was, now)) in rows().enumerate() {
+            for (part, widget) in parts(old, was).into_iter().flatten().enumerate() {
+                // With no entry of its page left, a lost focus goes to none of them, and its place
+                // is remembered: without one, the menu opened again gives it to its first entry.
+                if now.is_none() || lost && old.is_visible(widget) {
+                    old.set_key(widget, ("gone", at, part));
                 }
             }
         }
@@ -1146,7 +1073,7 @@ impl Module for Tray {
 mod tests {
     use super::*;
     use athanor_bar::dbusmenu::Item as Row;
-    use athanor_sal::Mark;
+    use athanor_sal::{Key, Mark};
 
     fn row(id: i32, label: &str, toggle: Toggle) -> Row {
         Row {
@@ -1330,11 +1257,11 @@ mod tests {
         ran.expect("the thread's context");
     }
 
-    /// An entry is its dbusmenu id: renamed, it keeps the focus and its open submenu, but not
-    /// the press or the Space held on its old words. Where the ids follow the positions, the
-    /// focus does not follow them.
+    /// An entry is its dbusmenu id and its words: only that one keeps the focus, a press and its
+    /// open submenu, and only in a menu whose other entries stayed in their order. In every other
+    /// case nothing has the focus, Enter runs nothing, and an arrow starts at the first entry.
     #[test]
-    fn a_renamed_entry_keeps_the_focus_and_its_submenu() {
+    fn only_an_unchanged_entry_keeps_the_focus_and_its_submenu() {
         let ran = glib::MainContext::new().with_thread_default(|| {
             // A bus of its own: an item is known only on one.
             let mut bus = std::process::Command::new("dbus-daemon")
@@ -1462,69 +1389,7 @@ mod tests {
             }
             let space = || athanor_sal::Key::Text(" ".into());
 
-            let (mut ui, rows) = draw(None, &[item(1, "Pause"), item(2, "Quit")]);
-            let (x, y) = centre(&ui, rows[0]);
-            ui.set_focus(Some(rows[0]));
-            ui.pointer_press(x, y, athanor_sal::PointerButton::Primary);
-            let (mut played, rows) = draw(Some(&mut ui), &[item(1, "Play"), item(2, "Quit")]);
-            assert_eq!(played.focus(), Some(rows[0]), "the focus follows the entry");
-            let (x, y) = centre(&played, rows[0]);
-            let released = played.pointer_release(x, y, athanor_sal::PointerButton::Primary);
-            assert_eq!(released, None, "the press stays on the old words");
-
-            played.key(space());
-            let (mut paused, rows) = draw(Some(&mut played), &[item(1, "Pause"), item(2, "Quit")]);
-            assert_eq!(paused.focus(), Some(rows[0]));
-            assert_eq!(
-                paused.release_key(space()),
-                None,
-                "and so does a held Space"
-            );
-
-            // Ids by position: the words moved to another id, so the focus does not follow it.
-            paused.set_focus(Some(rows[0]));
-            let (shifted, rows) = draw(
-                Some(&mut paused),
-                &[item(1, "Open"), item(2, "Pause"), item(3, "Quit")],
-            );
-            assert_ne!(shifted.focus(), Some(rows[0]));
-
-            // Two entries traded their words, or their ids: nobody knows.
-            let (mut ui, rows) = draw(None, &[item(1, "Up"), item(2, "Down"), item(3, "Quit")]);
-            ui.set_focus(Some(rows[0]));
-            let (traded, _) = draw(
-                Some(&mut ui),
-                &[item(1, "Down"), item(2, "Up"), item(3, "Quit")],
-            );
-            // Other entries have the old words and the new ones, as with one line per device.
-            let devices = |label: &str| {
-                [
-                    item(1, label),
-                    item(2, "Forget"),
-                    item(3, "Connect"),
-                    item(4, "Disconnect"),
-                ]
-            };
-            let (mut ui, rows) = draw(None, &devices("Connect"));
-            ui.set_focus(Some(rows[0]));
-            let (toggled, rows) = draw(Some(&mut ui), &devices("Disconnect"));
-            assert_eq!(
-                (traded.focus(), toggled.focus()),
-                (None, Some(rows[0])),
-                "another entry would run"
-            );
-
-            // Every word is new: other entries took the ids.
-            let (mut ui, rows) = draw(None, &[item(1, "Alice"), item(2, "Bob"), item(3, "Quit")]);
-            ui.set_focus(Some(rows[0]));
-            let (other, _) = draw(
-                Some(&mut ui),
-                &[item(1, "Carol"), item(2, "Dave"), item(3, "Quit")],
-            );
-            assert_eq!(other.focus(), None, "nor on the one after them");
-
-            // The words that the person chose keep the focus under any id; where they may be
-            // another entry's, nothing has it.
+            // The entry as it was keeps the focus; where it may be another one, nothing has it.
             let line = |id: i32, label: &str| Row {
                 enabled: false,
                 ..item(id, label)
@@ -1547,14 +1412,35 @@ mod tests {
                     vec![item(1, "Pause"), item(2, "Delete all")],
                     0,
                     vec![item(7, "Pause"), item(2, "Delete all")],
-                    Some(("Pause", 7)),
+                    None,
                 ),
                 (
-                    "a separator and a check beside it",
+                    "renamed, with a separator and a check beside it",
                     vec![item(1, "Pause"), item(0, "-"), row(2, "Mute", check(false))],
                     0,
                     vec![item(1, "Play"), item(0, "-"), row(2, "Mute", check(false))],
-                    Some(("Play", 1)),
+                    None,
+                ),
+                (
+                    "a separator went, and the check beside it has other words",
+                    vec![item(1, "Pause"), item(0, "-"), row(2, "Mute", check(false))],
+                    0,
+                    vec![item(1, "Pause"), row(2, "Muted", check(true))],
+                    Some(("Pause", 1)),
+                ),
+                (
+                    "one with an id of its own came before it",
+                    pause(),
+                    0,
+                    vec![item(9, "Open"), item(1, "Pause"), item(2, "Quit")],
+                    Some(("Pause", 1)),
+                ),
+                (
+                    "the entries are the same in another order",
+                    vec![item(1, "Pause"), item(2, "Delete all"), item(3, "Quit")],
+                    0,
+                    vec![item(2, "Delete all"), item(1, "Pause"), item(3, "Quit")],
+                    None,
                 ),
                 (
                     "a check took its place",
@@ -1618,21 +1504,14 @@ mod tests {
                     pause(),
                     0,
                     vec![item(7, "Pause"), item(8, "Quit")],
-                    Some(("Pause", 7)),
+                    None,
                 ),
                 (
                     "one came before them, with ids by position",
                     pause(),
                     0,
                     vec![item(1, "Open"), item(2, "Pause"), item(3, "Quit")],
-                    Some(("Pause", 2)),
-                ),
-                (
-                    "all have a new id, and one other words",
-                    pause(),
-                    0,
-                    vec![item(7, "Play"), item(8, "Quit")],
-                    Some(("Play", 7)),
+                    None,
                 ),
                 (
                     "another entry in its place",
@@ -1641,12 +1520,13 @@ mod tests {
                     vec![item(7, "Play"), item(2, "Quit")],
                     None,
                 ),
+                ("removed", pause(), 0, vec![item(2, "Quit")], None),
                 (
-                    "removed",
+                    "the one after it removed",
                     pause(),
                     0,
-                    vec![item(2, "Quit")],
-                    Some(("Quit", 2)),
+                    vec![item(1, "Pause")],
+                    Some(("Pause", 1)),
                 ),
                 (
                     "a device connected and went to the top",
@@ -1683,100 +1563,129 @@ mod tests {
                 let ran = enter(&mut ui);
                 let (label, id) = expected.unzip();
                 if words.as_deref() != label || clicked || ran != id {
-                    wrong.push((case, words, clicked, ran));
+                    wrong.push(format!("{case}: {words:?}, clicked {clicked}, ran {ran:?}"));
+                }
+            }
+
+            // Insensitive for a while, as it was, it takes the focus back once it can be used;
+            // with other words, once or twice, or replaced, nothing does, not even "Delete all",
+            // which comes after it. An arrow then goes in the menu again, at its first entry.
+            let three = |first: Row| [first, item(2, "Delete all"), item(3, "Quit")];
+            for (words, last, expected) in [
+                (vec![], item(1, "Pause"), Some(1)),
+                (vec![], item(7, "Play"), None),
+                (vec!["Pausing"], item(1, "Play"), None),
+                (vec!["Pausing", "Paused"], item(1, "Paused"), None),
+                (vec!["Pausing", "Paused"], item(1, "Play"), None),
+            ] {
+                let (mut ui, rows) = draw(None, &three(item(1, "Pause")));
+                ui.set_focus(Some(rows[0]));
+                let mut waits = draw(Some(&mut ui), &three(line(1, "Pause"))).0;
+                let mut ran = vec![enter(&mut waits)];
+                for word in &words {
+                    waits = draw(Some(&mut waits), &three(line(1, word))).0;
+                    ran.push(enter(&mut waits));
+                }
+                let (mut usable, rows) = draw(Some(&mut waits), &three(last.clone()));
+                let focus = usable.focus();
+                let last_ran = enter(&mut usable);
+                usable.key(Key::Down);
+                let first = expected.is_some() || usable.focus() == Some(rows[0]);
+                if focus.is_some() != expected.is_some()
+                    || last_ran != expected
+                    || ran.iter().any(Option::is_some)
+                    || !first
+                {
+                    let last = &last.label;
+                    wrong.push(format!(
+                        "insensitive, {words:?}, {last}: {focus:?}, ran {ran:?} and {last_ran:?}, \
+                         an arrow at the first {first}"
+                    ));
+                }
+            }
+
+            // Lost from the middle too: the arrows go in at an end, not beside the lost place.
+            let around = |label: &str| [item(1, "Pause"), item(2, label), item(3, "Quit")];
+            for (key, end) in [(Key::Down, 0), (Key::Up, 2)] {
+                let (mut ui, rows) = draw(None, &around("Mute"));
+                ui.set_focus(Some(rows[1]));
+                let (mut renamed, rows) = draw(Some(&mut ui), &around("Unmute"));
+                let lost = renamed.focus();
+                renamed.key(key.clone());
+                let at = rows.iter().position(|&row| renamed.focus() == Some(row));
+                if (lost, at) != (None, Some(end)) {
+                    wrong.push(format!(
+                        "the middle one, {key:?}: {lost:?}, then row {at:?}"
+                    ));
                 }
             }
             assert!(wrong.is_empty(), "{wrong:#?}");
 
-            // Insensitive for a while, then replaced: the focus that waited goes nowhere.
-            let three = |first: Row| [first, item(2, "Delete all"), item(3, "Quit")];
-            let (mut ui, rows) = draw(None, &three(item(1, "Pause")));
+            let (mut ui, rows) = draw(None, &[item(1, "Pause"), item(2, "Quit")]);
+            let (x, y) = centre(&ui, rows[0]);
             ui.set_focus(Some(rows[0]));
-            let (mut waits, _) = draw(Some(&mut ui), &three(line(1, "Pause")));
-            assert_eq!(waits.focus(), None);
-            let (mut other, _) = draw(Some(&mut waits), &three(item(7, "Play")));
-            assert_eq!((other.focus(), enter(&mut other)), (None, None));
-            // An arrow goes in the menu again, at its first entry.
-            other.key(Key::Down);
-            assert_eq!(enter(&mut other), Some(7));
-
-            // With another line changed, nobody knows that "Play" was "Pause".
-            let state = |label: &str| Row {
-                enabled: false,
-                ..item(3, label)
-            };
-            let (mut ui, rows) = draw(None, &[item(1, "Pause"), state("Playing")]);
-            ui.set_focus(Some(rows[0]));
-            let (stopped, _) = draw(Some(&mut ui), &[item(1, "Play"), state("Paused")]);
-            assert_eq!(stopped.focus(), None);
-
-            // Nor with one of a closed submenu.
-            let queue = |song: &str| Row {
-                submenu: true,
-                children: vec![Entry::Item(item(4, song))],
-                ..item(3, "Queue")
-            };
-            let (mut ui, rows) = draw(None, &[item(1, "Pause"), queue("First song")]);
-            ui.set_focus(Some(rows[0]));
-            let (next, _) = draw(Some(&mut ui), &[item(1, "Play"), queue("Second song")]);
-            assert_eq!(next.focus(), None);
-
-            let list = |label: &str| Row {
-                submenu: true,
-                children: vec![Entry::Item(item(6, "One"))],
-                ..item(5, label)
-            };
-            let (mut ui, rows) = draw(None, &[list("Playlist"), item(2, "Quit")]);
-            // The page's first control goes back to the entry that opens it.
-            let page = ui.widget(rows[0]).parent.expect("its page");
-            let Kind::MenuEntry {
-                mark: Mark::Back(opener),
-                ..
-            } = ui.widget(ui.widget(page).children[0]).kind
-            else {
-                panic!("no way back");
-            };
-            let (x, y) = centre(&ui, opener);
             ui.pointer_press(x, y, athanor_sal::PointerButton::Primary);
-            ui.pointer_release(x, y, athanor_sal::PointerButton::Primary);
-            ui.layout();
-            assert!(ui.is_visible(rows[0]), "the submenu is open");
-            ui.set_focus(Some(rows[0]));
-            let (mut renamed, rows) = draw(Some(&mut ui), &[list("Playlist (2)"), item(2, "Quit")]);
-            assert!(renamed.is_visible(rows[0]), "and stays open");
-            assert_eq!(renamed.focus(), Some(rows[0]));
-            // Built again, every id is new: the page stays, and so does its way back.
-            let again = |list: i32, song: i32| Row {
-                submenu: true,
-                children: vec![Entry::Item(item(song, "One"))],
-                ..item(list, "Playlist (2)")
-            };
-            let (mut built, rows) = draw(Some(&mut renamed), &[again(15, 16), item(12, "Quit")]);
-            assert!(built.is_visible(rows[0]), "and stays open");
-            assert_eq!(built.focus(), Some(rows[0]));
-            let back = |ui: &Ui, row| ui.widget(ui.widget(row).parent.expect("a page")).children[0];
-            let on = back(&built, rows[0]);
-            built.set_focus(Some(on));
-            let (built, rows) = draw(Some(&mut built), &[again(25, 26), item(22, "Quit")]);
-            assert_eq!(built.focus(), Some(back(&built, rows[0])));
+            let (mut played, rows) = draw(Some(&mut ui), &[item(1, "Play"), item(2, "Quit")]);
+            assert_eq!((played.focus(), enter(&mut played)), (None, None));
+            let (x, y) = centre(&played, rows[0]);
+            let released = played.pointer_release(x, y, athanor_sal::PointerButton::Primary);
+            assert_eq!(released, None, "the press stays on the old words");
 
-            // A submenu inside a submenu: the outer one is renamed while the inner one is open.
-            let nested = |label: &str| Row {
-                submenu: true,
-                children: vec![Entry::Item(Row {
-                    submenu: true,
-                    children: vec![Entry::Item(item(9, "Two"))],
-                    ..item(8, "Inner")
-                })],
-                ..item(7, label)
+            played.set_focus(Some(rows[0]));
+            played.key(space());
+            let (mut paused, _) = draw(Some(&mut played), &[item(1, "Pause"), item(2, "Quit")]);
+            assert_eq!(paused.focus(), None);
+            assert_eq!(
+                paused.release_key(space()),
+                None,
+                "and so does a held Space"
+            );
+
+            // Two entries traded their words, or their ids: nobody knows.
+            let (mut ui, rows) = draw(None, &[item(1, "Up"), item(2, "Down"), item(3, "Quit")]);
+            ui.set_focus(Some(rows[0]));
+            let (traded, _) = draw(
+                Some(&mut ui),
+                &[item(1, "Down"), item(2, "Up"), item(3, "Quit")],
+            );
+            // Other entries have the old words and the new ones, as with one line per device.
+            let devices = |label: &str| {
+                [
+                    item(1, label),
+                    item(2, "Forget"),
+                    item(3, "Connect"),
+                    item(4, "Disconnect"),
+                ]
             };
-            // The entry that opens the page of `entry`, and a click on it.
-            let opener = |ui: &Ui, entry: WidgetId| {
+            let (mut ui, rows) = draw(None, &devices("Connect"));
+            ui.set_focus(Some(rows[0]));
+            let (toggled, _) = draw(Some(&mut ui), &devices("Disconnect"));
+            assert_eq!(
+                (traded.focus(), toggled.focus()),
+                (None, None),
+                "another entry would run"
+            );
+
+            // Every word is new: other entries took the ids.
+            let (mut ui, rows) = draw(None, &[item(1, "Alice"), item(2, "Bob"), item(3, "Quit")]);
+            ui.set_focus(Some(rows[0]));
+            let (other, _) = draw(
+                Some(&mut ui),
+                &[item(1, "Carol"), item(2, "Dave"), item(3, "Quit")],
+            );
+            assert_eq!(other.focus(), None, "nor on the one after them");
+
+            // The first control of the page of `entry`, the entry it goes back to, which opens the
+            // page, and a click on that.
+            let back = |ui: &Ui, entry: WidgetId| {
                 let page = ui.widget(entry).parent.expect("its page");
+                ui.widget(page).children[0]
+            };
+            let opener = |ui: &Ui, entry: WidgetId| {
                 let Kind::MenuEntry {
                     mark: Mark::Back(opener),
                     ..
-                } = ui.widget(ui.widget(page).children[0]).kind
+                } = ui.widget(back(ui, entry)).kind
                 else {
                     panic!("no way back");
                 };
@@ -1788,6 +1697,42 @@ mod tests {
                 ui.pointer_release(x, y, athanor_sal::PointerButton::Primary);
                 ui.layout();
             };
+
+            // A submenu stays open, with the focus on its entry or on its way back, only while
+            // the entry that opens it is the same.
+            let list = |label: &str| Row {
+                submenu: true,
+                children: vec![Entry::Item(item(6, "One"))],
+                ..item(5, label)
+            };
+            for on_back in [false, true] {
+                let on = |ui: &Ui, entry| if on_back { back(ui, entry) } else { entry };
+                let (mut ui, rows) = draw(None, &[list("Playlist"), item(2, "Quit")]);
+                let opens = opener(&ui, rows[0]);
+                click(&mut ui, opens);
+                assert!(ui.is_visible(rows[0]), "the submenu is open");
+                ui.set_focus(Some(on(&ui, rows[0])));
+                let (mut kept, rows) = draw(Some(&mut ui), &[list("Playlist"), item(2, "Exit")]);
+                assert!(kept.is_visible(rows[0]), "and stays open");
+                assert_eq!(kept.focus(), Some(on(&kept, rows[0])));
+                let after = [list("Playlist (2)"), item(2, "Exit")];
+                let (mut renamed, rows) = draw(Some(&mut kept), &after);
+                assert!(!renamed.is_visible(rows[0]), "it may be another one");
+                assert_eq!((renamed.focus(), enter(&mut renamed)), (None, None));
+                renamed.key(Key::Down);
+                assert_eq!(renamed.focus(), Some(opener(&renamed, rows[0])));
+            }
+
+            // A submenu inside a submenu: the outer one is renamed while the inner one is open.
+            let nested = |label: &str| Row {
+                submenu: true,
+                children: vec![Entry::Item(Row {
+                    submenu: true,
+                    children: vec![Entry::Item(item(9, "Two"))],
+                    ..item(8, "Inner")
+                })],
+                ..item(7, label)
+            };
             let (mut ui, rows) = draw(None, &[nested("Outer"), item(2, "Quit")]);
             let inner = opener(&ui, rows[0]);
             let outer = opener(&ui, inner);
@@ -1795,9 +1740,9 @@ mod tests {
             click(&mut ui, inner);
             assert!(ui.is_visible(rows[0]), "the inner submenu is open");
             ui.set_focus(Some(rows[0]));
-            let (renamed, rows) = draw(Some(&mut ui), &[nested("Outer (2)"), item(2, "Quit")]);
-            assert!(renamed.is_visible(rows[0]), "and stays open");
-            assert_eq!(renamed.focus(), Some(rows[0]));
+            let (mut renamed, rows) = draw(Some(&mut ui), &[nested("Outer (2)"), item(2, "Quit")]);
+            assert!(!renamed.is_visible(rows[0]), "both may be other ones");
+            assert_eq!((renamed.focus(), enter(&mut renamed)), (None, None));
 
             // Ids by position again, with a submenu open over the entries that went: "Block" was
             // Bob's, and is not Dave's.
@@ -1825,7 +1770,9 @@ mod tests {
                 ..item(id, name)
             };
             let [on, off] = ["Disconnect", "Connect"];
-            for (headset, speaker, expected) in [(off, off, Some(11)), (off, on, None)] {
+            for (headset, speaker, expected) in
+                [(on, on, Some(11)), (off, off, None), (off, on, None)]
+            {
                 let before = [device(10, "Headset", on), device(20, "Speaker", off)];
                 let (mut ui, rows) = draw(None, &before);
                 let opens = opener(&ui, rows[0]);
@@ -1836,7 +1783,8 @@ mod tests {
                     device(20, "Speaker", speaker),
                 ];
                 let (mut ui, rows) = draw(Some(&mut ui), &after);
-                // With both changed, no entry is certainly the same, nor the submenu open.
+                // With its own action changed, no entry is certainly the same, nor the submenu
+                // open.
                 let open = ui.is_visible(rows[0]);
                 assert_eq!(open, expected.is_some(), "{headset}, {speaker}");
                 assert_eq!(enter(&mut ui), expected, "{headset}, {speaker}");
