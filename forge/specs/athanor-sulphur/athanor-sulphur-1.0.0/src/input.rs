@@ -347,6 +347,9 @@ impl State {
                 .map(Output::downgrade);
         }
         if button_state == ButtonState::Pressed && !pointer.is_grabbed() {
+            // The window clicked is the one the press is sent to, though it came under the
+            // pointer, or what covered it left, without a motion.
+            self.repoint();
             self.click_focus(pointer.current_location());
         }
         // After the focus: the button's serial is then newer than the keyboard's enter, so a
@@ -368,10 +371,10 @@ impl State {
         // popup's grab that the press dismisses sends it to the surface under the pointer.
         if button_state == ButtonState::Pressed {
             self.grab_serials.press = Some(serial);
-            let to = pointer.current_focus().and_then(|surface| surface.client());
-            let to = to.map(|client| client.id());
+            let to = pointer.current_focus();
             self.press_sent_to(to.as_ref());
-            self.grab_serials.button = to.map(|client| (serial, client));
+            let to = to.and_then(|surface| surface.client());
+            self.grab_serials.button = to.map(|client| (serial, client.id()));
             self.grab_serials.held_button = Some((serial, button));
         } else if self
             .grab_serials

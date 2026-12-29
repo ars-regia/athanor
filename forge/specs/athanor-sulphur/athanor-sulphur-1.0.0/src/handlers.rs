@@ -4,7 +4,7 @@
 use crate::background_effect::pieces_of;
 use crate::grabs::{kept_reachable, MoveGrab, ResizeGrab};
 use crate::layer::mapped;
-use crate::state::{is_full_screen, unconfined, ClientState, State};
+use crate::state::{is_full_screen, unconfined, ClientState, Program, State};
 use crate::workspace::WorkspaceId;
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
@@ -664,7 +664,7 @@ impl State {
     /// zones leave of the output, as cosmic-comp places the first (`state::placed`) and cascades
     /// the windows after it (`spawn`). It takes the keyboard
     /// only when no live surface holds it or its own application does, through the same client
-    /// or another of the same security context's instance (`same_instance`): mapping a window
+    /// or another of the same security context's instance (`Program`): mapping a window
     /// is not the user's input, so a client cannot take the focus from another application by
     /// opening one. A command run in a terminal is the terminal's own, so wl-copy's window,
     /// which waits for the keyboard to set the selection, gets it from the terminal; so does
@@ -704,9 +704,7 @@ impl State {
         let own = window.toplevel().and_then(|t| t.wl_surface().client());
         let takes = match (&holder, &own) {
             (None, _) => true,
-            (Some(holder), Some(own)) => {
-                holder.id() == own.id() || crate::state::same_instance(holder, own)
-            }
+            (Some(holder), Some(own)) => Program::of(holder) == Program::of(own),
             (Some(_), None) => false,
         };
         if takes {
@@ -1157,26 +1155,26 @@ impl State {
         self.restack(self.workspace_of(window));
     }
 
-    /// The client with the keyboard.
-    pub(crate) fn focused_client(&self) -> Option<ClientId> {
+    /// The program with the keyboard.
+    fn focused_program(&self) -> Option<Program> {
         let focus = self.seat.get_keyboard()?.current_focus()?;
-        focus.client().map(|client| client.id())
+        focus.client().as_ref().map(Program::of)
     }
 
-    /// `keep_tokens_of` for a press sent to `client`. One sent to no client, on the empty desktop
-    /// or in a move, moves no focus and drops nothing.
-    pub(crate) fn press_sent_to(&mut self, client: Option<&ClientId>) {
-        if client.is_some() {
-            self.keep_tokens_of(client);
+    /// `keep_tokens_of` for a press sent to `surface`. One sent to none, on the empty desktop or
+    /// in a move, moves no focus and drops nothing.
+    pub(crate) fn press_sent_to(&mut self, surface: Option<&WlSurface>) {
+        if let Some(client) = surface.and_then(|surface| surface.client()) {
+            self.keep_tokens_of(Some(&Program::of(&client)));
         }
     }
 
-    /// Drops the activation tokens `client` did not make, all of them for `None`: the user turned
-    /// to that client, with a press it was sent, or moved the focus. A focus that moves on its
+    /// Drops the activation tokens `program` did not make, all of them for `None`: the user turned
+    /// to that program, with a press it was sent, or moved the focus. A focus that moves on its
     /// own, as when a launcher closes, does not come here.
-    pub(crate) fn keep_tokens_of(&mut self, client: Option<&ClientId>) {
+    pub(crate) fn keep_tokens_of(&mut self, program: Option<&Program>) {
         self.xdg_activation_state
-            .retain_tokens(|_, token| client.is_some() && token.client_id.as_ref() == client);
+            .retain_tokens(|_, token| program.is_some() && maker(token) == program);
     }
 
     /// `keep_tokens_of` for the press of a key, `syms` its symbols, sent to the client with the
@@ -1186,8 +1184,11 @@ impl State {
         if syms.iter().any(|sym| sym.is_modifier_key()) {
             return;
         }
-        let focused = self.focused_client();
-        self.press_sent_to(focused.as_ref());
+        let focus = self
+            .seat
+            .get_keyboard()
+            .and_then(|keyboard| keyboard.current_focus());
+        self.press_sent_to(focus.as_ref());
     }
 
     /// When `gone`, a destroyed window or a layer surface that gave the keyboard up, held the
@@ -1738,7 +1739,9 @@ impl SeatHandler for State {
     }
 
     /// Each finger goes to the surface under it (`touch.rs`).
+    /// Smithay asks once the first finger is sent.
     fn touch_down_grab(&mut self, start_data: TouchGrabStartData<Self>) -> impl TouchGrab<Self> {
+        self.press_sent_to(start_data.focus.as_ref().map(|(surface, _)| surface));
         crate::touch::Fingers::new(start_data)
     }
 }
@@ -1887,7 +1890,12 @@ impl XdgActivationHandler for State {
             return false;
         }
         // The seat named is a resource of the client that asks.
-        let outside = seat.client().is_some_and(|asking| unconfined(&asking));
+        let Some(asking) = seat.client() else {
+            return false;
+        };
+        data.user_data
+            .insert_if_missing_threadsafe(|| Program::of(&asking));
+        let outside = unconfined(&asking);
         let latest = self.grab_serials.press == Some(serial)
             && self
                 .grab_serials
@@ -1922,6 +1930,8 @@ impl XdgActivationHandler for State {
             // as a popup grab takes nothing: the unlock gives the keyboard to the window on top
             // before the lock.
             if self.lock.is_none() {
+                // Read first: restoring a window focuses it.
+                let before = self.focused_program();
                 // A token switches no workspace: a window on an inactive one stays there.
                 if let Some(window) = self
                     .window_or_minimised(&surface)
@@ -1929,20 +1939,27 @@ impl XdgActivationHandler for State {
                 {
                     self.unminimise(&window);
                 }
-                let before = self.focused_client();
                 if let Some(window) = self.window_for(&surface) {
                     self.focus(&window);
                 }
-                // The client that loses the keyboard to another's token keeps none to take it
+                // The program that loses the keyboard to another's token keeps none to take it
                 // back with, unasked. The other tokens hold: a program still starting is the
                 // user's choice too.
-                if before.is_some() && before != data.client_id && before != self.focused_client() {
+                if before.is_some()
+                    && before.as_ref() != maker(&data)
+                    && before != self.focused_program()
+                {
                     self.xdg_activation_state
-                        .retain_tokens(|_, token| token.client_id != before);
+                        .retain_tokens(|_, token| maker(token) != before.as_ref());
                 }
             }
         }
     }
+}
+
+/// The program that made `token` (`token_created`).
+fn maker(token: &XdgActivationTokenData) -> Option<&Program> {
+    token.user_data.get()
 }
 
 /// The hint xdg-dialog-v1 gives `toplevel`; `Unknown` without one.

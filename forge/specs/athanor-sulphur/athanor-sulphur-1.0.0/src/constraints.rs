@@ -94,7 +94,8 @@ impl Held {
 
 /// How the active constraint of the surface under the pointer holds it.
 enum Hold {
-    Locked,
+    /// Where it is, on the surface, at its origin.
+    Locked(WlSurface, Point<f64, Logical>),
     /// To the surface, at its origin, and to the region when there is one.
     Confined(WlSurface, Point<f64, Logical>, Option<RegionAttributes>),
 }
@@ -244,7 +245,7 @@ impl PointerWarpHandler for State {
         // A locked pointer stays still, as on every other input path: moving it would end
         // the lock, a oneshot one for good.
         match self.hold(&pointer, at) {
-            Some(Hold::Locked) => return,
+            Some(Hold::Locked(..)) => return,
             Some(Hold::Confined(root, origin, region))
                 if !confines(&root, origin, region.as_ref(), to) =>
             {
@@ -323,7 +324,7 @@ impl State {
                 return None;
             }
             Some(match &*constraint {
-                PointerConstraint::Locked(_) => Hold::Locked,
+                PointerConstraint::Locked(_) => Hold::Locked(root.clone(), origin),
                 PointerConstraint::Confined(_) => Hold::Confined(root.clone(), origin, region),
             })
         })
@@ -333,16 +334,19 @@ impl State {
     /// was made for wherever the confinement may hold the pointer, over that surface's
     /// subsurfaces too; else the surface under `at`. Smithay's `PointerTarget::leave` for
     /// `WlSurface` deactivates the constraint of the surface the pointer leaves, so a focus
-    /// that went to a subsurface would end the confinement, a oneshot one for good (#860).
+    /// that went to a subsurface would end the confinement, a oneshot one for good (#860). A
+    /// pointer locked on that surface stays on it for the same reason.
     pub(crate) fn pointer_target(
         &self,
         at: Point<f64, Logical>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
-        let held = self
-            .seat
-            .get_pointer()
-            .and_then(|pointer| self.hold(&pointer, at));
+        let pointer = self.seat.get_pointer();
+        let held = pointer.as_ref().and_then(|pointer| self.hold(pointer, at));
+        let focus = pointer.and_then(|pointer| pointer.current_focus());
         let target = match held {
+            Some(Hold::Locked(root, origin)) if focus.as_ref() == Some(&root) => {
+                Some((root, origin))
+            }
             Some(Hold::Confined(root, origin, region))
                 if confines(&root, origin, region.as_ref(), at) =>
             {
@@ -419,7 +423,7 @@ impl State {
         let from = pointer.current_location();
         let outputs = self.output_areas();
         let to = match self.hold(&pointer, from) {
-            Some(Hold::Locked) => None,
+            Some(Hold::Locked(..)) => None,
             Some(Hold::Confined(root, origin, region)) => {
                 crate::input::confine(&outputs, from, from + delta)
                     .and_then(|to| self.confined_to(&outputs, &root, origin, region.as_ref(), to))
@@ -526,7 +530,7 @@ impl State {
         let last = self.input_hold.last_absolute.insert(device, to);
         let delta = match self.hold(&pointer, at) {
             None => return self.pointer_to(to, time),
-            Some(Hold::Locked) => match last {
+            Some(Hold::Locked(..)) => match last {
                 Some(last) => to - last,
                 None => return,
             },

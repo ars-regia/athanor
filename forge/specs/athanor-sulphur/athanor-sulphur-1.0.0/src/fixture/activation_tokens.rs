@@ -5,6 +5,7 @@
 use super::touch::down;
 use super::*;
 use smithay::backend::input::TabletToolTipState;
+use smithay::input::tablet::tool::AxisFrame;
 
 /// A client with a window that has the keyboard, and a token it made then.
 fn holder(run: &mut Running) -> (Local, String) {
@@ -248,6 +249,114 @@ fn an_activation_ends_only_the_tokens_of_the_client_that_loses_the_keyboard() {
     let last = started_window(&mut run, Some(second));
     assert_eq!(keyboard_focus(&run), Some(last), "the last one ready");
     run.stop();
+}
+
+/// A minimised window activated by a token takes the keyboard as it is restored: the client that
+/// loses it keeps no token here either.
+#[test]
+fn restoring_a_window_ends_the_tokens_of_the_client_that_loses_the_keyboard() {
+    let mut run = Running::start(None);
+    let mut bar = Local::connect(&mut run, None);
+    bar.bar(&mut run, 30);
+    let mut app = Local::connect(&mut run, None);
+    app.toplevel(&mut run);
+    let mut local = Local::connect(&mut run, None);
+    local.toplevel(&mut run);
+    let window = window_of(&run, app.id.as_ref().expect("an id"));
+    assert!(run.state.minimise(&window));
+    let serial = click_bar(&mut run, &bar);
+    let token = run.activation_token(&mut bar, serial);
+    let own = own_token(&mut run, &mut local);
+    activate(&mut run, &mut app, token);
+    assert_eq!(keyboard_client(&run), app.id, "restored");
+    assert!(!granted(&run, &own), "the client that lost the keyboard");
+    run.stop();
+}
+
+/// The connections of one application instance are one program: a press in one leaves the tokens
+/// of the other, and an application does not keep, through a second connection, a token to take
+/// the keyboard back with.
+#[test]
+fn the_connections_of_an_app_instance_share_their_tokens() {
+    let mut run = Running::start(None);
+    let (_, launcher) = fixture_window(&run);
+    let sandbox = super::instance::context(launcher, Some("78560abb"));
+    let mut bar = Local::connect(&mut run, None);
+    bar.bar(&mut run, 30);
+    let mut first = Local::connect(&mut run, Some(sandbox.clone()));
+    first.toplevel(&mut run);
+    let mut second = Local::connect(&mut run, Some(sandbox));
+    second.toplevel(&mut run);
+    let kept = own_token(&mut run, &mut second);
+    let window = window_of(&run, first.id.as_ref().expect("an id"));
+    run.state.focus(&window);
+    key(&mut run.state, KEY_Q, true);
+    key(&mut run.state, KEY_Q, false);
+    assert!(granted(&run, &kept), "a key typed in the same program");
+    let window = window_of(&run, second.id.as_ref().expect("an id"));
+    run.state.focus(&window);
+    let serial = click_bar(&mut run, &bar);
+    let token = run.activation_token(&mut bar, serial);
+    let kept = own_token(&mut run, &mut second);
+    let passed = own_token(&mut run, &mut second);
+    activate(&mut run, &mut first, passed);
+    assert_eq!(keyboard_client(&run), first.id, "within the program");
+    assert!(granted(&run, &kept), "the program keeps the keyboard");
+    let started = started_window(&mut run, Some(token));
+    assert_eq!(keyboard_focus(&run), Some(started), "the bar's program");
+    assert!(!granted(&run, &kept), "the program that lost the keyboard");
+    run.stop();
+}
+
+/// A window that appears under a pointer or a pen standing still is the one a press focuses and
+/// is sent, though nothing has moved since.
+#[test]
+fn a_press_without_a_motion_ends_a_token() {
+    for kind in ["button", "tip", "barrel"] {
+        let mut run = Running::start(None);
+        let mut local = Local::connect(&mut run, None);
+        local.toplevel(&mut run);
+        let (mut other, at) = beside(&mut run, &local);
+        let tool = (kind != "button").then(|| super::devices::pen_at(&mut run, &mut other, at).1);
+        let window = window_of(&run, other.id.as_ref().expect("an id"));
+        let place = run.state.space.element_location(&window).expect("placed");
+        run.state.space.unmap_elem(&window);
+        run.state.pointer_to(at, InputTime::now());
+        if let Some(tool) = &tool {
+            run.state.tool_motion(
+                "pen".into(),
+                tool,
+                at,
+                AxisFrame::default(),
+                InputTime::now(),
+            );
+        }
+        assert!(run.state.surface_under(at).is_none(), "nothing there");
+        run.state.space.map_element(window, place, false);
+        let token = own_token(&mut run, &mut local);
+        let now = InputTime::now();
+        match &tool {
+            None => run.state.button_input(BTN_LEFT, ButtonState::Pressed, now),
+            Some(tool) if kind == "tip" => run.state.tool_tip(tool, TabletToolTipState::Down, now),
+            Some(tool) => run
+                .state
+                .tool_button(tool, 0x14b, ButtonState::Pressed, now),
+        }
+        if kind == "button" {
+            let to = run.state.grab_serials.button.clone().map(|(_, to)| to);
+            assert_eq!(to, other.id, "sent there");
+        }
+        if kind != "barrel" {
+            assert_eq!(keyboard_client(&run), other.id, "{kind}: focused");
+        }
+        if tool.is_some() {
+            other.roundtrip(&mut run);
+            let pen = &other.client.devices;
+            assert_eq!(pen.tool_downs + pen.tool_buttons, 1, "{kind}: sent there");
+        }
+        assert!(!granted(&run, &token), "{kind}: the press");
+        run.stop();
+    }
 }
 
 /// Two programs a client starts itself each take the keyboard: the activation of the first is

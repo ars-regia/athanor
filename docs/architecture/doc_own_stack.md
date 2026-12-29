@@ -426,13 +426,15 @@ windows is written in the plan that implements it, against cosmic-comp's as the 
 departure from it is an entry in the register. Any other model enters through the register (CO2).
 *Amended on 2026-12-29 (proposed, to be approved by the maintainer with the pull request that
 records it):* an `xdg_activation_v1` token lasts ten seconds. It ends earlier when a key other than
-a modifier, a button, a finger or a pen press goes to another client, or when the user moves the
+a modifier, a button, a finger or a pen press goes to another program, or when the user moves the
 focus: to another workspace, to the tile beside, to a layer surface with Ctrl+Alt+Tab, or by
 activating, minimising or restoring a window from the shell. A focus that moves on its own ends no
-token, nor does a press that goes to no client. The activation of a window ends only those of the client
-that loses the keyboard to it, and none when that client made the token: of two programs started
-together, the last one ready has the keyboard, and the program in use before does not take it back.
-The X11 applications, which reach the compositor through one connection (OS4), are one client here.
+token, nor does a press that goes to no program. The activation of a window ends only those of the
+program that loses the keyboard to it, and none when that program made the token: of two programs
+started together, the last one ready has the keyboard, and the program in use before does not take it
+back. A program is the application instance that its security context names, with all its connections,
+or one connection when there is no such name. The X11 applications, which reach the compositor through
+one connection (OS4), are one program here.
 
 **OS13. Key bindings.** The compositor binds by default the keys the approved documents name: Super
 for the launcher, except while sticky keys are on, when Super alone latches and shows nothing and

@@ -2070,7 +2070,7 @@ pub struct ClientState {
     identity: Option<Identity>,
     /// The application instance its security context names: the context's creator and its
     /// instance id. The clients that share it are one application, as a terminal and the
-    /// commands it runs are (`same_instance`).
+    /// commands it runs are (`Program`).
     instance: Option<(ClientId, String)>,
     /// The name of its application as its security context gives it, bounded for the reveal
     /// key's plate (`reveal::bounded`): never the client's own title.
@@ -2102,17 +2102,28 @@ pub fn unidentified(client: &Client) -> bool {
         .is_none_or(|data| !data.confined && data.identity.is_none())
 }
 
-/// Whether `a` and `b` connected through security contexts that name one application instance:
-/// the same creator, which is the launcher, and the same instance id. A context without an
-/// instance id names none, and neither does xwayland-satellite's socket.
-pub fn same_instance(a: &Client, b: &Client) -> bool {
-    let instance = |client: &Client| {
+/// The program a client is of, which stays known once the client is gone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Program {
+    /// The application instance its security context names: the context's creator, which is the
+    /// launcher, and the instance id. Every connection made through that context is of it.
+    Instance(ClientId, String),
+    /// The connection alone. A client outside a context names no instance, nor does a context
+    /// without an instance id or xwayland-satellite's socket.
+    Connection(ClientId),
+}
+
+impl Program {
+    /// The program of `client`.
+    pub fn of(client: &Client) -> Self {
         client
             .get_data::<ClientState>()
             .and_then(|data| data.instance.clone())
-    };
-    let first = instance(a);
-    first.is_some() && first == instance(b)
+            .map_or_else(
+                || Self::Connection(client.id()),
+                |(creator, instance)| Self::Instance(creator, instance),
+            )
+    }
 }
 
 /// Whether `client` was granted `privilege` when it connected.

@@ -788,6 +788,26 @@ fn a_lock_holds_over_a_subsurface() {
     run.stop();
 }
 
+/// A subsurface that appears under a pointer locked on its window takes the pointer from the
+/// window at no click, which would end the lock.
+#[test]
+fn a_click_over_a_new_subsurface_keeps_a_lock() {
+    let mut run = Running::start(None);
+    let mut game = Game::start(&mut run);
+    let (_lock, log) = game.lock(Lifetime::Oneshot);
+    game.wait(&mut run, &log, &["locked"], "locked");
+    let (_subsurface, _child) =
+        game.subsurface(&mut run, (WIDTH / 2 - 20, HEIGHT / 2 - 20), (40, 40));
+    run.state
+        .button_input(BTN_LEFT, ButtonState::Pressed, InputTime::now());
+    release(&mut run);
+    game.settle(&mut run);
+    assert_eq!(events(&log), ["locked"], "the lock holds");
+    Game::nudge(&mut run, (7.0, 0.0));
+    assert_eq!(Game::location(&run), game.at, "the pointer stays");
+    run.stop();
+}
+
 /// A confined pointer that moves from its window onto the window's subsurface, over the
 /// window, stays confined, a oneshot confinement as well: the confinement keeps the pointer's
 /// focus on the window's surface (`State::pointer_target`), which it was made for.

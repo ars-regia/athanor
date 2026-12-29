@@ -45,7 +45,7 @@ use smithay::input::tablet::tool::{
 };
 use smithay::input::tablet::{TabletDescriptor, TabletSeatHandler, TabletSeatTrait};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::reexports::wayland_server::{DisplayHandle, Resource};
+use smithay::reexports::wayland_server::DisplayHandle;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 use smithay::wayland::tablet_manager::TabletManagerState;
 
@@ -222,6 +222,7 @@ impl State {
                 if self.tool_refused(&handle) {
                     return;
                 }
+                self.repoint_tool(&handle, time);
                 if let Some(pointer) = self.seat.get_pointer() {
                     if !pointer.is_grabbed() {
                         self.a11y.set_pointing(true);
@@ -260,6 +261,7 @@ impl State {
             if self.tool_refused(&handle) {
                 return;
             }
+            self.repoint_tool(&handle, time);
             let held = self.tool_pressed.entry(tool.clone()).or_default();
             if !held.contains(&button) {
                 held.push(button);
@@ -291,6 +293,33 @@ impl State {
         handle.frame(self, time);
     }
 
+    /// Before a press of the tool of `handle`, gives it to the surface under it, which can have
+    /// changed without a motion (`State::repoint` does the same for the pointer). A tip held
+    /// down keeps the surface it went down on.
+    fn repoint_tool(
+        &mut self,
+        handle: &smithay::input::tablet::tool::TabletToolHandle<State>,
+        time: InputTime,
+    ) {
+        if handle.is_grabbed() {
+            return;
+        }
+        let Some(location) = handle.current_location() else {
+            return;
+        };
+        let under = self.surface_under(location);
+        let serial = SERIAL_COUNTER.next_serial();
+        handle.motion(
+            self,
+            under,
+            &MotionEvent {
+                location,
+                serial,
+                time,
+            },
+        );
+    }
+
     /// `press_sent_to` for a press of the tool of `handle`, sent to the client under it, or to
     /// the one its tip went down on until it is lifted.
     fn tool_pressed_at(&mut self, handle: &smithay::input::tablet::tool::TabletToolHandle<State>) {
@@ -300,10 +329,7 @@ impl State {
                 .current_location()
                 .and_then(|at| self.surface_under(at)),
         };
-        let to = focus
-            .and_then(|(surface, _)| surface.client())
-            .map(|client| client.id());
-        self.press_sent_to(to.as_ref());
+        self.press_sent_to(focus.as_ref().map(|(surface, _)| surface));
     }
 
     /// Whether a press of `tool` reaches no client: while the session is locked, unless the tool
