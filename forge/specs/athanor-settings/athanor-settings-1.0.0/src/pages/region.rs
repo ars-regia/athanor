@@ -19,7 +19,7 @@ use athanor_settings_core::writes::handle;
 use glib::variant::ToVariant;
 
 use super::sysbus::{self, ACCOUNTS, ACCOUNTS_PATH, LOCALED, LOCALED_PATH};
-use super::{Bind, Bound, Ctx, Notifier, Page, RowSpec};
+use super::{not_saved, Bind, Bound, Ctx, Notifier, Page, Reply, RowSpec};
 use crate::gsettings::Store;
 use crate::i18n::tr;
 use crate::row;
@@ -65,10 +65,8 @@ struct State {
     unread: Option<String>,
     /// A language or a format changed: it applies at the next login.
     changed: bool,
-    /// A write the service refused, for the page to show on its row at the next draw.
-    refused: Option<(Control, String)>,
-    /// A write the service took.
-    saved: Option<Control>,
+    /// The answers to writes, in order, for the page to show on their rows at the next draw.
+    answers: Vec<Reply<Control>>,
 }
 
 /// The page of SE19 for language and region.
@@ -392,19 +390,14 @@ impl Region {
         done: impl FnOnce(&mut State),
     ) {
         let mut state = state.borrow_mut();
-        match reply {
+        match &reply {
             Ok(()) => {
                 state.changed = true;
-                state.saved = Some(control);
                 done(&mut state);
             }
-            Err(error) => {
-                tracing::error!(%error, ?control, "a language setting was refused");
-                state.refused = Some((control, error));
-                // An earlier answer, which the draw would take after this one.
-                state.saved = None;
-            }
+            Err(error) => tracing::error!(%error, ?control, "a language setting was refused"),
         }
+        state.answers.push((control, reply));
         dirty.notify();
     }
 
@@ -563,14 +556,16 @@ impl Region {
                     // row, and the page does not mark the language as changed again.
                     if let Err(error) = reply {
                         tracing::error!(%error, "the log-out dialog is not shown");
-                        state.borrow_mut().refused = Some((Control::LogOut, error));
+                        let answer = (Control::LogOut, Err(error));
+                        state.borrow_mut().answers.push(answer);
                         dirty.notify();
                     }
                 },
             ),
             Err(error) => {
                 tracing::error!(%error, "the session bus is not reachable");
-                state.borrow_mut().refused = Some((Control::LogOut, error));
+                let answer = (Control::LogOut, Err(error));
+                state.borrow_mut().answers.push(answer);
                 dirty.notify();
             }
         });
@@ -662,10 +657,9 @@ impl Page for Region {
         if !self.unsaid.is_empty() {
             return Some(std::mem::take(&mut self.unsaid).join(" "));
         }
-        let text = self.bound.refusal()?;
-        Some(match self.bound.error(Control::LogOut) {
-            Some(error) => tr("Cannot log out: {}").replacen("{}", error, 1),
-            None => text,
+        self.bound.refusal_as(|control, error| match control {
+            Control::LogOut => tr("Cannot log out: {}").replacen("{}", error, 1),
+            _ => not_saved(error),
         })
     }
 
@@ -682,12 +676,7 @@ impl Page for Region {
         }
         let (languages, system, unread, changed, offered) = {
             let mut state = self.state.borrow_mut();
-            if let Some((control, error)) = state.refused.take() {
-                self.bound.refuse(control, error);
-            }
-            if let Some(control) = state.saved.take() {
-                self.bound.saved_at(control);
-            }
+            self.bound.answered(std::mem::take(&mut state.answers));
             (
                 state.languages.clone(),
                 state.system.clone(),
@@ -929,7 +918,7 @@ mod tests {
         fake.deny.set(true);
         harness.choose(&mut page, "Language", 1);
         let state = page.state.clone();
-        pump(|| state.borrow().refused.is_some());
+        pump(|| !state.borrow().answers.is_empty());
         harness.draw(&mut page);
         assert!(page.bound.error(Control::UserLanguage).is_some());
         assert_eq!(*fake.languages.borrow(), ["en_US.utf8"]);
@@ -1035,7 +1024,7 @@ mod tests {
         fake.deny.set(true);
         let id = page.bound.widget(Control::LogOut).expect("Log Out");
         harness.event(&mut page, &Event::Clicked(id));
-        pump(|| state.borrow().refused.is_some());
+        pump(|| !state.borrow().answers.is_empty());
         harness.draw(&mut page);
         assert!(page.bound.error(Control::LogOut).is_some());
         assert!(
@@ -1091,7 +1080,7 @@ mod tests {
         fake.bad_locale.set(true);
         harness.choose(&mut page, "System language", 2);
         let state = page.state.clone();
-        pump(|| state.borrow().refused.is_some());
+        pump(|| !state.borrow().answers.is_empty());
         harness.draw(&mut page);
         assert!(
             calls(&fake, "SetLocale").is_empty(),
@@ -1111,7 +1100,7 @@ mod tests {
         fake.deny.set(true);
         harness.choose(&mut page, "Language", 1);
         let state = page.state.clone();
-        pump(|| state.borrow().refused.is_some());
+        pump(|| !state.borrow().answers.is_empty());
         harness.draw(&mut page);
         state.borrow_mut().unread = Some("a failure".to_owned());
         page.leave();
@@ -1131,7 +1120,7 @@ mod tests {
         fake.deny.set(true);
         harness.choose(&mut page, "Language", 1);
         let state = page.state.clone();
-        pump(|| state.borrow().refused.is_some());
+        pump(|| !state.borrow().answers.is_empty());
         page.leave();
         harness.draw(&mut page);
         assert!(page.bound.error(Control::UserLanguage).is_some());
@@ -1144,32 +1133,43 @@ mod tests {
         assert!(page.keeps_refusal(), "the window leaves it to the page");
     }
 
-    /// Both answers of two writes of a row came before a draw: the last one counts.
+    /// Several answers came before a draw: the last one of the row counts.
     #[test]
     fn the_last_answer_of_a_row_is_the_one_shown() {
-        for refused_last in [true, false] {
-            let (mut page, fake, mut harness, _private) =
-                ready(&format!("region-last-{refused_last}"));
-            let state = page.state.clone();
-            for (choice, deny) in [(1, !refused_last), (2, refused_last)] {
-                fake.deny.set(deny);
-                harness.choose(&mut page, "Language", choice);
-                pump(|| {
-                    let state = state.borrow();
-                    if deny {
-                        state.refused.is_some()
-                    } else {
-                        state.saved.is_some()
-                    }
-                });
+        use Control::{Format, UserLanguage};
+        let (mut page, _fake, mut harness, _private) = ready("region-last");
+        for (answers, refused) in [
+            (vec![(UserLanguage, true), (UserLanguage, false)], true),
+            (vec![(UserLanguage, false), (UserLanguage, true)], false),
+            (
+                vec![(UserLanguage, false), (UserLanguage, true), (Format, true)],
+                false,
+            ),
+            (vec![(UserLanguage, false), (Format, true)], true),
+        ] {
+            for &(control, taken) in &answers {
+                let reply = if taken { Ok(()) } else { Err("no".to_owned()) };
+                Region::answered(&page.state, harness.ctx().dirty, control, reply, |_| {});
             }
-            page.leave();
             harness.draw(&mut page);
-            assert_eq!(
-                page.bound.error(Control::UserLanguage).is_some(),
-                refused_last
-            );
+            let shown = page.bound.error(UserLanguage).is_some();
+            assert_eq!(shown, refused, "{answers:?}");
+            page.leave();
         }
+    }
+
+    #[test]
+    fn two_rows_refused_before_a_draw_are_both_spoken_each_in_its_words() {
+        let (mut page, _fake, mut harness, _private) = ready("region-two");
+        for control in [Control::LogOut, Control::Format] {
+            let reply = (control, Err("no".to_owned()));
+            page.state.borrow_mut().answers.push(reply);
+        }
+        harness.draw(&mut page);
+        assert_eq!(
+            harness.ui.announcement().map(|(text, _)| text),
+            Some("Cannot log out: no Not saved: no")
+        );
     }
 
     /// M17f: a locale is called by its language and country, in the interface's language.

@@ -422,7 +422,12 @@ impl Settings {
         let drawn = self.on_page(|page, ctx| {
             page.draw(ctx, ui, column);
             if let Some(refusal) = page.refusal() {
-                ui.announce(&refusal, Priority::Polite);
+                // Sal keeps the last one alone: that of the page just left may still wait.
+                let (said, priority) = match ui.announcement() {
+                    Some((before, priority)) => (format!("{before} {refusal}"), priority),
+                    None => (refusal, Priority::Polite),
+                };
+                ui.announce(&said, priority);
             }
         });
         if !drawn {
@@ -1039,6 +1044,7 @@ mod tests {
     struct Refused {
         present: Rc<Cell<bool>>,
         refused: Rc<Cell<bool>>,
+        said: &'static str,
         at_turn: bool,
         keeps: bool,
     }
@@ -1053,7 +1059,7 @@ mod tests {
         }
 
         fn refusal(&mut self) -> Option<String> {
-            (!self.at_turn && self.refused.take()).then(|| "Refused".to_owned())
+            (!self.at_turn && self.refused.take()).then(|| self.said.to_owned())
         }
 
         fn present(&self, _: &Ctx) -> bool {
@@ -1064,7 +1070,7 @@ mod tests {
 
         fn turn(&mut self, _: &Ctx, ui: &mut Ui) -> Turn {
             if self.at_turn && self.refused.take() {
-                ui.announce("Refused", Priority::Polite);
+                ui.announce(self.said, Priority::Polite);
             }
             Turn::Unchanged
         }
@@ -1081,6 +1087,7 @@ mod tests {
             *page = Box::new(Refused {
                 present: present.clone(),
                 refused: refused.clone(),
+                said: "Refused",
                 at_turn,
                 keeps,
             });
@@ -1127,6 +1134,41 @@ mod tests {
             }
         }
         assert!(unsaid.is_empty(), "{unsaid:#?}");
+    }
+
+    /// Sal speaks the last announcement of a frame alone.
+    #[test]
+    fn the_refusals_of_the_page_left_and_of_the_next_are_both_spoken() {
+        for (at_turn, before, spoken) in [
+            (false, None, ("Refused Kept", Priority::Polite)),
+            (true, None, ("Refused Kept", Priority::Polite)),
+            // What was urgent stays so.
+            (
+                false,
+                Some("Press the keys"),
+                ("Press the keys Refused Kept", Priority::Assertive),
+            ),
+        ] {
+            let (mut settings, _, _) = with_refused_mouse(at_turn, false);
+            if let Some((_, page)) = settings.pages.iter_mut().find(|(id, _)| *id == "about") {
+                *page = Box::new(Refused {
+                    present: Rc::new(Cell::new(true)),
+                    refused: Rc::new(Cell::new(true)),
+                    said: "Kept",
+                    at_turn: false,
+                    keeps: true,
+                });
+            }
+            let mut ui = settings.ui.take().expect("not started");
+            if !at_turn {
+                settings.dirty.notify();
+            }
+            if let Some(before) = before {
+                ui.announce(before, Priority::Assertive);
+            }
+            settings.go(&mut ui, Target::Page("about"));
+            assert_eq!(ui.announcement(), Some(spoken), "at turn: {at_turn}");
+        }
     }
 
     #[test]

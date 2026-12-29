@@ -107,8 +107,8 @@ pub trait Page {
     fn leave(&mut self);
 
     /// Whether [`Page::leave`] keeps a refusal not yet spoken, which the page then shows and
-    /// has spoken at its next draw. The window has any other page speak its own before it
-    /// leaves it.
+    /// has spoken at its next draw. Any other page speaks its own before the person or a `Show`
+    /// leads elsewhere, and loses it when it goes or the window closes.
     fn keeps_refusal(&self) -> bool {
         false
     }
@@ -141,13 +141,15 @@ pub(crate) struct RowSpec<'a, C> {
     pub note: String,
 }
 
-/// The controls a page has drawn, what each writes, and the last write refused with the row it
-/// is shown on. When a refusal is cleared is the page's rule: [`Bound::saved`] or
+/// The controls a page has drawn, what each writes, and the last writes refused with the rows
+/// they are shown on. When a refusal is cleared is the page's rule: [`Bound::saved`] or
 /// [`Bound::saved_at`].
 pub(crate) struct Bound<C: Bind> {
     controls: Vec<(WidgetId, C)>,
-    error: Option<(C::Slot, String)>,
-    /// The refusal has not been spoken yet.
+    /// One a row, in order: those that came since the last was spoken, or that were spoken
+    /// together.
+    errors: Vec<(C::Slot, String)>,
+    /// The refusals have not been spoken yet.
     fresh: bool,
 }
 
@@ -155,11 +157,14 @@ impl<C: Bind> Default for Bound<C> {
     fn default() -> Self {
         Self {
             controls: Vec::new(),
-            error: None,
+            errors: Vec::new(),
             fresh: false,
         }
     }
 }
+
+/// What a service answered to a write of a control: taken, or why not.
+pub(crate) type Reply<C> = (C, Result<(), String>);
 
 impl<C: Bind> Bound<C> {
     /// Forgets the controls drawn, before the page is drawn anew; the refusal stays.
@@ -188,53 +193,74 @@ impl<C: Bind> Bound<C> {
             .map(|&(id, _)| id)
     }
 
-    /// Records the refusal of `control`'s write, to show on its row in place of any earlier
-    /// one. A control with no row keeps none: its page shows the refusal its own way.
+    /// Records the refusal of `control`'s write, to show on its row in place of its earlier one
+    /// and of those already spoken. A control with no row keeps none: its page shows the
+    /// refusal its own way.
     pub fn refuse(&mut self, control: C, error: String) {
         if let Some(slot) = control.slot() {
-            self.error = Some((slot, error));
-            self.fresh = true;
+            let fresh = std::mem::replace(&mut self.fresh, true);
+            self.errors.retain(|(at, _)| fresh && *at != slot);
+            self.errors.push((slot, error));
         }
     }
 
-    /// The refusal to speak, once: what the row shows.
+    /// The refusals to speak, once: what the rows show.
     pub fn refusal(&mut self) -> Option<String> {
-        let fresh = std::mem::take(&mut self.fresh);
-        self.error
-            .as_ref()
-            .filter(|_| fresh)
-            .map(|(_, error)| not_saved(error))
+        self.refusal_as(|_, error| not_saved(error))
     }
 
-    /// A write succeeded: the refusal goes, whatever its row. Whether there was one.
+    /// [`Bound::refusal`], each in the words `say` has for its row.
+    pub fn refusal_as(&mut self, say: impl Fn(&C::Slot, &str) -> String) -> Option<String> {
+        let fresh = std::mem::take(&mut self.fresh) && !self.errors.is_empty();
+        fresh.then(|| {
+            let said: Vec<_> = self
+                .errors
+                .iter()
+                .map(|(at, error)| say(at, error))
+                .collect();
+            said.join(" ")
+        })
+    }
+
+    /// A write succeeded: the refusals go, whatever their rows. Whether there was one.
     pub fn saved(&mut self) -> bool {
-        self.error.take().is_some()
+        !std::mem::take(&mut self.errors).is_empty()
     }
 
-    /// The page was left: a refusal already spoken goes, one not yet spoken stays for the next
+    /// The page was left: refusals already spoken go, those not yet spoken stay for the next
     /// draw. For a page that [`Page::keeps_refusal`].
     pub fn left(&mut self) {
         if !self.fresh {
-            self.error = None;
+            self.errors.clear();
         }
     }
 
-    /// A write of `control` succeeded: the refusal goes if it is on that control's row.
-    /// Whether it went.
+    /// A write of `control` succeeded: the refusal on that control's row goes. Whether there
+    /// was one.
     pub fn saved_at(&mut self, control: C) -> bool {
-        let on = self.error(control).is_some();
-        if on {
-            self.error = None;
+        let before = self.errors.len();
+        let slot = control.slot();
+        self.errors.retain(|(at, _)| slot.as_ref() != Some(at));
+        self.errors.len() != before
+    }
+
+    /// Takes the answers to writes that came since the last draw, in the order they came.
+    pub fn answered(&mut self, replies: Vec<Reply<C>>) {
+        for (control, reply) in replies {
+            match reply {
+                Ok(()) => {
+                    self.saved_at(control);
+                }
+                Err(error) => self.refuse(control, error),
+            }
         }
-        on
     }
 
     /// The reason of the refusal shown on `control`'s row, if one is.
     pub fn error(&self, control: C) -> Option<&str> {
-        match (&self.error, control.slot()) {
-            (Some((at, error)), Some(slot)) if *at == slot => Some(error),
-            _ => None,
-        }
+        let slot = control.slot()?;
+        let (_, error) = self.errors.iter().find(|(at, _)| *at == slot)?;
+        Some(error)
     }
 
     /// The note of `control`'s row: the refusal of its last write, else `note`.
@@ -640,6 +666,61 @@ mod tests {
     }
 
     #[test]
+    fn answers_are_taken_in_the_order_they_came() {
+        use Probe::{Row, Silent};
+        let no = |text: &str| Err(text.to_owned());
+        let mut bound = Bound::<Probe>::default();
+        // Each step: the answers of a draw, then what the rows 0 and 2 show and what is spoken.
+        for (replies, first, third, spoken) in [
+            (vec![(Row(0), no("a")), (Row(0), Ok(()))], None, None, None),
+            (
+                vec![(Row(0), no("a")), (Row(0), Ok(())), (Row(2), Ok(()))],
+                None,
+                None,
+                None,
+            ),
+            (
+                vec![(Row(0), Ok(())), (Row(0), no("b"))],
+                Some("b"),
+                None,
+                Some("Not saved: b"),
+            ),
+            // Shown already: not spoken again, then replaced by another row's.
+            (
+                vec![(Row(2), Ok(())), (Silent, no("c"))],
+                Some("b"),
+                None,
+                None,
+            ),
+            (
+                vec![(Row(0), Ok(())), (Row(2), no("d"))],
+                None,
+                Some("d"),
+                Some("Not saved: d"),
+            ),
+            // Neither was spoken yet: the second does not take the place of the first.
+            (
+                vec![(Row(0), no("e")), (Row(2), no("f"))],
+                Some("e"),
+                Some("f"),
+                Some("Not saved: e Not saved: f"),
+            ),
+            (
+                vec![(Row(2), no("g"))],
+                None,
+                Some("g"),
+                Some("Not saved: g"),
+            ),
+        ] {
+            let step = format!("{replies:?}");
+            bound.answered(replies);
+            assert_eq!(bound.error(Row(0)), first, "{step}");
+            assert_eq!(bound.error(Row(2)), third, "{step}");
+            assert_eq!(bound.refusal().as_deref(), spoken, "{step}");
+        }
+    }
+
+    #[test]
     fn a_refusal_is_the_note_of_its_row_alone() {
         let mut bound = Bound::<Probe>::default();
         let plain = || "Plain".to_owned();
@@ -659,11 +740,12 @@ mod tests {
             Some("read-only"),
             "a control with no row keeps no refusal"
         );
+        assert!(bound.refusal().is_some());
         bound.refuse(Probe::Row(2), "full".to_owned());
         assert_eq!(
             bound.error(Probe::Row(0)),
             None,
-            "a refusal replaces the one before"
+            "a refusal replaces the one already spoken"
         );
         assert_eq!(not_saved("full"), "Not saved: full");
     }

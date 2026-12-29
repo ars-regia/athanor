@@ -577,7 +577,7 @@ impl Displays {
             self.model.apply(&next)
         };
         match outcome {
-            Ok(Outcome::Applied) => self.note = None,
+            Ok(Outcome::Applied) => (self.note, self.unsaid) = (None, None),
             Ok(Outcome::Failed) => self.refuse(name, tr("Not applied: the display refused it")),
             Ok(Outcome::Cancelled) => {
                 self.refuse(name, tr("Not applied: the displays changed meanwhile"));
@@ -1868,6 +1868,15 @@ mod tests {
             rig.harness.ui.announcement().map(|(text, _)| text),
             Some(said)
         );
+    }
+
+    #[test]
+    fn a_change_that_applies_drops_a_refusal_not_yet_spoken() {
+        let mut rig = rig("applied-unsaid", vec![head("eDP-1", 0)], false);
+        rig.page.refuse("eDP-1", "Not applied".to_owned());
+        rig.harness.choose(&mut rig.page, "Refresh rate", 1);
+        assert_eq!(rig.fake.borrow().sent.len(), 1);
+        assert_eq!(rig.harness.ui.announcement(), None);
     }
 
     /// Settings keeps no output file: the state, configuration and data homes stand for the
