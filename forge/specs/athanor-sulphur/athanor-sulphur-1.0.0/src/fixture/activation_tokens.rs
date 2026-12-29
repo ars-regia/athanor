@@ -228,6 +228,31 @@ fn moving_the_focus_ends_a_token() {
     assert!(kept.is_empty(), "a token holds after: {kept:?}");
 }
 
+/// A window minimised or restored again from the shell changes nothing, and ends no token.
+#[test]
+fn a_window_minimised_or_restored_again_ends_no_token() {
+    for minimised in [true, false] {
+        let mut run = Running::start(None);
+        let mut dock = Dock::connect(&mut run);
+        let mut app = Local::connect(&mut run, None);
+        let window = app.another(&mut run, "other");
+        let handle = dock.local.handle(&mut run, "other");
+        if minimised {
+            window.toplevel.set_minimized();
+            app.roundtrip(&mut run);
+        }
+        let (_local, token) = holder(&mut run);
+        if minimised {
+            dock.actions.set_minimized(&handle);
+        } else {
+            dock.actions.unset_minimized(&handle);
+        }
+        dock.local.roundtrip(&mut run);
+        assert!(granted(&run, &token), "minimised before: {minimised}");
+        run.stop();
+    }
+}
+
 /// Two programs started together from a bar each take the keyboard when they are ready: the
 /// activation of the first is no press, and leaves the other's token. The client that loses the
 /// keyboard to it keeps no token to take the keyboard back with.

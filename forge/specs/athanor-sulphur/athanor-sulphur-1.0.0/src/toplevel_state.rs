@@ -200,14 +200,16 @@ impl Dispatch2<AthanorToplevelActionsV1, State> for ToplevelActions {
             }
             Request::SetMinimized { toplevel } => {
                 if let Some(window) = acted_on(state, &toplevel) {
-                    state.keep_tokens_of(None);
-                    state.minimise(&window);
+                    if state.minimise(&window) {
+                        state.keep_tokens_of(None);
+                    }
                 }
             }
             Request::UnsetMinimized { toplevel } => {
                 if let Some(window) = acted_on(state, &toplevel) {
-                    state.keep_tokens_of(None);
-                    state.unminimise(&window);
+                    if state.unminimise(&window) {
+                        state.keep_tokens_of(None);
+                    }
                 }
             }
             Request::Close { toplevel } => {
