@@ -3,7 +3,8 @@
 //! outputs drawn off screen (OS6), or on the monitors of the seat's GPU through DRM and KMS.
 
 // One function writes a client's wl_shm buffer through a raw pointer (`capture::copy_into`);
-// one reads a socket option the safe crates lack (`identity::so_peerpidfd`).
+// one reads a socket option the safe crates lack (`identity::so_peerpidfd`); two prepare a
+// started program between fork and exec (`greeter_mode::start_clean`, `open_files::give_back`).
 #![deny(unsafe_code)]
 
 mod a11y;
@@ -44,6 +45,7 @@ mod look;
 mod magnifier_settings;
 mod marks;
 mod material;
+mod open_files;
 mod origin;
 mod output_management;
 mod output_power;
@@ -264,21 +266,6 @@ fn options(mut args: impl Iterator<Item = OsString>) -> Result<Options, Error> {
     }
 }
 
-/// Raises the soft limit on open files to the hard one. The 1024 that login and user managers
-/// give is for programs that use `select`; every buffer pool of every client is a file here, and
-/// past the limit the compositor could accept no connection. The programs it starts inherit it.
-fn raise_open_files() {
-    use smithay::reexports::rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
-    let limit = getrlimit(Resource::Nofile);
-    let raised = Rlimit {
-        current: limit.maximum,
-        maximum: limit.maximum,
-    };
-    if let Err(error) = setrlimit(Resource::Nofile, raised) {
-        tracing::warn!(%error, ?limit, "the limit on open files stays");
-    }
-}
-
 /// Runs the compositor as its arguments say, until SIGTERM, SIGINT or a fatal error.
 pub fn run() -> Result<(), Error> {
     let options = options(std::env::args_os().skip(1))?;
@@ -292,7 +279,7 @@ pub fn run() -> Result<(), Error> {
         }
         _ => None,
     };
-    raise_open_files();
+    open_files::raise();
     let plan = plan(&options);
     let mut event_loop: EventLoop<State> = EventLoop::try_new()?;
     // First, before any thread: see `shutdown::watch`.
@@ -430,7 +417,7 @@ mod tests {
     #[test]
     fn the_soft_limit_on_open_files_is_the_hard_one() {
         use smithay::reexports::rustix::process::{getrlimit, Resource};
-        super::raise_open_files();
+        super::open_files::raise();
         let limit = getrlimit(Resource::Nofile);
         assert_eq!(limit.current, limit.maximum);
     }

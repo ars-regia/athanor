@@ -275,14 +275,15 @@ which would fail if a pass left whole requests in the buffer.
 
 The files sent with a client's bytes wait in a queue until a request whose signature names a
 file takes one. Nothing bounded that queue, so files that no request takes stayed open in the
-compositor for as long as their client was connected. libwayland ends a connection with more
-than 1024 of them waiting (`connection.c`, `MAX_FDS_IN`).
+compositor for as long as their client was connected. libwayland's server keeps their numbers in
+a buffer of 4096 bytes, unless the compositor asks for more, and ends a connection with more than
+the 1024 that fit (`src/connection.c`, `decode_cmsg`).
 
 ### The change
 
 `src/rs/socket.rs`, `BufferedSocket::fill_incoming_buffers`: a read that leaves more than 1024
-files waiting is the error `EOVERFLOW`, which ends the connection as any failed read does. The
-bound holds on both sides of the pure-Rust backend, as in libwayland.
+files waiting is logged and is the error `EOVERFLOW`, which ends the connection as any failed
+read does. The bound holds on both sides of the pure-Rust backend.
 
 ```diff
 --- a/src/rs/socket.rs
@@ -296,12 +297,13 @@ bound holds on both sides of the pure-Rust backend, as in libwayland.
  
  /*
   * Socket
-@@ -270,6 +272,10 @@
+@@ -270,6 +272,11 @@
          }
          // advance the storage
          self.in_data.advance(in_bytes);
 +        if self.in_fds.len() > MAX_FDS_IN {
 +            // the other end sends FDs that no message takes
++            crate::log_warn!("more than {MAX_FDS_IN} received FDs wait: the connection ends");
 +            return Err(rustix::io::Errno::OVERFLOW.into());
 +        }
          Ok(())
@@ -312,8 +314,7 @@ bound holds on both sides of the pure-Rust backend, as in libwayland.
 Sulphur's test `fixture::received_files::files_no_request_takes_end_only_their_client` fails
 without the change; `fixture::received_files::files_ahead_of_their_requests_are_served_up_to_the_bound`
 holds the bound from the other side. One client's waiting files fit in the compositor's limit of
-open files because Sulphur raises its soft limit to the hard one at start (`raise_open_files` in
-its `lib.rs`).
+open files because Sulphur raises its soft limit to the hard one at start (`src/open_files.rs`).
 
 ## When it goes
 

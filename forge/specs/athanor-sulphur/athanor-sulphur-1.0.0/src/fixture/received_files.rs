@@ -13,8 +13,22 @@ use std::os::fd::{AsFd, BorrowedFd};
 /// The most files one message carries, as in both client libraries.
 const PER_MESSAGE: usize = 28;
 
-/// The bound: the files libwayland's server keeps for a client before it disconnects it.
+/// The bound: the files that libwayland's server, by default, keeps for a client.
 const BOUND: usize = 1024;
+
+/// Raises the limit on open files as the compositor does, and checks that it holds the files of
+/// these tests: below that, the kernel drops files and the bound is never reached.
+fn room_for_files() {
+    crate::open_files::raise();
+    let limit = rustix::process::getrlimit(rustix::process::Resource::Nofile);
+    let room = limit
+        .current
+        .is_none_or(|most| most >= 4 * u64::try_from(BOUND).expect("a small bound"));
+    assert!(
+        room,
+        "the hard limit on open files is too low for this test: {limit:?}"
+    );
+}
 
 /// Sends `bytes` with `count` copies of `file` in one message; whether the peer still reads.
 fn send_with(wire: &Wire, bytes: &[u8], file: BorrowedFd<'_>, count: usize) -> bool {
@@ -51,7 +65,7 @@ fn request(object: u32, opcode: u32, args: &[u32]) -> Vec<u8> {
 /// disconnected, every one of its files is closed, and the others are served still.
 #[test]
 fn files_no_request_takes_end_only_their_client() {
-    crate::raise_open_files();
+    room_for_files();
     let mut run = Running::start(None);
     let mut wire = Wire::connect(&mut run);
     let (mut kept, sent) = UnixStream::pair().expect("a socket pair");
@@ -100,10 +114,10 @@ fn files_no_request_takes_end_only_their_client() {
 }
 
 /// A client library with many files to send writes them ahead of the requests that take them, a
-/// byte with each group. As many as the bound all reach their requests.
+/// byte with each group. With as many waiting as the bound, all reach their requests.
 #[test]
 fn files_ahead_of_their_requests_are_served_up_to_the_bound() {
-    crate::raise_open_files();
+    room_for_files();
     let mut run = Running::start(None);
     let mut wire = Wire::connect(&mut run);
     let name = wire.global("wl_shm");
@@ -114,14 +128,20 @@ fn files_ahead_of_their_requests_are_served_up_to_the_bound() {
     let memory = rustix::fs::memfd_create("pool", rustix::fs::MemfdFlags::CLOEXEC).expect("memfd");
     rustix::fs::ftruncate(&memory, 4096).expect("ftruncate");
 
-    // wl_shm.create_pool, one file each.
+    // wl_shm.create_pool, one file each. The bytes that come with the files make two whole
+    // requests before the last group is read, so that the bound is what waits after it.
     let first = 5;
-    let end = first + u32::try_from(BOUND).expect("a small bound");
+    let count = BOUND + 2;
+    assert_eq!(
+        count.div_ceil(PER_MESSAGE).saturating_sub(1) / request(4, 0, &[0, 0]).len(),
+        2
+    );
+    let end = first + u32::try_from(count).expect("a small bound");
     let bytes: Vec<u8> = (first..end)
         .flat_map(|id| request(4, 0, &[id, 4096]))
         .collect();
     let mut written = 0;
-    let mut files = BOUND;
+    let mut files = count;
     while files > 0 {
         let count = files.min(PER_MESSAGE);
         assert!(send_with(

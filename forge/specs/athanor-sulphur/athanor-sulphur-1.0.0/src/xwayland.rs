@@ -525,7 +525,7 @@ fn terminate(pid: u32) {
 fn spawn(x11: &X11) -> std::io::Result<Child> {
     // A duplicate without close-on-exec, which the child inherits, dropped once it is spawned.
     // ponytail: a process another thread spawns meanwhile inherits it too; the compositor
-    // spawns no other process, and pre_exec would need unsafe code.
+    // spawns no other process.
     let socket = rustix::io::dup(&x11.display.listener)?;
     let mut command = if x11.scope {
         let mut command = Command::new("systemd-run");
@@ -536,6 +536,7 @@ fn spawn(x11: &X11) -> std::io::Result<Child> {
     } else {
         Command::new(&x11.program)
     };
+    crate::open_files::give_back(&mut command);
     command
         .arg(format!(":{}", x11.display.number))
         .args(["-listenfd", &socket.as_raw_fd().to_string()])

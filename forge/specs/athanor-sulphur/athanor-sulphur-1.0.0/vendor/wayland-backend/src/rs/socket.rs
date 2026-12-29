@@ -274,6 +274,7 @@ impl BufferedSocket {
         self.in_data.advance(in_bytes);
         if self.in_fds.len() > MAX_FDS_IN {
             // the other end sends FDs that no message takes
+            crate::log_warn!("more than {MAX_FDS_IN} received FDs wait: the connection ends");
             return Err(rustix::io::Errno::OVERFLOW.into());
         }
         Ok(())
