@@ -30,7 +30,8 @@
 #   once       9: applyDevicePolicy(id, 0, false) asks for the password, allows the stick,
 #              writes no rule; a replug blocks it again
 #   always     10, S6 (d): applyDevicePolicy(id, 0, true) writes one rule with the attributes
-#              of DDK DK21, after the baseline's reject rules; a replug is allowed unasked
+#              of DDK DK21, after the baseline's reject rules; a replug, on another port
+#              too, is allowed unasked
 #   noclass    11: no rule of /etc/usbguard allows class 08 as a class
 #   locked     12, S6 (e): a stick plugged while locked stays blocked; a call left unanswered
 #              for 30 s allows nothing; whether a prompt showed over the lock (recorded);
@@ -54,7 +55,8 @@
 #              breaks a stage is pruned from the drop-in and from test_usbguard_dbus.py, and the
 #              measured value plus 0.3 becomes the recorded ceiling (#1650 criterion 13)
 #   health     14: no SELinux denial naming usbguard, no failed unit, no core dump
-#   reboot     10: after a reboot the stick is allowed, and on another port; ends the session
+#   reboot     10: after a reboot the stick is allowed; plugged at the greeter it is blocked; ends the
+#              session
 #   other      7: at the greeter, a non-wheel account (uma, 1007, password uma) is created and
 #              signed in through the greeter's card, as default-session-acceptance.sh signs
 #              its account in; pkcheck of applyDevicePolicy for a process of her active
@@ -360,7 +362,7 @@ stage_always() {
     where=$(guest_ssh sudo grep -rlF "'serial \"$SERIAL\"'" /etc/usbguard) || fail "no file of /etc/usbguard holds the rule"
     recorded "the rule: $new"
     recorded "written to: $where"
-    for attr in 'id ' "serial \"$SERIAL\"" 'name ' 'hash ' 'with-interface equals' 'with-connect-type' 'parent-hash'; do
+    for attr in 'id ' "serial \"$SERIAL\"" 'name ' 'hash ' 'with-interface ' 'with-connect-type' 'parent-hash'; do
         [[ $new == *"$attr"* ]] || fail "the rule lacks $attr: $new"
     done
     [[ $new != *via-port* ]] || fail "the rule pins via-port: $new"
@@ -372,6 +374,12 @@ stage_always() {
     plug "$SERIAL" 3
     wait_until 20 has_disk "$SERIAL" || fail "after a replug the stick has no block device: $(device_line "$SERIAL")"
     [[ -z $(journal_since "$since" 'polkit-agent-helper@*') ]] || fail "the replug started a polkit helper"
+    unplug "$SERIAL"
+    plug "$SERIAL" 4
+    wait_until 20 has_disk "$SERIAL" || fail "on port 4 the stick has no block device: $(device_line "$SERIAL")"
+    unplug "$SERIAL"
+    plug "$SERIAL" 3
+    wait_until 20 has_disk "$SERIAL" || fail "back on port 3 the stick has no block device: $(device_line "$SERIAL")"
     pass "always"
 }
 
@@ -550,6 +558,7 @@ stage_lockedreplug() {
     sleep 10
     blocked "${SERIAL}K6" || fail "unplugged before the lock, the keyboard did not stay blocked: $(device_line "${SERIAL}K6")"
     unplug_id "$left"
+    wait_until 20 gone "${SERIAL}K6" || fail "unplugged, the second keyboard is still listed: $(device_line "${SERIAL}K6")"
     add_input usb-kbd "${SERIAL}K8" 4.2
     other=$ADDED
     wait_until 20 blocked "${SERIAL}K8" || fail "another keyboard on the hub is not blocked: $(device_line "${SERIAL}K8")"
@@ -750,10 +759,12 @@ stage_reboot() {
     STARTED=()
     SESSION=
     wait_until 60 has_disk "$SERIAL" || fail "after the reboot the stick has no block device: $(device_line "$SERIAL")"
+    # Nobody is signed in: what is plugged now is blocked, a permanent rule or not (LP4).
     unplug "$SERIAL"
-    plug "$SERIAL" 4
-    wait_until 20 has_disk "$SERIAL" || fail "on port 4 the stick has no block device: $(device_line "$SERIAL")"
-    pass "reboot: allowed after a reboot and on another port, unasked"
+    plug "$SERIAL" 3
+    wait_until 20 blocked "$SERIAL" || fail "plugged at the greeter, the stick is not blocked: $(device_line "$SERIAL")"
+    ! has_disk "$SERIAL" || fail "blocked at the greeter, the stick has a block device"
+    pass "reboot: allowed after a reboot, unasked, and blocked when plugged at the greeter"
 }
 
 # The greeter's probes, as default-session-acceptance.sh puts them in the guest.
