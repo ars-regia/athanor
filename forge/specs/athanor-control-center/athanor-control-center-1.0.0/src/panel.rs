@@ -456,7 +456,7 @@ impl Panel {
             View::Panel => self.build_panel(ui, parent, icons, secondary, above),
             View::Page(page) => self.build_page(ui, parent, page, icons, secondary, above),
         }
-        self.changed.set(false);
+        // `changed` stays as it is: a command refused in this same turn is still to be said.
         self.draw(ui, icons);
         describe(ui, parent);
         ui.set_focus(self.first());

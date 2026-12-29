@@ -984,6 +984,19 @@ fn a_command_refused_after_its_model_took_it_is_said() {
                 wrong.push(format!("{model}: the panel is silent"));
             }
             panel.closed(&mut ui);
+
+            // The surface builds the view again, as for another text size, in the turn the
+            // refusal comes in.
+            panel.show(None);
+            view(&mut panel, &mut icons);
+            refuse();
+            settle(context);
+            let mut ui = view(&mut panel, &mut icons);
+            panel.turn(&mut ui, &mut icons);
+            if !says(&ui, FAILED) {
+                wrong.push(format!("{model}: the view built again is silent"));
+            }
+            panel.closed(&mut ui);
             refuse();
             settle(context);
             panel.show(None);
