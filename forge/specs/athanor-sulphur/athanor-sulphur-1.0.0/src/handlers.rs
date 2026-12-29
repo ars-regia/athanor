@@ -4,6 +4,7 @@
 use crate::background_effect::pieces_of;
 use crate::grabs::{kept_reachable, MoveGrab, ResizeGrab};
 use crate::layer::mapped;
+use crate::marks::FAR;
 use crate::state::{is_full_screen, unconfined, ClientState, State};
 use crate::workspace::WorkspaceId;
 use smithay::backend::allocator::dmabuf::Dmabuf;
@@ -20,7 +21,10 @@ use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::output::Output;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventSource, Interest, RegistrationToken};
-use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
+use smithay::reexports::wayland_protocols::xdg::shell::server::{
+    xdg_positioner, xdg_toplevel,
+    xdg_wm_base::{self, XdgWmBase},
+};
 use smithay::reexports::wayland_server::backend::protocol::ProtocolError;
 use smithay::reexports::wayland_server::backend::{ClientId, ObjectId};
 use smithay::reexports::wayland_server::protocol::{
@@ -30,9 +34,10 @@ use smithay::reexports::wayland_server::{Client, DisplayHandle, Resource};
 use smithay::utils::{IsAlive, Logical, Point, Rectangle, Serial, Size, SERIAL_COUNTER};
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
-    add_blocker, add_destruction_hook, add_pre_commit_hook, get_parent, is_sync_subsurface,
-    with_states, Barrier, Blocker, BlockerState, BufferAssignment, CompositorClientState,
-    CompositorHandler, CompositorState, Damage, RectangleKind, RegionAttributes, SurfaceAttributes,
+    add_blocker, add_destruction_hook, add_pre_commit_hook, get_parent, get_role,
+    is_sync_subsurface, with_states, Barrier, Blocker, BlockerState, BufferAssignment,
+    CompositorClientState, CompositorHandler, CompositorState, Damage, RectangleKind,
+    RegionAttributes, SurfaceAttributes,
 };
 use smithay::wayland::dmabuf::{
     get_dmabuf, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
@@ -50,10 +55,12 @@ use smithay::wayland::selection::data_device::{
 };
 use smithay::wayland::selection::primary_selection::set_primary_focus;
 use smithay::wayland::selection::SelectionHandler;
+use smithay::wayland::shell::wlr_layer::LAYER_SURFACE_ROLE;
 use smithay::wayland::shell::xdg::dialog::{ToplevelDialogHint, XdgDialogHandler};
 use smithay::wayland::shell::xdg::{
-    Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XdgShellHandler,
-    XdgShellState, XdgToplevelSurfaceData,
+    Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface,
+    XdgPopupSurfaceData, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData, XDG_POPUP_ROLE,
+    XDG_TOPLEVEL_ROLE,
 };
 use smithay::wayland::shm::{ShmHandler, ShmState};
 use smithay::wayland::xdg_activation::{
@@ -1231,6 +1238,8 @@ impl State {
         let mut target = output;
         target.loc -= get_popup_toplevel_coords(&PopupKind::Xdg(popup.clone()));
         target.loc -= origin;
+        // A layer surface's margins and the popups in between reach as far as an `i32` does.
+        target.loc = Point::from((target.loc.x.clamp(-FAR, FAR), target.loc.y.clamp(-FAR, FAR)));
         popup.with_pending_state(|state| {
             state.geometry = state.positioner.get_unconstrained_geometry(target);
         });
@@ -1457,6 +1466,10 @@ impl XdgShellHandler for State {
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
+        if !has_a_popup_parent(&surface) {
+            self.refuse_popup_parent(&surface);
+            return;
+        }
         self.unconstrain_popup(&surface);
         if let Err(error) = self.popups.track_popup(PopupKind::Xdg(surface)) {
             tracing::warn!(%error, "a popup could not be tracked");
@@ -1934,7 +1947,66 @@ fn names(toplevel: &ToplevelSurface) -> (String, String) {
     })
 }
 
+/// The parent a popup's surface has in its role's data, or `None` for any other surface.
+fn popup_parent(surface: &WlSurface) -> Option<WlSurface> {
+    with_states(surface, |states| {
+        let data = states.data_map.get::<XdgPopupSurfaceData>()?;
+        let role = data.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        role.parent.clone()
+    })
+}
+
+/// Whether the parent of `popup`, if it has one yet (a layer surface takes a popup after it is
+/// made), is a window, a layer surface or another popup, and not one opened on `popup` itself, at
+/// any depth: the surface of a popup that closed can be made a popup again while its own popups
+/// remain. Smithay follows the parents up to a surface that is no popup, so they never make a loop.
+fn has_a_popup_parent(popup: &PopupSurface) -> bool {
+    let mut parent = popup_parent(popup.wl_surface());
+    while let Some(surface) = parent {
+        match get_role(&surface) {
+            Some(XDG_POPUP_ROLE) if surface != *popup.wl_surface() => {
+                parent = popup_parent(&surface);
+            }
+            role => return matches!(role, Some(XDG_TOPLEVEL_ROLE | LAYER_SURFACE_ROLE)),
+        }
+    }
+    true
+}
+
 impl State {
+    /// Ends the client of `popup`, made with a parent it cannot have, with xdg-shell's error for
+    /// it, and leaves the popup without a parent.
+    fn refuse_popup_parent(&self, popup: &PopupSurface) {
+        with_states(popup.wl_surface(), |states| {
+            if let Some(data) = states.data_map.get::<XdgPopupSurfaceData>() {
+                let mut role = data.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                role.parent = None;
+            }
+        });
+        // The error is the shell's, which Smithay does not give here. A client that destroys its
+        // shell before its popups is already ended.
+        let mut shell = None;
+        if let Some(client) = popup.wl_surface().client() {
+            let objects = self.display_handle.backend_handle();
+            let found = objects.with_all_objects_for(client.id(), |id| {
+                if id.interface().name == XdgWmBase::interface().name {
+                    shell = Some(id);
+                }
+            });
+            if let Err(error) = found {
+                tracing::debug!(%error, "the client of a refused popup is gone");
+            }
+        }
+        let shell = shell.and_then(|id| XdgWmBase::from_id(&self.display_handle, id).ok());
+        match shell {
+            Some(shell) => shell.post_error(
+                xdg_wm_base::Error::InvalidPopupParent,
+                "a popup's parent is a window, a layer surface or a popup, and not one opened on it",
+            ),
+            None => tracing::warn!("a popup's parent is refused, and its client has no shell"),
+        }
+    }
+
     /// Sends the foreign toplevel list `toplevel`'s new title and app id.
     fn rename(&mut self, toplevel: &ToplevelSurface) {
         let Some(window) = self.window_or_minimised(toplevel.wl_surface()) else {
@@ -1993,9 +2065,49 @@ fn region_refused<I: Resource>(state: &mut State, region: &I, request: &dyn Any)
     true
 }
 
+/// Keeps the numbers of a popup's positioner within `FAR`, which Smithay places the popup with, in
+/// plain `i32` sums. The anchor point is then within 2 `FAR`, the popup's corners within 5, and the
+/// distances to an output's edges, whose place `unconstrain_popup` bounds too, and the sums made
+/// with them within 16: 2^28. A number is bounded, not refused: ignoring the request would place
+/// the popup with the numbers before it, or with none, and closing the client would close every X11
+/// program, all on the one connection of xwayland-satellite. A size below the least stays below it,
+/// for Smithay to refuse.
+fn bound_positioner(request: &mut dyn Any) {
+    use xdg_positioner::Request::{SetAnchorRect, SetOffset, SetParentSize, SetSize};
+    let bound = |numbers: [&mut i32; 2]| {
+        for number in numbers {
+            *number = (*number).clamp(-FAR, FAR);
+        }
+    };
+    match request.downcast_mut() {
+        Some(
+            SetSize {
+                width: a,
+                height: b,
+            }
+            | SetOffset { x: a, y: b }
+            | SetParentSize {
+                parent_width: a,
+                parent_height: b,
+            },
+        ) => bound([a, b]),
+        Some(SetAnchorRect {
+            x,
+            y,
+            width,
+            height,
+        }) => {
+            bound([x, y]);
+            bound([width, height]);
+        }
+        _ => {}
+    }
+}
+
 /// What `smithay::delegate_dispatch2!(State)` writes, with one step before Smithay's handler: a
 /// request `crate::layer::refused` or `crate::toplevel_drag::refused_selection` refuses ends its
-/// client and never reaches that handler, and neither does one `region_refused` ignores.
+/// client and never reaches that handler, and neither does one `region_refused` ignores; a
+/// positioner's reaches it as `bound_positioner` leaves it.
 impl<I, U> smithay::reexports::wayland_server::Dispatch<I, U> for State
 where
     I: Resource,
@@ -2006,7 +2118,7 @@ where
         state: &mut Self,
         client: &Client,
         resource: &I,
-        request: I::Request,
+        mut request: I::Request,
         data: &U,
         dhandle: &DisplayHandle,
         data_init: &mut smithay::reexports::wayland_server::DataInit<'_, Self>,
@@ -2017,6 +2129,7 @@ where
         {
             return;
         }
+        bound_positioner(&mut request);
         data.request(state, client, resource, request, dhandle, data_init);
     }
 

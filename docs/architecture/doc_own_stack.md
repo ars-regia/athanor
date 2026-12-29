@@ -424,6 +424,13 @@ per workspace the automatic tiling the bar's toggle turns on and off, as cosmic-
 (OS2: the bar's toggle is shipped behaviour, F-bar-34). How the own compositor's tiling lays out
 windows is written in the plan that implements it, against cosmic-comp's as the reference, and any
 departure from it is an entry in the register. Any other model enters through the register (CO2).
+*Amended on 2026-12-29 (proposed, to be approved by the maintainer with the pull request that
+records it):* the compositor bounds the numbers of an `xdg_positioner` to 2^24 in either direction
+before it places a popup, and does not close the client for a number past them; a size below the
+protocol's least is still `xdg_positioner.invalid_input`. A popup's parent is a surface with the
+role of a window, of a layer surface or of another popup, and never the popup itself or one opened
+on it: any other ends the client with `xdg_wm_base.invalid_popup_parent`. A popup made without a
+parent waits for a layer surface to take it and become its parent.
 
 **OS13. Key bindings.** The compositor binds by default the keys the approved documents name: Super
 for the launcher, except while sticky keys are on, when Super alone latches and shows nothing and

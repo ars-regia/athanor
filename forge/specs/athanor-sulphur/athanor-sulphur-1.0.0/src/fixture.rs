@@ -14778,6 +14778,10 @@ mod flood;
 #[cfg(test)]
 mod client_bounds;
 
+// Popups' positions and parents, and imported parents.
+#[cfg(test)]
+mod surface_links;
+
 // Decision 40: drag and drop between clients, and the drag icon.
 #[cfg(test)]
 mod dnd;
