@@ -158,8 +158,10 @@ struct Service {
     revision: Cell<u64>,
     popups: RefCell<Popups>,
     dnd: Cell<bool>,
-    /// What the switch pressed asks for, until the daemon answers.
+    /// What the last press of the switch asks for, until the daemon answers it.
     asked: Cell<Option<bool>>,
+    /// The number of that press.
+    presses: Cell<u32>,
     /// The fullscreen reports to this owner.
     report: RefCell<Report>,
     ticking: Cell<bool>,
@@ -237,6 +239,7 @@ impl Service {
                 popups: RefCell::new(Popups::default()),
                 dnd: Cell::new(false),
                 asked: Cell::default(),
+                presses: Cell::default(),
                 report: RefCell::new(Report::default()),
                 ticking: Cell::new(false),
                 last_tick: Cell::new(None),
@@ -552,10 +555,7 @@ impl Service {
         let message = match method {
             "Close" => Some(tr("The notification could not be closed.")),
             "InvokeAction" => Some(tr("The action did not run.")),
-            "SetDoNotDisturb" => {
-                self.asked.take();
-                Some(tr("Do not disturb could not be changed."))
-            }
+            "SetDoNotDisturb" => Some(tr("Do not disturb could not be changed.")),
             _ => None,
         };
         let mut told = None;
@@ -764,20 +764,32 @@ impl Service {
     /// The bar takes the new state only once the daemon accepted it; a refused call leaves the
     /// switch as the daemon has it.
     fn set_dnd(&self, on: bool) {
+        let press = self.presses.get().wrapping_add(1);
+        self.presses.set(press);
         self.asked.set(Some(on));
-        self.call_then("SetDoNotDisturb", (on,).to_variant(), move |service, _| {
-            service.dnd_set(on);
+        let args = (on,).to_variant();
+        self.call_ended("SetDoNotDisturb", args, move |service, reply| {
+            if let Err(err) = &reply {
+                tracing::warn!(error = %err, "athanor-shelld did not change do not disturb");
+            }
+            if let Some(summary) = service.dnd_answered(press, on, reply.is_ok()) {
+                notify_failed(summary);
+            }
         });
     }
 
-    /// The daemon accepted `on` from the switch.
-    fn dnd_set(&self, on: bool) {
+    /// The daemon's answer to the switch's `press` for `on`; the text to say, as `refused`.
+    fn dnd_answered(&self, press: u32, on: bool, accepted: bool) -> Option<String> {
         // A later press still waits for its own answer.
-        if self.asked.get() == Some(on) {
+        if press == self.presses.get() {
             self.asked.take();
+        }
+        if !accepted {
+            return self.refused("SetDoNotDisturb", None);
         }
         self.dnd_is(on);
         self.changed();
+        None
     }
 
     /// Do not disturb as the switch shows it.
@@ -2197,7 +2209,7 @@ mod tests {
                 assert_eq!(on(), (true, true), "as pressed");
                 service.arrived(notice(1, ""));
                 assert_eq!(on(), (true, true), "no answer yet");
-                assert_eq!(service.refused("SetDoNotDisturb", None), None);
+                assert_eq!(service.dnd_answered(1, true, false), None);
                 assert_eq!(on(), (false, false), "as the daemon has it");
             });
         });
@@ -2207,12 +2219,20 @@ mod tests {
     #[test]
     fn an_answer_ends_only_its_own_press() {
         live(|service, _| {
-            service.asked.set(Some(false));
-            service.dnd_set(true);
-            assert!(!service.shown_dnd(), "the second press waits");
-            service.dnd_set(false);
+            for on in [true, false, true] {
+                service.set_dnd(on);
+            }
+            service.dnd_answered(1, true, true);
+            service.dnd_answered(2, false, true);
+            assert!(service.shown_dnd(), "the third press waits");
+            service.dnd_answered(3, true, true);
             assert_eq!(service.asked.get(), None);
-            service.asked.set(Some(true));
+
+            service.set_dnd(false);
+            service.set_dnd(true);
+            service.set_dnd(false);
+            service.dnd_answered(4, false, false);
+            assert_eq!(service.asked.get(), Some(false), "the first alone refused");
             service.stop(State::Absent);
             assert_eq!(service.asked.get(), None, "a daemon gone answers nothing");
         });
