@@ -500,6 +500,10 @@ impl Page {
                 // person moves it.
                 let blocked = state.hardware_blocked;
                 let why = tr("Turned off by the hardware switch");
+                if blocked && ui.focus() == Some(ids.wifi) {
+                    // A key meant for this switch does not act on the control after it.
+                    ui.set_focus(None);
+                }
                 ui.set_sensitive(ids.wifi, !blocked);
                 ui.set_description(ids.wifi, blocked.then_some(why.as_str()));
                 ui.set_visible(ids.blocked, blocked && state.wifi.is_some());
@@ -834,6 +838,14 @@ mod tests {
         assert!(!labels(&ui).contains(&why));
         assert!(ui.is_sensitive(wifi));
         assert_eq!(ui.description(wifi), None);
+
+        // A key meant for the switch as it is blocked does not act on the control after it.
+        ui.set_focus(Some(wifi));
+        assert_eq!(ui.focus(), Some(wifi));
+        page.service.state.replace(Some(with(true)));
+        page.service.changed();
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        assert_eq!(ui.focus(), None);
     }
 
     #[test]
