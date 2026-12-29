@@ -47,7 +47,8 @@ const MAX_BYTES: usize = 4096;
 pub type Request = ((Instant, bool), oneshot::Sender<Result<(), String>>);
 
 /// Starts airplane mode over the network model's `states` and `commands`. Without a `file` the
-/// list stays in memory. Requests run one at a time, so the last one wins.
+/// list stays in memory. Requests run one at a time, in their order, so the last one wins that the
+/// channel had room for.
 pub fn spawn(
     handle: &Handle,
     buses: Buses,
@@ -228,11 +229,11 @@ impl Airplane {
                 powered.retain(|path| self.adapters.contains(path));
                 self.switch_off(&bluez, powered).await
             }
-            Ok(None) => Ok(()),
+            Ok(None) => Err("BlueZ is not running".to_owned()),
             Err(error) => Err(error),
         };
         if let Err(error) = outcome {
-            tracing::warn!(%error, "Bluetooth is on in airplane mode after a restart of the computer");
+            tracing::warn!(%error, "Bluetooth may be on in airplane mode after a restart of the computer");
         }
     }
 
