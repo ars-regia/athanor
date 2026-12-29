@@ -958,7 +958,10 @@ impl Place {
 
     /// `frame` with the border around it.
     fn bordered(&self, frame: Rectangle<i32, Logical>) -> Rectangle<i32, Physical> {
-        grown(self.physical(frame), BORDER_WIDTH * self.pixels(1))
+        grown(
+            self.physical(frame),
+            BORDER_WIDTH.saturating_mul(self.pixels(1)),
+        )
     }
 
     /// The ring cosmic-comp draws over `rectangle`, and the output's pixel of its top left corner.
@@ -1055,8 +1058,10 @@ where
     fn of<'a>(windows: impl Iterator<Item = &'a Window>, apart: bool) -> Self {
         let shown: usize = windows
             .filter_map(Window::toplevel)
-            .map(|toplevel| 1 + PopupManager::popups_for_surface(toplevel.wl_surface()).count())
-            .sum();
+            .map(|toplevel| PopupManager::popups_for_surface(toplevel.wl_surface()).count())
+            .fold(0, |shown, popups| {
+                shown.saturating_add(popups).saturating_add(1)
+            });
         Self {
             margins: shown <= MARGINED && !apart,
             stacked: Vec::new(),
@@ -1125,16 +1130,19 @@ fn sides(around: Rectangle<i32, Physical>, width: i32) -> [Rectangle<i32, Physic
     let Rectangle { loc, size } = around;
     let (w, h) = (size.w.max(0), size.h.max(0));
     let side = |x: i32, y: i32, w: i32, h: i32| {
-        Rectangle::new(loc + Point::from((x, y)), Size::from((w, h)))
+        Rectangle::new(moved(loc, Point::from((x, y))), Size::from((w, h)))
     };
     let (top, left) = (width.min(h), width.min(w));
-    let (bottom, right) = (width.min(h - top), width.min(w - left));
-    let between = h - top - bottom;
+    let (bottom, right) = (
+        width.min(h.saturating_sub(top)),
+        width.min(w.saturating_sub(left)),
+    );
+    let between = h.saturating_sub(top).saturating_sub(bottom);
     [
         side(0, 0, w, top),
-        side(0, h - bottom, w, bottom),
+        side(0, h.saturating_sub(bottom), w, bottom),
         side(0, top, left, between),
-        side(w - right, top, right, between),
+        side(w.saturating_sub(right), top, right, between),
     ]
 }
 
