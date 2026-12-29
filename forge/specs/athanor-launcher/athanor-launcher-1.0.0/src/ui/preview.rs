@@ -1,6 +1,7 @@
 //! The preview pane (LA6): it draws the card athanor-preview hands over at each change, in a
 //! column beside the results. Every text is set as plain text.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -12,6 +13,11 @@ use gio::prelude::*;
 const PICTURE: f32 = 220.0;
 /// The icon of a card without a picture, as the GTK pane's.
 const ICON: u16 = 96;
+/// The most characters in a row without a place to break: two such runs side by side are
+/// narrower than the panel, also with the larger text of the settings.
+const RUN: usize = 12;
+/// U+200B, where a line may break and nothing is drawn.
+const ZERO_WIDTH_SPACE: char = '\u{200b}';
 
 /// Themed icons as images, kept by their names, size and scale until the look changes.
 pub struct Icons {
@@ -75,12 +81,58 @@ fn symbolic(path: &Path) -> bool {
         .is_some_and(|stem| stem.ends_with("-symbolic"))
 }
 
+/// `text` with a place to break every [`RUN`] characters where it has no space: a label is never
+/// narrower than its longest word, and one such as a key in base64 would take the room of the
+/// results. Only before a character that joins none before it, which leaves accents, emoji and
+/// connected scripts whole: Latin, Greek, Cyrillic, lines and shapes, and U+FFFD.
+fn breakable(text: &str) -> Cow<'_, str> {
+    let mut broken = String::new();
+    let (mut run, mut copied) = (0, 0);
+    for (at, c) in text.char_indices() {
+        let joins_nothing = matches!(
+            c,
+            '!'..='\u{2ff}'
+                | '\u{370}'..='\u{482}'
+                | '\u{48a}'..='\u{52f}'
+                | '\u{2200}'..='\u{25ff}'
+                | char::REPLACEMENT_CHARACTER
+        );
+        if c.is_ascii_whitespace() {
+            run = 0;
+            continue;
+        }
+        if run >= RUN && joins_nothing {
+            broken.push_str(text.get(copied..at).unwrap_or_default());
+            broken.push(ZERO_WIDTH_SPACE);
+            (run, copied) = (0, at);
+        }
+        run += 1;
+    }
+    if broken.is_empty() {
+        return Cow::Borrowed(text);
+    }
+    broken.push_str(text.get(copied..).unwrap_or_default());
+    Cow::Owned(broken)
+}
+
+/// Adds a label of `text`, plain, which breaks also where a long run of it has no space. A
+/// screen reader reads `text` as it is.
+pub(super) fn plain(ui: &mut Ui, parent: WidgetId, text: &str) -> WidgetId {
+    let shown = breakable(text);
+    let broken = matches!(shown, Cow::Owned(_));
+    let label = ui.add(parent, Kind::Label(shown.into_owned()));
+    if broken {
+        ui.set_accessible_name(label, Some(text));
+    }
+    label
+}
+
 /// A label of the pane: plain text that wraps at the pane's width.
 fn label(ui: &mut Ui, pane: WidgetId, text: &str) {
     if text.is_empty() {
         return;
     }
-    let label = ui.add(pane, Kind::Label(text.to_owned()));
+    let label = plain(ui, pane, text);
     ui.set_wrap(label, Some(Wrap::default()));
 }
 
@@ -136,6 +188,38 @@ mod tests {
             })
             .collect();
         assert_eq!(labels, ["Files", "2 KB"]);
+    }
+
+    #[test]
+    fn only_a_long_run_without_a_space_gets_places_to_break() {
+        for whole in [
+            "",
+            "a sentence of short words",
+            "twelve_chars",
+            "一二三四五六七八九十一二三四五",
+        ] {
+            assert!(matches!(breakable(whole), Cow::Borrowed(_)), "{whole}");
+        }
+        assert_eq!(
+            breakable("a report_of_the_year.txt b"),
+            "a report_of_th\u{200b}e_year.txt b"
+        );
+        assert!(matches!(breakable(&"═".repeat(80)), Cow::Owned(_)));
+        // The accent stays with its letter.
+        assert_eq!(
+            breakable("aaaaaaaaaaae\u{301}b"),
+            "aaaaaaaaaaae\u{301}\u{200b}b"
+        );
+    }
+
+    #[test]
+    fn a_text_with_places_to_break_is_read_as_it_is() {
+        let mut ui = Ui::new("t", Theme::default(), false);
+        let key = "0123456789abcdef";
+        let label = plain(&mut ui, Ui::ROOT, key);
+        assert_eq!(ui.accessible_name(label), Some(key));
+        let label = plain(&mut ui, Ui::ROOT, "short");
+        assert_eq!(ui.accessible_name(label), None, "its text");
     }
 
     #[test]

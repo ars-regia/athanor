@@ -1091,6 +1091,40 @@ mod tests {
         }
     }
 
+    /// The results and the preview keep their places, whatever the longest word they show and with
+    /// large text.
+    #[test]
+    fn one_long_word_leaves_the_results_and_the_preview_their_places() {
+        let places = |row: &str, card: &Card| {
+            let mut launcher = Answers::new();
+            launcher.ui.theme.font_size = 22.0;
+            let mut hit = line(Group::Files, row);
+            if let Line::Hit(hit) = &mut hit {
+                hit.subtitle = row.to_owned();
+            }
+            launcher.answer(&[hit]);
+            let (ui, panel) = (&mut launcher.ui, launcher.panel);
+            preview::draw(ui, panel.pane, card, &mut launcher.icons, 1);
+            let width = ui.layout().0;
+            let (list, pane) = (ui.widget(panel.list).rect, ui.widget(panel.pane).rect);
+            (width, (list.x, list.w), (pane.x, pane.w))
+        };
+        let card = |title: &str, body: &str, facts: &str| Card {
+            title: title.into(),
+            body: body.into(),
+            facts: facts.into(),
+            ..Card::default()
+        };
+        let short = places("a.txt", &card("a.txt", "text", "2 KB"));
+        assert_eq!(short.0, 1280.0);
+        for word in ["W".repeat(1000), "report_of_the_year_".repeat(12)] {
+            assert_eq!(places("a.txt", &card(&word, "", "")), short, "a title");
+            assert_eq!(places("a.txt", &card("", &word, "")), short, "a body");
+            assert_eq!(places("a.txt", &card("", "", &word)), short, "the facts");
+            assert_eq!(places(&word, &card("", "text", "")), short, "a row");
+        }
+    }
+
     /// The key a test's row was made with.
     fn name(line: &Line) -> &str {
         &line.hit().expect("a selectable row").key

@@ -8,7 +8,7 @@ use athanor_search::command::Refusal;
 use athanor_search::item::{Group, Hit};
 use athanor_style::sal::size;
 
-use super::preview::Icons;
+use super::preview::{plain, Icons};
 use crate::i18n::tr;
 
 fn kind(group: Group) -> String {
@@ -54,7 +54,7 @@ const ROW_ICON: f32 = size::icon::LAUNCHER_ROW;
 /// A label that keeps to one line and ends in an ellipsis when its place is narrower, as
 /// the GTK rows' labels.
 pub(super) fn label(ui: &mut Ui, parent: WidgetId, text: &str) -> WidgetId {
-    let label = ui.add(parent, Kind::Label(text.to_owned()));
+    let label = plain(ui, parent, text);
     let mut wrap = Wrap::default();
     wrap.lines = std::num::NonZeroU32::new(1);
     ui.set_wrap(label, Some(wrap));
