@@ -15,8 +15,11 @@ UNIT = "[Unit]\nDescription=x\n\n[Service]\nExecStart=/usr/bin/x\n"
 PATH = "pkg/SOURCES/usr/lib/systemd/system/x.service"
 
 
-def problems(files, exempt=None):
-    with mock.patch.dict(verify.SERVICE_EXEMPT, exempt or {}, clear=True):
+def problems(files, exempt=None, foreign=None):
+    with (
+        mock.patch.dict(verify.SERVICE_EXEMPT, exempt or {}, clear=True),
+        mock.patch.dict(verify.SERVICE_FOREIGN_CALLS, foreign or {}, clear=True),
+    ):
         return verify.service_problems(files)
 
 
@@ -235,6 +238,59 @@ class ServicesTest(unittest.TestCase):
     def test_an_exempt_unit_passes_and_a_stale_exemption_fails(self):
         self.assertEqual(problems({PATH: UNIT}, {PATH: "reason"}), [])
         stale = problems({PATH: UNIT + "NoNewPrivileges=yes\n"}, {PATH: "reason"})
+        self.assertEqual(len(stale), 1)
+        self.assertIn("remove the entry", stale[0])
+
+    def test_socket_families_are_restricted_for_the_native_architecture_alone(self):
+        hardened = UNIT + "NoNewPrivileges=yes\n"
+        native = "SystemCallArchitectures=native\n"
+        for lines in (
+            "RestrictAddressFamilies=AF_UNIX\n",
+            "RestrictAddressFamilies=AF_UNIX AF_INET\n",
+            "RestrictAddressFamilies=~AF_PACKET\n",
+            "RestrictAddressFamilies=none\n",
+            "RestrictAddressFamilies=\nRestrictAddressFamilies=AF_UNIX\n",
+            "RestrictAddressFamilies=AF_UNIX\n" + native + "SystemCallArchitectures=\n",
+            "RestrictAddressFamilies=AF_UNIX\nSystemCallArchitectures=native x86\n",
+            "RestrictAddressFamilies=AF_UNIX\n#" + native,
+        ):
+            with self.subTest(lines=lines):
+                found = problems({PATH: hardened + lines})
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("SystemCallArchitectures=native", found[0])
+        for lines in (
+            "",
+            "RestrictAddressFamilies=AF_UNIX\n" + native,
+            native + "RestrictAddressFamilies=~AF_PACKET\n",
+            "RestrictAddressFamilies=AF_UNIX\nRestrictAddressFamilies=\n",
+        ):
+            with self.subTest(lines=lines):
+                self.assertEqual(problems({PATH: hardened + lines}), [])
+
+    def test_the_native_architecture_is_read_after_the_drop_ins(self):
+        dropin = "pkg/SOURCES/usr/lib/systemd/system/x.service.d/10-a.conf"
+        restricted = UNIT + "NoNewPrivileges=yes\nRestrictAddressFamilies=AF_UNIX\n"
+        native = "[Service]\nSystemCallArchitectures=native\n"
+        self.assertEqual(problems({PATH: restricted, dropin: native}), [])
+        reset = "[Service]\nSystemCallArchitectures=\n"
+        text = restricted + "SystemCallArchitectures=native\n"
+        self.assertEqual(len(problems({PATH: text, dropin: reset})), 1)
+
+    def test_a_drop_in_that_restricts_an_upstream_unit_names_the_architecture(self):
+        dropin = "pkg/SOURCES/usr/lib/systemd/system/up.service.d/10.conf"
+        text = "[Service]\nRestrictAddressFamilies=AF_UNIX\n"
+        found = problems({dropin: text})
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("up.service.d: ", found[0])
+        self.assertEqual(
+            problems({dropin: text + "SystemCallArchitectures=native\n"}), []
+        )
+
+    def test_a_unit_that_runs_foreign_code_is_named_and_a_stale_name_fails(self):
+        text = UNIT + "NoNewPrivileges=yes\nRestrictAddressFamilies=AF_UNIX\n"
+        self.assertEqual(problems({PATH: text}, foreign={PATH: "reason"}), [])
+        native = text + "SystemCallArchitectures=native\n"
+        stale = problems({PATH: native}, foreign={PATH: "reason"})
         self.assertEqual(len(stale), 1)
         self.assertIn("remove the entry", stale[0])
 
