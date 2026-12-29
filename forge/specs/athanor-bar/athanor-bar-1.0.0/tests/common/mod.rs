@@ -16,6 +16,7 @@ const NOTIFICATIONS: &str = r#"<node><interface name="org.freedesktop.Notificati
   <arg type="u" direction="out"/></method></interface></node>"#;
 
 /// The part of logind's session that the lock asks.
+#[allow(dead_code)] // The mute bus's test has no logind.
 pub const LOGIN_SESSION: &str = r#"<node><interface name="org.freedesktop.login1.Session">
   <method name="Lock"/></interface></node>"#;
 
