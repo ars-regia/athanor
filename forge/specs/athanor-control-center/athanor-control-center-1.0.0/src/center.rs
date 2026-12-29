@@ -14,7 +14,8 @@ use athanor_layout::loader::Source;
 use athanor_layout::preset::PanelEdge;
 use athanor_sal::driver::{Anchor, KeyboardInteractivity, Layer, OutputInfo};
 use athanor_sal::{
-    Align, Application, Event, Kind, LayerOptions, LayerProbe, Rgba, Shell, SurfaceId, Theme, Ui,
+    Align, Application, Event, Kind, LayerOptions, LayerProbe, Priority, Rgba, Shell, SurfaceId,
+    Theme, Ui,
 };
 use athanor_style::appearance::{self, Appearance};
 use athanor_style::sal;
@@ -122,7 +123,7 @@ impl Center {
         self.panel.show(page);
         let scale = largest_scale(shell);
         let mut ui = self.view(scale);
-        ui.announce(&tr("Control center"), athanor_sal::Priority::Polite);
+        ui.announce(&tr("Control center"), Priority::Polite);
         match shell.open_layer(ui, options(false), None) {
             Ok(surface) => {
                 self.shown = Some(Shown {
@@ -169,9 +170,7 @@ impl Center {
         }
         let mut ui = self.view(scale);
         // What no assistive technology heard yet, as the panel's name while it opens.
-        if let Some((text, priority)) = shell.ui(surface).and_then(Ui::announcement) {
-            ui.announce(text, priority);
-        }
+        carry(shell.ui(surface).and_then(Ui::announcement), &mut ui);
         shell.replace_ui(surface, ui);
     }
 
@@ -225,6 +224,14 @@ impl Center {
         shell.with_activation_token(move |token| {
             glib::spawn_future_local(settings::open(client, token));
         });
+    }
+}
+
+/// Asks `ui`, the view built again, for the announcement `pending` on the one it replaces, unless
+/// it asks for one of its own.
+fn carry(pending: Option<(&str, Priority)>, ui: &mut Ui) {
+    if let (Some((text, priority)), None) = (pending, ui.announcement()) {
+        ui.announce(text, priority);
     }
 }
 
@@ -417,6 +424,21 @@ mod tests {
             KeyboardInteractivity::OnDemand,
             "a loss of focus is reported once the keyboard came"
         );
+    }
+
+    /// The refusal a page says as it is built again is not lost to what the old view had not said.
+    #[test]
+    fn a_view_built_again_says_its_own_refusal_or_what_the_old_one_had_not_said() {
+        let name = Some(("Control center", Priority::Polite));
+        let mut ui = Ui::new("Control center", Theme::default(), false);
+        carry(name, &mut ui);
+        assert_eq!(ui.announcement(), name);
+
+        let refusal = Some(("The action did not complete.", Priority::Polite));
+        let mut own = Ui::new("Control center", Theme::default(), false);
+        own.announce("The action did not complete.", Priority::Polite);
+        carry(name, &mut own);
+        assert_eq!(own.announcement(), refusal);
     }
 
     #[test]
