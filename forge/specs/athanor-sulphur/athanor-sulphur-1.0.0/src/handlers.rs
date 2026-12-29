@@ -1157,6 +1157,27 @@ impl State {
         self.restack(self.workspace_of(window));
     }
 
+    /// Drops the activation tokens `client` did not make, all of them for `None`: the user turned
+    /// to that client, with a press it was sent, or moved the focus. A focus that moves on its
+    /// own, as when a launcher closes, does not come here.
+    pub(crate) fn keep_tokens_of(&mut self, client: Option<&ClientId>) {
+        self.xdg_activation_state
+            .retain_tokens(|_, token| client.is_some() && token.client_id.as_ref() == client);
+    }
+
+    /// `keep_tokens_of` for a key press sent to the client with the keyboard. With none it is
+    /// sent to nobody, and drops nothing.
+    pub(crate) fn key_pressed_in_focus(&mut self) {
+        let focused = self
+            .seat
+            .get_keyboard()
+            .and_then(|keyboard| keyboard.current_focus())
+            .and_then(|surface| surface.client());
+        if let Some(client) = focused {
+            self.keep_tokens_of(Some(&client.id()));
+        }
+    }
+
     /// When `gone`, a destroyed window or a layer surface that gave the keyboard up, held the
     /// keyboard, the keyboard goes to the surface that holds it exclusively, else to the top
     /// window left that the user can see, so that the next window a client maps does not find
@@ -1838,6 +1859,9 @@ impl XdgActivationHandler for State {
     ///
     /// No client gets a token while the session is locked: the lock surfaces hold the input
     /// (L14).
+    ///
+    /// A token ends after `ACTIVATION_TOKEN_LIFETIME`, or when the user turns elsewhere
+    /// (`keep_tokens_of`).
     fn token_created(&mut self, _token: XdgActivationToken, data: XdgActivationTokenData) -> bool {
         self.xdg_activation_state
             .retain_tokens(|_, token| token.timestamp.elapsed() < ACTIVATION_TOKEN_LIFETIME);
@@ -1895,6 +1919,8 @@ impl XdgActivationHandler for State {
                 }
                 if let Some(window) = self.window_for(&surface) {
                     self.focus(&window);
+                    // The user chose this window with the token's press.
+                    self.keep_tokens_of(data.client_id.as_ref());
                 }
             }
         }

@@ -479,6 +479,7 @@ impl State {
             return true;
         }
         strip.active = index;
+        self.keep_tokens_of(None);
         if let Some(left) = left {
             let leaving: Vec<Window> = self
                 .space
@@ -1264,6 +1265,7 @@ impl State {
     /// Super with a direction key: the focus goes to the neighbouring tile that way.
     pub(crate) fn focus_toward(&mut self, to: Direction) {
         if let Some((_, next, _)) = self.neighbour_toward(to) {
+            self.keep_tokens_of(None);
             self.focus(&next);
         }
     }

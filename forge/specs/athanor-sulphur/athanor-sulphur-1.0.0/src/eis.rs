@@ -1083,6 +1083,7 @@ impl State {
         let serial = SERIAL_COUNTER.next_serial();
         if key_state == KeyState::Pressed {
             self.grab_serials.press = Some(serial);
+            self.key_pressed_in_focus();
             // A key a client gets cancels a hardware Super alone, as an injected button does;
             // with no keyboard focus none is sent, and the tap stays pending (decision 33).
             if keyboard.current_focus().is_some() {

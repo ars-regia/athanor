@@ -45,7 +45,7 @@ use smithay::input::tablet::tool::{
 };
 use smithay::input::tablet::{TabletDescriptor, TabletSeatHandler, TabletSeatTrait};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::reexports::wayland_server::DisplayHandle;
+use smithay::reexports::wayland_server::{DisplayHandle, Resource};
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 use smithay::wayland::tablet_manager::TabletManagerState;
 
@@ -232,6 +232,7 @@ impl State {
                 let serial = SERIAL_COUNTER.next_serial();
                 self.last_input_serial = Some(serial);
                 self.grab_serials.press = Some(serial);
+                self.tool_pressed_at(&handle);
                 handle.down(self, &DownEvent { serial, time });
             }
             TabletToolTipState::Up => {
@@ -276,6 +277,7 @@ impl State {
         self.last_input_serial = Some(serial);
         if state == ButtonState::Pressed {
             self.grab_serials.press = Some(serial);
+            self.tool_pressed_at(&handle);
         }
         handle.button(
             self,
@@ -287,6 +289,16 @@ impl State {
             },
         );
         handle.frame(self, time);
+    }
+
+    /// `keep_tokens_of` for a press of the tool of `handle`, sent to the client under it.
+    fn tool_pressed_at(&mut self, handle: &smithay::input::tablet::tool::TabletToolHandle<State>) {
+        let to = handle
+            .current_location()
+            .and_then(|at| self.surface_under(at))
+            .and_then(|(surface, _)| surface.client())
+            .map(|client| client.id());
+        self.keep_tokens_of(to.as_ref());
     }
 
     /// Whether a press of `tool` reaches no client: while the session is locked, unless the tool

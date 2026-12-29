@@ -1,0 +1,290 @@
+//! How long an activation token holds (`State::keep_tokens_of`): until the user turns to another
+//! client than the one that made it, by a press delivered there or by moving the focus. A focus
+//! that moves on its own takes nothing.
+
+use super::touch::down;
+use super::*;
+use smithay::backend::input::TabletToolTipState;
+
+/// A client with a window that has the keyboard, and a token it made then.
+fn holder(run: &mut Running) -> (Local, String) {
+    let mut local = Local::connect(run, None);
+    local.toplevel(run);
+    let token = own_token(run, &mut local);
+    assert!(granted(run, &token), "the keyboard grants");
+    (local, token)
+}
+
+/// A token for the enter serial of the keyboard, which `local` has.
+fn own_token(run: &mut Running, local: &mut Local) -> String {
+    let keyboard = run.state.seat.get_keyboard().expect("a keyboard");
+    let serial = keyboard.last_enter().expect("an enter");
+    run.activation_token(local, serial.into())
+}
+
+/// The client whose surface has the keyboard.
+fn keyboard_client(run: &Running) -> Option<ClientId> {
+    keyboard_focus(run)
+        .and_then(|surface| surface.client())
+        .map(|client| client.id())
+}
+
+/// Activates the window of `local` with `token`.
+fn activate(run: &mut Running, local: &mut Local, token: String) {
+    let (surface, _) = local.window.clone().expect("a window");
+    let activation: xdg_activation_v1::XdgActivationV1 = local.bind(1);
+    activation.activate(token, &surface);
+    local.roundtrip(run);
+}
+
+/// A second client's window, clear of the first's and without the keyboard: a point on it.
+fn beside(run: &mut Running, first: &Local) -> (Local, Point<f64, Logical>) {
+    let mut other = Local::connect(run, None);
+    other.toplevel(run);
+    let place = |run: &mut Running, local: &Local, at: (i32, i32)| {
+        let window = window_of(run, local.id.as_ref().expect("an id"));
+        run.state.space.map_element(window.clone(), at, true);
+        window
+    };
+    place(run, &other, (700, 500));
+    let window = place(run, first, (300, 200));
+    run.state.focus(&window);
+    (other, (720.0, 540.0).into())
+}
+
+/// A click on another window ends the token: its maker takes the keyboard back with nothing.
+#[test]
+fn a_click_on_another_window_ends_a_token() {
+    let mut run = Running::start(None);
+    let mut local = Local::connect(&mut run, None);
+    local.toplevel(&mut run);
+    let (other, at) = beside(&mut run, &local);
+    let token = own_token(&mut run, &mut local);
+    assert!(granted(&run, &token));
+    press(&mut run, at);
+    release(&mut run);
+    assert_eq!(keyboard_client(&run), other.id, "the click focuses");
+    activate(&mut run, &mut local, token);
+    assert_eq!(keyboard_client(&run), other.id, "the keyboard stays");
+    run.stop();
+}
+
+/// A finger, a pen's tip and a pen's button on another window end it as a click does, and so
+/// does a key typed there.
+#[test]
+fn every_press_in_another_client_ends_a_token() {
+    let mut kept = Vec::new();
+    for kind in ["finger", "tip", "barrel", "key"] {
+        let mut run = Running::start(None);
+        let mut local = Local::connect(&mut run, None);
+        local.toplevel(&mut run);
+        let (mut other, at) = beside(&mut run, &local);
+        let mut tool = None;
+        if matches!(kind, "tip" | "barrel") {
+            run.state.pointer_to(at, InputTime::now());
+            tool = Some(super::devices::pen_at(&mut run, &mut other, at).1);
+        }
+        let token = own_token(&mut run, &mut local);
+        assert!(granted(&run, &token), "{kind}: before");
+        match (kind, tool) {
+            ("finger", _) => down(&mut run, 0, at),
+            ("tip", Some(tool)) => {
+                run.state
+                    .tool_tip(&tool, TabletToolTipState::Down, InputTime::now());
+            }
+            ("barrel", Some(tool)) => {
+                run.state
+                    .tool_button(&tool, 0x14b, ButtonState::Pressed, InputTime::now());
+            }
+            _ => {
+                let window = window_of(&run, other.id.as_ref().expect("an id"));
+                run.state.focus(&window);
+                assert!(granted(&run, &token), "the focus alone ends nothing");
+                key(&mut run.state, KEY_Q, true);
+            }
+        }
+        if granted(&run, &token) {
+            kept.push(kind);
+        }
+        run.stop();
+    }
+    assert!(kept.is_empty(), "a token holds after a press: {kept:?}");
+}
+
+/// Another workspace ends every token; the one already shown ends none.
+#[test]
+fn another_workspace_ends_a_token() {
+    let mut run = Running::start(None);
+    let (_local, token) = holder(&mut run);
+    let output = run.state.space.outputs().next().expect("an output").clone();
+    let active = run.state.active_workspace(&output).expect("a workspace");
+    assert!(run.state.activate_workspace(active));
+    assert!(granted(&run, &token), "the same workspace");
+    let last = run.state.workspaces(&output).last().copied();
+    assert_ne!(last, Some(active), "an empty workspace follows");
+    assert!(run.state.activate_workspace(last.expect("a workspace")));
+    assert!(!granted(&run, &token), "another workspace");
+    run.stop();
+}
+
+/// A window chosen in the dock, minimised or not, keeps the keyboard it is given.
+#[test]
+fn a_window_chosen_in_the_dock_ends_a_token() {
+    for minimised in [false, true] {
+        let mut run = Running::start(None);
+        let mut dock = Dock::connect(&mut run);
+        let mut app = Local::connect(&mut run, None);
+        let chosen = app.another(&mut run, "chosen");
+        let handle = dock.local.handle(&mut run, "chosen");
+        if minimised {
+            chosen.toplevel.set_minimized();
+            app.roundtrip(&mut run);
+        }
+        let (mut local, token) = holder(&mut run);
+        dock.actions.activate(&handle, &dock.seat);
+        dock.local.roundtrip(&mut run);
+        assert_eq!(keyboard_client(&run), app.id, "the dock's window");
+        activate(&mut run, &mut local, token);
+        assert_eq!(keyboard_client(&run), app.id, "keeps the keyboard");
+        run.stop();
+    }
+}
+
+/// The focus moved to the tile beside or to a layer surface, and a window minimised or restored
+/// from the shell, end every token.
+#[test]
+fn moving_the_focus_ends_a_token() {
+    use crate::tiling::Direction;
+    use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity};
+    let mut kept = Vec::new();
+    for kind in ["tile", "layer", "minimised", "restored"] {
+        let mut run = Running::start(None);
+        let mut dock = Dock::connect(&mut run);
+        let mut app = Local::connect(&mut run, None);
+        let window = app.another(&mut run, "other");
+        let handle = dock.local.handle(&mut run, "other");
+        let _bar = top_surface(
+            &mut run,
+            "bar",
+            Anchor::Top | Anchor::Left | Anchor::Right,
+            KeyboardInteractivity::OnDemand,
+        );
+        if kind == "restored" {
+            window.toplevel.set_minimized();
+            app.roundtrip(&mut run);
+        }
+        let mut local = Local::connect(&mut run, None);
+        local.toplevel(&mut run);
+        let own = window_of(&run, local.id.as_ref().expect("an id"));
+        run.state.focus(&own);
+        let output = run.state.space.outputs().next().expect("an output").clone();
+        if kind == "tile" {
+            let active = run.state.active_workspace(&output).expect("a workspace");
+            run.state.set_tiling(active, true);
+        }
+        let token = own_token(&mut run, &mut local);
+        assert!(granted(&run, &token), "{kind}: before");
+        match kind {
+            "tile" => {
+                for to in [Direction::Left, Direction::Right] {
+                    if keyboard_client(&run) == local.id {
+                        run.state.focus_toward(to);
+                    }
+                }
+                assert_ne!(keyboard_client(&run), local.id, "the tile beside");
+            }
+            "layer" => {
+                chord(&mut run.state, &[KEY_LEFTCTRL, KEY_LEFTALT, KEY_TAB]);
+                assert_ne!(keyboard_client(&run), local.id, "the layer surface");
+            }
+            "minimised" => dock.actions.set_minimized(&handle),
+            _ => dock.actions.unset_minimized(&handle),
+        }
+        dock.local.roundtrip(&mut run);
+        if granted(&run, &token) {
+            kept.push(kind);
+        }
+        run.stop();
+    }
+    assert!(kept.is_empty(), "a token holds after: {kept:?}");
+}
+
+/// A window started from the bar keeps the keyboard it was given: a token the client that had it
+/// made between the click and that window's activation ends there.
+#[test]
+fn an_activation_ends_the_tokens_of_other_clients() {
+    let mut run = Running::start(None);
+    let mut bar = Local::connect(&mut run, None);
+    bar.bar(&mut run, 30);
+    let mut local = Local::connect(&mut run, None);
+    local.toplevel(&mut run);
+    let serial = click_bar(&mut run, &bar);
+    let first = run.activation_token(&mut bar, serial);
+    let second = run.activation_token(&mut bar, serial);
+    let own = own_token(&mut run, &mut local);
+    let started = started_window(&mut run, Some(first));
+    assert_eq!(keyboard_focus(&run), Some(started), "started");
+    assert!(granted(&run, &second), "the bar's other program starts too");
+    assert!(!granted(&run, &own), "nothing takes the keyboard back");
+    run.stop();
+}
+
+/// A launcher types nothing more, makes its token and closes, which moves the keyboard on its
+/// own: the program it started takes the keyboard.
+#[test]
+fn a_launcher_that_closes_leaves_its_token() {
+    use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity};
+    let mut run = Running::start(None);
+    let mut other = Local::connect(&mut run, None);
+    other.toplevel(&mut run);
+    let (mut launcher, _, layer, surface) = top_surface_parts(
+        &mut run,
+        "launcher",
+        Anchor::Top | Anchor::Left | Anchor::Right,
+        KeyboardInteractivity::Exclusive,
+        None,
+    );
+    assert_eq!(keyboard_client(&run), launcher.id, "it has the keyboard");
+    key(&mut run.state, KEY_Q, true);
+    let serial = run.state.grab_serials.press.expect("a press");
+    let token = run.activation_token(&mut launcher, serial.into());
+    layer.destroy();
+    surface.destroy();
+    launcher.roundtrip(&mut run);
+    assert_eq!(keyboard_client(&run), other.id, "the keyboard moved on");
+    key(&mut run.state, KEY_Q, false);
+    let started = started_window(&mut run, Some(token));
+    assert_eq!(keyboard_focus(&run), Some(started), "the program has it");
+    run.stop();
+}
+
+/// A program with the keyboard opens another, or raises its own window, though the user goes on
+/// typing and clicking in it, or turns the volume up, meanwhile.
+#[test]
+fn a_press_in_its_maker_leaves_a_token() {
+    for own_window in [false, true] {
+        let mut run = Running::start(None);
+        let mut local = Local::connect(&mut run, None);
+        local.toplevel(&mut run);
+        let (other, _) = beside(&mut run, &local);
+        let token = own_token(&mut run, &mut local);
+        key(&mut run.state, KEY_Q, true);
+        key(&mut run.state, KEY_Q, false);
+        key(&mut run.state, KEY_VOLUMEUP, true);
+        key(&mut run.state, KEY_VOLUMEUP, false);
+        press(&mut run, (320.0, 240.0).into());
+        release(&mut run);
+        assert!(granted(&run, &token), "its own presses");
+        if own_window {
+            // A focus that moves on its own, as when a dialog of another program closes.
+            let window = window_of(&run, other.id.as_ref().expect("an id"));
+            run.state.focus(&window);
+            activate(&mut run, &mut local, token);
+            assert_eq!(keyboard_client(&run), local.id, "its own window");
+        } else {
+            let started = started_window(&mut run, Some(token));
+            assert_eq!(keyboard_focus(&run), Some(started), "the other program");
+        }
+        run.stop();
+    }
+}

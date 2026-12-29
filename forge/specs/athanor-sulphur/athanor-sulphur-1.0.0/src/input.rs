@@ -251,7 +251,11 @@ impl State {
                 self.last_input_serial = Some(serial);
                 let sent = to.map(|client| (serial, client.id()));
                 match key_state {
-                    KeyState::Pressed => self.grab_serials.key_press = sent,
+                    KeyState::Pressed => {
+                        self.grab_serials.key_press = sent;
+                        // An input method's grab takes the key for the focus, as `to` does not say.
+                        self.key_pressed_in_focus();
+                    }
                     KeyState::Released => self.grab_serials.key_release = sent,
                 }
             }
@@ -358,7 +362,10 @@ impl State {
         if button_state == ButtonState::Pressed {
             self.grab_serials.press = Some(serial);
             let to = pointer.current_focus().and_then(|surface| surface.client());
-            self.grab_serials.button = to.map(|client| (serial, client.id()));
+            let to = to.map(|client| client.id());
+            // Sent to no client, it still focused the window it was made on.
+            self.keep_tokens_of(to.as_ref());
+            self.grab_serials.button = to.map(|client| (serial, client));
             self.grab_serials.held_button = Some((serial, button));
         } else if self
             .grab_serials
