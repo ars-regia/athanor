@@ -70,7 +70,10 @@ def steps(tr, seen):
     seen["layouts"] = [chip()]
     fields = collect(app, lambda node: node.get_role_name() == "password text")
     seen["field"] = fields[0].get_name() if fields else ""
-    strokes([[TAB], [SPACE]])
+    strokes([[TAB]])
+    # Orca reads the chip after the focus event: a switch before that hides the first layout.
+    time.sleep(orca_walk.PAUSE)
+    strokes([[SPACE]])
     until(
         "the chip did not switch the layout",
         lambda: chip() not in (None, *seen["layouts"]),

@@ -286,11 +286,11 @@ pub fn run() -> Result<(), Error> {
     let mut state = match &options {
         Options::Nested { scale } => winit::start(&mut event_loop, display, *scale)?,
         Options::Headless { node, outputs } => {
-            let mut state = headless::start(&mut event_loop, display, node.as_deref(), outputs)?;
+            let state = headless::start(&mut event_loop, display, node.as_deref(), outputs)?;
             // Here, not in `headless::start`, which the fixture tests call too: only the binary
             // owns `org.freedesktop.a11y.Manager`, so that the shell rig's Orca walks reach Orca.
             if plan.contains(&Part::KeyboardMonitor) {
-                state.keyboard_monitor.events = keyboard_monitor::start(&event_loop.handle());
+                keyboard_monitor::start(&event_loop.handle());
             }
             state
         }
@@ -333,7 +333,8 @@ pub fn run() -> Result<(), Error> {
     }
     // The origin check of the allow-list, before the first client (OS4, #1560).
     if plan.contains(&Part::Origin) {
-        state.origin = Some(origin::start(&handle, origin::ask, State::checked)?);
+        let queue = origin::start(&handle, origin::LIMITS, origin::ask, State::checked)?;
+        state.origin = Some(queue);
     }
     let socket = state::listen(&handle)?;
     // Under the user manager, as `athanor-sulphur.service` runs it, the satellite gets a
