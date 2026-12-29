@@ -2011,7 +2011,7 @@ mod tests {
     fn the_card_follows_and_leaves_the_time_and_the_date() {
         let (mut greeter, _runtime, _ping) = greeter();
         greeter.size = AREA.0;
-        let card = greeter.build().expect("the card");
+        let mut card = greeter.build().expect("the card");
         let (ui, (clock, date)) = greeter.plain(AREA.0).expect("the clock");
         let w = greeter.widgets.as_ref().expect("the widgets");
         for (id, beside) in [(clock, w.clock), (date, w.date)] {
@@ -2019,11 +2019,10 @@ mod tests {
                 panic!("not a label");
             };
             assert!(!text.is_empty());
-            // The minute may change between the two, and with it the width of the text.
-            let (here, there) = (ui.widget(id).rect, card.widget(beside).rect);
-            assert_eq!((here.y, here.h), (there.y, there.h));
-            let apart = (here.x + here.w / 2.0) - (there.x + there.w / 2.0);
-            assert!(apart.abs() < 0.01, "{here:?} is not centred on {there:?}");
+            // The minute may have changed since the card was built, and with it the text's width.
+            card.set_text(beside, text);
+            card.layout();
+            assert_eq!(ui.widget(id).rect, card.widget(beside).rect);
         }
         assert_eq!(ui.focus(), None);
     }
