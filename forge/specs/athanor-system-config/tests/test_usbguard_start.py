@@ -29,17 +29,24 @@ class Script(unittest.TestCase):
         self.configuration.write_text(SHIPPED.read_text())
         self.later = self.work / "usbguard-later.conf"
         self.environment = self.work / "usbguard-later.env"
+        self.kernel = self.work / "authorized_default"
+        self.kernel.write_text("1\n")
         self.calls = self.work / "calls"
         self.answers_at(1)
 
     def answers_at(self, call):
-        """A stub `usbguard` that reaches no daemon before its CALL-th run."""
+        """A stub `usbguard` that reaches no daemon before its CALL-th run, and like the daemon
+        (Daemon::getParameter) knows two parameters, PresentDevicePolicy not among them."""
         stub = self.work / "usbguard"
         stub.write_text(
             "#!/usr/bin/bash\n"
             f'echo "$*" >>{self.calls}\n'
-            f"(($(wc -l <{self.calls}) >= {call})) && echo keep && exit 0\n"
-            "echo 'ERROR: IPC connect' >&2\n"
+            f"(($(wc -l <{self.calls}) >= {call})) || {{ echo 'ERROR: IPC connect' >&2; exit 1; }}\n"
+            'case "$*" in\n'
+            '"get-parameter InsertedDevicePolicy") echo apply-policy; exit 0 ;;\n'
+            '"get-parameter ImplicitPolicyTarget") echo block; exit 0 ;;\n'
+            "esac\n"
+            "echo 'ERROR: getParameter: unknown parameter' >&2\n"
             "exit 1\n"
         )
         stub.chmod(0o755)
@@ -50,6 +57,7 @@ class Script(unittest.TestCase):
             "ATHANOR_USBGUARD_PERSON_CONF": str(self.configuration),
             "ATHANOR_USBGUARD_LATER_CONF": str(self.later),
             "ATHANOR_USBGUARD_LATER_ENV": str(self.environment),
+            "ATHANOR_USBGUARD_KERNEL_DEFAULT": str(self.kernel),
             "ATHANOR_USBGUARD_COMMAND": str(self.work / "usbguard"),
             "ATHANOR_USBGUARD_WAIT": seconds,
         }
@@ -72,6 +80,17 @@ class Script(unittest.TestCase):
     def test_the_first_start_of_a_boot_changes_nothing(self):
         self.run_script("prepare")
         self.assertFalse(self.later.exists())
+        self.assertFalse(self.environment.exists())
+        self.assertEqual(self.kernel.read_text(), "1\n")
+
+    def test_a_controller_that_comes_after_the_decision_authorises_nothing(self):
+        self.run_script("decided")
+        self.assertEqual(self.kernel.read_text(), "0\n")
+
+    def test_no_later_start_keeps_the_devices_when_the_kernel_default_stays(self):
+        self.kernel.unlink()
+        self.kernel.mkdir()
+        self.assertNotEqual(self.run_script("decided", check=False).returncode, 0)
         self.assertFalse(self.environment.exists())
 
     def test_once_the_daemon_answers_a_later_start_keeps_the_devices(self):
@@ -115,6 +134,7 @@ class Script(unittest.TestCase):
         self.assertNotEqual(found.returncode, 0)
         self.assertIn("IPC connect", found.stderr)
         self.assertFalse(self.environment.exists())
+        self.assertEqual(self.kernel.read_text(), "1\n")
 
     def test_an_unknown_verb_is_refused(self):
         self.assertNotEqual(self.run_script("other", check=False).returncode, 0)
@@ -147,6 +167,7 @@ class DropIn(unittest.TestCase):
         text = SCRIPT.read_text()
         self.assertIn(":-/run/usbguard-later.env}", text)
         self.assertIn(":-/run/usbguard-later.conf}", text)
+        self.assertIn(":-/sys/module/usbcore/parameters/authorized_default}", text)
 
     def test_both_are_packaged(self):
         files = (

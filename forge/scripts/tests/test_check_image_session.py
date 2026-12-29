@@ -1447,10 +1447,15 @@ class SchemaMainTest(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmp,
             mock.patch.object(mod, "problems", return_value=[]),
             mock.patch.object(mod, "usbguard_problems", return_value=["differs"]) as usbguard,
-            mock.patch.object(mod, "usbguard_start_problems", return_value=[]),
+            mock.patch.object(mod, "usbguard_start_problems", return_value=[]) as start,
         ):
             self.assertEqual(mod.main(["x", tmp]), 1)
             usbguard.assert_called_once_with(pathlib.Path(tmp))
+            start.assert_called_once_with(pathlib.Path(tmp))
+            usbguard.return_value = []
+            self.assertEqual(mod.main(["x", tmp]), 0)
+            start.return_value = ["differs"]
+            self.assertEqual(mod.main(["x", tmp]), 1)
 
 
 class UsbguardConfigTest(unittest.TestCase):

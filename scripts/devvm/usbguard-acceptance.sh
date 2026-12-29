@@ -49,6 +49,9 @@
 #              every device as it was: allowed before the lock, a stick allowed once included,
 #              or blocked since; one plugged while it was stopped is blocked. Every state is
 #              recorded before the first FAIL
+#   controller a USB controller that comes back while usbguard-daemon is stopped authorises none
+#              of its devices: a stick no rule allows has no block device then, nor after the
+#              daemon starts again
 #   hub        10: the permanent rule behind a QEMU usb-hub (recorded)
 #   exposure   13, S6 (f): the measured exposure of usbguard-dbus.service, printed as MEASURED
 #              and failed above the 2.0 target; CapBnd zero and NoNewPrivs 1. The drop-in holds
@@ -77,7 +80,7 @@ source "$HERE/acceptance/lib.sh"
 source "$HERE/a11y-bus.sh"
 
 SHOTS=$ROOT/.scratch/usbguard-acceptance
-STAGES=(image s6a policy blocked once always noclass locked ipc lockedinput lockedreplug daemoncrash hub exposure health reboot health other)
+STAGES=(image s6a policy blocked once always noclass locked ipc lockedinput lockedreplug daemoncrash controller hub exposure health reboot health other)
 # The target of criterion 13 (doc_disks.md DK20 D (3)), in tenths, as systemd-analyze's
 # --threshold takes it. Not yet the ceiling: that is the exposure S6 (f) measures plus 0.3,
 # recorded after the VM run, when the drop-in is pruned.
@@ -683,6 +686,10 @@ stage_daemoncrash() {
             recorded "$when, $serial: $state, expected ${want[$serial]}"
             [[ $state == "${want[$serial]}" ]] || wrong+=("$when $serial $state")
         done
+        has_disk "$SERIAL" || wrong+=("$when $SERIAL has no block device")
+        ! has_disk "$SERIAL_LOCKED" || wrong+=("$when $SERIAL_LOCKED has a block device")
+        wait_until 20 guest_ssh systemctl -q is-active usbguard-dbus.service ||
+            fail "$when, usbguard-dbus is not active 20 s after the daemon"
         locked || fail "$when, the session is no longer locked"
     done
 
@@ -697,6 +704,54 @@ stage_daemoncrash() {
     unplug_id "$ADDED"
     ((${#wrong[@]} == 0)) || fail "devices changed state with the daemon's restart: ${wrong[*]}"
     pass "daemoncrash"
+}
+
+# Every USB controller leaves its driver and comes back, as one of a dock does.
+controllers_again() {
+    guest_ssh sudo bash -s << 'GUEST'
+set -euo pipefail
+cd /sys/bus/pci/drivers/xhci_hcd
+found=(0000:*)
+[[ -e ${found[0]} ]]
+for controller in "${found[@]}"; do
+    echo "$controller" > unbind
+    echo "$controller" > bind
+done
+GUEST
+}
+# authorized SERIAL: what the kernel holds for that device, without asking the daemon.
+authorized() {
+    local file
+    file=$(guest_ssh "grep -lx '$1' /sys/bus/usb/devices/*/serial") && guest_ssh cat "${file%/serial}/authorized"
+}
+present() { authorized "$1" > /dev/null; }
+stage_controller() {
+    local serial state
+    [[ -n $SESSION ]] || fail "no graphical session"
+    unlocked || fail "the session is locked before the stage"
+    for serial in "$SERIAL" "$SERIAL_LOCKED"; do
+        if [[ -n ${AT[$serial]:-} ]]; then unplug "$serial"; fi
+    done
+    [[ -f $STICK ]] || truncate -s 16M "$STICK"
+    plug "$SERIAL_LOCKED" 3
+    wait_until 20 blocked "$SERIAL_LOCKED" || fail "the stick is not blocked: $(device_line "$SERIAL_LOCKED")"
+    guest_ssh sudo systemctl stop usbguard.service
+    controllers_again || fail "the USB controllers did not come back"
+    wait_until 20 present "$SERIAL_LOCKED" || fail "the stick is not back 20 s after its controller"
+    sleep 5
+    state=$(authorized "$SERIAL_LOCKED")
+    recorded "with the daemon stopped, the stick is authorized=$state"
+    guest_ssh sudo systemctl start usbguard.service usbguard-dbus.service
+    wait_until 30 listed "$SERIAL_LOCKED" || fail "usbguard-daemon does not list the stick"
+    sleep 5
+    recorded "after the start: $(device_line "$SERIAL_LOCKED")"
+    [[ $state == 0 ]] || fail "with the daemon stopped, the kernel authorised the stick"
+    blocked "$SERIAL_LOCKED" || fail "after the start the stick is not blocked"
+    ! has_disk "$SERIAL_LOCKED" || fail "after the start the stick has a block device"
+    unplug "$SERIAL_LOCKED"
+    # The devices the guest had are decided by the rules again, for the next stages.
+    controllers_again || fail "the USB controllers did not come back for the next stage"
+    pass "controller"
 }
 stage_hub() {
     local hub line disk=no
