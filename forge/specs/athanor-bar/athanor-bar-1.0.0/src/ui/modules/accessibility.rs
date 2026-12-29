@@ -251,8 +251,9 @@ fn menu(cx: &Cx, state: &State) -> (Ui, Widgets) {
 }
 
 impl Widgets {
-    /// Sets the compositor's switches and the filter to `state` without raising events.
-    fn show(&self, ui: &mut Ui, state: Accessibility) {
+    /// Sets the compositor's switches and the filter to `state` without raising events, or asks
+    /// for the menu to be drawn again.
+    fn show(&self, ui: &mut Ui, state: Accessibility) -> Reply {
         for (widget, on) in [
             (self.magnifier, state.magnifier),
             (self.inverted, state.inverted),
@@ -264,7 +265,13 @@ impl Widgets {
         for (radio, filter) in &self.filters {
             if *filter == state.filter {
                 ui.set_active(*radio, true);
+                return Reply::Stay;
             }
+        }
+        // No choice can be taken back in place under a filter that has no name here.
+        match self.screen_filter(ui) {
+            Some(_) => Reply::Reopen,
+            None => Reply::Stay,
         }
     }
 
@@ -441,9 +448,9 @@ impl Module for AccessModule {
         {
             // Inversion and the filter are one compositor request and one write of the keys:
             // each sends the other's state.
-            if let Some((inverted, filter)) = widgets.screen_filter(ui) {
-                let client = self.client.as_ref();
-                let sent = a11y_filter::switch(
+            let client = self.client.as_ref();
+            let sent = match widgets.screen_filter(ui) {
+                Some((inverted, filter)) => a11y_filter::switch(
                     self.filter_keys.as_ref(),
                     inverted,
                     filter,
@@ -452,16 +459,17 @@ impl Module for AccessModule {
                             .map_or(Ok(()), |client| client.set_screen_filter(on, filter))
                             .map_err(|err| err.to_string())
                     },
-                );
-                if let Err(err) = sent {
-                    tracing::error!(error = ?err, "cannot change the screen filter");
-                    let control = if Some(widget) == widgets.inverted {
-                        tr("Invert colours")
-                    } else {
-                        tr("Colour filter")
-                    };
-                    return self.unmet(&control, &err, asked);
-                }
+                ),
+                None => Err(Unmet::Refused("the filter in use has no name here".into())),
+            };
+            if let Err(err) = sent {
+                tracing::error!(error = ?err, "cannot change the screen filter");
+                let control = if Some(widget) == widgets.inverted {
+                    tr("Invert colours")
+                } else {
+                    tr("Colour filter")
+                };
+                return self.unmet(&control, &err, asked);
             }
         }
         if done == Reply::Reopen {
@@ -477,7 +485,7 @@ impl Module for AccessModule {
             .as_ref()
             .and_then(|client| client.accessibility());
         if let (Some(widgets), Some(state)) = (&self.open, state) {
-            widgets.show(ui, state);
+            return widgets.show(ui, state);
         }
         Reply::Stay
     }
@@ -499,6 +507,8 @@ mod tests {
     use athanor_apps::sal::Icons;
     use athanor_sal::Theme;
     use athanor_sulphur_client::KeyboardAid;
+    use std::path::PathBuf;
+    use std::sync::OnceLock;
 
     #[test]
     fn the_menu_shows_the_compositors_rows_only_with_its_state() {
@@ -739,8 +749,54 @@ mod tests {
             offer: None,
             failed: None,
         };
-        let (ui, widgets) = menu(&cx, &state);
+        let (mut ui, widgets) = menu(&cx, &state);
         assert_eq!(widgets.state(&ui), Some(shown));
+        assert_eq!(widgets.show(&mut ui, shown), Reply::Stay);
+
+        // It came while the menu was open: no choice can be taken back, so it is drawn again.
+        let known = Accessibility {
+            filter: ScreenFilter::Greyscale,
+            ..shown
+        };
+        assert_eq!(widgets.show(&mut ui, known), Reply::Stay);
+        assert_eq!(widgets.show(&mut ui, shown), Reply::Reopen);
+    }
+
+    /// Under such a filter the inversion has nothing to go with to the compositor: it is said,
+    /// and the switch does not stay as pressed.
+    #[test]
+    fn invert_colours_under_a_filter_without_a_name_says_it_did_not_change() {
+        let mut icons = Icons::new("Adwaita", Theme::default().text);
+        let theme = Theme::default();
+        let mut cx = Cx {
+            icons: &mut icons,
+            theme: &theme,
+            secondary: theme.text,
+            rtl: false,
+            top: false,
+            scale: 1,
+            connector: None,
+        };
+        let state = State {
+            reader: None,
+            compositor: Some(Accessibility {
+                filter: ScreenFilter::Unknown,
+                ..Accessibility::default()
+            }),
+            offer: None,
+            failed: None,
+        };
+        let (mut ui, widgets) = menu(&cx, &state);
+        let inverted = widgets.inverted.expect("the switch");
+        let mut module = access();
+        module.not_changed("Magnifier");
+        module.open = Some(widgets);
+        ui.set_active(inverted, true);
+        let event = Event::Toggled(inverted);
+        assert_eq!(module.event(&mut cx, &mut ui, event), Reply::Reopen);
+        assert_eq!(module.asked, None);
+        let said = module.failed.as_deref();
+        assert_eq!(said, Some("“Invert colours” could not be changed."));
     }
 
     /// A change the menu could not make is said on a line, which a screen reader reads.
@@ -810,23 +866,29 @@ mod tests {
         }
     }
 
-    /// The shipped filter keys on a backend that takes no write.
+    /// The shipped filter keys on a backend that takes no write. The schema is compiled once: the
+    /// tests run side by side.
     fn unwritable_filter_keys() -> gio::Settings {
-        let dir = std::env::temp_dir().join(format!("athanor-bar-a11y-row-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("the schema directory");
-        std::fs::write(
-            dir.join("org.athanor.desktop.a11y.gschema.xml"),
-            include_str!(
-                "../../../../../athanor-system-config/SOURCES/usr/share/glib-2.0/schemas/org.athanor.desktop.a11y.gschema.xml"
-            ),
-        )
-        .expect("the schema");
-        let status = std::process::Command::new("glib-compile-schemas")
-            .arg(&dir)
-            .status()
-            .expect("glib-compile-schemas");
-        assert!(status.success(), "glib-compile-schemas: {status}");
-        let source = gio::SettingsSchemaSource::from_directory(&dir, None, false).expect("source");
+        static DIR: OnceLock<PathBuf> = OnceLock::new();
+        let dir = DIR.get_or_init(|| {
+            let dir =
+                std::env::temp_dir().join(format!("athanor-bar-a11y-row-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).expect("the schema directory");
+            std::fs::write(
+                dir.join("org.athanor.desktop.a11y.gschema.xml"),
+                include_str!(
+                    "../../../../../athanor-system-config/SOURCES/usr/share/glib-2.0/schemas/org.athanor.desktop.a11y.gschema.xml"
+                ),
+            )
+            .expect("the schema");
+            let status = std::process::Command::new("glib-compile-schemas")
+                .arg(&dir)
+                .status()
+                .expect("glib-compile-schemas");
+            assert!(status.success(), "glib-compile-schemas: {status}");
+            dir
+        });
+        let source = gio::SettingsSchemaSource::from_directory(dir, None, false).expect("source");
         let backend = gio::null_settings_backend_new();
         a11y_filter::settings(Some(&source), Some(&backend)).expect("the keys")
     }
