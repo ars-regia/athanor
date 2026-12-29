@@ -4,6 +4,7 @@
 use crate::background_effect::pieces_of;
 use crate::grabs::{kept_reachable, MoveGrab, ResizeGrab};
 use crate::layer::mapped;
+use crate::marks::FAR;
 use crate::state::{is_full_screen, unconfined, ClientState, State};
 use crate::workspace::WorkspaceId;
 use smithay::backend::allocator::dmabuf::Dmabuf;
@@ -20,7 +21,7 @@ use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::output::Output;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventSource, Interest, RegistrationToken};
-use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
+use smithay::reexports::wayland_protocols::xdg::shell::server::{xdg_positioner, xdg_toplevel};
 use smithay::reexports::wayland_server::backend::protocol::ProtocolError;
 use smithay::reexports::wayland_server::backend::{ClientId, ObjectId};
 use smithay::reexports::wayland_server::protocol::{
@@ -1231,6 +1232,8 @@ impl State {
         let mut target = output;
         target.loc -= get_popup_toplevel_coords(&PopupKind::Xdg(popup.clone()));
         target.loc -= origin;
+        // A layer surface's margins and the popups in between reach as far as an `i32` does.
+        target.loc = Point::from((target.loc.x.clamp(-FAR, FAR), target.loc.y.clamp(-FAR, FAR)));
         popup.with_pending_state(|state| {
             state.geometry = state.positioner.get_unconstrained_geometry(target);
         });
@@ -1993,9 +1996,49 @@ fn region_refused<I: Resource>(state: &mut State, region: &I, request: &dyn Any)
     true
 }
 
+/// Keeps the numbers of a popup's positioner within `FAR`, which Smithay places the popup with, in
+/// plain `i32` sums. The anchor point is then within 2 `FAR`, the popup's corners within 5, and the
+/// distances to an output's edges, whose place `unconstrain_popup` bounds too, and the sums made
+/// with them within 16: 2^28. A number is bounded, not refused: ignoring the request would place
+/// the popup with the numbers before it, or with none, and closing the client would close every X11
+/// program, all on the one connection of xwayland-satellite. A size below the least stays below it,
+/// for Smithay to refuse.
+fn bound_positioner(request: &mut dyn Any) {
+    use xdg_positioner::Request::{SetAnchorRect, SetOffset, SetParentSize, SetSize};
+    let bound = |numbers: [&mut i32; 2]| {
+        for number in numbers {
+            *number = (*number).clamp(-FAR, FAR);
+        }
+    };
+    match request.downcast_mut() {
+        Some(
+            SetSize {
+                width: a,
+                height: b,
+            }
+            | SetOffset { x: a, y: b }
+            | SetParentSize {
+                parent_width: a,
+                parent_height: b,
+            },
+        ) => bound([a, b]),
+        Some(SetAnchorRect {
+            x,
+            y,
+            width,
+            height,
+        }) => {
+            bound([x, y]);
+            bound([width, height]);
+        }
+        _ => {}
+    }
+}
+
 /// What `smithay::delegate_dispatch2!(State)` writes, with one step before Smithay's handler: a
 /// request `crate::layer::refused` or `crate::toplevel_drag::refused_selection` refuses ends its
-/// client and never reaches that handler, and neither does one `region_refused` ignores.
+/// client and never reaches that handler, and neither does one `region_refused` ignores; a
+/// positioner's reaches it as `bound_positioner` leaves it.
 impl<I, U> smithay::reexports::wayland_server::Dispatch<I, U> for State
 where
     I: Resource,
@@ -2006,7 +2049,7 @@ where
         state: &mut Self,
         client: &Client,
         resource: &I,
-        request: I::Request,
+        mut request: I::Request,
         data: &U,
         dhandle: &DisplayHandle,
         data_init: &mut smithay::reexports::wayland_server::DataInit<'_, Self>,
@@ -2017,6 +2060,7 @@ where
         {
             return;
         }
+        bound_positioner(&mut request);
         data.request(state, client, resource, request, dhandle, data_init);
     }
 
