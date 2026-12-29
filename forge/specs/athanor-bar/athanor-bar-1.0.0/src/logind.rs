@@ -6,7 +6,7 @@
 //! action unoffered; an athanor-osd that does not answer may still open its dialog, so the menu
 //! does not ask in its place ([`Asked::Unknown`]). So do Lock and Log Out, which ask nobody: a
 //! silence there is a failure. Suspend, Hibernate, Restart and Shut Down, where polkit may be
-//! asking, wait for their answer ([`ACT_TIMEOUT_MS`]).
+//! asking, wait for their answer ([`NO_LIMIT`]).
 
 use crate::i18n::tr;
 use crate::power::{self, Action};
@@ -14,16 +14,16 @@ use athanor_bus_api::osd1;
 use gio::prelude::*;
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::future::Future;
 use std::time::Duration;
 
-const TIMEOUT_MS: i32 = 5000;
-/// The wait for the bus itself: one that accepts the connection and stays silent never ends the
-/// handshake on its own, and no call's timeout covers it.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-/// No timeout (GLib's `G_MAXINT`), for the manager's calls that act: with interactive
-/// authorisation the reply comes once the person has answered polkit, so a shorter wait would call
-/// a failure what is still being asked. Lock and `StopUnit` keep [`TIMEOUT_MS`].
-const ACT_TIMEOUT_MS: i32 = i32::MAX;
+/// The limit of a call, its connection included: a bus that accepts the connection and stays
+/// silent never ends the handshake on its own.
+const LIMIT: Duration = Duration::from_secs(5);
+/// For the manager's calls that act: with interactive authorisation the reply comes once the person
+/// has answered polkit, so a limit would call a failure what is still being asked. The connection,
+/// which asks nobody, keeps [`LIMIT`].
+const NO_LIMIT: Option<Duration> = None;
 const LOGIN1: &str = "org.freedesktop.login1";
 const MANAGER_PATH: &str = "/org/freedesktop/login1";
 const MANAGER: &str = "org.freedesktop.login1.Manager";
@@ -41,28 +41,42 @@ async fn call(
     interface: &str,
     method: &str,
     args: Option<&glib::Variant>,
-    timeout: i32,
+    limit: Option<Duration>,
 ) -> Result<glib::Variant, glib::Error> {
-    let connection = glib::future_with_timeout(CONNECT_TIMEOUT, gio::bus_get_future(bus))
+    let answer = async {
+        within(LIMIT, gio::bus_get_future(bus))
+            .await?
+            .call_future(
+                Some(name),
+                path,
+                interface,
+                method,
+                args,
+                None,
+                gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
+                i32::MAX,
+            )
+            .await
+    };
+    match limit {
+        Some(limit) => within(limit, answer).await,
+        None => answer.await,
+    }
+}
+
+/// What `answer` gives, or an error when it takes longer than `limit`.
+async fn within<T>(
+    limit: Duration,
+    answer: impl Future<Output = Result<T, glib::Error>>,
+) -> Result<T, glib::Error> {
+    glib::future_with_timeout(limit, answer)
         .await
         .unwrap_or_else(|_| {
             Err(glib::Error::new(
                 gio::IOErrorEnum::TimedOut,
-                "the bus did not answer in time",
+                "no answer in time",
             ))
-        })?;
-    connection
-        .call_future(
-            Some(name),
-            path,
-            interface,
-            method,
-            args,
-            None,
-            gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
-            timeout,
-        )
-        .await
+        })
 }
 
 /// Opens athanor-osd's dialog for `action`, which asks and then acts (doc_osd.md OD18); the
@@ -83,7 +97,7 @@ pub async fn ask_osd(action: Action) -> Asked {
         osd1::INTERFACE,
         method,
         None,
-        TIMEOUT_MS,
+        Some(LIMIT),
     )
     .await
     .map(|_| ());
@@ -150,7 +164,7 @@ pub async fn offered(action: Action) -> bool {
         MANAGER,
         method,
         None,
-        TIMEOUT_MS,
+        Some(LIMIT),
     )
     .await
     {
@@ -180,7 +194,7 @@ pub async fn run(action: Action) -> Result<(), glib::Error> {
                 MANAGER,
                 method,
                 Some(&interactive),
-                ACT_TIMEOUT_MS,
+                NO_LIMIT,
             )
             .await
         }
@@ -193,7 +207,7 @@ pub async fn run(action: Action) -> Result<(), glib::Error> {
                 "org.freedesktop.systemd1.Manager",
                 "StopUnit",
                 Some(&args),
-                TIMEOUT_MS,
+                Some(LIMIT),
             )
             .await
         }
@@ -205,7 +219,7 @@ pub async fn run(action: Action) -> Result<(), glib::Error> {
                 SESSION,
                 "Lock",
                 None,
-                TIMEOUT_MS,
+                Some(LIMIT),
             )
             .await
         }
@@ -258,7 +272,7 @@ pub async fn lock_or_tell() {
         "org.freedesktop.Notifications",
         "Notify",
         Some(&notice.to_variant()),
-        TIMEOUT_MS,
+        Some(LIMIT),
     )
     .await;
     NOTICE.set(Some(match told {
