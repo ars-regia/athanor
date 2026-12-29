@@ -318,7 +318,8 @@ impl Keeper {
     /// Applies `next` over `previous`, the file written first, and waits for the answer.
     /// A trial already pending keeps the configuration from before it: the page's alert is not
     /// modal, and Revert goes back there, never to a trial that was not kept. A second trial
-    /// restarts the countdown.
+    /// restarts the countdown. One the compositor took and did not answer may still show, so it
+    /// is a trial as well.
     fn begin(&mut self, previous: &Configuration, next: &Configuration) -> Result<Outcome, String> {
         let before = self
             .pending
@@ -329,7 +330,15 @@ impl Keeper {
             // Without the file a crash would leave the trial: nothing is applied.
             return Err(error.to_string());
         }
-        let outcome = self.model.apply(next);
+        let connected = !self.model.heads().is_empty();
+        let mut outcome = self.model.apply(next);
+        if let Some(error) = outcome.as_ref().err().filter(|_| connected) {
+            // Refused before it was sent, it leaves the connection as it was.
+            if !self.model.poll() {
+                tracing::warn!(%error, "a display configuration was sent and not answered");
+                outcome = Ok(Outcome::Applied);
+            }
+        }
         if outcome == Ok(Outcome::Applied) {
             self.pending = Some(pending);
             self.trials = self.trials.wrapping_add(1);
@@ -1801,6 +1810,42 @@ mod tests {
         assert!(!model.poll(), "the timer stops");
         assert!(model.lazy.get(), "the next reader connects again");
         assert!(!model.poll(), "nothing left to read");
+    }
+
+    /// A trial the compositor took and did not answer in time may still show: it is asked about
+    /// and goes back at its deadline. One refused before it was sent is none.
+    #[test]
+    fn a_trial_that_is_not_answered_goes_back() {
+        for (lost, waits) in [(Some("no answer"), true), (None, false)] {
+            let fake = Rc::new(RefCell::new(Fake {
+                heads: vec![head("eDP-1", 0)],
+                refusals: 1,
+                broken: lost.map(str::to_owned),
+                ..Fake::default()
+            }));
+            let model = Model::new(Some(Box::new(FakeLink(fake.clone()))));
+            let file = scratch("not-answered").join(FILE);
+            let now = Rc::new(Cell::new(1_000));
+            let at = now.clone();
+            let mut keeper =
+                Keeper::new(model.clone(), Some(file.clone()), Rc::new(move || at.get()));
+            let before = Configuration::of(&model.heads());
+            let mut next = before.clone();
+            next.heads[0].scale = 2.0;
+            let outcome = keeper.begin(&before, &next);
+            assert_eq!(outcome == Ok(Outcome::Applied), waits, "{outcome:?}");
+            assert_eq!((keeper.waiting(), file.exists()), (waits, waits));
+
+            // The next reader's connection.
+            *model.link.borrow_mut() = Some(Box::new(FakeLink(fake.clone())));
+            model.lazy.set(false);
+            now.set(61_000);
+            assert_eq!(keeper.tick(None), waits);
+            assert_eq!(
+                fake.borrow().sent,
+                if waits { vec![before] } else { vec![] }
+            );
+        }
     }
 
     #[test]
