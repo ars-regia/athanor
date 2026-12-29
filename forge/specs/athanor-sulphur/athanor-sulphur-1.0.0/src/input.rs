@@ -348,12 +348,12 @@ impl State {
         }
         if button_state == ButtonState::Pressed && !pointer.is_grabbed() {
             // The window clicked is the one the press is sent to, though it came under the
-            // pointer, or what covered it left, without a motion. A locked pointer stays where
-            // it is: leaving the surface would end the lock.
+            // pointer, or what covered it left, without a motion. A locked pointer stays on its
+            // window, which has the keyboard: the loss of either would end the lock.
             if !self.pointer_locked(&pointer) {
                 self.repoint();
+                self.click_focus(pointer.current_location());
             }
-            self.click_focus(pointer.current_location());
         }
         // After the focus: the button's serial is then newer than the keyboard's enter, so a
         // token made from the click that focused a window is in range.

@@ -223,10 +223,13 @@ impl State {
                     return;
                 }
                 self.repoint_tool(&handle, time);
-                if let Some(pointer) = self.seat.get_pointer() {
+                // Where the tool is: a locked pointer does not follow it.
+                if let (Some(pointer), Some(at)) =
+                    (self.seat.get_pointer(), handle.current_location())
+                {
                     if !pointer.is_grabbed() {
                         self.a11y.set_pointing(true);
-                        self.click_focus(pointer.current_location());
+                        self.click_focus(at);
                         self.a11y.set_pointing(false);
                     }
                 }

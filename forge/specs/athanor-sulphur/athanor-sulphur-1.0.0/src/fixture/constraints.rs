@@ -808,43 +808,74 @@ fn a_click_over_a_new_subsurface_keeps_a_lock() {
     run.stop();
 }
 
-/// A panel that comes over a pointer locked on a window takes neither the next click nor the
-/// lock: the pointer stays where the lock holds it.
+/// A panel that comes over a pointer locked on a window takes neither the next click, nor the
+/// keyboard when it asks for it on demand, nor the lock.
 #[test]
 fn a_click_under_a_new_panel_keeps_a_lock() {
     use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity};
+    for keyboard in [KeyboardInteractivity::None, KeyboardInteractivity::OnDemand] {
+        let mut run = Running::start(None);
+        let mut game = Game::start(&mut run);
+        let output = run.state.space.outputs().next().expect("an output").clone();
+        let area = run.state.space.output_geometry(&output).expect("its area");
+        let middle = area.loc + Point::from((area.size.w / 2, area.size.h / 2));
+        let at = middle - Point::from((WIDTH / 2, HEIGHT / 2));
+        run.state.space.map_element(game.window.clone(), at, true);
+        game.aim(&mut run);
+        let (_lock, log) = game.lock(Lifetime::Oneshot);
+        game.wait(&mut run, &log, &["locked"], "locked");
+        let (_panel, panel) =
+            top_surface(&mut run, "panel", Anchor::Left | Anchor::Right, keyboard);
+        assert_eq!(
+            run.state.surface_under(game.at).map(|(surface, _)| surface),
+            Some(panel),
+            "the panel is over the locked pointer"
+        );
+        let window = Some(game.server.clone());
+        assert_eq!(keyboard_focus(&run), window, "the panel took no keyboard");
+        run.state
+            .button_input(BTN_LEFT, ButtonState::Pressed, InputTime::now());
+        let pointer = run.state.seat.get_pointer().expect("a pointer");
+        assert_eq!(pointer.current_focus(), window, "the click is the window's");
+        assert_eq!(keyboard_focus(&run), window, "and so is the keyboard");
+        release(&mut run);
+        game.settle(&mut run);
+        assert_eq!(events(&log), ["locked"], "the lock holds");
+        run.stop();
+    }
+}
+
+/// A pen's tip focuses the window under the pen, not the one that holds the pointer locked.
+#[test]
+fn a_tip_down_under_a_lock_focuses_the_window_under_the_pen() {
     let mut run = Running::start(None);
+    let mut other = Local::connect(&mut run, None);
+    other.toplevel(&mut run);
+    let id = other.id.clone().expect("an id");
+    let window = window_of(&run, &id);
+    let server = surface_of(&window);
     let mut game = Game::start(&mut run);
-    let output = run.state.space.outputs().next().expect("an output").clone();
-    let area = run.state.space.output_geometry(&output).expect("its area");
-    let middle = area.loc + Point::from((area.size.w / 2, area.size.h / 2));
-    let at = middle - Point::from((WIDTH / 2, HEIGHT / 2));
-    run.state.space.map_element(game.window.clone(), at, true);
+    let aside = Point::from((0, 0));
+    run.state.space.map_element(window, aside, false);
+    let away = Point::from((2 * WIDTH, 2 * HEIGHT));
+    run.state.space.map_element(game.window.clone(), away, true);
     game.aim(&mut run);
-    let (_lock, log) = game.lock(Lifetime::Oneshot);
+    let (_lock, log) = game.lock(Lifetime::Persistent);
     game.wait(&mut run, &log, &["locked"], "locked");
-    let (_panel, panel) = top_surface(
-        &mut run,
-        "panel",
-        Anchor::Left | Anchor::Right,
-        KeyboardInteractivity::None,
-    );
+    let over = Point::from((WIDTH / 2, HEIGHT / 2)).to_f64();
+    let (_, tool, _) = super::devices::pen_at(&mut run, &mut other, over);
     assert_eq!(
-        run.state.surface_under(game.at).map(|(surface, _)| surface),
-        Some(panel),
-        "the panel is over the locked pointer"
+        run.state.surface_under(over).map(|(surface, _)| surface),
+        Some(server.clone()),
+        "the pen is over the other window"
     );
-    run.state
-        .button_input(BTN_LEFT, ButtonState::Pressed, InputTime::now());
-    let pointer = run.state.seat.get_pointer().expect("a pointer");
-    assert_eq!(
-        pointer.current_focus(),
-        Some(game.server.clone()),
-        "the click goes to the window"
+    assert_eq!(Game::location(&run), game.at, "the pointer is still locked");
+    run.state.tool_tip(
+        &tool,
+        smithay::backend::input::TabletToolTipState::Down,
+        InputTime::now(),
     );
-    release(&mut run);
-    game.settle(&mut run);
-    assert_eq!(events(&log), ["locked"], "the lock holds");
+    assert_eq!(keyboard_focus(&run), Some(server), "the pen's window");
     run.stop();
 }
 
