@@ -198,6 +198,7 @@ mod tests {
     /// athanor-osd, whose Bluetooth does not go off.
     struct Osd(mpsc::UnboundedSender<bool>);
 
+    // nosemgrep: own-bus-name-outside-bus-api (zbus takes a literal; another name fails the test)
     #[zbus::interface(name = "os.athanor.Osd1")]
     impl Osd {
         fn set_airplane(&self, on: bool) -> zbus::fdo::Result<()> {
