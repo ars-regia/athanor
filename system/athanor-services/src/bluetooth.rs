@@ -72,8 +72,6 @@ const PAIR_TIMEOUT: Duration = Duration::from_secs(120);
 const BLOCKED: &str = "org.bluez.Error.Blocked";
 /// Past the last moment athanor-osd answers.
 const UNBLOCK_TIMEOUT: Duration = Duration::from_secs(20);
-#[cfg(feature = "network")]
-const _: () = assert!(UNBLOCK_TIMEOUT.as_secs() > crate::airplane::LATEST.as_secs());
 /// What the shell has not taken yet: a request is rejected rather than queued behind one.
 const REQUESTS: usize = 8;
 
@@ -1790,6 +1788,12 @@ mod tests {
         let writes = rig.log.lock().unwrap().power_writes.clone();
         assert!(writes.iter().all(|on| *on), "{writes:?}");
         (state.powered, asked, writes.len())
+    }
+
+    #[cfg(feature = "network")]
+    #[test]
+    fn athanor_osd_has_answered_before_the_model_gives_up() {
+        assert!(UNBLOCK_TIMEOUT > crate::airplane::LATEST);
     }
 
     #[tokio::test(flavor = "current_thread")]
