@@ -13,6 +13,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -145,6 +146,58 @@ def open_popover(app, Atspi, button, content):
     return wait_for(content, 5)
 
 
+OSD = "os.athanor.Osd1"
+OSD_XML = f"""<node><interface name="{OSD}">
+<method name="SetAirplane"><arg name="on" type="b" direction="in"/></method>
+</interface></node>"""
+
+
+def airplane_osd(bus):
+    """Airplane mode's part of athanor-osd, which this scene does not run: serves SetAirplane on
+    the session bus and carries it out on NetworkManager's two switches. Returns what is asked."""
+    asked = []
+    ready = threading.Event()
+
+    def called(_bus, _sender, _path, _interface, _method, parameters, invocation):
+        (on,) = parameters.unpack()
+        asked.append(on)
+        for radio in ("WirelessEnabled", "WwanEnabled"):
+            fx.call(
+                bus,
+                fx.NM,
+                NM_PATH,
+                "org.freedesktop.DBus.Properties",
+                "Set",
+                "(ssv)",
+                (fx.NM, radio, GLib.Variant("b", not on)),
+            )
+        invocation.return_value(None)
+
+    def serve():
+        # A context of its own: the scene's thread runs no loop.
+        context = GLib.MainContext()
+        context.push_thread_default()
+        session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        interface = Gio.DBusNodeInfo.new_for_xml(OSD_XML).lookup_interface(OSD)
+        session.register_object("/os/athanor/Osd1", interface, called, None, None)
+        fx.call(
+            session,
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "RequestName",
+            "(su)",
+            (OSD, 0),
+            "(u)",
+        )
+        ready.set()
+        GLib.MainLoop.new(context, False).run()
+
+    threading.Thread(target=serve, daemon=True).start()
+    check("the scene serves athanor-osd's SetAirplane", ready.wait(5))
+    return asked
+
+
 def network(ctx):
     app, Atspi, bus = ctx.app, ctx.Atspi, ctx.bus
 
@@ -242,8 +295,10 @@ def network(ctx):
           and "psk" not in security)
     check("and the bar shows no password field", not prompt_open())
 
-    # Airplane mode is NetworkManager's two radio switches. A Sal switch is a toggle button,
-    # pressed when on.
+    # Airplane mode is athanor-osd's to set; the switch shows NetworkManager's two radio switches.
+    # A Sal switch is a toggle button, pressed when on.
+    asked = airplane_osd(bus)
+
     def airplane():
         return labelled(app, Atspi, "toggle button", "Airplane mode")
 
@@ -259,6 +314,7 @@ def network(ctx):
     check("the airplane switch shows it on", wait_for(airplane_on, 5))
     press_again(airplane)
     check("and back on", wait_for(lambda: property_of(bus, fx.NM, NM_PATH, fx.NM, "WirelessEnabled") is True, 5))
+    check("the bar asked athanor-osd for both", asked == [True, False])
 
     # The VPN switch activates the saved VPN profile. Wi-Fi back on brings its networks back,
     # and the page reopens its popover with them.
