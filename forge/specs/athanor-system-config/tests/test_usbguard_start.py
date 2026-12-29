@@ -2,7 +2,7 @@
 (python3 -B -m unittest discover -s forge/specs/athanor-system-config/tests -v).
 
 The script of the drop-in runs here with a stub in place of `usbguard`. What systemd and the
-daemon make of the drop-in is for scripts/devvm/usbguard-acceptance.sh, stage daemoncrash.
+daemon make of the drop-in is for the dev VM: the acceptance stages daemoncrash and reboot.
 """
 
 import os
@@ -131,6 +131,7 @@ class DropIn(unittest.TestCase):
             lines,
             [
                 "[Service]",
+                "NoNewPrivileges=yes",
                 "Environment=ATHANOR_USBGUARD_CONF=/etc/usbguard/usbguard-daemon.conf",
                 "EnvironmentFile=-/run/usbguard-later.env",
                 "ExecStartPre=/usr/libexec/athanor-usbguard-start prepare",
