@@ -326,10 +326,9 @@ impl Page {
         page
     }
 
-    /// The Wi-Fi device, its networks and the VPNs to show. While the page is on screen each
-    /// keeps the place of its row, whatever the model's order becomes, and one that came since
-    /// is after the others: no row moves from under the pointer. The next opening has the
-    /// model's order.
+    /// The Wi-Fi device, its networks and the VPNs to show. While the page is on screen
+    /// they keep the order of their rows, whatever the model's becomes, and one that came since
+    /// is after the others of its list. The next opening has the model's order.
     fn wanted(&self) -> (String, Vec<(&'static str, Network)>, Vec<Vpn>) {
         let state = self.service.state.borrow();
         let (device, mut networks) = shape(state.as_ref());

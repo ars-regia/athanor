@@ -75,7 +75,8 @@ impl Media {
     }
 
     /// Hands `command` to the model, which carries it out on the followed player; the `failed`
-    /// of [`Media::new`] runs if the player refuses it or does not answer.
+    /// of [`Media::new`] runs if the player refuses it or does not answer, or if the model has
+    /// ended.
     pub fn command(&self, command: MediaCommand) {
         if self.commands.send(command).is_err() {
             tracing::warn!("the media model ended; the command is dropped");

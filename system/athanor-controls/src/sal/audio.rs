@@ -474,7 +474,7 @@ fn row_text(label: &str, in_use: bool) -> String {
 
 /// The device rows, (name, label, in use): one per device when there are several. Those of
 /// `kept`, the rows on screen, keep their order, whatever the sound server's becomes, and a new
-/// one is after them: no row moves from under the pointer.
+/// one is after them.
 fn rows(
     devices: &[Device],
     default: Option<&str>,

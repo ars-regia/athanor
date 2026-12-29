@@ -506,9 +506,9 @@ impl Page {
     }
 
     /// The devices to show, the paired ones and then, on a page that pairs, the nearby ones,
-    /// and how many are paired. While the page is on screen a device keeps the place of its
-    /// row, whatever the model's order becomes, and one that came since is after the others: no
-    /// row moves from under the pointer. The next opening has the model's order.
+    /// and how many are paired. While the page is on screen the devices keep the order of
+    /// their rows, whatever the model's becomes, and one that came since is after the others of
+    /// its list. The next opening has the model's order.
     fn devices(&self) -> (Vec<Device>, usize) {
         let state = self.service.state.borrow();
         let Some(state) = state.as_ref() else {
