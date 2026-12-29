@@ -143,6 +143,16 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Before the panel reads a key: dconf would open the connection GIO shares in its own
+    // thread, and at the end of the bus GIO would end the process there with SIGTERM, a clean
+    // exit to `Restart=on-failure`, before `bus::own` could fail it.
+    let _session = match gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+        Ok(session) => session,
+        Err(error) => {
+            tracing::error!(%error, "no session bus; nothing could open the control center");
+            return ExitCode::FAILURE;
+        }
+    };
     let inputs: Rc<RefCell<Vec<Input>>> = Rc::default();
     let bus = Rc::new(bus::Bus::default());
     let (served, shown, toggled) = (bus.clone(), inputs.clone(), inputs.clone());
