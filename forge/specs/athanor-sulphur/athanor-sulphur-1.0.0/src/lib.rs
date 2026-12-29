@@ -264,6 +264,21 @@ fn options(mut args: impl Iterator<Item = OsString>) -> Result<Options, Error> {
     }
 }
 
+/// Raises the soft limit on open files to the hard one. The 1024 that login and user managers
+/// give is for programs that use `select`; every buffer pool of every client is a file here, and
+/// past the limit the compositor could accept no connection. The programs it starts inherit it.
+fn raise_open_files() {
+    use smithay::reexports::rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
+    let limit = getrlimit(Resource::Nofile);
+    let raised = Rlimit {
+        current: limit.maximum,
+        maximum: limit.maximum,
+    };
+    if let Err(error) = setrlimit(Resource::Nofile, raised) {
+        tracing::warn!(%error, ?limit, "the limit on open files stays");
+    }
+}
+
 /// Runs the compositor as its arguments say, until SIGTERM, SIGINT or a fatal error.
 pub fn run() -> Result<(), Error> {
     let options = options(std::env::args_os().skip(1))?;
@@ -277,6 +292,7 @@ pub fn run() -> Result<(), Error> {
         }
         _ => None,
     };
+    raise_open_files();
     let plan = plan(&options);
     let mut event_loop: EventLoop<State> = EventLoop::try_new()?;
     // First, before any thread: see `shutdown::watch`.
@@ -409,6 +425,14 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Options, String> {
         options(args.iter().map(OsString::from)).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn the_soft_limit_on_open_files_is_the_hard_one() {
+        use smithay::reexports::rustix::process::{getrlimit, Resource};
+        super::raise_open_files();
+        let limit = getrlimit(Resource::Nofile);
+        assert_eq!(limit.current, limit.maximum);
     }
 
     #[test]

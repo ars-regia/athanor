@@ -14774,6 +14774,10 @@ mod null_arguments;
 #[cfg(test)]
 mod flood;
 
+// Files a client sends that no request takes (vendor/wayland-backend/PATCHES.md).
+#[cfg(test)]
+mod received_files;
+
 // Damage and regions past what the compositor can work with.
 #[cfg(test)]
 mod client_bounds;

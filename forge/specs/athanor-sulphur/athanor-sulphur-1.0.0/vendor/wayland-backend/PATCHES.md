@@ -124,7 +124,7 @@ as published should a rustflags `-D unsafe_code` ever reach a path dependency ag
 
 ### Upstream
 
-Changes 1, 2 and 4 are not proposed to wayland-rs; whether and when is the maintainer's decision.
+Changes 1, 2, 4 and 5 are not proposed to wayland-rs; whether and when is the maintainer's decision.
 
 ## 4. One read per client per pass, one pass per dispatch
 
@@ -269,10 +269,56 @@ Sulphur's tests `fixture::flood::a_flooding_client_does_not_starve_the_others`, 
 without the change, and `fixture::flood::a_burst_longer_than_one_read_is_served_to_its_end`,
 which would fail if a pass left whole requests in the buffer.
 
+## 5. At most 1024 received files wait for the message that takes them
+
+### Why
+
+The files sent with a client's bytes wait in a queue until a request whose signature names a
+file takes one. Nothing bounded that queue, so files that no request takes stayed open in the
+compositor for as long as their client was connected. libwayland ends a connection with more
+than 1024 of them waiting (`connection.c`, `MAX_FDS_IN`).
+
+### The change
+
+`src/rs/socket.rs`, `BufferedSocket::fill_incoming_buffers`: a read that leaves more than 1024
+files waiting is the error `EOVERFLOW`, which ends the connection as any failed read does. The
+bound holds on both sides of the pure-Rust backend, as in libwayland.
+
+```diff
+--- a/src/rs/socket.rs
++++ b/src/rs/socket.rs
+@@ -22,6 +22,8 @@
+ pub const MAX_FDS_OUT: usize = 28;
+ /// Maximum number of bytes that can be sent in a single socket message
+ pub const MAX_BYTES_OUT: usize = 4096;
++/// Maximum number of received FD that wait for the message that takes them, as in libwayland
++const MAX_FDS_IN: usize = 1024;
+ 
+ /*
+  * Socket
+@@ -270,6 +272,10 @@
+         }
+         // advance the storage
+         self.in_data.advance(in_bytes);
++        if self.in_fds.len() > MAX_FDS_IN {
++            // the other end sends FDs that no message takes
++            return Err(rustix::io::Errno::OVERFLOW.into());
++        }
+         Ok(())
+     }
+ 
+```
+
+Sulphur's test `fixture::received_files::files_no_request_takes_end_only_their_client` fails
+without the change; `fixture::received_files::files_ahead_of_their_requests_are_served_up_to_the_bound`
+holds the bound from the other side. One client's waiting files fit in the compositor's limit of
+open files because Sulphur raises its soft limit to the hard one at start (`raise_open_files` in
+its `lib.rs`).
+
 ## When it goes
 
 With the first release of `wayland-backend` whose parser rejects these nulls, whose server
 tells a client its request was malformed and returns to its event loop after one read of each
-client: remove this
+client, and which bounds the received files that wait: remove this
 directory, its `[patch.crates-io]` entry and `exclude` entry in the root `Cargo.toml` and its
 line in `VENDORED_CRATES` of `scripts/verify.py`, and update the lockfile with cargo.
