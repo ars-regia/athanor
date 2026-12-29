@@ -1021,19 +1021,23 @@ mod tests {
             let bluez = rig.bluez.as_ref().expect("BlueZ").object_server();
             let path = "/org/bluez/hci0/dev_00";
             bluez.at(path, device).await.expect("a device");
-            // Twice, and each time the program alone starts again too.
+            // Twice, and then the program alone starts again without the device.
             for _ in 0..2 {
                 rig.stop().await;
                 rig.computer_restarts();
-                for _ in 0..2 {
-                    rig.start();
-                    rig.state(|state| state.airplane).await;
-                    rig.idle().await;
-                    assert_eq!(rig.powered(), [stays, false], "{case}");
-                    rig.stop().await;
-                }
                 rig.start();
+                rig.state(|state| state.airplane).await;
+                rig.idle().await;
+                assert_eq!(rig.powered(), [stays, false], "{case}");
             }
+            rig.stop().await;
+            let bluez = rig.bluez.as_ref().expect("BlueZ").object_server();
+            let gone = bluez.remove::<FakeDevice, _>(path).await;
+            assert!(gone.expect("the device goes"));
+            rig.start();
+            rig.state(|state| state.airplane).await;
+            rig.idle().await;
+            assert_eq!(rig.powered(), [stays, false], "{case}, then gone");
             assert_eq!(rig.switch(false).await, Ok(()), "{case}");
             assert_eq!(rig.powered(), [true; 2], "{case}");
             assert_eq!(rig.listed(), None, "{case}");
