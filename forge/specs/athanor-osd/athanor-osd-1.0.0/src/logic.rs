@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use athanor_services::airplane;
 use athanor_services::audio::{self, AudioCommand, AudioState, Device};
 use athanor_services::battery::{Backlight, BatteryCommand, BatteryState};
 use athanor_services::media::{MediaCommand, MediaState};
@@ -547,7 +548,10 @@ impl Core {
         self.airplane = Some((!seen, now));
         self.network_refused = network.refused;
         let notice = airplane_notice(network);
-        vec![Effect::Airplane(!seen), self.notify(notice, now)]
+        let shown = self.notify(notice, now);
+        // The outcome is announced as it comes; this state only when none has come by then.
+        self.announce_at = Some(now + PENDING_FOR);
+        vec![Effect::Airplane(!seen), shown]
     }
 
     /// A media key on the current player, shown with the action and the player's name (OD5).
@@ -592,21 +596,26 @@ impl Core {
         vec![Effect::Media(command), self.notify(notice, now)]
     }
 
-    /// A new state of the network model. A change of the hardware switch shows (OD5); a
-    /// change made elsewhere does not, but the airplane state on screen follows the model.
+    /// A new state of the network model. A change of the hardware switch shows (OD5), and so
+    /// does the outcome of the airplane key, which a slow radio can bring after the overlay has
+    /// left; a change made elsewhere does not, but the airplane state on screen follows the
+    /// model.
     pub fn observe_network(&mut self, network: Option<&NetworkState>, now: Instant) -> Vec<Effect> {
         let before = std::mem::replace(&mut self.network, network.cloned());
         let Some(network) = network else {
             self.airplane = None;
             return Vec::new();
         };
+        let mut answered = false;
         if network.refused != self.network_refused
             || self
                 .airplane
                 .is_some_and(|(target, _)| target == network.airplane)
         {
             self.network_refused = network.refused;
-            self.airplane = None;
+            // Past its request's time the change is not the key's.
+            let asked = self.airplane.take();
+            answered = asked.is_some_and(|(_, at)| now.duration_since(at) < airplane::LATEST);
         }
         let switched = before
             .as_ref()
@@ -619,7 +628,7 @@ impl Core {
             }))
         );
         let notice = airplane_notice(network);
-        if switched {
+        if switched || answered {
             vec![self.notify(notice, now)]
         } else if on_screen {
             self.shown = Some(Showing::Notice(notice.clone()));
@@ -1847,6 +1856,54 @@ mod tests {
             airplanes(&core.key(Key::ToggleAirplane, &audio, later)),
             [false]
         );
+    }
+
+    /// Leaving airplane mode waits for BlueZ before NetworkManager: what the key announces is
+    /// the outcome, however late, and not the state it was pressed in.
+    #[test]
+    fn the_airplane_key_announces_the_outcome() {
+        let audio = state(40.0, false);
+        let start = Instant::now();
+        let ms = |ms| start + Duration::from_millis(ms);
+        let refused = NetworkState {
+            refused: 1,
+            ..network(true, false)
+        };
+        let off = network(false, false);
+        // When the model answers, with what, and what is announced by then and after it.
+        for (at, answer, before, after) in [
+            (600, &off, None, Some("Airplane mode off")),
+            (600, &refused, None, Some("Airplane mode on")),
+            // The overlay has left, and is back for the outcome.
+            (
+                5000,
+                &off,
+                Some("Airplane mode on"),
+                Some("Airplane mode off"),
+            ),
+            // The key's request is over: this is the bar's switch.
+            (20_000, &off, Some("Airplane mode on"), None),
+        ] {
+            let mut core = Core::default();
+            core.observe_network(Some(&network(true, false)), start);
+            core.key(Key::ToggleAirplane, &audio, start);
+            let announced = |core: &mut Core, until: Instant| {
+                let mut said = Vec::new();
+                while let Some(at) = core.deadline().filter(|at| *at < until) {
+                    said.extend(core.tick(&audio, at).into_iter().filter_map(|e| match e {
+                        Effect::View(View::Announce(text)) => Some(text),
+                        _ => None,
+                    }));
+                }
+                said
+            };
+            let said = announced(&mut core, ms(at));
+            assert_eq!(said, Vec::from_iter(before), "before {at} ms");
+            let shows = core.observe_network(Some(answer), ms(at));
+            assert_eq!(notice(&shows).map(|n| n.2).as_deref(), after, "at {at} ms");
+            let said = announced(&mut core, ms(at + 5000));
+            assert_eq!(said, Vec::from_iter(after), "after {at} ms");
+        }
     }
 
     #[test]
