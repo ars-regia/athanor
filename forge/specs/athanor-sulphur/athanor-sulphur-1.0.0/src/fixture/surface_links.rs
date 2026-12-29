@@ -1,5 +1,5 @@
-//! How a client ties a surface to another: a popup placed by its positioner's numbers.
-//! Whatever the numbers, the compositor answers.
+//! How a client ties a surface to another: a popup placed by its positioner's numbers, and a
+//! popup's parent. Whatever the numbers and the links, the compositor answers.
 
 use super::devices::protocol_error;
 use super::*;
@@ -247,6 +247,96 @@ fn popups_far_from_their_parents_are_placed() {
         }
         run.stop();
     });
+}
+
+/// The error a popup's refused parent ends its client with; the compositor serves the others.
+fn refuses_the_parent(tie: impl FnOnce(&mut Running, &mut Local, &Maker) + Send + 'static) {
+    answered(|| {
+        let mut run = Running::start(None);
+        let mut local = Local::connect(&mut run, None);
+        let maker = Maker::new(&local);
+        tie(&mut run, &mut local, &maker);
+        let error = protocol_error(&mut run, &mut local);
+        assert_eq!(error.object_interface, "xdg_wm_base");
+        assert_eq!(
+            error.code,
+            xdg_wm_base::Error::InvalidPopupParent as u32,
+            "{error:?}"
+        );
+        Local::connect(&mut run, None).roundtrip(&mut run);
+        run.stop();
+    });
+}
+
+/// A popup is not its own parent.
+#[test]
+fn a_popup_is_not_its_own_parent() {
+    refuses_the_parent(|_, _, maker| {
+        let tied = maker.bare();
+        maker.popup(&tied, Some(&tied.xdg));
+    });
+}
+
+/// A popup's parent is not one of the popups opened on it.
+#[test]
+fn a_popup_is_not_a_child_of_its_own_popup() {
+    refuses_the_parent(|run, local, maker| {
+        let window = local.another(run, "parent");
+        let [menu, submenu] = [maker.bare(), maker.bare()];
+        maker.popup(&menu, Some(&window.xdg));
+        maker.popup(&submenu, Some(&menu.xdg));
+        maker.popup(&menu, Some(&submenu.xdg));
+    });
+}
+
+/// The same for a surface whose popup is gone and that is made a popup again.
+#[test]
+fn a_reused_surface_is_not_a_child_of_its_own_popup() {
+    refuses_the_parent(|run, local, maker| {
+        let window = local.another(run, "parent");
+        let [menu, submenu] = [maker.bare(), maker.bare()];
+        let popup = maker.popup(&menu, Some(&window.xdg));
+        maker.popup(&submenu, Some(&menu.xdg));
+        popup.destroy();
+        maker.popup(&menu, Some(&submenu.xdg));
+    });
+}
+
+/// A popup's parent is a window or a popup, not a surface that is nothing yet.
+#[test]
+fn a_popups_parent_has_a_role() {
+    refuses_the_parent(|_, _, maker| {
+        let [parent, tied] = [maker.bare(), maker.bare()];
+        maker.popup(&tied, Some(&parent.xdg));
+    });
+}
+
+/// A menu of a window, its submenu, and a menu again on the surface of one that closed.
+#[test]
+fn a_menu_its_submenu_and_a_reused_surface_are_shown() {
+    let mut run = Running::start(None);
+    let mut local = Local::connect(&mut run, None);
+    let window = local.another(&mut run, "parent");
+    let root = local.server_window(&run, &window.surface);
+    let root = root.toplevel().expect("a toplevel").wl_surface().clone();
+    let maker = Maker::new(&local);
+    let [menu, submenu] = [maker.bare(), maker.bare()];
+    let popup = maker.popup(&menu, Some(&window.xdg));
+    show(&mut local, &mut run, &menu);
+    let nested = maker.popup(&submenu, Some(&menu.xdg));
+    show(&mut local, &mut run, &submenu);
+    assert_eq!(popups_on(&root), 2);
+    nested.destroy();
+    popup.destroy();
+    menu.surface.attach(None, 0, 0);
+    menu.surface.commit();
+    local.roundtrip(&mut run);
+    assert_eq!(popups_on(&root), 0);
+    local.client.configures.clear();
+    maker.popup(&menu, Some(&window.xdg));
+    show(&mut local, &mut run, &menu);
+    assert_eq!(popups_on(&root), 1);
+    run.stop();
 }
 
 /// A popup with no parent of its own that a layer surface takes, and its submenu, are shown,

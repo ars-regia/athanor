@@ -21,7 +21,10 @@ use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::output::Output;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventSource, Interest, RegistrationToken};
-use smithay::reexports::wayland_protocols::xdg::shell::server::{xdg_positioner, xdg_toplevel};
+use smithay::reexports::wayland_protocols::xdg::shell::server::{
+    xdg_positioner, xdg_toplevel,
+    xdg_wm_base::{self, XdgWmBase},
+};
 use smithay::reexports::wayland_server::backend::protocol::ProtocolError;
 use smithay::reexports::wayland_server::backend::{ClientId, ObjectId};
 use smithay::reexports::wayland_server::protocol::{
@@ -31,9 +34,10 @@ use smithay::reexports::wayland_server::{Client, DisplayHandle, Resource};
 use smithay::utils::{IsAlive, Logical, Point, Rectangle, Serial, Size, SERIAL_COUNTER};
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
-    add_blocker, add_destruction_hook, add_pre_commit_hook, get_parent, is_sync_subsurface,
-    with_states, Barrier, Blocker, BlockerState, BufferAssignment, CompositorClientState,
-    CompositorHandler, CompositorState, Damage, RectangleKind, RegionAttributes, SurfaceAttributes,
+    add_blocker, add_destruction_hook, add_pre_commit_hook, get_parent, get_role,
+    is_sync_subsurface, with_states, Barrier, Blocker, BlockerState, BufferAssignment,
+    CompositorClientState, CompositorHandler, CompositorState, Damage, RectangleKind,
+    RegionAttributes, SurfaceAttributes,
 };
 use smithay::wayland::dmabuf::{
     get_dmabuf, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
@@ -51,10 +55,12 @@ use smithay::wayland::selection::data_device::{
 };
 use smithay::wayland::selection::primary_selection::set_primary_focus;
 use smithay::wayland::selection::SelectionHandler;
+use smithay::wayland::shell::wlr_layer::LAYER_SURFACE_ROLE;
 use smithay::wayland::shell::xdg::dialog::{ToplevelDialogHint, XdgDialogHandler};
 use smithay::wayland::shell::xdg::{
-    Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XdgShellHandler,
-    XdgShellState, XdgToplevelSurfaceData,
+    Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface,
+    XdgPopupSurfaceData, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData, XDG_POPUP_ROLE,
+    XDG_TOPLEVEL_ROLE,
 };
 use smithay::wayland::shm::{ShmHandler, ShmState};
 use smithay::wayland::xdg_activation::{
@@ -1460,6 +1466,10 @@ impl XdgShellHandler for State {
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
+        if !has_a_popup_parent(&surface) {
+            self.refuse_popup_parent(&surface);
+            return;
+        }
         self.unconstrain_popup(&surface);
         if let Err(error) = self.popups.track_popup(PopupKind::Xdg(surface)) {
             tracing::warn!(%error, "a popup could not be tracked");
@@ -1937,7 +1947,66 @@ fn names(toplevel: &ToplevelSurface) -> (String, String) {
     })
 }
 
+/// The parent a popup's surface has in its role's data, or `None` for any other surface.
+fn popup_parent(surface: &WlSurface) -> Option<WlSurface> {
+    with_states(surface, |states| {
+        let data = states.data_map.get::<XdgPopupSurfaceData>()?;
+        let role = data.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        role.parent.clone()
+    })
+}
+
+/// Whether the parent of `popup`, if it has one yet (a layer surface takes a popup after it is
+/// made), is a window or another popup, and not one opened on `popup` itself, at any depth: the
+/// surface of a popup that closed can be made a popup again while its own popups remain. Smithay
+/// follows the parents up to a surface that is no popup, so they never make a loop.
+fn has_a_popup_parent(popup: &PopupSurface) -> bool {
+    let mut parent = popup_parent(popup.wl_surface());
+    while let Some(surface) = parent {
+        match get_role(&surface) {
+            Some(XDG_POPUP_ROLE) if surface != *popup.wl_surface() => {
+                parent = popup_parent(&surface);
+            }
+            role => return matches!(role, Some(XDG_TOPLEVEL_ROLE | LAYER_SURFACE_ROLE)),
+        }
+    }
+    true
+}
+
 impl State {
+    /// Ends the client of `popup`, made with a parent it cannot have, with xdg-shell's error for
+    /// it, and leaves the popup without a parent.
+    fn refuse_popup_parent(&self, popup: &PopupSurface) {
+        with_states(popup.wl_surface(), |states| {
+            if let Some(data) = states.data_map.get::<XdgPopupSurfaceData>() {
+                let mut role = data.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                role.parent = None;
+            }
+        });
+        // The error is the shell's, which Smithay does not give here. A client that destroys its
+        // shell before its popups is already ended.
+        let mut shell = None;
+        if let Some(client) = popup.wl_surface().client() {
+            let objects = self.display_handle.backend_handle();
+            let found = objects.with_all_objects_for(client.id(), |id| {
+                if id.interface().name == XdgWmBase::interface().name {
+                    shell = Some(id);
+                }
+            });
+            if let Err(error) = found {
+                tracing::debug!(%error, "the client of a refused popup is gone");
+            }
+        }
+        let shell = shell.and_then(|id| XdgWmBase::from_id(&self.display_handle, id).ok());
+        match shell {
+            Some(shell) => shell.post_error(
+                xdg_wm_base::Error::InvalidPopupParent,
+                "a popup's parent is a window or a popup, and not one opened on it",
+            ),
+            None => tracing::warn!("a popup's parent is refused, and its client has no shell"),
+        }
+    }
+
     /// Sends the foreign toplevel list `toplevel`'s new title and app id.
     fn rename(&mut self, toplevel: &ToplevelSurface) {
         let Some(window) = self.window_or_minimised(toplevel.wl_surface()) else {
