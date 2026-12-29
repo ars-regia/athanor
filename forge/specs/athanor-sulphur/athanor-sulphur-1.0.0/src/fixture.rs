@@ -14823,7 +14823,7 @@ mod popup_grab;
 #[cfg(test)]
 mod escaped_prompt;
 
-// Decision 31: a confined client's margins and its name plate follow its frame.
+// Decision 31: a confined client is drawn in its frame alone, where its name plate starts.
 #[cfg(test)]
 mod confined_frames;
 

@@ -29,7 +29,7 @@ pub(super) const BLACK: [u8; 4] = [0, 0, 0, 255];
 pub(super) const WHITE: [u8; 4] = [255, 255, 255, 255];
 const GREY: [u8; 4] = [0x80, 0x80, 0x80, 255];
 /// What the border's lines add around a window.
-pub(super) const BORDER: i32 = 3;
+const BORDER: i32 = 3;
 /// Where the tests put a window: on the first output, clear of its edges.
 const AT: (i32, i32) = (400, 300);
 
@@ -920,7 +920,7 @@ fn a_window_s_alpha_leaves_its_marks_opaque() {
     assert!(own.alpha() < 1.0, "the client's alpha is applied");
     let drawn: Vec<f32> = elements
         .iter()
-        .filter(|element| !matches!(element, Stacked::Surface(_)))
+        .filter(|element| !matches!(element, Stacked::CutSurface(_)))
         .map(Element::alpha)
         .collect();
     assert!(!drawn.is_empty(), "the marks are drawn");

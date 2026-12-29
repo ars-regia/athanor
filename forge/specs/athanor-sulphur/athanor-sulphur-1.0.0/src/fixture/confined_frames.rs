@@ -1,9 +1,10 @@
 //! Decision 31, "Where the border lies" (`marks.rs`): what a confined client's popup or window
-//! paints around its frame shows only where the frame does, and covers no border; and a name
-//! plate starts at the corner of the rectangle the border surrounds.
+//! paints around its frame does not show, and so covers no mark; and a name plate starts at the
+//! corner of the rectangle the border surrounds.
 
+use super::background_effect::shm_buffer;
 use super::full_screen::enter;
-use super::marks::{at, clear_the_fixture, confined, frame, paint, ACCENT, BORDER, WHITE};
+use super::marks::{at, clear_the_fixture, confined, frame, paint, ACCENT, WHITE};
 use super::reveal::{context, hold, plate_of, shows_plate, INSET};
 use super::*;
 use crate::workspace::slide::{advance, DURATION};
@@ -140,8 +141,7 @@ fn a_popup_shows_nothing_where_its_frame_does_not() {
     assert!(shows.is_empty(), "popups show at {shows:?}");
 }
 
-/// One row of a popup's frame on the output is enough for its border, and what it paints around
-/// the frame stands outside that border.
+/// One row of a popup's frame on the output is enough for its border, and nothing shows past it.
 #[test]
 fn a_popup_with_one_row_in_view_shows_its_border() {
     let mut run = Running::start(None);
@@ -151,7 +151,7 @@ fn a_popup_with_one_row_in_view_shows_its_border() {
     let shown = frame(&mut run);
     let below = (AT.0 + 20..AT.0 + SIDE - 20).map(|x| (x, 2));
     assert_eq!(not_white(&shown, OUTPUTS[0].width, below), None, "below it");
-    assert_eq!(at(&shown, AT.0 + SIDE / 2, 10), RED, "the margin past it");
+    assert!(background(&at(&shown, AT.0 + SIDE / 2, 10)), "past it");
     run.stop();
 }
 
@@ -250,50 +250,38 @@ fn no_margin_covers_another_window_s_border() {
     assert!(covered.is_empty(), "a margin covers a border: {covered:?}");
 }
 
-/// A border kept over a margin stays below the windows that stand above both.
+/// The outline of the window with the keyboard stays over the border of one below, though a third
+/// window, transparent, reaches over both from above.
 #[test]
-fn a_window_above_covers_a_border_kept_over_a_margin() {
+fn the_outline_of_a_window_between_two_others_stays_whole() {
     let mut run = Running::start(None);
     clear_the_fixture(&mut run);
     let (_below, _kept) = confined(&mut run);
-    let (mut middle, _toplevel) = confined(&mut run);
-    let (_, xdg) = middle.window.clone().expect("a window");
-    xdg.set_window_geometry(MARGIN, MARGIN, SIDE, SIDE);
-    let painted = SIDE + 2 * MARGIN;
-    paint(&mut run, &mut middle, painted, painted, [0, 0, 255, 255]);
-    put(&mut run, &middle, (AT.0 + WIDTH + GAP, AT.1));
-    let mut top = Local::connect(&mut run, None);
-    top.toplevel(&mut run);
-    paint(&mut run, &mut top, 100, 100, [0, 255, 0, 255]);
-    let corner = (AT.0 + WIDTH - 50, AT.1 - 60);
-    put(&mut run, &top, corner);
-    let shown = frame(&mut run);
-    let over = pixel(&shown, OUTPUTS[0].width, corner.0 + 5, corner.1 + 5);
-    for y in AT.1 + 5..AT.1 + 35 {
-        assert_eq!(at(&shown, AT.0 + WIDTH + 1, y), over, "on row {y}");
-    }
-    assert_eq!(at(&shown, AT.0 + WIDTH + 1, AT.1 + 70), WHITE, "below");
-    run.stop();
-}
-
-/// The outline of the window with the keyboard goes over the border of one below, though that
-/// border goes over the first's margin.
-#[test]
-fn a_border_kept_over_a_margin_stays_below_the_outline() {
-    let mut run = Running::start(None);
-    clear_the_fixture(&mut run);
-    let (_below, _kept) = confined(&mut run);
-    let (mut above, _toplevel) = confined(&mut run);
-    let (_, xdg) = above.window.clone().expect("a window");
-    xdg.set_window_geometry(MARGIN, MARGIN, SIDE, SIDE);
-    let painted = SIDE + 2 * MARGIN;
-    paint(&mut run, &mut above, painted, painted, [0, 0, 255, 255]);
+    let mut middle = Local::connect(&mut run, None);
+    middle.toplevel(&mut run);
+    paint(&mut run, &mut middle, SIDE, SIDE, [255, 0, 0, 255]);
     let corner = (AT.0 + WIDTH / 2, AT.1 - 100);
-    put(&mut run, &above, corner);
+    let (mut above, _toplevel) = confined(&mut run);
+    let (surface, xdg) = above.window.clone().expect("a window");
+    xdg.set_window_geometry(MARGIN, MARGIN, SIDE, SIDE);
+    let painted = SIDE + 2 * MARGIN;
+    let clear = vec![0; usize::try_from(painted * painted * 4).expect("a size")];
+    let format = wl_shm::Format::Argb8888;
+    let buffer = shm_buffer(&mut above, (painted, painted), format, &clear);
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    above.roundtrip(&mut run);
+    put(&mut run, &above, (corner.0 - SIDE / 2, AT.1 - GAP - SIDE));
+    put(&mut run, &middle, corner);
+    // On top again, without the keyboard.
+    let above = window_of(&run, above.id.as_ref().expect("an id"));
+    run.state.space.raise_element(&above, false);
     let shown = frame(&mut run);
-    let outline = corner.0 - BORDER - 1;
-    assert_eq!(at(&shown, outline - 10, AT.1 - 2), WHITE, "the border");
-    assert_eq!(at(&shown, outline, AT.1 - 2), ACCENT, "the outline");
+    for y in AT.1 - 3..AT.1 {
+        assert_eq!(at(&shown, corner.0 - 1, y), ACCENT, "the outline, row {y}");
+    }
+    let beside = at(&shown, corner.0 - 20, AT.1 - 2);
+    assert_eq!(beside, WHITE, "the border below");
     run.stop();
 }
 
@@ -331,64 +319,6 @@ fn no_margin_of_a_full_screen_window_covers_a_border_in_a_slide() {
     let left = half + inset - 2;
     let line = (AT.1 + 20..AT.1 + HEIGHT - 20).map(|y| (left, y));
     assert_eq!(not_white(&shown, width, line), None, "the border beside");
-    run.stop();
-}
-
-/// What one frame costs with as many confined popups as keep their margins, each margin across
-/// the others' borders, and with none: a measure to read, not a bound.
-#[test]
-#[ignore = "a measure, run by hand"]
-fn measure_a_frame_of_crossed_margins() {
-    for popups in [0, 4, 8, 16, 30] {
-        for margin in [0, MARGIN] {
-            let mut run = Running::start(None);
-            clear_the_fixture(&mut run);
-            let (mut local, _toplevel) = confined(&mut run);
-            for n in 0..popups {
-                let offset = ((n % 6) * 90 - 300, (n / 6) * 90 - 200);
-                menu(&mut run, &mut local, offset, 100, margin);
-            }
-            frame(&mut run);
-            let mut taken: Vec<_> = (0..101)
-                .map(|_| {
-                    let started = Instant::now();
-                    frame(&mut run);
-                    started.elapsed()
-                })
-                .collect();
-            taken.sort();
-            println!(
-                "{popups} popups, margin {margin}: {:?} the middle frame, {:?} the longest",
-                taken[50], taken[100]
-            );
-            run.stop();
-        }
-    }
-}
-
-/// With more windows and popups on an output than keep their margins, every confined one is drawn
-/// in its frame alone.
-#[test]
-fn many_popups_show_their_frames_alone() {
-    let mut run = Running::start(None);
-    clear_the_fixture(&mut run);
-    let (mut local, _toplevel) = confined(&mut run);
-    // The windows of the fixture and of the client, and a popup more than there is room for.
-    for _ in 0..22 {
-        menu(&mut run, &mut local, (0, 0), 20, 5);
-    }
-    let frames: Vec<_> = (0..9).map(|n| (40 + n * 130, 500)).collect();
-    for (x, y) in &frames {
-        menu(&mut run, &mut local, (x - AT.0, y - AT.1), 100, 25);
-    }
-    let shown = frame(&mut run);
-    for (x, y) in frames {
-        assert_eq!(at(&shown, x + 50, y + 50), RED, "the frame at {x}");
-        assert!(background(&at(&shown, x + 50, y - 15)), "above {x}");
-        assert!(background(&at(&shown, x - 10, y + 50)), "beside {x}");
-        let line = white_line((x, y), (100, 100));
-        assert_eq!(not_white(&shown, OUTPUTS[0].width, line), None);
-    }
     run.stop();
 }
 
@@ -483,27 +413,43 @@ fn no_margin_covers_a_border_at_a_fractional_scale() {
     run.stop();
 }
 
-/// A menu's shadow is drawn as before: around a confined popup in view, past its border, and
-/// over the whole window of a client outside a security context.
+/// A window and its menu, alone on the output: a confined client shows nothing around their
+/// frames, and one outside a security context keeps both shadows.
 #[test]
-fn a_menu_in_view_keeps_its_shadow() {
+fn only_an_unconfined_client_shows_a_shadow() {
     for sandboxed in [true, false] {
         let mut run = Running::start(None);
         clear_the_fixture(&mut run);
         let context = sandboxed.then(|| sandbox(&run));
         let mut local = Local::connect(&mut run, context);
         local.toplevel(&mut run);
+        let (_, xdg) = local.window.clone().expect("a window");
+        xdg.set_window_geometry(MARGIN, MARGIN, SIDE, SIDE);
+        let painted = SIDE + 2 * MARGIN;
+        paint(&mut run, &mut local, painted, painted, [255, 0, 0, 255]);
         put(&mut run, &local, AT);
-        menu(&mut run, &mut local, (60, 60), 100, 25);
+        menu(&mut run, &mut local, (80, 80), 100, 25);
         let shown = frame(&mut run);
-        let (x, y) = (AT.0 + 60, AT.1 + 60);
-        for (at_x, at_y, what) in [
-            (x - 20, y + 20, "over the window"),
-            (x + 50, y - 20, "above"),
-            (x + 120, y + 50, "past the window"),
-            (x + 50, y + 120, "below"),
-        ] {
-            assert_eq!(at(&shown, at_x, at_y), RED, "{what}, {sandboxed}");
+        let around = |(x, y): (i32, i32), side: i32, by: i32| {
+            let middle = side / 2;
+            [
+                (x - by, y + middle),
+                (x + side + by, y + middle),
+                (x + middle, y - by),
+                (x + middle, y + side + by),
+            ]
+            .map(|(x, y)| at(&shown, x, y))
+        };
+        let menu = (AT.0 + 80, AT.1 + 80);
+        assert_eq!(at(&shown, menu.0 + 50, menu.1 + 50), RED, "the menu");
+        assert_eq!(at(&shown, AT.0 + 20, AT.1 + 20), BLUE, "the window");
+        let past_the_window = around(AT, SIDE, 30);
+        if sandboxed {
+            assert!(past_the_window.iter().all(background), "past the window");
+            assert_eq!(around(menu, 100, 20), [BLUE; 4], "past the menu");
+        } else {
+            assert_eq!(past_the_window, [BLUE; 4], "the window's shadow");
+            assert_eq!(around(menu, 100, 20), [RED; 4], "the menu's shadow");
         }
         run.stop();
     }

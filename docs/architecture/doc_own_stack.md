@@ -1359,12 +1359,13 @@ compositor and that the own compositor did not yet offer:
       its window's border carries its own. It is cut to the output alone, since a client can place
       a popup in a layer surface's zone, past the window area, where nothing need cover it.
       *Amended on 2026-12-29 (proposed, to be approved by the maintainer with the pull request that
-      records it):* only a frame covers a border. What a confined window or popup paints past its
-      frame, within the margin left for a shadow, lies under the border of every window and popup
-      that stands below it, and shows only on an area that shows some of its frame; elsewhere the
-      surface is cut to its frame. A frame counts where it is, behind another window or a panel
-      too. When an output shows more than 32 windows and popups, each
-      confined one is drawn in its frame alone, which bounds the work a client can ask for.
+      records it):* a confined window or popup is drawn in its frame alone, the rectangle its
+      border surrounds, so that nothing it paints past its frame covers the border or the outline
+      of another. It has no shadow until the compositor draws one: what its client paints in the
+      margin left for a shadow is not shown. An unconfined window keeps the shadow it paints.
+      This replaces what this decision says above of a frame that a client paints out to that
+      margin, and the entry of its list of what is not taken that names the cut of a confined
+      window's tree to the frame.
     - **Together.** The outline stands outside the border, so a confined window with the focus
       shows the accent around the three lines and the agent's window shows the accent alone. The
       difference is one of shape, whatever the accent, and the two marks together are 3 px wider
