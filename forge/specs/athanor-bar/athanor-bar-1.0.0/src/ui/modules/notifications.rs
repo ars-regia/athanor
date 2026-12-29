@@ -158,6 +158,8 @@ struct Service {
     revision: Cell<u64>,
     popups: RefCell<Popups>,
     dnd: Cell<bool>,
+    /// What the switch pressed asks for, when the list is drawn again before the daemon answers.
+    asked: Cell<Option<bool>>,
     /// The fullscreen reports to this owner.
     report: RefCell<Report>,
     ticking: Cell<bool>,
@@ -234,6 +236,7 @@ impl Service {
                 revision: Cell::new(0),
                 popups: RefCell::new(Popups::default()),
                 dnd: Cell::new(false),
+                asked: Cell::default(),
                 report: RefCell::new(Report::default()),
                 ticking: Cell::new(false),
                 last_tick: Cell::new(None),
@@ -1341,7 +1344,8 @@ fn build_list(
     }
     let separator = ui.add(content, Kind::Separator);
     ui.set_fill(separator, true);
-    let switch = ui.switch(content, &tr("Do not disturb"), service.dnd.get());
+    let dnd = service.asked.take().unwrap_or(service.dnd.get());
+    let switch = ui.switch(content, &tr("Do not disturb"), dnd);
     let failed = if cx.top { line(&mut ui) } else { above };
     let list = List {
         acts,
@@ -1592,7 +1596,11 @@ impl Module for Notifications {
         }
         match event {
             Event::Toggled(widget) if widget == list.switch => {
-                self.service.set_dnd(ui.is_active(widget));
+                let on = ui.is_active(widget);
+                if done == Reply::Reopen {
+                    self.service.asked.set(Some(on));
+                }
+                self.service.set_dnd(on);
             }
             Event::Clicked(widget) => {
                 if let Some(act) = list.acts.act(widget) {
@@ -1626,6 +1634,7 @@ impl Module for Notifications {
         self.list = None;
         self.service.list_open.set(false);
         self.service.failed.take();
+        self.service.asked.take();
     }
 
     fn activation_token(&mut self, token: Option<String>) {
@@ -2147,6 +2156,31 @@ mod tests {
                     let event = Event::Clicked(Ui::ROOT);
                     assert_eq!(module.event(cx, &mut ui, event), Reply::Stay, "no line");
                 }
+            });
+        });
+    }
+
+    /// The list drawn again by the press itself, before the daemon answers, does not put the
+    /// switch back; a refusal does.
+    #[test]
+    fn the_switch_stays_as_pressed_in_the_list_drawn_again() {
+        live(|service, _| {
+            service.list_open.set(true);
+            module(&service, |module, cx| {
+                cx.top = false;
+                assert_eq!(service.refused("InvokeAction", None), None);
+                let mut ui = module.open(cx).expect("a list");
+                let switch = module.list.as_ref().expect("the list").switch;
+                ui.set_active(switch, true);
+                let event = Event::Toggled(switch);
+                assert_eq!(module.event(cx, &mut ui, event), Reply::Reopen);
+                let mut on = || {
+                    let ui = module.open(cx).expect("a list");
+                    ui.is_active(module.list.as_ref().expect("the list").switch)
+                };
+                assert!(on(), "as pressed");
+                assert_eq!(service.refused("SetDoNotDisturb", None), None);
+                assert!(!on(), "as the daemon has it");
             });
         });
     }

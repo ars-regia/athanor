@@ -57,6 +57,9 @@ struct AccessModule {
     failed: Option<String>,
     /// `failed` is not yet read to a screen reader: it is read once, not at every rebuild.
     unread: bool,
+    /// The compositor's state as the switches ask for it, for the menu drawn again before the
+    /// compositor says that it changed.
+    asked: Option<Accessibility>,
 }
 
 pub fn new(start: &Start) -> Option<Box<dyn Module>> {
@@ -102,6 +105,7 @@ pub fn new(start: &Start) -> Option<Box<dyn Module>> {
         open: None,
         failed: None,
         unread: false,
+        asked: None,
     }))
 }
 
@@ -272,18 +276,33 @@ impl Widgets {
             .find(|(radio, _)| ui.is_active(*radio))
             .map(|(_, filter)| (inverted, *filter))
     }
+
+    /// The compositor's state as the switches show it.
+    fn state(&self, ui: &Ui) -> Option<Accessibility> {
+        let (inverted, filter) = self.screen_filter(ui)?;
+        Some(Accessibility {
+            magnifier: self.magnifier.is_some_and(|widget| ui.is_active(widget)),
+            inverted,
+            filter,
+            ..Accessibility::default()
+        })
+    }
 }
 
 impl AccessModule {
-    /// Keeps what could not be changed, for the menu drawn again with the switches as they are.
-    fn unmet(&mut self, name: &str, unmet: &Unmet) -> Reply {
+    /// Keeps what could not be changed, for the menu drawn again with the switches as they are,
+    /// or as `asked` when the compositor took the change and only its key was not written.
+    fn unmet(&mut self, name: &str, unmet: &Unmet, asked: Option<Accessibility>) -> Reply {
         match unmet {
             Unmet::Refused(_) => self.not_changed(name),
-            Unmet::NotSaved(_) => self.say_failed(tr_with(
-                "“{name}” changed, but the setting was not saved.",
-                "name",
-                name,
-            )),
+            Unmet::NotSaved(_) => {
+                self.asked = asked;
+                self.say_failed(tr_with(
+                    "“{name}” changed, but the setting was not saved.",
+                    "name",
+                    name,
+                ))
+            }
         }
     }
 
@@ -341,10 +360,11 @@ impl Module for AccessModule {
     fn open(&mut self, cx: &mut Cx) -> Option<Ui> {
         let state = State {
             reader: self.reader_key.as_ref(),
-            compositor: self
-                .client
-                .as_ref()
-                .and_then(|client| client.accessibility()),
+            compositor: self.asked.take().or_else(|| {
+                self.client
+                    .as_ref()
+                    .and_then(|client| client.accessibility())
+            }),
             offer: self.aids.offer(),
             failed: self.failed.clone(),
         };
@@ -377,6 +397,7 @@ impl Module for AccessModule {
             }
         }
         let on = ui.is_active(widget);
+        let asked = widgets.state(ui);
         if widget == widgets.high_contrast {
             if let Err(err) = appearance::apply(|choice| choice.high_contrast = on, theme::write) {
                 tracing::error!(error = %err, "cannot switch high contrast");
@@ -401,7 +422,7 @@ impl Module for AccessModule {
             });
             if let Err(err) = sent {
                 tracing::error!(error = ?err, "cannot switch the magnifier");
-                return self.unmet(&tr("Magnifier"), &err);
+                return self.unmet(&tr("Magnifier"), &err, asked);
             }
         } else if Some(widget) == widgets.accept {
             self.aids.accept();
@@ -431,9 +452,13 @@ impl Module for AccessModule {
                     } else {
                         tr("Colour filter")
                     };
-                    return self.unmet(&control, &err);
+                    return self.unmet(&control, &err, asked);
                 }
             }
+        }
+        if done == Reply::Reopen {
+            // The compositor has not said yet that it changed.
+            self.asked = asked;
         }
         done
     }
@@ -619,6 +644,46 @@ mod tests {
         }
     }
 
+    /// A menu drawn again by the press itself, before the compositor says that it changed, shows
+    /// what the person asked for: with the bar at the bottom, where the line of the failure
+    /// before goes, and when the change is applied and not saved.
+    #[test]
+    fn the_switches_stay_as_pressed_in_the_menu_drawn_again() {
+        let mut icons = Icons::new("Adwaita", Theme::default().text);
+        let theme = Theme::default();
+        let mut cx = Cx {
+            icons: &mut icons,
+            theme: &theme,
+            secondary: theme.text,
+            rtl: false,
+            top: true,
+            scale: 1,
+            connector: None,
+        };
+        let state = State {
+            reader: None,
+            compositor: Some(Accessibility::default()),
+            offer: None,
+            failed: None,
+        };
+        for (top, keys) in [(false, None), (true, Some(unwritable_filter_keys()))] {
+            cx.top = top;
+            let (mut ui, widgets) = menu(&cx, &state);
+            let inverted = widgets.inverted.expect("the switch");
+            let mut module = access();
+            module.not_changed("Magnifier");
+            module.filter_keys = keys;
+            module.open = Some(widgets);
+            ui.set_active(inverted, true);
+            let event = Event::Toggled(inverted);
+            assert_eq!(module.event(&mut cx, &mut ui, event), Reply::Reopen);
+            let ui = module.open(&mut cx).expect("a menu");
+            let widgets = module.open.as_ref().expect("its widgets");
+            let on = widgets.inverted.map(|widget| ui.is_active(widget));
+            assert_eq!(on, Some(true), "with the bar at the top: {top}");
+        }
+    }
+
     /// A change the menu could not make is said on a line, which a screen reader reads.
     #[test]
     fn the_menu_says_the_change_it_could_not_make() {
@@ -682,6 +747,7 @@ mod tests {
             open: None,
             failed: None,
             unread: false,
+            asked: None,
         }
     }
 
@@ -753,7 +819,7 @@ mod tests {
     #[test]
     fn a_change_applied_and_not_saved_says_so() {
         let mut module = access();
-        module.unmet("Magnifier", &Unmet::NotSaved("read only".into()));
+        module.unmet("Magnifier", &Unmet::NotSaved("read only".into()), None);
         assert_eq!(
             module.failed.as_deref(),
             Some("“Magnifier” changed, but the setting was not saved.")
