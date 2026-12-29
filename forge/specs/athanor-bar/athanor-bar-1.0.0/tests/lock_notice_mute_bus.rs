@@ -24,7 +24,7 @@ fn a_lock_asked_of_a_bus_that_never_answers_is_told() {
     );
     std::env::set_var("DBUS_SESSION_BUS_ADDRESS", &address);
     let (_server, notices) = notices_on(&address);
-    // The second press, while the first waits, asks nothing more and tells nothing more.
+    // The second press, while the first waits, tells nothing more.
     let asked = glib::MainContext::default().block_on(glib::future_with_timeout(
         Duration::from_secs(10),
         async {

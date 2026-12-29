@@ -59,10 +59,15 @@ fn a_slow_bus_and_a_silent_logind_share_one_deadline() {
     );
 
     let asked = Instant::now();
-    glib::MainContext::default().block_on(logind::lock_or_tell());
+    // The second press, while the first waits, asks nothing more.
+    glib::MainContext::default().block_on(async {
+        let other = glib::spawn_future_local(logind::lock_or_tell());
+        logind::lock_or_tell().await;
+        other.await.expect("the other press ends");
+    });
     let waited = asked.elapsed();
     std::fs::remove_file(&door).expect("the slow door removed");
-    assert_eq!(locks.borrow().len(), 1, "the request came to logind");
+    assert_eq!(locks.borrow().len(), 1, "one request for the two presses");
     assert_eq!(notices.borrow().len(), 1, "the person is told");
     // Two deadlines, one after the other, would take 9 s.
     assert!(waited < Duration::from_secs(7), "told after {waited:?}");
