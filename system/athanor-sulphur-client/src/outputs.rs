@@ -10,6 +10,8 @@
 
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
 
 use wayland_client::globals::{registry_queue_init, BindError, GlobalListContents};
 use wayland_client::protocol::{wl_output, wl_registry};
@@ -24,10 +26,42 @@ use wayland_protocols_wlr::output_management::v1::client::{
     zwlr_output_mode_v1::{self, ZwlrOutputModeV1},
 };
 
+use crate::connection::shut_down;
 use crate::Error;
 
 /// The global's name.
 const MANAGER: &str = "zwlr_output_manager_v1";
+
+/// How long a call waits for the compositor, on the thread that draws its caller's window.
+const TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Runs `wait`, which blocks on the compositor's answers, for at most [`TIMEOUT`]: the socket is
+/// then shut down, which ends the wait and leaves `connection` of no use.
+fn in_time<T>(
+    connection: &Connection,
+    wait: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    let (answered, waiting) = mpsc::channel::<()>();
+    let watched = connection.clone();
+    let watch = std::thread::Builder::new()
+        .name("outputs-deadline".into())
+        .spawn(move || {
+            let late = waiting.recv_timeout(TIMEOUT) == Err(RecvTimeoutError::Timeout);
+            if late {
+                shut_down(&watched);
+            }
+            late
+        })
+        .map_err(|error| Error::Connection(error.to_string()))?;
+    let answer = wait();
+    drop(answered);
+    match watch.join() {
+        Ok(true) if answer.is_err() => Err(Error::Connection(format!(
+            "the compositor did not answer within {TIMEOUT:?}"
+        ))),
+        _ => answer,
+    }
+}
 
 /// One mode of a head.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -274,7 +308,7 @@ fn parse_head(value: &serde_json::Value) -> Option<HeadConfig> {
     })
 }
 
-/// The compositor's answer to a configuration.
+/// What came of a configuration that was sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// The compositor applied it.
@@ -284,6 +318,9 @@ pub enum Outcome {
     /// The outputs changed since the serial it was made on: nothing changed, and it is not
     /// tried again.
     Cancelled,
+    /// It was sent, and the connection ended or two seconds passed before an answer: the
+    /// compositor may still apply it, and only a new connection tells.
+    Unanswered,
 }
 
 /// A head as the events build it.
@@ -356,7 +393,8 @@ pub struct Outputs {
 
 impl Outputs {
     /// Connects to the compositor `WAYLAND_DISPLAY` names and reads the heads. A compositor
-    /// that does not grant the global is [`Error::Unavailable`].
+    /// that does not grant the global is [`Error::Unavailable`]; one that does not answer in two
+    /// seconds, [`Error::Connection`].
     pub fn connect() -> Result<Self, Error> {
         let connection =
             Connection::connect_to_env().map_err(|error| Error::Connection(error.to_string()))?;
@@ -371,6 +409,10 @@ impl Outputs {
     }
 
     fn on(connection: Connection) -> Result<Self, Error> {
+        in_time(&connection.clone(), || Self::read(connection))
+    }
+
+    fn read(connection: Connection) -> Result<Self, Error> {
         let failed = |error: &dyn std::fmt::Display| Error::Connection(error.to_string());
         let (globals, mut queue) =
             registry_queue_init::<State>(&connection).map_err(|e| failed(&e))?;
@@ -443,10 +485,10 @@ impl Outputs {
         true
     }
 
-    /// Sends `configuration` and waits for the compositor's answer. One that does not name
-    /// every current head, and only those, is refused before anything is sent.
+    /// Sends `configuration` and waits for the compositor's answer. An error is one met before
+    /// anything is sent, as for a configuration that does not name every current head, and only
+    /// those; after that no answer is [`Outcome::Unanswered`], and the connection is over.
     pub fn apply(&mut self, configuration: &Configuration) -> Result<Outcome, Error> {
-        let failed = |error: &dyn std::fmt::Display| Error::Connection(error.to_string());
         let named = |name: &str| {
             configuration
                 .heads
@@ -497,16 +539,20 @@ impl Outputs {
                 });
             }
         }
-        sent.apply();
         self.state.outcome = None;
-        while self.state.outcome.is_none() && !self.state.finished {
-            self.queue
-                .blocking_dispatch(&mut self.state)
-                .map_err(|e| failed(&e))?;
-        }
+        in_time(&self.connection, || {
+            sent.apply();
+            while self.state.outcome.is_none() && !self.state.finished {
+                if let Err(error) = self.queue.blocking_dispatch(&mut self.state) {
+                    tracing::warn!(%error, "a display configuration was sent and not answered");
+                    break;
+                }
+            }
+            Ok(())
+        })?;
         sent.destroy();
         self.refresh();
-        self.state.outcome.take().ok_or(Error::Closed)
+        Ok(self.state.outcome.take().unwrap_or(Outcome::Unanswered))
     }
 }
 
