@@ -322,7 +322,7 @@ pub fn moved(ids: &[String], dragged: &str, target: &str) -> Vec<String> {
     else {
         return ids.to_vec();
     };
-    let at = if from < to { at + 1 } else { at };
+    let at = if from < to { at.saturating_add(1) } else { at };
     out.splice(at..at, moving);
     out
 }
