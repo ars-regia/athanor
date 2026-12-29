@@ -8,14 +8,17 @@
 //! queue of [`JOBS`], with `try_send`, and the thread asks on connections of its own, each
 //! question within `eis::ASK` and the whole check within [`CHECK`], then sends the verdict back
 //! through a calloop channel, where the loop inserts the client. A check cut short by a question
-//! left unanswered is asked once more; a refusal for any other reason, a second timeout, the
-//! ceiling, a full queue or a thread that is gone grant the client its transient lines alone.
+//! left unanswered is asked once more. A second timeout, the ceiling or a full queue leaves the
+//! client unanswered, and closes its connection: served now, it would go without its lines for as
+//! long as it lives; closed, it ends with an error and systemd starts it again. A refusal for any
+//! other reason, or a thread that is gone, grants the client its transient lines alone.
 
 use crate::eis::ASK;
 use crate::identity::Peer;
 use crate::Error;
 use athanor_unit::bus_caller::{self, Credentials, Manager, OnBus, Questions, Service, Unit};
 use smithay::reexports::calloop::{channel, LoopHandle};
+use smithay::reexports::rustix::event::{poll, PollFd, PollFlags, Timespec};
 use std::future::Future;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
@@ -49,17 +52,35 @@ pub struct Job {
     pub peer: Peer,
 }
 
+/// Why a client is not admitted.
+#[derive(Debug, PartialEq)]
+pub enum Refused {
+    /// A question had no answer in time, or was never asked: asked again, the check may admit.
+    Unanswered(String),
+    Final(String),
+}
+
 /// A checked job: `Ok` admits it, `Err` says why not.
 pub struct Verdict {
     pub job: Job,
-    pub admitted: Result<(), String>,
+    pub admitted: Result<(), Refused>,
+}
+
+/// Whether the client of `stream` has closed its end. A `poll` that fails, which one that does
+/// not wait has no reason to, leaves it to the check.
+fn gone(stream: &UnixStream) -> bool {
+    let mut end = [PollFd::new(stream, PollFlags::empty())];
+    let polled = poll(&mut end, Some(&Timespec::default()));
+    polled.is_ok() && end.iter().any(|end| end.revents().contains(PollFlags::HUP))
 }
 
 /// Starts the `origin` thread, which runs `check` on each job, and returns its queue; `done`
-/// receives each verdict on the loop.
+/// receives each verdict on the loop. A client that has gone while it waited is dropped
+/// unchecked: under a bus that does not answer, the programs systemd starts again and again
+/// would otherwise fill the queue with connections nobody holds.
 pub fn start<D: 'static>(
     handle: &LoopHandle<'static, D>,
-    mut check: impl FnMut(&Job) -> Result<(), String> + Send + 'static,
+    mut check: impl FnMut(&Job) -> Result<(), Refused> + Send + 'static,
     mut done: impl FnMut(&mut D, Verdict) + 'static,
 ) -> Result<SyncSender<Job>, Error> {
     let (verdicts, received) = channel::channel();
@@ -75,6 +96,10 @@ pub fn start<D: 'static>(
         .name("origin".into())
         .spawn(move || {
             for job in queued {
+                if gone(&job.stream) {
+                    tracing::debug!(pid = job.peer.pid, "a client left before its origin check");
+                    continue;
+                }
                 let admitted = check(&job);
                 if verdicts.send(Verdict { job, admitted }).is_err() {
                     // The loop has ended, and the compositor with it.
@@ -89,39 +114,32 @@ pub fn start<D: 'static>(
 /// connections made for this one check.
 // ponytail: two connections per check, for the few clients that name a line; keep them across
 // checks if a session ever starts many.
-pub fn ask(job: &Job) -> Result<(), String> {
+pub fn ask(job: &Job) -> Result<(), Refused> {
     ask_on(|| (Builder::session(), bus_caller::system_bus()), job)
 }
 
 /// `ask` on the session and system buses that each call of `buses` reaches, each attempt on
 /// new connections (`retried`).
-fn ask_on<'b>(
+pub(crate) fn ask_on<'b>(
     mut buses: impl FnMut() -> (Builder<'b>, Builder<'b>),
     job: &Job,
-) -> Result<(), String> {
+) -> Result<(), Refused> {
     zbus::block_on(retried(job, || {
         let (session, system) = buses();
         attempt(session, system, job)
     }))
 }
 
-/// Why an attempt refused the client: only one left without an answer is asked again.
-#[derive(Debug)]
-enum Refused {
-    Unanswered(String),
-    Final(String),
-}
-
 /// `attempt`, made once more when a question of its first run had no answer within `ASK`;
-/// every other refusal is final. Both runs end within [`CHECK`], or the client is refused: a
-/// bus or a systemd that does not answer refuses it in a few seconds, and the thread takes the
-/// next job.
-async fn retried<Fut>(job: &Job, mut attempt: impl FnMut() -> Fut) -> Result<(), String>
+/// every other refusal is final. Both runs end within [`CHECK`], or the client is left
+/// unanswered: a bus or a systemd that does not answer ends the check in a few seconds, and the
+/// thread takes the next job.
+async fn retried<Fut>(job: &Job, mut attempt: impl FnMut() -> Fut) -> Result<(), Refused>
 where
     Fut: Future<Output = Result<(), Refused>>,
 {
     let check = async {
-        let second = match attempt().await {
+        match attempt().await {
             Err(Refused::Unanswered(why)) => {
                 tracing::info!(
                     pid = job.peer.pid,
@@ -131,17 +149,14 @@ where
                 attempt().await
             }
             first => first,
-        };
-        second.map_err(|refused| match refused {
-            Refused::Unanswered(why) | Refused::Final(why) => why,
-        })
+        }
     };
     tokio::time::timeout(CHECK, check)
         .await
         .unwrap_or_else(|_| {
-            Err(format!(
+            Err(Refused::Unanswered(format!(
                 "the buses did not answer the whole check within {CHECK:?}"
-            ))
+            )))
         })
 }
 
@@ -371,7 +386,7 @@ mod tests {
                 if job.peer.grants.by_origin.contains(&Privilege::TopLayers) {
                     Ok(())
                 } else {
-                    Err("refused".into())
+                    Err(Refused::Final("refused".into()))
                 }
             },
             |verdicts: &mut Vec<Verdict>, verdict| verdicts.push(verdict),
@@ -389,7 +404,7 @@ mod tests {
             verdicts[0].job.peer.grants.by_origin,
             [Privilege::TopLayers]
         );
-        assert_eq!(verdicts[1].admitted, Err("refused".into()));
+        assert_eq!(verdicts[1].admitted, Err(Refused::Final("refused".into())));
     }
 
     /// While a check hangs, the queue takes `JOBS` clients and gives the next one back at once:
@@ -432,6 +447,30 @@ mod tests {
         let mut verdicts = Vec::new();
         wait(&mut event_loop, &mut verdicts, queued);
         assert_eq!(verdicts.len(), queued);
+    }
+
+    /// A client that has gone while it waited is not checked: under a bus that does not answer,
+    /// the clients systemd stopped and started again would otherwise fill the queue.
+    #[test]
+    fn a_client_that_has_gone_is_not_checked() {
+        let mut event_loop = EventLoop::try_new().expect("loop");
+        let jobs = start(
+            &event_loop.handle(),
+            |_: &Job| Ok(()),
+            |verdicts: &mut Vec<Verdict>, verdict| verdicts.push(verdict),
+        )
+        .expect("origin thread");
+        let (gone, mut client) = job(vec![Privilege::TopLayers]);
+        // What it sent before it went does not keep it.
+        std::io::Write::write_all(&mut client, b"request").expect("sent");
+        drop(client);
+        let (living, _client) = job(vec![Privilege::ToplevelList]);
+        jobs.try_send(gone).expect("queued");
+        jobs.try_send(living).expect("queued");
+        let mut verdicts = Vec::new();
+        wait(&mut event_loop, &mut verdicts, 1);
+        let first = verdicts.first().expect("a verdict");
+        assert_eq!(first.job.peer.grants.by_origin, [Privilege::ToplevelList]);
     }
 
     /// A user's systemd that answers for the test's own process as the main process of
@@ -620,7 +659,7 @@ mod tests {
     }
 
     /// The check of `job` on `questions`, as `ask_on` makes it on the buses.
-    fn checked(job: &Job, questions: &Slow) -> Result<(), String> {
+    fn checked(job: &Job, questions: &Slow) -> Result<(), Refused> {
         zbus::block_on(retried(job, || admit_within(questions, job)))
     }
 
@@ -676,9 +715,8 @@ mod tests {
                     };
                     let refused = checked(&job, &never);
                     assert!(
-                        refused
-                            .as_ref()
-                            .is_err_and(|why| why.contains("did not answer a question")),
+                        matches!(&refused, Err(Refused::Unanswered(why))
+                            if why.contains("did not answer a question")),
                         "{hang}: {refused:?}"
                     );
                     assert_eq!(never.asked.load(Ordering::Relaxed), 2, "{hang}");
@@ -775,10 +813,7 @@ mod tests {
         );
         for verdict in &verdicts {
             assert!(
-                verdict
-                    .admitted
-                    .as_ref()
-                    .is_err_and(|why| why.contains("did not answer")),
+                matches!(verdict.admitted, Err(Refused::Unanswered(_))),
                 "{:?}",
                 verdict.admitted
             );
@@ -803,9 +838,7 @@ mod tests {
             &job,
         );
         assert!(
-            refused.as_ref().is_err_and(
-                |why| why.contains("the session bus") && !why.contains("did not answer")
-            ),
+            matches!(&refused, Err(Refused::Final(why)) if why.contains("the session bus")),
             "{refused:?}"
         );
         assert_eq!(attempts, 1);

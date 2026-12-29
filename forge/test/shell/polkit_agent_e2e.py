@@ -37,8 +37,8 @@ with NOTIFY_SOCKET at a datagram socket of this script's. It must show, in order
 
 Then, READY=1 only from an agent that can show a prompt:
 
-- the agent's origin check is left unanswered by the fake user manager, so the compositor refuses
-  it the overlay layer: it ends with an error within the unit's TimeoutStartSec=, never registered
+- the agent's origin check is left unanswered by the fake user manager, so the compositor closes
+  its connection: it ends with an error within the unit's TimeoutStartSec=, never registered
   and never ready; started again with the check answered, it is ready and shows a dialog;
 - killed while the session is locked and started again, it is ready while locked, and a request
   made then is shown after the unlock. The compositor itself is locked, through

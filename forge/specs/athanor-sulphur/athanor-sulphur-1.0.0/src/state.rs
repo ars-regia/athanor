@@ -12,6 +12,7 @@ use crate::keyboard_group::protocol::athanor_keyboard_group_v1::AthanorKeyboardG
 use crate::lock::Lock;
 use crate::look::{FilterElement, Filters};
 use crate::marks::{Marks, Stacked};
+use crate::origin::Refused;
 use crate::output_management::OutputManagement;
 use crate::output_power::OutputPower;
 use crate::toplevel_state::protocol::athanor_toplevel_state_v1::AthanorToplevelStateV1;
@@ -673,7 +674,8 @@ impl State {
 
     /// A client of the compositor's own socket: inserted at once when none of its lines needs
     /// the origin check, otherwise handed to the check, which never makes the loop wait
-    /// (`origin.rs`). A queue that is full or gone inserts it with its transient lines alone.
+    /// (`origin.rs`). A full queue closes its connection; one that is gone inserts it with its
+    /// transient lines alone.
     pub fn connect(&mut self, stream: UnixStream) {
         if self.greeter.is_some() {
             self.greeter_connect(stream);
@@ -690,28 +692,46 @@ impl State {
             return;
         }
         let job = crate::origin::Job { stream, peer };
-        let (job, why) = match &self.origin {
+        let (job, refused) = match &self.origin {
             Some(queue) => match queue.try_send(job) {
                 Ok(()) => return,
-                Err(TrySendError::Full(job)) => (job, "the origin check's queue is full"),
-                Err(TrySendError::Disconnected(job)) => (job, "the origin check has stopped"),
+                Err(TrySendError::Full(job)) => (
+                    job,
+                    Refused::Unanswered("the origin check's queue is full".into()),
+                ),
+                Err(TrySendError::Disconnected(job)) => {
+                    (job, Refused::Final("the origin check has stopped".into()))
+                }
             },
-            None => (job, "the origin check is not running"),
+            None => (
+                job,
+                Refused::Final("the origin check is not running".into()),
+            ),
         };
         self.checked(crate::origin::Verdict {
             job,
-            admitted: Err(why.into()),
+            admitted: Err(refused),
         });
     }
 
     /// Inserts a client the origin check answered for: granted every line it names when it was
-    /// admitted, its transient lines alone when it was not.
+    /// admitted, its transient lines alone when it was refused. One left unanswered has its
+    /// connection closed: its grants are fixed for as long as it lives, so it asks again by
+    /// connecting again.
     pub fn checked(&mut self, verdict: crate::origin::Verdict) {
         let crate::origin::Job { stream, peer } = verdict.job;
         let mut grants = peer.grants.exempt;
         match verdict.admitted {
             Ok(()) => grants.extend(peer.grants.by_origin),
-            Err(reason) => tracing::warn!(
+            Err(Refused::Unanswered(reason)) => {
+                tracing::warn!(
+                    identity = ?peer.identity,
+                    %reason,
+                    "the origin check had no answer for a client of the allow-list: its connection is closed"
+                );
+                return;
+            }
+            Err(Refused::Final(reason)) => tracing::warn!(
                 identity = ?peer.identity,
                 refused = ?peer.grants.by_origin,
                 %reason,

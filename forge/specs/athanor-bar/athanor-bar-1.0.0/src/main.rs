@@ -45,8 +45,8 @@ fn main() -> ExitCode {
             Some(client)
         }
         Err(err) => {
-            tracing::error!(error = %err, "no compositor client; the modules that need it stay hidden");
-            None
+            tracing::error!(error = %err, "the bar cannot connect to the compositor");
+            return ExitCode::FAILURE;
         }
     };
     // The thread's appearance watch, made before any surface calls `appearance::watch`.

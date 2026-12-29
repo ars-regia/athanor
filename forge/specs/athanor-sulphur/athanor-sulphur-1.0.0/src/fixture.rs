@@ -5259,7 +5259,7 @@ fn task5_the_bar_s_line_waits_for_the_origin_check() {
     let mut run = Running::start(None);
     assert!(!connect(&mut run).privileged(), "no origin check");
     let handle = run.event_loop.handle();
-    let refuse = |_: &crate::origin::Job| Err("refused".to_owned());
+    let refuse = |_: &crate::origin::Job| Err(crate::origin::Refused::Final("refused".to_owned()));
     run.state.origin = Some(crate::origin::start(&handle, refuse, State::checked).expect("origin"));
     assert!(!connect(&mut run).privileged(), "refused");
     let admit = |job: &crate::origin::Job| {
@@ -5271,6 +5271,93 @@ fn task5_the_bar_s_line_waits_for_the_origin_check() {
     };
     run.state.origin = Some(crate::origin::start(&handle, admit, State::checked).expect("origin"));
     assert!(connect(&mut run).privileged(), "admitted");
+    run.stop();
+}
+
+/// The bar's end of a connection to the compositor's own socket, read without waiting.
+fn bar_end(run: &mut Running) -> UnixStream {
+    let (server_end, client_end) = UnixStream::pair().expect("socket pair");
+    client_end.set_nonblocking(true).expect("nonblocking");
+    run.state.connect(server_end);
+    client_end
+}
+
+/// Whether the compositor closes the connection of `client`, which sends nothing, within `wait`.
+fn closed(run: &mut Running, client: &UnixStream, wait: Duration) -> bool {
+    let deadline = Instant::now() + wait;
+    loop {
+        let mut client = client;
+        match std::io::Read::read(&mut client, &mut [0]) {
+            Ok(read) => return read == 0,
+            Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock),
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        run.event_loop
+            .dispatch(Some(Duration::from_millis(5)), &mut run.state)
+            .expect("dispatch");
+    }
+}
+
+/// A check the buses left unanswered closes the client's connection (OS4): served with fewer
+/// globals, the client would keep them for its whole life; closed, it exits and systemd starts
+/// it again.
+#[test]
+fn task5_a_check_left_unanswered_closes_the_connection() {
+    let mut run = Running::start(None);
+    // The far ends stay open and silent for as long as the thread runs.
+    let mut silent = Vec::new();
+    let unanswered = move |job: &crate::origin::Job| {
+        crate::origin::ask_on(
+            || {
+                let (session, session_end) = UnixStream::pair().expect("socket pair");
+                let (system, system_end) = UnixStream::pair().expect("socket pair");
+                silent.extend([session_end, system_end]);
+                (
+                    zbus::connection::Builder::unix_stream(session),
+                    zbus::connection::Builder::unix_stream(system),
+                )
+            },
+            job,
+        )
+    };
+    let handle = run.event_loop.handle();
+    run.state.origin =
+        Some(crate::origin::start(&handle, unanswered, State::checked).expect("origin"));
+    let client = bar_end(&mut run);
+    assert!(
+        closed(&mut run, &client, TIMEOUT),
+        "a client whose check had no answer is still connected"
+    );
+    run.stop();
+}
+
+/// A client that finds the queue of checks full is closed at once (OS4), and those that wait in
+/// it are served when their turn comes.
+#[test]
+fn task5_a_full_queue_of_checks_closes_the_connection() {
+    let mut run = Running::start(None);
+    let (release, held) = mpsc::channel::<()>();
+    let hold = move |_: &crate::origin::Job| {
+        // Every check waits until the test drops `release`, which is no message but an error.
+        held.recv().ok();
+        Ok(())
+    };
+    let handle = run.event_loop.handle();
+    run.state.origin = Some(crate::origin::start(&handle, hold, State::checked).expect("origin"));
+    let mut waiting = Vec::new();
+    loop {
+        let client = bar_end(&mut run);
+        if closed(&mut run, &client, Duration::ZERO) {
+            break;
+        }
+        waiting.push(client);
+        assert!(waiting.len() < 64, "a full queue closes no connection");
+    }
+    drop(release);
+    let last = waiting.pop().expect("a client in the queue");
+    assert!(Local::over(&mut run, last, None).privileged(), "its turn");
     run.stop();
 }
 

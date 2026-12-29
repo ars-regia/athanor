@@ -223,8 +223,8 @@ fn main() -> ExitCode {
     let client = match client {
         Ok(client) => Some(client),
         Err(error) => {
-            tracing::warn!(%error, "no compositor client; the overlay shows on the first output");
-            None
+            tracing::error!(%error, "the overlay cannot connect to the compositor");
+            return ExitCode::FAILURE;
         }
     };
     // The thread's appearance watch, made before any surface calls `appearance::watch`.

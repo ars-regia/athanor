@@ -140,8 +140,8 @@ fn main() -> glib::ExitCode {
             Some(client)
         }
         Err(err) => {
-            tracing::error!(error = %err, "no compositor client; windows, launching and the focused output are unavailable");
-            None
+            tracing::error!(error = %err, "the launcher cannot connect to the compositor");
+            return glib::ExitCode::FAILURE;
         }
     };
     let options = ui::Options {
