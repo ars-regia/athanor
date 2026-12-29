@@ -556,7 +556,7 @@ impl Core {
         let notice = airplane_notice(network);
         let shown = self.notify(notice, now);
         // The outcome is announced as it comes; this state only when none has come by then.
-        self.announce_at = Some(now + PENDING_FOR);
+        self.announce_at = now.checked_add(PENDING_FOR);
         vec![Effect::Airplane(!seen), shown]
     }
 
@@ -620,8 +620,8 @@ impl Core {
             && before
                 .as_ref()
                 .is_some_and(|before| before.airplane != network.airplane);
-        // The first refusal since the key. It may be another command's, which the count does not
-        // tell, so the change is still awaited.
+        // The first refusal since the key. It may be of an earlier request for airplane mode, which
+        // the count does not tell, so the change is still awaited.
         let refused = asked.is_some()
             && network.refused != self.network_refused
             && before
@@ -1924,7 +1924,7 @@ mod tests {
     }
 
     /// The outcome is a change to what the last key asked for. Neither a state that was there
-    /// already nor the refusal of another command, such as a Wi-Fi network's, ends the wait.
+    /// already nor the refusal of an earlier request, such as the bar's, ends the wait.
     #[test]
     fn only_the_change_the_airplane_key_asked_for_is_its_outcome() {
         let audio = state(40.0, false);
@@ -1942,7 +1942,7 @@ mod tests {
         }
         assert_eq!(announced(&mut core, ms(9000)), ["Airplane mode off"]);
 
-        // Another command is refused while BlueZ is slow.
+        // An earlier request is refused, and the key's own is slow.
         let refused = |airplane| NetworkState {
             refused: 1,
             ..network(airplane, false)
