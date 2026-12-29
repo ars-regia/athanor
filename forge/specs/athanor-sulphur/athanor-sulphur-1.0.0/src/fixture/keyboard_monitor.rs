@@ -9,7 +9,9 @@ use super::{
 };
 use crate::bindings::Action;
 use crate::identity::{pidfd_open, FileId, Process};
-use crate::keyboard_monitor::{check, serve, Change, KeyEvent, Update, INTERFACE, NAME, PATH};
+use crate::keyboard_monitor::{
+    check, serve, start_on, Change, KeyEvent, Update, INTERFACE, NAME, PATH,
+};
 use smithay::backend::input::{InputTime, KeyState};
 use smithay::input::keyboard::{KeyboardSource, Keysym};
 use std::io::{BufRead, BufReader};
@@ -698,8 +700,24 @@ fn ax4_caps_lock_leaves_the_lock_as_the_window_knows_it() {
 /// A private session bus: a `dbus-daemon` of its own, stopped and removed when dropped.
 pub(super) struct Bus {
     daemon: Child,
-    address: String,
+    pub(super) address: String,
     dir: PathBuf,
+}
+
+/// The daemon of the bus in `dir`, once it listens.
+fn daemon(dir: &Path) -> Child {
+    let mut daemon = Command::new("dbus-daemon")
+        .args(["--nofork", "--nopidfile", "--print-address"])
+        .arg(format!("--config-file={}", dir.join("bus.conf").display()))
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("dbus-daemon on PATH");
+    let stdout = daemon.stdout.take().expect("the daemon's output");
+    let mut address = String::new();
+    BufReader::new(stdout)
+        .read_line(&mut address)
+        .expect("the bus's address");
+    daemon
 }
 
 impl Bus {
@@ -715,26 +733,40 @@ impl Bus {
         let config = dir.join("bus.conf");
         let policy = "<policy context=\"default\"><allow send_destination=\"*\"/>\
                       <allow receive_sender=\"*\"/><allow own=\"*\"/></policy>";
-        let listen = format!("unix:path={}", dir.join("bus").display());
-        let text =
-            format!("<busconfig><type>session</type><listen>{listen}</listen>{policy}</busconfig>");
+        // Without the daemon's guid, as the session's address: a restarted daemon has another.
+        let address = format!("unix:path={}", dir.join("bus").display());
+        let text = format!(
+            "<busconfig><type>session</type><listen>{address}</listen>{policy}</busconfig>"
+        );
         std::fs::write(&config, text).expect("bus.conf");
-        let mut daemon = Command::new("dbus-daemon")
-            .args(["--nofork", "--nopidfile", "--print-address"])
-            .arg(format!("--config-file={}", config.display()))
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("dbus-daemon on PATH");
-        let mut address = String::new();
-        let stdout = daemon.stdout.take().expect("the daemon's output");
-        BufReader::new(stdout)
-            .read_line(&mut address)
-            .expect("the bus's address");
-        let address = address.trim().to_owned();
         Self {
-            daemon,
+            daemon: daemon(&dir),
             address,
             dir,
+        }
+    }
+
+    /// Kills the daemon, which ends every connection, and starts another at the same address.
+    pub(super) fn restart(&mut self) {
+        self.daemon.kill().expect("the daemon is killed");
+        self.daemon.wait().expect("the daemon ended");
+        self.daemon = daemon(&self.dir);
+    }
+
+    /// Waits until a process owns `name`, at most `WAIT`: whether one does.
+    pub(super) fn owned(&self, name: &str) -> bool {
+        let client = self.connect();
+        let names = zbus::block_on(DBusProxy::new(&client)).expect("the bus's proxy");
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let name = name.try_into().expect("a name");
+            if zbus::block_on(names.name_has_owner(name)).expect("the bus answers") {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 
@@ -927,6 +959,42 @@ fn ax4_on_the_bus_the_monitor_serves_orca_alone() {
     );
     let ended = server.join().expect("the monitor's thread");
     assert!(ended.is_err(), "and the monitor stops: {ended:?}");
+}
+
+/// The session bus can end and start again while the session lives: the monitor then takes its
+/// name again, admits the Orca that comes back, and sends it the keys.
+#[test]
+fn ax4_the_monitor_comes_back_with_the_bus() {
+    let mut run = Running::start(None);
+    let mut bus = Bus::start();
+    let address = bus.address.clone();
+    start_on(
+        &run.event_loop.handle(),
+        move || Builder::address(address.as_str()),
+        ORCA_PROCESS,
+    );
+    for when in ["at the start", "once the bus is back"] {
+        assert!(bus.owned(NAME), "{when}, the monitor has its name");
+        let orca = bus.connect();
+        zbus::block_on(orca.request_name(crate::keyboard_monitor::ORCA)).expect("Orca's name");
+        assert_eq!(
+            ask(&orca, "WatchKeyboard"),
+            None,
+            "{when}, Orca is admitted"
+        );
+        let signals = key_events(&orca);
+        run.event_loop
+            .dispatch(Some(Duration::ZERO), &mut run.state)
+            .expect("dispatch");
+        for key_state in [KeyState::Pressed, KeyState::Released] {
+            key(&mut run, KEY_A, key_state);
+        }
+        let (_, signal) = next_key(signals);
+        let body: (bool, u32, u32, u32, u16) = signal.body().deserialize().expect("a KeyEvent");
+        assert_eq!(body.2, Keysym::a.raw(), "{when}, Orca is sent the key");
+        bus.restart();
+    }
+    run.stop();
 }
 
 /// The keyboard aids come before the monitor (AX11, AX17): Orca hears the key the latched Shift

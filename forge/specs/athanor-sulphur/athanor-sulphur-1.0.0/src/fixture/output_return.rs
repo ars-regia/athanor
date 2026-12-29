@@ -683,6 +683,9 @@ fn the_gap_closes_and_the_arrangement_returns() {
         std::process::id()
     ));
     let _stale = std::fs::remove_dir_all(file.parent().and_then(Path::parent).expect("a dir"));
+    // A file that is refused leaves the session's own arrangements as they are.
+    std::fs::create_dir_all(file.parent().expect("a dir")).expect("dir");
+    std::fs::write(&file, "version = 2\n").expect("a newer version's");
     let mut run = Running::start(None);
     run.state.output_management.store.path = Some(file.clone());
     run.state.restore_outputs();

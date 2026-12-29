@@ -1,8 +1,9 @@
 //! Log lines for the journal. On a stream systemd connected to the journal each line starts
 //! with `<N>`, its syslog priority, which journald reads (SyslogLevelPrefix=, on by default), so
 //! `journalctl --user -u <unit> -p err` finds what went wrong, then the module that wrote it:
-//! `<N>target: message fields`, as tracing writes it after the level. On any other stream, a
-//! terminal, a pipe or a file, the lines are tracing's own, coloured only on a terminal.
+//! `<N>target: message fields`, as tracing writes it after the level, on one line: a newline or
+//! another hidden character (`text::is_hidden`) is escaped. On any other stream, a terminal, a
+//! pipe or a file, the lines are tracing's own, coloured only on a terminal.
 
 use std::ffi::OsStr;
 use std::fmt;
@@ -16,6 +17,8 @@ use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields};
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::EnvFilter;
+
+use crate::text::is_hidden;
 
 struct SyslogPrefix;
 
@@ -37,7 +40,18 @@ where
             priority(*metadata.level()),
             metadata.target()
         )?;
-        ctx.field_format().format_fields(writer.by_ref(), event)?;
+        // journald starts a new entry, with a priority of its own, at each newline or NUL, and a
+        // field may hold text of others, such as a file's name.
+        let mut fields = String::new();
+        ctx.field_format()
+            .format_fields(Writer::new(&mut fields), event)?;
+        for c in fields.chars() {
+            if is_hidden(c) {
+                write!(writer, "{}", c.escape_default())?;
+            } else {
+                writer.write_char(c)?;
+            }
+        }
         writeln!(writer)
     }
 }
@@ -168,6 +182,23 @@ mod tests {
         assert_eq!(
             text,
             "<6>athanor_unit::journal::tests: default layout picked preset=\"float\"\n"
+        );
+    }
+
+    #[test]
+    fn an_event_is_one_line_whatever_its_fields_hold() {
+        let buffer = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&buffer);
+        let make = move || Sink(Arc::clone(&sink));
+        tracing::subscriber::with_default(subscriber(make), || {
+            let path = std::path::Path::new("/home/a\n<3>b\0cà.pdf");
+            tracing::warn!(path = %path.display(), "no preview of {}", path.display());
+        });
+        let text = String::from_utf8(buffer.lock().expect("lock").clone()).expect("utf-8");
+        let shown = r"/home/a\n<3>b\u{0}cà.pdf";
+        assert_eq!(
+            text,
+            format!("<4>athanor_unit::journal::tests: no preview of {shown} path={shown}\n")
         );
     }
 

@@ -34,6 +34,8 @@ pub enum ToScreen {
     Ended(u64, Result<Outcome, String>),
     /// greetd has had this turn, by its number, for as long as the card stays silent about it.
     Slow(u64),
+    /// The time of the text in the password field may be over.
+    Typed,
     /// A power request that did not succeed.
     Power(Power, Failure),
     /// The clock's minute changed.

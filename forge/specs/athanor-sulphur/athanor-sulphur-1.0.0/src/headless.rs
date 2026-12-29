@@ -456,25 +456,28 @@ impl Headless {
         Ok(())
     }
 
-    /// Draws what a capture source names off screen and reads it back (`capture::read_back`).
-    pub fn read_back(
+    /// Draws what a capture source names off screen and gives `take` its pixels
+    /// (`capture::read_back`).
+    pub fn read_back<O>(
         &mut self,
         what: &Target,
         space: &Space<Window>,
         marks: &Marks,
         pointer: Option<Pointer<'_>>,
-    ) -> Result<Vec<u8>, Error> {
+        take: impl FnOnce(&[u8]) -> Result<O, Error>,
+    ) -> Result<O, Error> {
         match &mut self.gpu {
-            Gpu::Gbm { manager, node, .. } => crate::capture::read_back::<_, GlesTexture>(
+            Gpu::Gbm { manager, node, .. } => crate::capture::read_back::<_, GlesTexture, _>(
                 gles(manager, node)?,
                 what,
                 space,
                 marks,
                 pointer,
+                take,
             ),
-            Gpu::Pixman { renderer, .. } => {
-                crate::capture::read_back::<_, Image>(renderer, what, space, marks, pointer)
-            }
+            Gpu::Pixman { renderer, .. } => crate::capture::read_back::<_, Image, _>(
+                renderer, what, space, marks, pointer, take,
+            ),
         }
     }
 

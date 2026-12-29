@@ -6,11 +6,15 @@ notifications (SH1): the bar runs as athanor-bar.service and fake_systemd.py ans
 unit as systemd would, so athanor-shelld serves the List and the button shows. Runs as
 scene.sh's RIG_HOLD, with bar_session.py --unit --tray --respawn as the client. Prints one line per
 check and exits 1 if any fails.
+
+The menu is then opened from the keyboard, and the item changes its words while it is open: the
+focus never goes to an entry that is not certainly the same, and Enter runs none.
 """
 
 import os
 import re
 import signal
+import subprocess
 import sys
 from pathlib import Path
 
@@ -31,6 +35,8 @@ from bar_e2e import (  # noqa: E402
     pss_kb,
     wait_for,
 )
+from orca_walk import cycle, wtype  # noqa: E402
+from toolkit_space_check import focus, pump  # noqa: E402
 
 SHELLD_PID_FILE = Path("/tmp/athanor-shelld.pid")
 WATCHER = "org.kde.StatusNotifierWatcher"
@@ -71,6 +77,100 @@ def host_registered():
     except GLib.Error:
         return False
     return bool(value)
+
+
+def changing_menu(app, Atspi, log):
+    """The item's menu, opened from the keyboard, whose entries change their words under the
+    focus. What a screen reader is told is what the bus says of the focus."""
+    state = Atspi.StateType.FOCUSED
+    told = []
+
+    def hear(event):
+        if event.detail1 and event.source.get_role_name() in MENU_ROLES:
+            told.append(event.source.get_name())
+
+    def focused():
+        rows = menu_items(app, Atspi)
+        return [name for name, row in rows.items() if has_state(row, Atspi, state)]
+
+    def settle():
+        pump(GLib, 1, lambda: False)
+
+    def key(name):
+        subprocess.run([*wtype(), "-k", name], check=True)
+        settle()
+
+    def clicks():
+        lines = log.read_text(encoding="utf-8").splitlines()
+        return [line for line in lines if line.endswith(" clicked")]
+
+    def layouts():
+        return log.read_text(encoding="utf-8").count("GetLayout ")
+
+    def change(step, shows):
+        told.clear()
+        before = layouts()
+        Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(
+            "org.athanor.TestItem",
+            "/StatusNotifierItem",
+            "org.kde.StatusNotifierItem",
+            "SecondaryActivate",
+            GLib.Variant("(ii)", (step, 0)),
+            None,
+            Gio.DBusCallFlags.NONE,
+            2000,
+            None,
+        )
+        check(
+            f"the open menu is read again and says {shows}",
+            pump(GLib, 5, lambda: layouts() > before and shows in menu_items(app, Atspi)),
+            repr(sorted(menu_items(app, Atspi))),
+        )
+        settle()
+
+    def nowhere(when):
+        check(f"no entry has the focus {when}", focused() == [], repr(focused()))
+        check(f"and a screen reader is told of none {when}", told == [], repr(told))
+        before = clicks()
+        key("Return")
+        check(f"Enter runs no entry {when}", clicks() == before, repr(clicks()))
+
+    listener = Atspi.EventListener.new(hear)
+    listener.register("object:state-changed:focused")
+    # The test window holds the keyboard until Ctrl+Alt+Tab.
+    cycle()
+    item = buttons(app, Atspi, "Test item")
+    check("the item takes the focus", bool(item) and focus(Atspi, GLib, item[0]))
+    key("Menu")
+    check("the Menu key opens its menu on the first entry", focused() == ["Open window"], repr(focused()))
+    check("and a screen reader is told of it", "Open window" in told, repr(told))
+    change(1, "Delete all")
+    nowhere("once two entries changed")
+    change(2, "Erase all")
+    nowhere("once they changed again")
+    key("Down")
+    check("an arrow enters the menu again", len(focused()) == 1, repr(focused()))
+
+    for _ in range(12):
+        if focused() == ["More"]:
+            break
+        key("Down")
+    key("Return")
+    key("Down")
+    check("the submenu is open, on its entry", focused() == ["About"], repr(focused()))
+    change(1, "About")
+    check("the entry that is the same keeps the focus", focused() == ["About"], repr(focused()))
+    # A menu drawn again has new accessible nodes, so the entry is told once more.
+    check("and a screen reader is told of no other", set(told) <= {"About"}, repr(told))
+    change(3, "Reset")
+    nowhere("once the submenu's entry changed too")
+    check("the submenu is still open", "Reset" in menu_items(app, Atspi))
+    key("Down")
+    check("an arrow enters the submenu again", len(focused()) == 1, repr(focused()))
+    for _ in range(2):
+        key("Escape")
+    listener.deregister("object:state-changed:focused")
+    check("Escape closes the menu", not menu_items(app, Atspi), repr(sorted(menu_items(app, Atspi))))
 
 
 def main():
@@ -144,6 +244,7 @@ def main():
 
     check("a click on the item", press(app, Atspi, "Test item"))
     check("activates it", wait_for(logged("Activate 0 0"), 3))
+    changing_menu(app, Atspi, log)
 
     # The bar runs as athanor-bar.service and fake_systemd.py answers for the unit, as
     # systemd would: athanor-shelld serves the List.

@@ -2,9 +2,11 @@
 //! interactive authorisation, so polkit can ask. Logging out stops `graphical-session.target`
 //! on the user's systemd, which ends the session and returns to the greeter. Log out, restart and
 //! shut down are first asked of athanor-osd, whose dialog then makes the call (doc_osd.md OD18).
-//! Every call has a timeout: a logind that does not answer leaves the bar running and the action
-//! unoffered; an athanor-osd that does not answer may still open its dialog, so the menu does
-//! not ask in its place ([`Asked::Unknown`]).
+//! The questions have a timeout: a logind that does not answer leaves the bar running and the
+//! action unoffered; an athanor-osd that does not answer may still open its dialog, so the menu
+//! does not ask in its place ([`Asked::Unknown`]). So do Lock and Log Out, which ask nobody: a
+//! silence there is a failure. Suspend, Hibernate, Restart and Shut Down, where polkit may be
+//! asking, wait for their answer ([`ACT_TIMEOUT_MS`]).
 
 use crate::i18n::tr;
 use crate::power::{self, Action};
@@ -14,7 +16,14 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::time::Duration;
 
-const TIMEOUT: Duration = Duration::from_secs(5);
+const TIMEOUT_MS: i32 = 5000;
+/// The wait for the bus itself: one that accepts the connection and stays silent never ends the
+/// handshake on its own, and no call's timeout covers it.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// No timeout (GLib's `G_MAXINT`), for the manager's calls that act: with interactive
+/// authorisation the reply comes once the person has answered polkit, so a shorter wait would call
+/// a failure what is still being asked. Lock and `StopUnit` keep [`TIMEOUT_MS`].
+const ACT_TIMEOUT_MS: i32 = i32::MAX;
 const LOGIN1: &str = "org.freedesktop.login1";
 const MANAGER_PATH: &str = "/org/freedesktop/login1";
 const MANAGER: &str = "org.freedesktop.login1.Manager";
@@ -32,31 +41,28 @@ async fn call(
     interface: &str,
     method: &str,
     args: Option<&glib::Variant>,
+    timeout: i32,
 ) -> Result<glib::Variant, glib::Error> {
-    // One bound for the connection and the call: a bus that accepts the connection and stays
-    // silent never ends the first on its own.
-    glib::future_with_timeout(TIMEOUT, async {
-        gio::bus_get_future(bus)
-            .await?
-            .call_future(
-                Some(name),
-                path,
-                interface,
-                method,
-                args,
-                None,
-                gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
-                i32::MAX,
-            )
-            .await
-    })
-    .await
-    .unwrap_or_else(|_| {
-        Err(glib::Error::new(
-            gio::IOErrorEnum::TimedOut,
-            "no answer in time",
-        ))
-    })
+    let connection = glib::future_with_timeout(CONNECT_TIMEOUT, gio::bus_get_future(bus))
+        .await
+        .unwrap_or_else(|_| {
+            Err(glib::Error::new(
+                gio::IOErrorEnum::TimedOut,
+                "the bus did not answer in time",
+            ))
+        })?;
+    connection
+        .call_future(
+            Some(name),
+            path,
+            interface,
+            method,
+            args,
+            None,
+            gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
+            timeout,
+        )
+        .await
 }
 
 /// Opens athanor-osd's dialog for `action`, which asks and then acts (doc_osd.md OD18); the
@@ -77,6 +83,7 @@ pub async fn ask_osd(action: Action) -> Asked {
         osd1::INTERFACE,
         method,
         None,
+        TIMEOUT_MS,
     )
     .await
     .map(|_| ());
@@ -143,6 +150,7 @@ pub async fn offered(action: Action) -> bool {
         MANAGER,
         method,
         None,
+        TIMEOUT_MS,
     )
     .await
     {
@@ -160,7 +168,8 @@ pub async fn offered(action: Action) -> bool {
     }
 }
 
-async fn run(action: Action) -> Result<(), glib::Error> {
+/// Carries `action` out.
+pub async fn run(action: Action) -> Result<(), glib::Error> {
     let reply = match (action, action.manager_method()) {
         (_, Some(method)) => {
             let interactive = (true,).to_variant();
@@ -171,6 +180,7 @@ async fn run(action: Action) -> Result<(), glib::Error> {
                 MANAGER,
                 method,
                 Some(&interactive),
+                ACT_TIMEOUT_MS,
             )
             .await
         }
@@ -183,6 +193,7 @@ async fn run(action: Action) -> Result<(), glib::Error> {
                 "org.freedesktop.systemd1.Manager",
                 "StopUnit",
                 Some(&args),
+                TIMEOUT_MS,
             )
             .await
         }
@@ -194,6 +205,7 @@ async fn run(action: Action) -> Result<(), glib::Error> {
                 SESSION,
                 "Lock",
                 None,
+                TIMEOUT_MS,
             )
             .await
         }
@@ -210,26 +222,20 @@ thread_local! {
     static NOTICE: Cell<Option<u32>> = const { Cell::new(Some(0)) };
 }
 
-/// Carries `action` out; a failure is logged, and one of the lock is told to the person, who may
-/// be about to leave the PC. athanor-idle tells only of a lock logind was asked for and that did
-/// not come (doc_session_daemons.md SD4).
-pub async fn run_or_tell(action: Action) {
-    let lock = action == Action::Lock;
-    if lock && LOCKING.replace(true) {
+/// Asks logind for the lock; a failure is logged and told to the person, who may be about to
+/// leave the PC. athanor-idle tells only of a lock logind was asked for and that did not come
+/// (doc_session_daemons.md SD4).
+pub async fn lock_or_tell() {
+    if LOCKING.replace(true) {
         tracing::debug!("a lock request is in flight; not asked again");
         return;
     }
-    let done = run(action).await;
-    if lock {
-        LOCKING.set(false);
-    }
+    let done = run(Action::Lock).await;
+    LOCKING.set(false);
     let Err(error) = done else {
         return;
     };
-    tracing::error!(%error, action = action.id(), "the power action failed");
-    if !lock {
-        return;
-    }
+    tracing::error!(%error, "logind did not take the lock request");
     let Some(last) = NOTICE.take() else {
         return;
     };
@@ -252,6 +258,7 @@ pub async fn run_or_tell(action: Action) {
         "org.freedesktop.Notifications",
         "Notify",
         Some(&notice.to_variant()),
+        TIMEOUT_MS,
     )
     .await;
     NOTICE.set(Some(match told {

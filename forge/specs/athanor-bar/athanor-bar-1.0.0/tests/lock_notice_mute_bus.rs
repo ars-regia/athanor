@@ -6,7 +6,7 @@ mod common;
 use std::os::unix::net::UnixListener;
 use std::time::Duration;
 
-use athanor_bar::{logind, power::Action};
+use athanor_bar::logind;
 use common::notices_on;
 
 #[test]
@@ -28,8 +28,8 @@ fn a_lock_asked_of_a_bus_that_never_answers_is_told() {
     let asked = glib::MainContext::default().block_on(glib::future_with_timeout(
         Duration::from_secs(10),
         async {
-            let other = glib::spawn_future_local(logind::run_or_tell(Action::Lock));
-            logind::run_or_tell(Action::Lock).await;
+            let other = glib::spawn_future_local(logind::lock_or_tell());
+            logind::lock_or_tell().await;
             other.await
         },
     ));

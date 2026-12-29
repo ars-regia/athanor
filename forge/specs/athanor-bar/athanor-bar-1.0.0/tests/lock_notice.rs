@@ -6,14 +6,14 @@ mod common;
 
 use std::time::Duration;
 
-use athanor_bar::{i18n::tr, logind, power::Action};
+use athanor_bar::{i18n::tr, logind};
 use common::{notices_on, serve};
 
 const LOGIN_SESSION: &str = r#"<node><interface name="org.freedesktop.login1.Session">
   <method name="Lock"/></interface></node>"#;
 
 #[test]
-fn a_lock_that_logind_does_not_take_is_told_and_no_other_action_is() {
+fn a_lock_that_logind_does_not_take_is_told() {
     let buses = [(); 2].map(|()| gio::TestDBus::new(gio::TestDBusFlags::NONE));
     let [system, session] = buses.each_ref().map(|bus| {
         bus.up();
@@ -24,10 +24,8 @@ fn a_lock_that_logind_does_not_take_is_told_and_no_other_action_is() {
     let (_server, notices) = notices_on(&session);
     let context = glib::MainContext::default();
 
-    // No logind is on the bus: both calls fail.
-    context.block_on(logind::run_or_tell(Action::Suspend));
-    assert!(notices.borrow().is_empty(), "a suspend that fails is seen");
-    context.block_on(logind::run_or_tell(Action::Lock));
+    // No logind is on the bus: the call fails.
+    context.block_on(logind::lock_or_tell());
     let told = notices.borrow().clone();
     assert_eq!(told.len(), 1, "one notice: {told:?}");
     assert_eq!(
@@ -41,7 +39,7 @@ fn a_lock_that_logind_does_not_take_is_told_and_no_other_action_is() {
         "critical, which do not disturb does not hide"
     );
 
-    context.block_on(logind::run_or_tell(Action::Lock));
+    context.block_on(logind::lock_or_tell());
     let replaced: Vec<_> = notices
         .borrow()
         .iter()
@@ -52,11 +50,11 @@ fn a_lock_that_logind_does_not_take_is_told_and_no_other_action_is() {
     // Pressed again while the notice of the first is being sent.
     let sent = notices.borrow().len();
     context.block_on(async {
-        let first = glib::spawn_future_local(logind::run_or_tell(Action::Lock));
+        let first = glib::spawn_future_local(logind::lock_or_tell());
         while notices.borrow().len() == sent {
             glib::timeout_future(Duration::from_millis(5)).await;
         }
-        logind::run_or_tell(Action::Lock).await;
+        logind::lock_or_tell().await;
         first.await.expect("the first request ends");
     });
     assert_eq!(notices.borrow().len(), 3, "one notice for the two");
@@ -68,7 +66,7 @@ fn a_lock_that_logind_does_not_take_is_told_and_no_other_action_is() {
         LOGIN_SESSION,
         None,
     );
-    context.block_on(logind::run_or_tell(Action::Lock));
+    context.block_on(logind::lock_or_tell());
     assert_eq!(locks.borrow().len(), 1, "logind takes the request");
     assert_eq!(notices.borrow().len(), 3, "nothing is said of it");
     // `down` would wait for the process's own connections, which last as long as it does.

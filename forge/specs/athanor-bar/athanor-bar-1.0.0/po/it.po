@@ -11,7 +11,7 @@ msgstr ""
 #: ../../../../system/athanor-apps/src/entries.rs:95
 #: ../../../../system/athanor-apps/src/entries.rs:267
 #: ../../../../system/athanor-apps/src/entries.rs:269
-#: src/ui/modules/notifications.rs:822
+#: src/ui/modules/notifications.rs:992
 msgid "Unknown application"
 msgstr "Applicazione sconosciuta"
 
@@ -48,7 +48,7 @@ msgstr "Spazi di lavoro"
 msgid "{name} could not start"
 msgstr "Impossibile avviare {name}"
 
-#: ../../../../system/athanor-apps/src/entries.rs:198
+#: ../../../../system/athanor-apps/src/entries.rs:198 src/ui/modules/mod.rs:370
 msgid "The reason is in the system journal."
 msgstr "Il motivo è nel registro di sistema."
 
@@ -62,7 +62,7 @@ msgid "Minimise {title}"
 msgstr "Riduci a icona {title}"
 
 #: ../../../../system/athanor-apps/src/sal.rs:367
-#: src/ui/modules/notifications.rs:1060
+#: src/ui/modules/notifications.rs:1262
 #, rust-format
 msgid "Close {title}"
 msgstr "Chiudi {title}"
@@ -218,7 +218,7 @@ msgid "Nearby devices"
 msgstr "Dispositivi vicini"
 
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:399
-#: src/ui/modules/power.rs:113 src/ui/modules/shield.rs:718
+#: src/ui/modules/power.rs:120 src/ui/modules/shield.rs:718
 msgid "Cancel"
 msgstr "Annulla"
 
@@ -309,73 +309,123 @@ msgstr "%a %-d %b %-I:%M %p"
 msgid "%A %-d %B %Y, %-I:%M %p"
 msgstr "%A %-d %B %Y, %-I:%M %p"
 
-#: src/logind.rs:220
+#: src/logind.rs:248
 msgid "The screen did not lock"
 msgstr "Lo schermo non si è bloccato"
 
-#: src/ui/bar.rs:517
+#: src/ui/bar.rs:349
+msgid "The control center did not respond"
+msgstr "Il centro di controllo non ha risposto"
+
+#: src/ui/bar.rs:525
 msgid "Control center"
 msgstr "Centro di controllo"
 
-#: src/ui/bar.rs:556 src/ui/bar.rs:1209
+#: src/ui/bar.rs:564 src/ui/bar.rs:1215
 msgid "Bar"
 msgstr "Barra"
 
-#: src/ui/bar.rs:1139
+#: src/ui/bar.rs:1145
 msgid "Unpin from Bar"
 msgstr "Rimuovi dalla barra"
 
-#: src/ui/bar.rs:1141
+#: src/ui/bar.rs:1147
 msgid "Pin to Bar"
 msgstr "Aggiungi alla barra"
 
-#: src/ui/modules/accessibility.rs:31
+#: src/ui/look.rs:114
+msgid "Minimize"
+msgstr "Riduci a icona"
+
+#: src/ui/look.rs:115
+msgid "Minimize the window"
+msgstr "Riduci a icona la finestra"
+
+#: src/ui/look.rs:116
+msgid "Close"
+msgstr "Chiudi"
+
+#: src/ui/look.rs:117
+msgid "Close the window"
+msgstr "Chiudi la finestra"
+
+#: src/ui/look.rs:118
+msgid "Cut"
+msgstr "Taglia"
+
+#: src/ui/look.rs:119
+msgid "Copy"
+msgstr "Copia"
+
+#: src/ui/look.rs:120
+msgid "Paste"
+msgstr "Incolla"
+
+#: src/ui/look.rs:121
+msgid "Delete"
+msgstr "Elimina"
+
+#: src/ui/look.rs:122
+msgid "Select All"
+msgstr "Seleziona tutto"
+
+#: src/ui/modules/accessibility.rs:32
 msgid "Greyscale"
 msgstr "Scala di grigi"
 
-#: src/ui/modules/accessibility.rs:32
+#: src/ui/modules/accessibility.rs:33
 msgid "Red-green (protanopia)"
 msgstr "Rosso-verde (protanopia)"
 
-#: src/ui/modules/accessibility.rs:33
+#: src/ui/modules/accessibility.rs:34
 msgid "Green-red (deuteranopia)"
 msgstr "Verde-rosso (deuteranopia)"
 
-#: src/ui/modules/accessibility.rs:34
+#: src/ui/modules/accessibility.rs:35
 msgid "Blue-yellow (tritanopia)"
 msgstr "Blu-giallo (tritanopia)"
 
-#: src/ui/modules/accessibility.rs:35
+#: src/ui/modules/accessibility.rs:36
 msgid "No colour filter"
 msgstr "Nessun filtro colore"
 
-#: src/ui/modules/accessibility.rs:176 src/ui/modules/accessibility.rs:251
+#: src/ui/modules/accessibility.rs:191 src/ui/modules/accessibility.rs:353
 msgid "Accessibility"
 msgstr "Accessibilità"
 
-#: src/ui/modules/accessibility.rs:179
+#: src/ui/modules/accessibility.rs:201 src/ui/modules/accessibility.rs:333
 msgid "High contrast"
 msgstr "Contrasto elevato"
 
-#: src/ui/modules/accessibility.rs:184
+#: src/ui/modules/accessibility.rs:208 src/ui/modules/accessibility.rs:428
 msgid "Screen reader"
 msgstr "Lettore dello schermo"
 
-#: src/ui/modules/accessibility.rs:187
+#: src/ui/modules/accessibility.rs:211 src/ui/modules/accessibility.rs:440
 msgid "Magnifier"
 msgstr "Lente d'ingrandimento"
 
-#: src/ui/modules/accessibility.rs:188
+#: src/ui/modules/accessibility.rs:212 src/ui/modules/accessibility.rs:468
 msgid "Invert colours"
 msgstr "Inverti i colori"
 
-#: src/ui/modules/accessibility.rs:189
+#: src/ui/modules/accessibility.rs:213 src/ui/modules/accessibility.rs:470
 msgid "Colour filter"
 msgstr "Filtro colore"
 
-#: src/ui/modules/accessibility.rs:200
+#: src/ui/modules/accessibility.rs:224
 msgid "Turn on"
 msgstr "Attiva"
+
+#: src/ui/modules/accessibility.rs:310
+#, rust-format
+msgid "“{name}” changed, but the setting was not saved."
+msgstr "La modifica di “{name}” è stata applicata, ma non salvata."
+
+#: src/ui/modules/accessibility.rs:324
+#, rust-format
+msgid "“{name}” could not be changed."
+msgstr "Non è stato possibile cambiare “{name}”."
 
 #: src/ui/modules/aids.rs:28
 msgid "sticky keys"
@@ -475,24 +525,36 @@ msgstr "Sorgente di input"
 msgid "Layout {number}"
 msgstr "Layout {number}"
 
-#: src/ui/modules/notifications.rs:1097 src/ui/modules/notifications.rs:1272
-#: src/ui/modules/notifications.rs:1319
+#: src/ui/modules/notifications.rs:556
+msgid "The notification could not be closed."
+msgstr "Non è stato possibile chiudere la notifica."
+
+#: src/ui/modules/notifications.rs:557
+msgid "The action did not run."
+msgstr "L'azione non è stata eseguita."
+
+#: src/ui/modules/notifications.rs:558
+msgid "Do not disturb could not be changed."
+msgstr "Non è stato possibile cambiare “Non disturbare”."
+
+#: src/ui/modules/notifications.rs:1311 src/ui/modules/notifications.rs:1519
+#: src/ui/modules/notifications.rs:1578
 msgid "Notifications"
 msgstr "Notifiche"
 
-#: src/ui/modules/notifications.rs:1107
+#: src/ui/modules/notifications.rs:1334
 msgid "Clear all"
 msgstr "Cancella tutto"
 
-#: src/ui/modules/notifications.rs:1123
+#: src/ui/modules/notifications.rs:1352
 msgid "No notifications"
 msgstr "Nessuna notifica"
 
-#: src/ui/modules/notifications.rs:1157
+#: src/ui/modules/notifications.rs:1386
 msgid "Do not disturb"
 msgstr "Non disturbare"
 
-#: src/ui/modules/notifications.rs:1314
+#: src/ui/modules/notifications.rs:1573
 #, rust-format
 msgid "Notifications, {count} waiting"
 msgstr "Notifiche, {count} in attesa"
@@ -546,9 +608,15 @@ msgstr "Riavvia per aggiornare"
 msgid "Restart and install the update now?"
 msgstr "Riavviare e installare l'aggiornamento adesso?"
 
-#: src/ui/modules/power.rs:90 src/ui/modules/power.rs:219
+#: src/ui/modules/power.rs:90 src/ui/modules/power.rs:229
+#: src/ui/modules/power.rs:409
 msgid "Power"
 msgstr "Alimentazione"
+
+#: src/ui/modules/power.rs:281
+#, rust-format
+msgid "“{action}” did not work"
+msgstr "“{action}” non è riuscito"
 
 #: src/ui/modules/shield.rs:342
 msgid "System image verified"
@@ -843,7 +911,7 @@ msgstr "Affiancamento"
 msgid "Tile windows"
 msgstr "Affianca le finestre"
 
-#: src/ui/modules/tray.rs:815
+#: src/ui/modules/tray.rs:904
 msgid "System tray"
 msgstr "Vassoio di sistema"
 
