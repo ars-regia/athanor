@@ -37,7 +37,7 @@ fn under_a_low_limit() {
     let out = dir.join("program.out");
     std::fs::write(
         &program,
-        "#!/bin/sh\nulimit -S -n > \"$0.tmp\" && mv \"$0.tmp\" \"$0.out\"\n",
+        "#!/bin/sh\necho \"$(ulimit -S -n) ${3-}\" > \"$0.tmp\" && mv \"$0.tmp\" \"$0.out\"\n",
     )
     .expect("program");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("mode");
@@ -52,12 +52,21 @@ fn under_a_low_limit() {
     let mut run = Running::start(None);
     let number =
         crate::xwayland::start(&mut run.state, &dir, &dir, program, false).expect("display");
+    // With more files open than the program may have, its display's socket is still within reach.
+    let held: Vec<_> = (0..600)
+        .map(|_| std::fs::File::open("/dev/null").expect("a file"))
+        .collect();
     let _x11 = UnixStream::connect(dir.join(format!(".X11-unix/X{number}"))).expect("a client");
     run.until("the satellite exits", |state| {
         (state.x11.as_ref()).is_some_and(|x11| x11.starts == 1 && !x11.running)
     });
     let satellite = std::fs::read_to_string(&out).expect("the limit it saw");
+    drop(held);
     run.stop();
     std::fs::remove_dir_all(&dir).expect("cleanup");
-    assert_eq!([greeter.trim(), satellite.trim()], ["512"; 2]);
+    assert_eq!(greeter.trim(), "512");
+    let (limit, socket) = satellite.trim().split_once(' ').expect("two numbers");
+    assert_eq!(limit, "512");
+    let socket: u32 = socket.parse().expect("the socket's number");
+    assert!(socket < 512, "past the program's limit: {socket}");
 }

@@ -2,9 +2,7 @@
 //! C1). It runs nested, on the winit backend, in a parent compositor, headless, on virtual
 //! outputs drawn off screen (OS6), or on the monitors of the seat's GPU through DRM and KMS.
 
-// One function writes a client's wl_shm buffer through a raw pointer (`capture::copy_into`);
-// one reads a socket option the safe crates lack (`identity::so_peerpidfd`); two prepare a
-// started program between fork and exec (`greeter_mode::start_clean`, `open_files::give_back`).
+// Each function that needs unsafe code allows it for itself, with its reason.
 #![deny(unsafe_code)]
 
 mod a11y;

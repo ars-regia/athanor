@@ -314,7 +314,8 @@ read does. The bound holds on both sides of the pure-Rust backend.
 Sulphur's test `fixture::received_files::files_no_request_takes_end_only_their_client` fails
 without the change; `fixture::received_files::files_ahead_of_their_requests_are_served_up_to_the_bound`
 holds the bound from the other side. One client's waiting files fit in the compositor's limit of
-open files because Sulphur raises its soft limit to the hard one at start (`src/open_files.rs`).
+open files because Sulphur raises its soft limit to the hard one at start (`src/open_files.rs`):
+systemd's default for the hard limit is 524288.
 
 ## When it goes
 

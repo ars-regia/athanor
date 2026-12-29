@@ -11,13 +11,14 @@ use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{Interest, Mode, PostAction, RegistrationToken};
 use smithay::reexports::rustix;
-use smithay::reexports::rustix::io::Errno;
+use smithay::reexports::rustix::io::{Errno, FdFlags};
 use smithay::reexports::rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
 use smithay::reexports::rustix::process::{kill_process, test_kill_process, Pid, Signal};
 use std::io::{ErrorKind, Read, Write};
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -523,10 +524,9 @@ fn terminate(pid: u32) {
 /// Starts the satellite on `x11`'s display, its own Wayland socket as `WAYLAND_DISPLAY` and the
 /// display's socket as `-listenfd`.
 fn spawn(x11: &X11) -> std::io::Result<Child> {
-    // A duplicate without close-on-exec, which the child inherits, dropped once it is spawned.
-    // ponytail: a process another thread spawns meanwhile inherits it too; the compositor
-    // spawns no other process.
-    let socket = rustix::io::dup(&x11.display.listener)?;
+    // The display's own descriptor, opened at the start: a duplicate made now could be past the
+    // limit on open files that the program gets back.
+    let socket = x11.display.listener.as_raw_fd();
     let mut command = if x11.scope {
         let mut command = Command::new("systemd-run");
         command
@@ -537,15 +537,30 @@ fn spawn(x11: &X11) -> std::io::Result<Child> {
         Command::new(&x11.program)
     };
     crate::open_files::give_back(&mut command);
+    inherit(&mut command, socket);
     command
         .arg(format!(":{}", x11.display.number))
-        .args(["-listenfd", &socket.as_raw_fd().to_string()])
+        .args(["-listenfd", &socket.to_string()])
         .env("WAYLAND_DISPLAY", &x11.wayland)
         .env_remove("WAYLAND_SOCKET")
         .env_remove("DISPLAY")
         .env_remove("NOTIFY_SOCKET")
         .stdin(Stdio::null())
         .spawn()
+}
+
+/// `command`'s program keeps the descriptor `file`, close-on-exec in the compositor. The caller
+/// keeps `file` open until the program is started.
+#[allow(unsafe_code)]
+fn inherit(command: &mut Command, file: RawFd) {
+    // SAFETY: the descriptor is open until the program is started, and only the closure below,
+    // which runs then, uses it.
+    let file = unsafe { BorrowedFd::borrow_raw(file) };
+    // SAFETY: the closure runs in the child between fork and exec and makes one system call,
+    // fcntl, on the child's copy of the descriptor; it allocates nothing and takes no lock.
+    unsafe {
+        command.pre_exec(move || Ok(rustix::io::fcntl_setfd(file, FdFlags::empty())?));
+    }
 }
 
 // Test-only code comes last: `verify.py panics` stops reading a file where it begins.
