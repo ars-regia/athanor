@@ -2,15 +2,21 @@
 //! interactive authorisation, so polkit can ask. Logging out stops `graphical-session.target`
 //! on the user's systemd, which ends the session and returns to the greeter. Log out, restart and
 //! shut down are first asked of athanor-osd, whose dialog then makes the call (doc_osd.md OD18).
-//! Every call has a timeout: a logind that does not answer leaves the bar running and the action
-//! unoffered; an athanor-osd that does not answer may still open its dialog, so the menu does
-//! not ask in its place ([`Asked::Unknown`]).
+//! The questions have a timeout: a logind that does not answer leaves the bar running and the
+//! action unoffered; an athanor-osd that does not answer may still open its dialog, so the menu
+//! does not ask in its place ([`Asked::Unknown`]). So do Lock and Log Out, which ask nobody: a
+//! silence there is a failure. Suspend, Hibernate, Restart and Shut Down, where polkit may be
+//! asking, wait for their answer ([`ACT_TIMEOUT_MS`]).
 
 use crate::power::{self, Action};
 use athanor_bus_api::osd1;
 use gio::prelude::*;
 
 const TIMEOUT_MS: i32 = 5000;
+/// No timeout (GLib's `G_MAXINT`), for the manager's calls that act: with interactive
+/// authorisation the reply comes once the person has answered polkit, so a shorter wait would call
+/// a failure what is still being asked. Lock and `StopUnit` keep [`TIMEOUT_MS`].
+const ACT_TIMEOUT_MS: i32 = i32::MAX;
 const LOGIN1: &str = "org.freedesktop.login1";
 const MANAGER_PATH: &str = "/org/freedesktop/login1";
 const MANAGER: &str = "org.freedesktop.login1.Manager";
@@ -28,6 +34,7 @@ async fn call(
     interface: &str,
     method: &str,
     args: Option<&glib::Variant>,
+    timeout: i32,
 ) -> Result<glib::Variant, glib::Error> {
     let connection = gio::bus_get_future(bus).await?;
     connection
@@ -39,7 +46,7 @@ async fn call(
             args,
             None,
             gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
-            TIMEOUT_MS,
+            timeout,
         )
         .await
 }
@@ -62,6 +69,7 @@ pub async fn ask_osd(action: Action) -> Asked {
         osd1::INTERFACE,
         method,
         None,
+        TIMEOUT_MS,
     )
     .await
     .map(|_| ());
@@ -128,6 +136,7 @@ pub async fn offered(action: Action) -> bool {
         MANAGER,
         method,
         None,
+        TIMEOUT_MS,
     )
     .await
     {
@@ -156,6 +165,7 @@ pub async fn run(action: Action) -> Result<(), glib::Error> {
                 MANAGER,
                 method,
                 Some(&interactive),
+                ACT_TIMEOUT_MS,
             )
             .await
         }
@@ -168,6 +178,7 @@ pub async fn run(action: Action) -> Result<(), glib::Error> {
                 "org.freedesktop.systemd1.Manager",
                 "StopUnit",
                 Some(&args),
+                TIMEOUT_MS,
             )
             .await
         }
@@ -179,6 +190,7 @@ pub async fn run(action: Action) -> Result<(), glib::Error> {
                 SESSION,
                 "Lock",
                 None,
+                TIMEOUT_MS,
             )
             .await
         }

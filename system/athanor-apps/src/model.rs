@@ -183,7 +183,12 @@ pub fn same_entry<'a, K: PartialEq + 'a>(
     entries
         .clone()
         .position(has_window)
-        .or_else(|| entries.clone().position(|entry| entry.app_id == old.app_id))
+        // Windows without an app_id are applications of their own, not one another's.
+        .or_else(|| {
+            entries
+                .clone()
+                .position(|entry| !old.app_id.is_empty() && entry.app_id == old.app_id)
+        })
 }
 
 pub fn primary<K: Copy>(entry: &Entry<K>) -> Primary<K> {
@@ -435,6 +440,11 @@ mod tests {
         assert_eq!(same_entry(&before[0], pinned.iter()), Some(0));
         let gone = entries(&[], &[titled(2, "b", "one")], &apps);
         assert_eq!(same_entry(&before[0], gone.iter()), None);
+        // Two windows that name no application are not one application's.
+        let unnamed = entries(&[], &[titled(5, "", "one"), titled(6, "", "two")], &apps);
+        let other = unnamed[1..].iter();
+        assert_eq!(same_entry(&unnamed[0], other.clone()), None);
+        assert_eq!(same_entry(&unnamed[1], other), Some(0));
     }
 
     #[test]
