@@ -812,6 +812,17 @@ impl Osd {
         }
     }
 
+    /// Whether the surface `id` has something on screen: a level, a state, a dialog or the
+    /// pairing prompt.
+    fn shows(&self, id: SurfaceId) -> bool {
+        let dialogs = [
+            self.dialog.as_ref().map(|(open, _)| *open),
+            self.pairing.as_ref().map(|(open, _)| *open),
+            self.headset_ui.as_ref().map(|(open, _)| *open),
+        ];
+        dialogs.contains(&Some(id)) || self.surfaces.get(&id).is_some_and(|s| s.shown.is_some())
+    }
+
     /// The timeout ended: the overlay fades out, then hides ([`Application::settled`]).
     fn leave(&mut self, shell: &mut Shell) {
         let shown: Vec<SurfaceId> = self
@@ -949,7 +960,8 @@ impl Application for Osd {
             tracing::info!(scale, "the overlay's output changed its scale");
         }
         entry.scale = scale;
-        if let Err(error) = shell.set_accessible(surface, entry.shown.is_some()) {
+        let shows = self.shows(surface);
+        if let Err(error) = shell.set_accessible(surface, shows) {
             tracing::warn!(%error, "the overlay's surface stays in the accessibility tree");
         }
     }
@@ -1632,6 +1644,85 @@ mod tests {
             countdown: Some(format!("Shutting down in {seconds} seconds")),
             blockers: Vec::new(),
         }
+    }
+
+    /// The overlay on a compositor: `step` runs at each turn of the loop, and ends it.
+    struct Scene<F> {
+        osd: Osd,
+        step: F,
+        until: Instant,
+    }
+
+    impl<F: FnMut(&mut Osd, &mut Shell, SurfaceId) -> bool> Application for Scene<F> {
+        fn output(&mut self, output: &OutputInfo) -> Option<(Ui, LayerOptions)> {
+            self.osd.output(output)
+        }
+
+        fn output_changed(&mut self, shell: &mut Shell, id: SurfaceId, output: &OutputInfo) {
+            self.osd.output_changed(shell, id, output);
+        }
+
+        fn event(&mut self, shell: &mut Shell, id: SurfaceId, event: Event) {
+            self.osd.event(shell, id, event);
+        }
+
+        fn turn(&mut self, shell: &mut Shell) {
+            assert!(Instant::now() < self.until, "the scene does not end");
+            self.osd.turn(shell);
+            if let Some(id) = self.osd.chosen(shell) {
+                if (self.step)(&mut self.osd, shell, id) {
+                    shell.quit();
+                }
+            }
+        }
+
+        fn settled(&mut self, shell: &mut Shell, id: SurfaceId) {
+            self.osd.settled(shell, id);
+        }
+    }
+
+    fn play(step: impl FnMut(&mut Osd, &mut Shell, SurfaceId) -> bool + 'static) {
+        let (core, _events) = tokio::sync::mpsc::channel(1);
+        let (answers, _answered) = tokio::sync::mpsc::channel(1);
+        let (paired, _pairing) = tokio::sync::mpsc::channel(1);
+        let (audio, _commands) = tokio::sync::mpsc::unbounded_channel();
+        let inputs = Rc::new(RefCell::new(Vec::new()));
+        let osd = Osd::new(inputs, None, core, answers, paired, audio, unasked());
+        let until = Instant::now() + Duration::from_secs(10);
+        let ticks = glib::timeout_add(FRAME, || glib::ControlFlow::Continue);
+        let glib = athanor_sulphur_client::glib_loop::GlibSource::new().expect("GLib's loop");
+        athanor_sal::driver::run_with(Scene { osd, step, until }, glib).expect("a compositor");
+        ticks.remove();
+    }
+
+    #[test]
+    #[ignore = "needs a compositor: run it with forge/test/shell/with-display.sh"]
+    fn a_surface_with_a_dialog_on_it_shows_something() {
+        play(|osd, shell, id| {
+            assert!(!osd.shows(id), "hidden");
+            osd.show(shell, level(45.0, 100.0));
+            assert!(osd.shows(id), "a level");
+            osd.show_headset(shell, 3);
+            assert!(osd.shows(id), "the headset dialog");
+            osd.answer_headset(shell, Reply::Cancel);
+            assert!(!osd.shows(id), "the headset dialog closed");
+            let prompt = PairingView {
+                id: 1,
+                question: "Pair with Headset?".into(),
+                code: None,
+                note: None,
+                confirm: Some("Pair".into()),
+                cancel: "Cancel".into(),
+            };
+            osd.show_pairing(shell, &prompt);
+            assert!(osd.shows(id), "the pairing prompt");
+            osd.close_pairing(shell);
+            osd.show_dialog(shell, &power_off(10, false), None);
+            assert!(osd.shows(id), "the end-of-session dialog");
+            osd.close_dialog(shell);
+            assert!(!osd.shows(id), "every dialog closed");
+            true
+        });
     }
 
     fn centre(ui: &Ui, id: WidgetId) -> (f32, f32) {
