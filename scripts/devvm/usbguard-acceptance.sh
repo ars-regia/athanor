@@ -18,7 +18,7 @@
 # session, without its password, only when it was unlocked before the stages.
 #
 #   image      5: usbguard and usbguard-dbus of one version-release; the preset's wants link
-#              and the dbus-org.usbguard.service alias; the drop-in in `systemctl cat`;
+#              and the dbus-org.usbguard.service alias; the drop-in of each in `systemctl cat`;
 #              the polkit rule of DK21, and no other naming usbguard
 #   s6a        6, S6 (a): the daemon's effective parameters and files (recorded); usbguard-dbus
 #              active, its interface on the bus, back after a restart of usbguard.service
@@ -46,8 +46,9 @@
 #              another port, or once root blocks it where it is, a mouse with its serial number
 #              on its port, and a keyboard allowed and unplugged before the lock
 #   daemoncrash a usbguard-daemon killed while locked, then one stopped and started, leaves
-#              every device as it was: allowed before the lock, or blocked since; one plugged
-#              while it was stopped is blocked. Every state is recorded before the first FAIL
+#              every device as it was: allowed before the lock, a stick allowed once included,
+#              or blocked since; one plugged while it was stopped is blocked. Every state is
+#              recorded before the first FAIL
 #   hub        10: the permanent rule behind a QEMU usb-hub (recorded)
 #   exposure   13, S6 (f): the measured exposure of usbguard-dbus.service, printed as MEASURED
 #              and failed above the 2.0 target; CapBnd zero and NoNewPrivs 1. The drop-in holds
@@ -55,8 +56,9 @@
 #              breaks a stage is pruned from the drop-in and from test_usbguard_dbus.py, and the
 #              measured value plus 0.3 becomes the recorded ceiling (#1650 criterion 13)
 #   health     14: no SELinux denial naming usbguard, no failed unit, no core dump
-#   reboot     10: after a reboot the stick is allowed; plugged at the greeter it is blocked; ends the
-#              session
+#   reboot     10: after a reboot the stick is allowed, and so are a usb-hub and a usb-kbd on it,
+#              while a stick on that hub that no rule allows is blocked; plugged at the greeter
+#              the first stick is blocked; ends the session
 #   other      7: at the greeter, a non-wheel account (uma, 1007, password uma) is created and
 #              signed in through the greeter's card, as default-session-acceptance.sh signs
 #              its account in; pkcheck of applyDevicePolicy for a process of her active
@@ -252,6 +254,9 @@ stage_image() {
     guest_ssh systemctl cat usbguard-dbus.service |
         grep -qx '# /usr/lib/systemd/system/usbguard-dbus.service.d/50-athanor-hardening.conf' ||
         fail "systemctl cat usbguard-dbus.service does not show the drop-in"
+    guest_ssh systemctl cat usbguard.service |
+        grep -qx '# /usr/lib/systemd/system/usbguard.service.d/50-athanor-start.conf' ||
+        fail "systemctl cat usbguard.service does not show the drop-in"
     rules=$(guest_ssh sudo find /usr/share/polkit-1/rules.d /etc/polkit-1/rules.d -name "'*usbguard*'")
     [[ $rules == /usr/share/polkit-1/rules.d/20-athanor-usbguard.rules ]] || fail "the polkit rules naming usbguard: ${rules:-none}"
     pass "image"
@@ -635,6 +640,11 @@ stage_daemoncrash() {
     add_input usb-kbd "${SERIAL}K3" 4.1
     old=$ADDED
     wait_until 20 allowed "${SERIAL}K3" || fail "added unlocked, the keyboard is not allowed: $(device_line "${SERIAL}K3")"
+    # As "Allow once" does: this connection only, by no rule.
+    plug "$SERIAL" 4.4
+    wait_until 20 blocked "$SERIAL" || fail "the stick is not blocked: $(device_line "$SERIAL")"
+    guest_ssh sudo usbguard allow-device "$(device_id "$SERIAL")"
+    wait_until 20 has_disk "$SERIAL" || fail "no block device 20 s after the allow"
     guest_ssh loginctl lock-session "$SESSION"
     wait_until 15 locked || fail "no lock 15 s after loginctl lock-session"
     wait_until 15 inserted_policy_blocks || fail "InsertedDevicePolicy is not block 15 s after the lock"
@@ -644,7 +654,7 @@ stage_daemoncrash() {
     for serial in "${SERIAL}K4" "$SERIAL_LOCKED"; do
         wait_until 20 blocked "$serial" || fail "added while locked, $serial is not blocked: $(device_line "$serial")"
     done
-    want=(["${SERIAL}H3"]=allow ["${SERIAL}K3"]=allow ["${SERIAL}K4"]=block ["$SERIAL_LOCKED"]=block)
+    want=(["${SERIAL}H3"]=allow ["${SERIAL}K3"]=allow ["${SERIAL}K4"]=block ["$SERIAL_LOCKED"]=block ["$SERIAL"]=allow)
 
     for when in killed stopped; do
         pid=$(daemon_pid) || fail "cannot read the PID of usbguard-daemon"
@@ -678,6 +688,7 @@ stage_daemoncrash() {
 
     # The ports are left free for the next stage, and the session unlocked.
     unplug "$SERIAL_LOCKED"
+    unplug "$SERIAL"
     for id in "$old" "$new" "$down" "$hub"; do unplug_id "$id"; done
     type_keys "$USER_NAME" @enter
     wait_until 15 unlocked || fail "still locked 15 s after the password"
@@ -747,8 +758,15 @@ stage_health() {
 
 # Not lib.sh's reboot_guest, which opens the registry tunnel this stage has no use for.
 stage_reboot() {
-    local boot now=
+    local boot now='' hub keyboard id
     allowed "$SERIAL" || fail "the stick is not plugged and allowed: run always first"
+    add_input usb-hub "${SERIAL}H4" 4
+    hub=$ADDED
+    wait_until 20 allowed "${SERIAL}H4" || fail "the hub is not allowed: $(device_line "${SERIAL}H4")"
+    add_input usb-kbd "${SERIAL}K7" 4.1
+    keyboard=$ADDED
+    plug "$SERIAL_LOCKED" 4.2
+    wait_until 20 blocked "$SERIAL_LOCKED" || fail "the stick no rule allows is not blocked: $(device_line "$SERIAL_LOCKED")"
     boot=$(boot_id)
     guest_ssh sudo systemd-run --quiet --on-active=2 systemctl reboot
     for _ in $(seq 300); do
@@ -759,6 +777,15 @@ stage_reboot() {
     STARTED=()
     SESSION=
     wait_until 60 has_disk "$SERIAL" || fail "after the reboot the stick has no block device: $(device_line "$SERIAL")"
+    for id in "${SERIAL}H4" "${SERIAL}K7"; do
+        wait_until 20 allowed "$id" || fail "after the reboot $id is not allowed: $(device_line "$id")"
+    done
+    wait_until 20 blocked "$SERIAL_LOCKED" ||
+        fail "after the reboot the stick no rule allows is not blocked: $(device_line "$SERIAL_LOCKED")"
+    ! has_disk "$SERIAL_LOCKED" || fail "after the reboot the stick no rule allows has a block device"
+    unplug "$SERIAL_LOCKED"
+    unplug_id "$keyboard"
+    unplug_id "$hub"
     # Nobody is signed in: what is plugged now is blocked, a permanent rule or not (LP4).
     unplug "$SERIAL"
     plug "$SERIAL" 3

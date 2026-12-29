@@ -66,11 +66,14 @@ mv %{buildroot}/etc/greenboot/greenboot.conf %{buildroot}/usr/share/athanor-syst
 %attr(0755,root,root) /usr/libexec/athanor-flatpak-triggers
 %attr(0755,root,root) /usr/libexec/athanor-usbguard-internal
 %attr(0755,root,root) /usr/libexec/athanor-usbguard-policy
+%attr(0755,root,root) /usr/libexec/athanor-usbguard-start
 %dir /usr/libexec/athanor
 /usr/libexec/athanor/session-import-names
 /usr/libexec/athanor/session-environment
 /usr/lib/systemd/system/athanor-usbguard-internal.service
 /usr/lib/systemd/system/athanor-usbguard-policy.service
+%dir /usr/lib/systemd/system/usbguard.service.d
+/usr/lib/systemd/system/usbguard.service.d/50-athanor-start.conf
 %dir /usr/lib/systemd/system/usbguard-dbus.service.d
 /usr/lib/systemd/system/usbguard-dbus.service.d/50-athanor-hardening.conf
 %dir /usr/share/athanor-system-config/flatpak-no-triggers
