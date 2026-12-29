@@ -180,7 +180,7 @@ impl Osd {
     /// error if one refused.
     async fn set_airplane(&self, on: bool, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
         self.admit(&header)?;
-        let answer = offer(&self.airplanes, on)?;
+        let answer = offer(&self.airplanes, (Instant::now(), on))?;
         reply(answer.await)
     }
 }

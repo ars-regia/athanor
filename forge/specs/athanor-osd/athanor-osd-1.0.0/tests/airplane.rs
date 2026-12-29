@@ -94,7 +94,7 @@ async fn set_airplane_answers_what_the_radios_answered() {
         (false, Err("Bluetooth stayed off".to_owned())),
     ] {
         let core = async {
-            let (found, reply) = timeout(WAIT, asked.recv())
+            let ((_, found), reply) = timeout(WAIT, asked.recv())
                 .await
                 .expect("the core is asked in time")
                 .expect("the bus is served");

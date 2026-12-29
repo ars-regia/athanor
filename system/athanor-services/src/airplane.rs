@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use athanor_unit::atomic;
 use tokio::runtime::Handle;
@@ -28,14 +28,20 @@ const BLUEZ: &str = "org.bluez";
 const ADAPTER: &str = "org.bluez.Adapter1";
 
 /// How long a request may take before its caller hears an error.
-pub const DEADLINE: Duration = Duration::from_secs(15);
+const DEADLINE: Duration = Duration::from_secs(15);
+/// How long after it was asked for a request is answered at the latest: the ones before it take
+/// of this time too.
+pub const LATEST: Duration = Duration::from_secs(19);
+/// A request with less time left is not begun, as it would stop halfway. Below what one request
+/// that took its whole [`DEADLINE`] leaves to the next.
+const LEAST: Duration = Duration::from_secs(3);
 /// The requests that wait at most while a radio does not answer.
 const QUEUE: usize = 4;
 /// The list's file at most.
 const MAX_BYTES: usize = 4096;
 
-/// Airplane mode on or off, and where the outcome goes.
-pub type Request = (bool, oneshot::Sender<Result<(), String>>);
+/// When it was asked for, airplane mode on or off, and where the outcome goes.
+pub type Request = ((Instant, bool), oneshot::Sender<Result<(), String>>);
 
 /// Starts airplane mode over the network model's `states` and `commands`. Without a `file` the
 /// list stays in memory. Requests run one at a time, so the last one wins.
@@ -94,12 +100,17 @@ impl Airplane {
                     }
                 }
                 request = requests.recv() => {
-                    let Some((on, answer)) = request else {
+                    let Some(((asked, on), answer)) = request else {
                         return;
                     };
-                    let outcome = timeout(DEADLINE, self.set(on))
-                        .await
-                        .unwrap_or_else(|_| Err("the radios did not answer in time".to_owned()));
+                    let left = LATEST.saturating_sub(asked.elapsed()).min(DEADLINE);
+                    let outcome = if left < LEAST {
+                        Err("the radios were busy for too long".to_owned())
+                    } else {
+                        timeout(left, self.set(on))
+                            .await
+                            .unwrap_or_else(|_| Err("the radios did not answer in time".to_owned()))
+                    };
                     if let Err(error) = &outcome {
                         // The key has no one to answer.
                         tracing::warn!(%error, on, "airplane mode was not set whole");
@@ -690,7 +701,7 @@ mod tests {
 
         async fn ask(&self, on: bool) -> oneshot::Receiver<Result<(), String>> {
             let (answer, answered) = oneshot::channel();
-            let asked = self.requests.send((on, answer)).await;
+            let asked = self.requests.send(((Instant::now(), on), answer)).await;
             asked.expect("airplane mode is running");
             answered
         }
@@ -1206,8 +1217,12 @@ mod tests {
 
     impl Played {
         async fn ask(&self, on: bool) -> oneshot::Receiver<Result<(), String>> {
+            self.asked(Instant::now(), on).await
+        }
+
+        async fn asked(&self, at: Instant, on: bool) -> oneshot::Receiver<Result<(), String>> {
             let (answer, answered) = oneshot::channel();
-            let asked = self.requests.send((on, answer)).await;
+            let asked = self.requests.send(((at, on), answer)).await;
             asked.expect("airplane mode is running");
             answered
         }
@@ -1292,6 +1307,29 @@ mod tests {
             refused: 1,
             ..network(false)
         }));
+        end.send(None).expect("awaited");
+        let answer = timeout(WAIT, answered).await.expect("in time");
+        assert_eq!(answer, Ok(Ok(())));
+        assert_eq!(played.powered(), [false; 2]);
+    }
+
+    /// Its caller gives up about then, so nothing is switched behind their back.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_request_that_waited_too_long_switches_nothing() {
+        let mut played = played().await;
+        let ago = |waited| Instant::now().checked_sub(waited).expect("a clock");
+        for waited in [LATEST, LATEST - Duration::from_secs(1)] {
+            let answered = played.asked(ago(waited), true).await;
+            let answer = timeout(WAIT, answered).await.expect("in time");
+            assert!(answer.expect("answered").is_err());
+            assert!(played.commands.try_recv().is_err(), "nothing was asked");
+            assert_eq!(played.powered(), [true, false]);
+        }
+
+        // Behind one request that took all its time, there is still enough.
+        let answered = played.asked(ago(DEADLINE), true).await;
+        let end = played.taken(true).await;
+        played.states.send_replace(Some(network(true)));
         end.send(None).expect("awaited");
         let answer = timeout(WAIT, answered).await.expect("in time");
         assert_eq!(answer, Ok(Ok(())));

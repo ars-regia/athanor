@@ -18,9 +18,9 @@ use crate::Services;
 
 /// How long `PairDevice` waits for athanor-sessiond to take the request.
 const PAIR_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long `SetAirplane` waits for athanor-osd: past its own deadline, whose error says more.
+/// How long `SetAirplane` waits for athanor-osd: past the last moment at which it answers.
 const AIRPLANE_TIMEOUT: Duration =
-    athanor_services::airplane::DEADLINE.saturating_add(Duration::from_secs(5));
+    athanor_services::airplane::LATEST.saturating_add(Duration::from_secs(1));
 /// The pairing prompts handed to the main context at most while it is behind.
 const PROMPTS: usize = 4;
 
