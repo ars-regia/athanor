@@ -214,12 +214,77 @@ fn no_margin_covers_a_popup_s_border() {
     run.stop();
 }
 
-/// With more popups on one window than keep their margins, every one is drawn in its frame alone.
+/// A window above, or its popup, leaves the border of a window below whole past its own frame,
+/// wherever their clients are.
+#[test]
+fn no_margin_covers_another_window_s_border() {
+    let mut covered = Vec::new();
+    for popup in [false, true] {
+        let mut run = Running::start(None);
+        clear_the_fixture(&mut run);
+        let (_below, _kept) = confined(&mut run);
+        let (mut above, _toplevel) = confined(&mut run);
+        let side = (AT.0 + WIDTH + GAP, AT.1 + (HEIGHT - SIDE) / 2);
+        if popup {
+            let from = (AT.0 + WIDTH + 2 * GAP, 40);
+            put(&mut run, &above, from);
+            let offset = (side.0 - from.0, side.1 - from.1);
+            menu(&mut run, &mut above, offset, SIDE, MARGIN);
+        } else {
+            let (_, xdg) = above.window.clone().expect("a window");
+            xdg.set_window_geometry(MARGIN, MARGIN, SIDE, SIDE);
+            let painted = SIDE + 2 * MARGIN;
+            paint(&mut run, &mut above, painted, painted, [0, 0, 255, 255]);
+            put(&mut run, &above, side);
+        }
+        let shown = frame(&mut run);
+        assert_eq!(at(&shown, side.0 + SIDE / 2, side.1 + 50), RED, "above");
+        let line = white_line(AT, (WIDTH, HEIGHT));
+        if let Some(point) = not_white(&shown, OUTPUTS[0].width, line) {
+            covered.push((popup, point));
+        }
+        run.stop();
+    }
+    assert!(covered.is_empty(), "a margin covers a border: {covered:?}");
+}
+
+/// A border kept over a margin stays below the windows that stand above both.
+#[test]
+fn a_window_above_covers_a_border_kept_over_a_margin() {
+    let mut run = Running::start(None);
+    clear_the_fixture(&mut run);
+    let (_below, _kept) = confined(&mut run);
+    let (mut middle, _toplevel) = confined(&mut run);
+    let (_, xdg) = middle.window.clone().expect("a window");
+    xdg.set_window_geometry(MARGIN, MARGIN, SIDE, SIDE);
+    let painted = SIDE + 2 * MARGIN;
+    paint(&mut run, &mut middle, painted, painted, [0, 0, 255, 255]);
+    put(&mut run, &middle, (AT.0 + WIDTH + GAP, AT.1));
+    let mut top = Local::connect(&mut run, None);
+    top.toplevel(&mut run);
+    paint(&mut run, &mut top, 100, 100, [0, 255, 0, 255]);
+    let corner = (AT.0 + WIDTH - 50, AT.1 - 60);
+    put(&mut run, &top, corner);
+    let shown = frame(&mut run);
+    let over = pixel(&shown, OUTPUTS[0].width, corner.0 + 5, corner.1 + 5);
+    for y in AT.1 + 5..AT.1 + 35 {
+        assert_eq!(at(&shown, AT.0 + WIDTH + 1, y), over, "on row {y}");
+    }
+    assert_eq!(at(&shown, AT.0 + WIDTH + 1, AT.1 + 70), WHITE, "below");
+    run.stop();
+}
+
+/// With more windows and popups on an output than keep their margins, every confined one is drawn
+/// in its frame alone.
 #[test]
 fn many_popups_show_their_frames_alone() {
     let mut run = Running::start(None);
     clear_the_fixture(&mut run);
     let (mut local, _toplevel) = confined(&mut run);
+    // The windows of the fixture and of the client, and a popup more than there is room for.
+    for _ in 0..22 {
+        menu(&mut run, &mut local, (0, 0), 20, 5);
+    }
     let frames: Vec<_> = (0..9).map(|n| (40 + n * 130, 500)).collect();
     for (x, y) in &frames {
         menu(&mut run, &mut local, (x - AT.0, y - AT.1), 100, 25);

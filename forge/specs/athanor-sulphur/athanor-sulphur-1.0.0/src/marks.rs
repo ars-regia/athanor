@@ -44,10 +44,10 @@ const WINDOW_RADIUS: i32 = 15;
 /// How far a surface tree reaches past its geometry and is still taken for a shadow. An estimate
 /// (decision 31): beyond it, or beyond a quarter of the geometry, the border goes around the tree.
 const SHADOW_MARGIN: i32 = 64;
-/// How many popups of one confined window keep their margins; with more, each is cut to its frame.
+/// How many windows and popups an output shows before each confined one is cut to its frame.
 /// `under_margins` compares every margin with every border, and a client opens as many as it
-/// likes. An estimate: more than a menu with its submenus and a tooltip opens.
-const MARGINED_POPUPS: usize = 8;
+/// likes. An estimate: more than a workspace in use holds.
+const MARGINED: usize = 32;
 /// Past every output: a client's tree can reach as far as an `i32` does, and a ring's sums must not.
 const FAR: i32 = 1 << 24;
 /// The border's lines, outside first, each 1 px and each in its ring of a surface's `Rings`: the
@@ -1022,24 +1022,118 @@ fn border<R>(
     }
 }
 
-/// What a confined popup already stacked draws over, in the output's pixels: `bordered`, its
-/// frame with its border, and `painted`, all of its tree. What it paints past `bordered` is its
-/// margin, a shadow, which covers no border.
+/// What a window or a popup already stacked draws over, in the output's pixels: `bordered`, its
+/// frame with its border if it has one, and `painted`, all of its tree when it is confined. What
+/// that paints past `bordered` is its margin, a shadow, which covers no border. `at` is where it
+/// starts among the elements.
 struct Cover {
+    at: usize,
     bordered: Rectangle<i32, Physical>,
     painted: Rectangle<i32, Physical>,
 }
 
-/// The parts of `border` that lie under a margin of `covers` and under no `bordered`, each once.
+/// The windows and popups stacked so far on one output, front to back.
+struct Covers<R>
+where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Send + Clone + Texture + 'static,
+{
+    /// Whether confined ones keep their margins (`MARGINED`); without, none covers a border.
+    margins: bool,
+    stacked: Vec<Cover>,
+    /// The parts of borders to draw over margins, each with the element it goes before.
+    over: Vec<(usize, Stacked<R>)>,
+}
+
+impl<R> Covers<R>
+where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Send + Clone + Texture + 'static,
+{
+    /// For the stack of `windows`.
+    fn of<'a>(windows: impl Iterator<Item = &'a Window>) -> Self {
+        let shown: usize = windows
+            .filter_map(Window::toplevel)
+            .map(|toplevel| 1 + PopupManager::popups_for_surface(toplevel.wl_surface()).count())
+            .sum();
+        Self {
+            margins: shown <= MARGINED,
+            stacked: Vec::new(),
+            over: Vec::new(),
+        }
+    }
+
+    fn push(
+        &mut self,
+        at: usize,
+        bordered: Rectangle<i32, Physical>,
+        painted: Rectangle<i32, Physical>,
+    ) {
+        if self.margins {
+            self.stacked.push(Cover {
+                at,
+                bordered,
+                painted,
+            });
+        }
+    }
+
+    /// A confined surface's tree as `drawn`, stacked from the element `at`: whole when some of
+    /// `frame` shows in `cut`, since a margin shows only where its frame does, else cut to
+    /// `frame`, as when margins are not kept.
+    fn confined(
+        &mut self,
+        drawn: Vec<Stacked<R>>,
+        at: usize,
+        frame: Rectangle<i32, Logical>,
+        tree: Rectangle<i32, Logical>,
+        cut: Rectangle<i32, Logical>,
+        place: &Place,
+    ) -> Vec<Stacked<R>> {
+        let (bordered, frame) = (place.bordered(frame), place.physical(frame));
+        if self.margins && frame.overlaps(place.physical(cut)) {
+            // A pixel more, as each surface of the tree is rounded on its own.
+            self.push(at, bordered, grown(place.physical(tree), 1));
+            drawn
+        } else {
+            self.push(at, bordered, bordered);
+            cut_all(drawn, frame, place)
+        }
+    }
+
+    /// Puts the parts of borders kept aside in their place among `elements`.
+    fn finish(mut self, elements: &mut Vec<Stacked<R>>) {
+        if self.over.is_empty() {
+            return;
+        }
+        self.over.sort_by_key(|(at, _)| *at);
+        let mut over = self.over.into_iter().peekable();
+        let below = std::mem::take(elements);
+        for (at, element) in below.into_iter().enumerate() {
+            while let Some((_, part)) = over.next_if(|(before, _)| *before <= at) {
+                elements.push(part);
+            }
+            elements.push(element);
+        }
+        elements.extend(over.map(|(_, part)| part));
+    }
+}
+
+/// The parts of `border` that lie under a margin of `covers` and under no `bordered`, each once,
+/// with where the frontmost of those margins starts among the elements.
 fn under_margins(
     covers: &[Cover],
     border: Rectangle<i32, Physical>,
-) -> Vec<Rectangle<i32, Physical>> {
-    let mut done: Vec<_> = covers.iter().map(|cover| cover.bordered).collect();
+) -> Vec<(usize, Rectangle<i32, Physical>)> {
+    let mut done: Vec<_> = covers
+        .iter()
+        .filter_map(|cover| cover.bordered.intersection(border))
+        .collect();
     let mut parts = Vec::new();
     for cover in covers {
         if let Some(under) = cover.painted.intersection(border) {
-            parts.extend(under.subtract_rects(done.iter().copied()));
+            let shown = under.subtract_rects(done.iter().copied());
+            parts.extend(shown.into_iter().map(|part| (cover.at, part)));
             done.push(under);
         }
     }
@@ -1095,14 +1189,12 @@ where
         .collect()
 }
 
-/// `border` around `frame`, behind the popups of `covers`, and in `over`, which goes above them,
-/// the parts of it that lie under their margins.
-#[allow(clippy::too_many_arguments)]
+/// `border` around `frame`, behind what `covers` holds, whose margins the parts of it that lie
+/// under them go over.
 fn border_over_margins<R>(
     renderer: &mut R,
     elements: &mut Vec<Stacked<R>>,
-    over: &mut Vec<Stacked<R>>,
-    covers: &[Cover],
+    covers: &mut Covers<R>,
     surface: &WlSurface,
     frame: Rectangle<i32, Logical>,
     cut: Rectangle<i32, Logical>,
@@ -1112,30 +1204,11 @@ fn border_over_margins<R>(
     R::TextureId: Send + Clone + Texture + 'static,
 {
     border(renderer, elements, surface, frame, cut, place);
-    for part in under_margins(covers, place.bordered(frame)) {
+    for (at, part) in under_margins(&covers.stacked, place.bordered(frame)) {
         let mut again = Vec::new();
         border(renderer, &mut again, surface, frame, cut, place);
-        over.extend(cut_all(again, part, place));
-    }
-}
-
-/// A confined surface's `tree` as drawn: whole when some of `frame` shows in `cut`, else cut to
-/// `frame`, since a margin shows only where its frame does.
-fn with_its_frame<R>(
-    tree: Vec<Stacked<R>>,
-    frame: Rectangle<i32, Logical>,
-    cut: Rectangle<i32, Logical>,
-    place: &Place,
-) -> Vec<Stacked<R>>
-where
-    R: Renderer + ImportAll + ImportMem,
-    R::TextureId: Send + Clone + Texture + 'static,
-{
-    let frame = place.physical(frame);
-    if frame.overlaps(place.physical(cut)) {
-        tree
-    } else {
-        cut_all(tree, frame, place)
+        let again = cut_all(again, part, place);
+        covers.over.extend(again.into_iter().map(|line| (at, line)));
     }
 }
 
@@ -1334,10 +1407,13 @@ fn icon_elements<R>(
 }
 
 /// `window` as it stands in the stack, front to back: its popups, each with a border when its
-/// client is confined, the window's own marks, and its surface tree.
+/// client is confined, the window's own marks, and its surface tree. `covers` holds what is
+/// stacked above it, and then it too.
+#[allow(clippy::too_many_arguments)]
 fn window_elements<R>(
     renderer: &mut R,
     elements: &mut Vec<Stacked<R>>,
+    covers: &mut Covers<R>,
     window: &Window,
     located: Rectangle<i32, Logical>,
     shift: Point<i32, Logical>,
@@ -1362,17 +1438,15 @@ fn window_elements<R>(
         place.area
     };
     let is_confined = confined(surface);
-    let front = elements.len();
-    let (mut covers, mut over) = (Vec::new(), Vec::new());
-    let margins = PopupManager::popups_for_surface(surface).count() <= MARGINED_POPUPS;
     for (popup, at) in PopupManager::popups_for_surface(surface) {
         let geometry = popup.geometry();
         let popup_surface = popup.wl_surface();
         let corner = moved(located.loc, at);
         let tree_at = less(corner, geometry.loc);
         let mut drawn = surface_tree(renderer, popup_surface, tree_at, place);
+        let front = elements.len();
+        let tree = bbox_from_surface_tree(popup_surface, tree_at);
         if is_confined || confined(popup_surface) {
-            let tree = bbox_from_surface_tree(popup_surface, tree_at);
             // A popup with nothing mapped shows nothing to border.
             if !tree.is_empty() {
                 // As for a window: a client's geometry reaches no further than what it paints.
@@ -1382,25 +1456,18 @@ fn window_elements<R>(
                 border_over_margins(
                     renderer,
                     elements,
-                    &mut over,
-                    &covers,
+                    covers,
                     popup_surface,
                     frame,
                     place.output,
                     place,
                 );
                 // Its frame may show in the bar's zone alone, under the bar: `cut`, not the output.
-                if margins {
-                    drawn = with_its_frame(drawn, frame, cut, place);
-                    covers.push(Cover {
-                        bordered: place.bordered(frame),
-                        // A pixel more, as each surface of the tree is rounded on its own.
-                        painted: grown(place.physical(tree), 1),
-                    });
-                } else {
-                    drawn = cut_all(drawn, place.physical(frame), place);
-                }
+                drawn = covers.confined(drawn, front, frame, tree, cut, place);
             }
+        } else if let Some(frame) = Rectangle::new(corner, geometry.size).intersection(tree) {
+            let frame = place.physical(frame);
+            covers.push(front, frame, frame);
         }
         elements.extend(drawn);
     }
@@ -1409,12 +1476,10 @@ fn window_elements<R>(
     } else {
         located
     };
+    let front = elements.len();
     if is_confined {
-        border_over_margins(
-            renderer, elements, &mut over, &covers, surface, frame, cut, place,
-        );
+        border_over_margins(renderer, elements, covers, surface, frame, cut, place);
     }
-    elements.splice(front..front, over);
     let focused = marks.focused.as_ref() == Some(window);
     let marked = !full_screen && !maximised;
     if let Some(outline) = marks.outline.filter(|_| focused && marked) {
@@ -1473,8 +1538,11 @@ fn window_elements<R>(
     }
     let drawn = surface_tree(renderer, surface, drawn_at, place);
     elements.extend(if is_confined {
-        with_its_frame(drawn, frame, cut, place)
+        let tree = bbox_from_surface_tree(surface, drawn_at);
+        covers.confined(drawn, front, frame, tree, cut, place)
     } else {
+        let frame = place.physical(frame);
+        covers.push(front, frame, frame);
         drawn
     });
     if full_screen && full_screen_area(window) == Some(place.output) {
@@ -1484,6 +1552,7 @@ fn window_elements<R>(
             backdrop.0.clone()
         });
         let backdrop = Rectangle::new(moved(place.output.loc, shift), place.output.size);
+        covers.push(front, place.physical(backdrop), place.physical(backdrop));
         elements.push(Stacked::Line(SolidColorRenderElement::new(
             id,
             place.physical(backdrop),
@@ -1646,28 +1715,51 @@ where
     if let Some((window, place)) = lifted.zip(places.as_ref()) {
         if let Some(located) = space.element_geometry(window) {
             let by = shift(window);
-            window_elements(renderer, &mut elements, window, located, by, marks, place);
+            // On its own: it fills the output, and nothing below shows around it.
+            let mut covers = Covers::of(std::iter::once(window));
+            window_elements(
+                renderer,
+                &mut elements,
+                &mut covers,
+                window,
+                located,
+                by,
+                marks,
+                place,
+            );
+            covers.finish(&mut elements);
         }
     }
     layers(renderer, top, &mut elements);
     if let Some(place) = &places {
-        for window in space
+        let mut windows: Vec<_> = space
             .elements()
             .rev()
             .filter(|window| Some(*window) != lifted)
-        {
-            let overlaps = space
-                .element_bbox(window)
-                .is_some_and(|bbox| place.output.overlaps(bbox));
-            if let Some(located) = space.element_geometry(window).filter(|_| overlaps) {
-                let by = shift(window);
-                window_elements(renderer, &mut elements, window, located, by, marks, place);
-            }
-        }
+            .filter(|window| {
+                space
+                    .element_bbox(window)
+                    .is_some_and(|bbox| place.output.overlaps(bbox))
+            })
+            .filter_map(|window| Some((window, space.element_geometry(window)?, shift(window))))
+            .collect();
         // The workspaces left, out of the space, below the one activated.
-        for (window, located, by) in slide.iter().flat_map(|shown| shown.leaving.iter().rev()) {
-            window_elements(renderer, &mut elements, window, *located, *by, marks, place);
+        let leaving = slide.iter().flat_map(|shown| shown.leaving.iter().rev());
+        windows.extend(leaving.map(|(window, located, by)| (window, *located, *by)));
+        let mut covers = Covers::of(windows.iter().map(|(window, ..)| *window));
+        for (window, located, by) in windows {
+            window_elements(
+                renderer,
+                &mut elements,
+                &mut covers,
+                window,
+                located,
+                by,
+                marks,
+                place,
+            );
         }
+        covers.finish(&mut elements);
     }
     layers(renderer, lower, &mut elements);
     elements
@@ -1700,10 +1792,12 @@ where
         output: geometry,
         area: area.unwrap_or(geometry),
     };
+    let mut covers = Covers::of(windows.iter().map(|(window, _)| window));
     for (window, located) in windows {
         window_elements(
             renderer,
             &mut elements,
+            &mut covers,
             window,
             *located,
             Point::default(),
@@ -1711,6 +1805,7 @@ where
             &place,
         );
     }
+    covers.finish(&mut elements);
     elements
 }
 
