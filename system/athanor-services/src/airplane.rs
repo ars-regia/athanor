@@ -216,9 +216,8 @@ impl Airplane {
         self.switch_off(&bluez, bluez.adapters(true)).await
     }
 
-    /// Switches off the listed adapters that BlueZ switched on as the computer started, but one
-    /// that a keyboard or a mouse is connected through. That one stays listed, for the next start
-    /// of the computer.
+    /// Switches off the listed adapters that BlueZ switched on as the computer started. One that
+    /// is spared stays listed, for the next start of the computer.
     async fn off_again(&mut self) {
         // The list's new date tells the next start of the program that this was done: from now on
         // the person switches an adapter on.
@@ -227,8 +226,6 @@ impl Airplane {
             Ok(Some(bluez)) => {
                 let mut powered = bluez.adapters(true);
                 powered.retain(|path| self.adapters.contains(path));
-                // The person may have no other to leave airplane mode with.
-                powered.retain(|path| !has_input(&bluez.objects, path));
                 self.switch_off(&bluez, powered).await
             }
             Ok(None) => Err("BlueZ is not running".to_owned()),
@@ -239,7 +236,10 @@ impl Airplane {
         }
     }
 
-    async fn switch_off(&mut self, bluez: &Bluez, powered: Vec<String>) -> Result<(), String> {
+    /// Lists the `powered` adapters and switches them off, but spares one that a keyboard or a
+    /// mouse is connected through: the person may have no other to leave airplane mode with.
+    async fn switch_off(&mut self, bluez: &Bluez, mut powered: Vec<String>) -> Result<(), String> {
+        powered.retain(|path| !has_input(&bluez.objects, path));
         if powered.is_empty() {
             return Ok(());
         }
@@ -647,6 +647,26 @@ mod tests {
     /// A device of the first adapter: whether it is connected, its `Icon` and its one service.
     struct FakeDevice(bool, &'static str, &'static str);
 
+    const DEVICE_PATH: &str = "/org/bluez/hci0/dev_00";
+
+    /// Each device, and whether it keeps its adapter on in airplane mode.
+    fn devices() -> [(FakeDevice, bool); 8] {
+        const HID: &str = "00001124-0000-1000-8000-00805f9b34fb";
+        const HID_LOW_ENERGY: &str = "00001812-0000-1000-8000-00805f9b34fb";
+        const HEADSET: &str = "0000111e-0000-1000-8000-00805f9b34fb";
+        [
+            (FakeDevice(true, "input-keyboard", HID), true),
+            (FakeDevice(true, "input-mouse", HID_LOW_ENERGY), true),
+            // BlueZ has no icon for a keyboard with a touchpad.
+            (FakeDevice(true, "", HID), true),
+            (FakeDevice(true, "unknown", HID_LOW_ENERGY), true),
+            (FakeDevice(false, "input-keyboard", HID), false),
+            (FakeDevice(true, "input-gaming", HID), false),
+            (FakeDevice(true, "audio-headset", HEADSET), false),
+            (FakeDevice(true, "", HEADSET), false),
+        ]
+    }
+
     #[zbus::interface(name = "org.bluez.Device1")]
     impl FakeDevice {
         #[zbus(property)]
@@ -871,6 +891,18 @@ mod tests {
             self.radios.lock().unwrap().powered = powered;
         }
 
+        async fn connect(&self, device: FakeDevice) {
+            let bluez = self.bluez.as_ref().expect("BlueZ").object_server();
+            let new = bluez.at(DEVICE_PATH, device).await;
+            assert!(new.expect("served").is_none(), "one device");
+        }
+
+        async fn disconnect(&self) {
+            let bluez = self.bluez.as_ref().expect("BlueZ").object_server();
+            let gone = bluez.remove::<FakeDevice, _>(DEVICE_PATH).await;
+            assert!(gone.expect("the device goes"));
+        }
+
         fn working(&self) -> [bool; 3] {
             self.radios.lock().unwrap().working()
         }
@@ -1000,27 +1032,12 @@ mod tests {
     /// The person may have no other keyboard or mouse to leave airplane mode with.
     #[tokio::test(flavor = "current_thread")]
     async fn after_a_restart_of_the_computer_a_connected_keyboard_or_mouse_keeps_its_adapter_on() {
-        const HID: &str = "00001124-0000-1000-8000-00805f9b34fb";
-        const HID_LOW_ENERGY: &str = "00001812-0000-1000-8000-00805f9b34fb";
-        const HEADSET: &str = "0000111e-0000-1000-8000-00805f9b34fb";
-        for (device, stays) in [
-            (FakeDevice(true, "input-keyboard", HID), true),
-            (FakeDevice(true, "input-mouse", HID_LOW_ENERGY), true),
-            // BlueZ has no icon for a keyboard with a touchpad.
-            (FakeDevice(true, "", HID), true),
-            (FakeDevice(true, "unknown", HID_LOW_ENERGY), true),
-            (FakeDevice(false, "input-keyboard", HID), false),
-            (FakeDevice(true, "input-gaming", HID), false),
-            (FakeDevice(true, "audio-headset", HEADSET), false),
-            (FakeDevice(true, "", HEADSET), false),
-        ] {
+        for (device, stays) in devices() {
             let case = format!("{} {} {}", device.0, device.1, device.2);
             let mut rig = radios_on().await;
             rig.power([true; 2]);
             assert_eq!(rig.switch(true).await, Ok(()));
-            let bluez = rig.bluez.as_ref().expect("BlueZ").object_server();
-            let path = "/org/bluez/hci0/dev_00";
-            bluez.at(path, device).await.expect("a device");
+            rig.connect(device).await;
             // Twice, and then the program alone starts again without the device.
             for _ in 0..2 {
                 rig.stop().await;
@@ -1031,9 +1048,7 @@ mod tests {
                 assert_eq!(rig.powered(), [stays, false], "{case}");
             }
             rig.stop().await;
-            let bluez = rig.bluez.as_ref().expect("BlueZ").object_server();
-            let gone = bluez.remove::<FakeDevice, _>(path).await;
-            assert!(gone.expect("the device goes"));
+            rig.disconnect().await;
             rig.start();
             rig.state(|state| state.airplane).await;
             rig.idle().await;
@@ -1042,6 +1057,49 @@ mod tests {
             assert_eq!(rig.powered(), [true; 2], "{case}");
             assert_eq!(rig.listed(), None, "{case}");
         }
+    }
+
+    /// The key and the bar's switch spare the same adapters. One left on is no error, and is not
+    /// listed: it was not switched off.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_connected_keyboard_or_mouse_keeps_its_adapter_on_when_airplane_mode_is_asked_for() {
+        for (device, stays) in devices() {
+            let case = format!("{} {} {}", device.0, device.1, device.2);
+            let mut rig = radios_on().await;
+            rig.power([true; 2]);
+            rig.connect(device).await;
+            assert_eq!(rig.switch(true).await, Ok(()), "{case}");
+            rig.state(|state| state.airplane && state.refused == 0)
+                .await;
+            assert_eq!(rig.powered(), [stays, false], "{case}");
+            let off = if stays { &ADAPTERS[1..] } else { &ADAPTERS[..] };
+            let listed = off.iter().map(|path| format!("{path}\n")).collect();
+            assert_eq!(rig.listed(), Some(listed), "{case}");
+            assert_eq!(rig.switch(false).await, Ok(()), "{case}");
+            assert_eq!(rig.powered(), [true; 2], "{case}");
+            assert_eq!(rig.listed(), None, "{case}");
+        }
+    }
+
+    /// Airplane mode has nothing to undo then: the adapter stays on after a restart of the
+    /// computer, also while the keyboard sleeps, and off once the person switches it off.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_adapter_left_on_as_airplane_mode_was_asked_for_is_the_persons() {
+        let mut rig = radios_on().await;
+        rig.connect(FakeDevice(true, "input-keyboard", "")).await;
+        assert_eq!(rig.switch(true).await, Ok(()));
+        assert_eq!(rig.powered(), [true, false]);
+        assert_eq!(rig.listed(), None);
+        rig.stop().await;
+        rig.disconnect().await;
+        rig.start();
+        rig.state(|state| state.airplane).await;
+        rig.idle().await;
+        assert_eq!(rig.powered(), [true, false], "nothing switches it off");
+
+        rig.power([false; 2]);
+        assert_eq!(rig.switch(false).await, Ok(()));
+        assert_eq!(rig.working(), [true, true, false]);
     }
 
     /// Another person ended it while this one was logged out, with a restart of the computer in
