@@ -32,6 +32,7 @@ use crate::Error;
 use futures_util::StreamExt;
 use smithay::input::keyboard::{Keysym, KeysymHandle, ModifiersState};
 use smithay::reexports::calloop::{channel, LoopHandle};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::os::fd::AsFd;
@@ -688,17 +689,23 @@ pub(crate) fn start_on(
         // A queue of its own for each connection: a key queued for a client of the last one is
         // never sent on the next, whose bus may have given the client's name to another.
         let (events, queued) = sync_channel(QUEUE);
-        // An event loop that has ended needs no monitor.
+        // An event loop that has ended needs no monitor. Sent before the bus is reached, the queue
+        // finds that out while the bus is away too; no client is admitted yet, so no key is
+        // queued on it.
         told.send(Told::Queue(events)).ok()?;
+        // One that ends while the monitor runs ends the monitor without a failure.
+        let over = Cell::new(false);
         let send = |update: Update| {
-            told.send(Told::Update(update))
-                .map_err(|_| Error::from("the event loop has ended"))
+            told.send(Told::Update(update)).map_err(|_| {
+                over.set(true);
+                Error::from("the event loop has ended")
+            })
         };
         match zbus::block_on(bus().build()) {
             Ok(asking) => {
                 let ended = serve(bus(), &asking, &process, &send, queued).err();
                 hang_up(asking);
-                ended
+                ended.filter(|_| !over.get())
             }
             Err(error) => Some(error.into()),
         }

@@ -52,6 +52,7 @@ use smithay::reexports::reis::{self, eis};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::Resource;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
@@ -265,10 +266,13 @@ pub(crate) fn start_on(
         // No context of an earlier connection outlives it, and an event loop that has ended
         // needs no service.
         updates.send(Update::CloseAll).ok()?;
+        // One that ends while the service runs ends the service without a failure.
+        let over = Cell::new(false);
         let send = |update: Update| {
-            updates
-                .send(update)
-                .map_err(|_| Error::from("the event loop has ended"))
+            updates.send(update).map_err(|_| {
+                over.set(true);
+                Error::from("the event loop has ended")
+            })
         };
         // The admission asks on connections that serve nothing and subscribe to nothing
         // (`bus_caller::OnBus`), and the owner of the backend's name on `asking`: each
@@ -289,7 +293,7 @@ pub(crate) fn start_on(
                 };
                 let ended = serve(session(), &asking, &questions, &send).err();
                 hang_up(asking);
-                ended
+                ended.filter(|_| !over.get())
             }
             Err(error) => Some(error.into()),
         }
