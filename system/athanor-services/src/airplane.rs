@@ -233,6 +233,9 @@ impl Airplane {
         let Some(bluez) = self.bluez().await? else {
             return Err("BlueZ is not running".to_owned());
         };
+        let on = bluez.adapters(true);
+        self.adapters.retain(|path| !on.contains(path));
+        self.save().await;
         let mut outcome = Ok(());
         // The list only chooses among BlueZ's own objects: no path of the file is called.
         for path in bluez.adapters(false) {
@@ -1311,6 +1314,30 @@ mod tests {
         let answer = timeout(WAIT, answered).await.expect("in time");
         assert_eq!(answer, Ok(Ok(())));
         assert_eq!(played.powered(), [false; 2]);
+    }
+
+    /// The person switches the adapter on, and off again after NetworkManager refused to leave.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_adapter_found_on_is_off_the_list_when_network_manager_refuses_to_leave() {
+        let mut played = played().await;
+        let answered = played.ask(true).await;
+        let end = played.taken(true).await;
+        played.states.send_replace(Some(network(true)));
+        end.send(None).expect("awaited");
+        let answer = timeout(WAIT, answered).await.expect("in time");
+        assert_eq!(answer, Ok(Ok(())));
+
+        played.radios.lock().unwrap().powered = [true, false];
+        let answered = played.ask(false).await;
+        let end = played.taken(false).await;
+        played.states.send_replace(Some(NetworkState {
+            refused: 1,
+            ..network(true)
+        }));
+        end.send(None).expect("awaited");
+        let answer = timeout(WAIT, answered).await.expect("in time");
+        assert!(answer.expect("answered").is_err());
+        assert!(!played.dir.file().exists(), "it was already on");
     }
 
     /// Its caller gives up about then, so nothing is switched behind their back.
