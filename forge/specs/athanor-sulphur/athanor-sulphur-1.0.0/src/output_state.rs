@@ -528,15 +528,14 @@ fn records_to_keep(path: &Path) -> Result<Vec<Record>, Refusal> {
                 .map(|extension| path.with_extension(extension))
                 .find(|aside| !aside.exists())
                 .unwrap_or_else(|| path.with_extension("refused"));
-            // No state is written: the refused file changes name, for good before the new one.
+            // The refused file only changes name, for good before the new one is written.
             // nosemgrep: state-write-outside-atomic
-            std::fs::rename(path, &aside)
-                .and_then(|()| match path.parent() {
-                    Some(dir) => athanor_unit::atomic::sync_dir(dir),
-                    None => Ok(()),
-                })
-                .map_err(|error| Refusal::Read(Refused::Read(error)))?;
+            std::fs::rename(path, &aside).map_err(|error| Refusal::Read(Refused::Read(error)))?;
             tracing::warn!(?path, %reason, ?aside, "the refused output records are set aside");
+            if let Some(dir) = path.parent() {
+                athanor_unit::atomic::sync_dir(dir)
+                    .map_err(|error| Refusal::Read(Refused::Read(error)))?;
+            }
             Ok(Vec::new())
         }
         records => records,
