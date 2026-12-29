@@ -227,10 +227,11 @@ fn moving_the_focus_ends_a_token() {
     assert!(kept.is_empty(), "a token holds after: {kept:?}");
 }
 
-/// Two programs start together from two clients, and each takes the keyboard when it is ready:
-/// the activation of the first is no press, and leaves the other's token.
+/// Two programs started together from a bar each take the keyboard when they are ready: the
+/// activation of the first is no press, and leaves the other's token. The client that loses the
+/// keyboard to it keeps no token to take the keyboard back with.
 #[test]
-fn an_activation_ends_no_token_of_another_client() {
+fn an_activation_ends_only_the_tokens_of_the_client_that_loses_the_keyboard() {
     let mut run = Running::start(None);
     let mut bar = Local::connect(&mut run, None);
     bar.bar(&mut run, 30);
@@ -243,9 +244,43 @@ fn an_activation_ends_no_token_of_another_client() {
     let started = started_window(&mut run, Some(first));
     assert_eq!(keyboard_focus(&run), Some(started), "started");
     assert!(granted(&run, &second), "the bar's other program starts too");
-    assert!(granted(&run, &own), "so does the other client's");
-    let last = started_window(&mut run, Some(own));
+    assert!(!granted(&run, &own), "the client that lost the keyboard");
+    let last = started_window(&mut run, Some(second));
     assert_eq!(keyboard_focus(&run), Some(last), "the last one ready");
+    run.stop();
+}
+
+/// Two programs a client starts itself each take the keyboard: the activation of the first is
+/// that client's own, and leaves its other token.
+#[test]
+fn an_activation_with_a_client_s_own_token_ends_no_other_of_its_tokens() {
+    let mut run = Running::start(None);
+    let (mut local, first) = holder(&mut run);
+    let second = own_token(&mut run, &mut local);
+    let started = started_window(&mut run, Some(first));
+    assert_eq!(keyboard_focus(&run), Some(started), "started");
+    assert!(granted(&run, &second), "its other program starts too");
+    run.stop();
+}
+
+/// A button pressed where no client is, or a second one during a move, goes to nobody and moves
+/// no focus: it ends no token.
+#[test]
+fn a_button_sent_to_nobody_ends_no_token() {
+    let mut run = Running::start(None);
+    let (_local, token) = holder(&mut run);
+    let empty = (f64::from(OUTPUTS[0].width) - 5.0, 5.0).into();
+    assert!(run.state.surface_under(empty).is_none(), "nothing there");
+    press(&mut run, empty);
+    release(&mut run);
+    assert!(granted(&run, &token), "the empty desktop");
+    let mut local = Local::connect(&mut run, None);
+    let (id, _) = super::moved(&mut run, &mut local);
+    assert_eq!(keyboard_client(&run), Some(id), "the window moves");
+    let token = own_token(&mut run, &mut local);
+    run.state
+        .button_input(0x111, ButtonState::Pressed, InputTime::now());
+    assert!(granted(&run, &token), "a second button in the move");
     run.stop();
 }
 

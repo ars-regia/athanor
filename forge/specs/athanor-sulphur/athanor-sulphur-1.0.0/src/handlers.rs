@@ -1157,6 +1157,20 @@ impl State {
         self.restack(self.workspace_of(window));
     }
 
+    /// The client with the keyboard.
+    pub(crate) fn focused_client(&self) -> Option<ClientId> {
+        let focus = self.seat.get_keyboard()?.current_focus()?;
+        focus.client().map(|client| client.id())
+    }
+
+    /// `keep_tokens_of` for a press sent to `client`. One sent to no client, on the empty desktop
+    /// or in a move, moves no focus and drops nothing.
+    pub(crate) fn press_sent_to(&mut self, client: Option<&ClientId>) {
+        if client.is_some() {
+            self.keep_tokens_of(client);
+        }
+    }
+
     /// Drops the activation tokens `client` did not make, all of them for `None`: the user turned
     /// to that client, with a press it was sent, or moved the focus. A focus that moves on its
     /// own, as when a launcher closes, does not come here.
@@ -1172,13 +1186,8 @@ impl State {
         if syms.iter().any(|sym| sym.is_modifier_key()) {
             return;
         }
-        let focus = self
-            .seat
-            .get_keyboard()
-            .and_then(|keyboard| keyboard.current_focus());
-        if let Some(client) = focus.and_then(|surface| surface.client()) {
-            self.keep_tokens_of(Some(&client.id()));
-        }
+        let focused = self.focused_client();
+        self.press_sent_to(focused.as_ref());
     }
 
     /// When `gone`, a destroyed window or a layer surface that gave the keyboard up, held the
@@ -1920,9 +1929,16 @@ impl XdgActivationHandler for State {
                 {
                     self.unminimise(&window);
                 }
-                // It ends no other token: a program still starting is the user's choice too.
+                let before = self.focused_client();
                 if let Some(window) = self.window_for(&surface) {
                     self.focus(&window);
+                }
+                // The client that loses the keyboard to another's token keeps none to take it
+                // back with, unasked. The other tokens hold: a program still starting is the
+                // user's choice too.
+                if before.is_some() && before != data.client_id && before != self.focused_client() {
+                    self.xdg_activation_state
+                        .retain_tokens(|_, token| token.client_id != before);
                 }
             }
         }

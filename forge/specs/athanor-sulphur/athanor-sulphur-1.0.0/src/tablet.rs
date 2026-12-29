@@ -291,7 +291,7 @@ impl State {
         handle.frame(self, time);
     }
 
-    /// `keep_tokens_of` for a press of the tool of `handle`, sent to the client under it, or to
+    /// `press_sent_to` for a press of the tool of `handle`, sent to the client under it, or to
     /// the one its tip went down on until it is lifted.
     fn tool_pressed_at(&mut self, handle: &smithay::input::tablet::tool::TabletToolHandle<State>) {
         let focus = match handle.grab_start_data() {
@@ -303,7 +303,7 @@ impl State {
         let to = focus
             .and_then(|(surface, _)| surface.client())
             .map(|client| client.id());
-        self.keep_tokens_of(to.as_ref());
+        self.press_sent_to(to.as_ref());
     }
 
     /// Whether a press of `tool` reaches no client: while the session is locked, unless the tool

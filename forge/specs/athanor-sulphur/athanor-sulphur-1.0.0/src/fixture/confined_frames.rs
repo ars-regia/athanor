@@ -297,8 +297,8 @@ fn a_border_kept_over_a_margin_stays_below_the_outline() {
     run.stop();
 }
 
-/// Half way through a workspace switch, the margin of a full-screen window that leaves covers no
-/// border of the workspace that comes in beside it.
+/// Half way through a workspace switch, the margin of a full-screen window that comes in covers no
+/// border of the workspace that leaves beside it.
 #[test]
 fn no_margin_of_a_full_screen_window_covers_a_border_in_a_slide() {
     let mut run = Running::start(None);
@@ -322,6 +322,8 @@ fn no_margin_of_a_full_screen_window_covers_a_border_in_a_slide() {
     let (across, down) = (width + 2 * MARGIN, height + 2 * MARGIN);
     paint(&mut run, &mut full, across, down, [0, 0, 255, 255]);
     assert!(run.state.activate_workspace(list[1]));
+    advance(DURATION);
+    assert!(run.state.activate_workspace(list[0]));
     advance(DURATION / 2);
     let shown = frame(&mut run);
     let half = width / 2;

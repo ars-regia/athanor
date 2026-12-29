@@ -429,9 +429,10 @@ records it):* an `xdg_activation_v1` token lasts ten seconds. It ends earlier wh
 a modifier, a button, a finger or a pen press goes to another client, or when the user moves the
 focus: to another workspace, to the tile beside, to a layer surface with Ctrl+Alt+Tab, or by
 activating, minimising or restoring a window from the shell. A focus that moves on its own ends no
-token, nor does the activation of another window: of two programs started together, the last one
-ready has the keyboard. The X11 applications, which reach the compositor through one connection (OS4),
-are one client here.
+token, nor does a press that goes to no client. The activation of a window ends only those of the client
+that loses the keyboard to it, and none when that client made the token: of two programs started
+together, the last one ready has the keyboard, and the program in use before does not take it back.
+The X11 applications, which reach the compositor through one connection (OS4), are one client here.
 
 **OS13. Key bindings.** The compositor binds by default the keys the approved documents name: Super
 for the launcher, except while sticky keys are on, when Super alone latches and shows nothing and

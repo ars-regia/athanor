@@ -138,7 +138,7 @@ impl State {
         self.grab_serials.press = Some(serial);
         let to = under.as_ref().and_then(|(surface, _)| surface.client());
         let to = to.map(|client| client.id());
-        self.keep_tokens_of(to.as_ref());
+        self.press_sent_to(to.as_ref());
         if first {
             self.grab_serials.touch = to.map(|client| (serial, client));
         }

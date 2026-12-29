@@ -370,8 +370,7 @@ impl State {
             self.grab_serials.press = Some(serial);
             let to = pointer.current_focus().and_then(|surface| surface.client());
             let to = to.map(|client| client.id());
-            // Sent to no client, it still focused the window it was made on.
-            self.keep_tokens_of(to.as_ref());
+            self.press_sent_to(to.as_ref());
             self.grab_serials.button = to.map(|client| (serial, client));
             self.grab_serials.held_button = Some((serial, button));
         } else if self
