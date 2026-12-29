@@ -11,9 +11,11 @@ pub const DEVICE: &str = "/dev/rfkill";
 pub const TYPE_ALL: u8 = 0;
 /// `RFKILL_TYPE_BLUETOOTH`.
 pub const TYPE_BLUETOOTH: u8 = 2;
-/// `RFKILL_OP_ADD`, `RFKILL_OP_DEL`, `RFKILL_OP_CHANGE`: a radio appeared, left, or changed.
+/// `RFKILL_OP_ADD`: a radio appeared.
 pub const OP_ADD: u8 = 0;
+/// `RFKILL_OP_DEL`: a radio left.
 pub const OP_DEL: u8 = 1;
+/// `RFKILL_OP_CHANGE`: a radio changed, or, written, sets the soft block of one.
 pub const OP_CHANGE: u8 = 2;
 /// `RFKILL_OP_CHANGE_ALL`: sets the soft block of every radio of a type.
 pub const OP_CHANGE_ALL: u8 = 3;
@@ -24,10 +26,15 @@ pub const EVENT_SIZE: usize = 8;
 /// A `struct rfkill_event`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Event {
+    /// The radio's number, which the kernel gives; unused by `OP_CHANGE_ALL`.
     pub idx: u32,
+    /// The radio's type, `TYPE_ALL` or one such as `TYPE_BLUETOOTH`.
     pub kind: u8,
+    /// One of the `OP_` constants.
     pub op: u8,
+    /// Blocked by software.
     pub soft: bool,
+    /// Blocked by a hardware switch, which no write lifts.
     pub hard: bool,
 }
 
@@ -48,6 +55,7 @@ impl Event {
         ]
     }
 
+    /// The event in the bytes the kernel returned.
     pub fn decode(bytes: [u8; EVENT_SIZE]) -> Event {
         Event {
             idx: u32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
@@ -75,6 +83,7 @@ pub fn block_all(blocked: bool) -> Event {
 pub struct Radios(BTreeMap<u32, Event>);
 
 impl Radios {
+    /// Takes an event of the kernel's in.
     pub fn apply(&mut self, event: Event) {
         match event.op {
             OP_ADD | OP_CHANGE => {
@@ -87,6 +96,7 @@ impl Radios {
         }
     }
 
+    /// How many radios there are.
     pub fn count(&self) -> usize {
         self.0.len()
     }
