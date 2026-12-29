@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use athanor_services::audio::{self, AudioCommand, AudioState, Device};
 use athanor_services::battery::{Backlight, BatteryCommand, BatteryState};
+use athanor_services::logind::SessionEnd;
 use athanor_services::media::{MediaCommand, MediaState};
 use athanor_services::network::NetworkState;
 
@@ -62,6 +63,7 @@ pub const AIRPLANE_OFF_ICON: &str = "airplane-mode-disabled-symbolic";
 pub const TOUCHPAD_ICON: &str = "input-touchpad-symbolic";
 pub const TOUCHPAD_OFF_ICON: &str = "touchpad-disabled-symbolic";
 pub const LAYOUT_ICON: &str = "input-keyboard-symbolic";
+const FAILED_ICON: &str = "dialog-error-symbolic";
 
 /// A method of `os.athanor.Osd1` that steps 1 to 4 serve (OD4, OD17).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,7 +110,8 @@ pub enum Topic {
     Media,
     /// The display mode the outputs settled into (OD14, F-osd-07).
     Display,
-    /// What a key would act on is not there: no device, or a model that ended.
+    /// What was asked for did not happen: a key with no device or whose model ended, or a
+    /// session that could not end.
     Unavailable,
 }
 
@@ -644,7 +647,20 @@ impl Core {
         }
     }
 
-    /// The notice of a key whose device or model is not there.
+    /// The session did not end as the person confirmed: logind failed, or polkit refused. The
+    /// bar says the same of its own power menu.
+    pub fn not_ended(&mut self, end: SessionEnd, now: Instant) -> Vec<Effect> {
+        let action = match end {
+            SessionEnd::LogOut => tr("Log Out"),
+            SessionEnd::Reboot => tr("Restart"),
+            SessionEnd::PowerOff => tr("Shut Down"),
+            SessionEnd::RebootToFirmware => tr("Restart to Firmware Setup"),
+        };
+        let text = tr_with("“{action}” did not work", "action", &action);
+        vec![self.unavailable(FAILED_ICON, text, now)]
+    }
+
+    /// The notice of what was asked for and did not happen.
     fn unavailable(&mut self, icon: &'static str, text: String, now: Instant) -> Effect {
         let notice = Notice {
             topic: Topic::Unavailable,
@@ -1799,6 +1815,21 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_session_that_did_not_end_is_shown_and_read() {
+        let mut core = Core::default();
+        let now = Instant::now();
+        let effects = core.not_ended(SessionEnd::RebootToFirmware, now);
+        let text = "“Restart to Firmware Setup” did not work";
+        assert_eq!(
+            notice(&effects),
+            Some((Topic::Unavailable, FAILED_ICON, text.into()))
+        );
+        let due = core.deadline().expect("an announcement or the timeout");
+        let read = core.tick(&state(40.0, false), due);
+        assert!(read.contains(&Effect::View(View::Announce(text.into()))));
     }
 
     #[test]

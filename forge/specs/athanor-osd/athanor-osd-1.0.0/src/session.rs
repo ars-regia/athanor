@@ -12,9 +12,17 @@ use athanor_osd::dialog::{Answer, Ask, Dialog, Facts};
 use athanor_services::logind::{self, SessionEnd};
 use athanor_services::runtime::Buses;
 use athanor_unit::crash_loop::boottime;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
 use crate::surface::Input;
+
+/// What happens to the session's dialogs while nobody answers them.
+pub enum Event {
+    /// The open dialog closed: the person is no longer there to stop it.
+    Withdrawn(Input),
+    /// The call of a confirmed dialog failed: the session goes on.
+    Failed(SessionEnd),
+}
 
 pub struct Session {
     buses: Buses,
@@ -23,15 +31,21 @@ pub struct Session {
     opened: Option<Clocks>,
     /// logind's `LockedHint`, `None` while unknown ([`logind::follow_locked`]).
     locked: watch::Receiver<Option<bool>>,
+    /// The calls that failed, from the tasks that made them.
+    failed: mpsc::UnboundedSender<SessionEnd>,
+    failures: mpsc::UnboundedReceiver<SessionEnd>,
 }
 
 impl Session {
     pub fn new(buses: Buses, locked: watch::Receiver<Option<bool>>) -> Session {
+        let (failed, failures) = mpsc::unbounded_channel();
         Session {
             buses,
             dialog: None,
             opened: None,
             locked,
+            failed,
+            failures,
         }
     }
 
@@ -87,21 +101,23 @@ impl Session {
         Ok(Input::Headset(card))
     }
 
-    /// Closes the open dialog once the session is locked, or its lock state unknown: the person
-    /// is no longer there to stop it. Pending until then; nothing is lost when it is dropped.
-    pub async fn withdrawn(&mut self) -> Input {
-        while self.locked.changed().await.is_ok() {
-            let locked = *self.locked.borrow_and_update();
-            if locked != Some(false) && self.dialog.take().is_some() {
-                tracing::info!(
-                    ?locked,
-                    "the session is locked; the open dialog is withdrawn"
-                );
-                return Input::Dialog(None, None);
+    /// The next [`Event`]: the open dialog closes once the session is locked, or its lock state
+    /// unknown. Pending until then; nothing is lost when it is dropped.
+    pub async fn event(&mut self) -> Event {
+        loop {
+            tokio::select! {
+                Some(end) = self.failures.recv() => return Event::Failed(end),
+                Ok(()) = self.locked.changed() => {
+                    let locked = *self.locked.borrow_and_update();
+                    if locked != Some(false) && self.dialog.take().is_some() {
+                        tracing::info!(?locked, "the session is locked; the dialog is withdrawn");
+                        return Event::Withdrawn(Input::Dialog(None, None));
+                    }
+                }
+                // The follower ends with the runtime, and `end` asks logind itself.
+                else => std::future::pending().await,
             }
         }
-        // The follower ends with the runtime, and `end` asks logind itself.
-        std::future::pending().await
     }
 
     /// The countdown's second: the view again, the last call's announcement, or at zero the
@@ -155,8 +171,10 @@ impl Session {
     /// ask through its agent first.
     fn end(&self, end: SessionEnd) {
         let buses = self.buses.clone();
+        let failed = self.failed.clone();
         tokio::spawn(async move {
-            carry_out(end, logind::locked(&buses), logind::end(&buses, end)).await;
+            let (locked, call) = (logind::locked(&buses), logind::end(&buses, end));
+            carry_out(end, locked, call, &failed).await;
         });
     }
 }
@@ -177,11 +195,13 @@ fn slept(opened: Clocks, now: Clocks) -> bool {
 }
 
 /// Makes `call`, which ends the session as `end` says, once `locked` says that it is not: read
-/// again here, as the session may have locked since the dialog opened.
+/// again here, as the session may have locked since the dialog opened. A call that fails is
+/// told to `failed`, for the person.
 async fn carry_out<E: std::fmt::Display>(
     end: SessionEnd,
     locked: impl Future<Output = Result<bool, E>>,
     call: impl Future<Output = Result<(), E>>,
+    failed: &mpsc::UnboundedSender<SessionEnd>,
 ) {
     if unlocked(locked.await, &format!("{end:?}")).is_err() {
         return;
@@ -189,6 +209,9 @@ async fn carry_out<E: std::fmt::Display>(
     tracing::info!(?end, "the session ends");
     if let Err(error) = call.await {
         tracing::error!(%error, ?end, "the session could not end");
+        if failed.send(end).is_err() {
+            tracing::error!("the overlay stopped; nobody is told");
+        }
     }
 }
 
@@ -225,7 +248,11 @@ mod tests {
     /// What closes the open dialog, if it closes at once.
     async fn withdrawn(session: &mut Session) -> Option<Input> {
         let wait = Duration::from_millis(100);
-        tokio::time::timeout(wait, session.withdrawn()).await.ok()
+        match tokio::time::timeout(wait, session.event()).await {
+            Ok(Event::Withdrawn(input)) => Some(input),
+            Ok(Event::Failed(end)) => panic!("{end:?} failed"),
+            Err(_) => None,
+        }
     }
 
     #[tokio::test]
@@ -267,9 +294,23 @@ mod tests {
                 called.set(true);
                 Ok(())
             };
-            carry_out(SessionEnd::PowerOff, std::future::ready(locked), call).await;
+            let (failed, mut failures) = mpsc::unbounded_channel();
+            let locked_now = std::future::ready(locked);
+            carry_out(SessionEnd::PowerOff, locked_now, call, &failed).await;
             assert_eq!(called.get(), made, "{locked:?}");
+            assert!(failures.try_recv().is_err(), "nothing failed: {locked:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_session_that_could_not_end_is_told() {
+        let (mut session, _lock) = session();
+        let call = std::future::ready(Err("refused"));
+        let unlocked = std::future::ready(Ok(false));
+        carry_out(SessionEnd::Reboot, unlocked, call, &session.failed).await;
+        let wait = Duration::from_millis(100);
+        let event = tokio::time::timeout(wait, session.event()).await;
+        assert!(matches!(event, Ok(Event::Failed(SessionEnd::Reboot))));
     }
 
     #[tokio::test]
