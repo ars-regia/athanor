@@ -154,8 +154,8 @@ pub struct Keyboard {
     /// The bindings in force as drawn last, and what the conflict check takes of them.
     listing: Vec<Listed>,
     bindings: Vec<Binding>,
-    /// The controls drawn, what each does, and the last write refused, shown on its row until
-    /// the next write succeeds.
+    /// The controls drawn, what each does, and the last writes refused, each shown on its row
+    /// until a write succeeds or, once spoken, another is refused or the page is left.
     bound: Bound<Control>,
 }
 

@@ -1165,10 +1165,11 @@ mod tests {
             let reply = (control, Err("no".to_owned()));
             page.state.borrow_mut().answers.push(reply);
         }
+        page.state.borrow_mut().unread = Some("gone".to_owned());
         harness.draw(&mut page);
         assert_eq!(
             harness.ui.announcement().map(|(text, _)| text),
-            Some("Cannot log out: no Not saved: no")
+            Some("The language settings cannot be read: gone Cannot log out: no Not saved: no")
         );
     }
 

@@ -89,7 +89,8 @@ pub trait Page {
     /// Draws the page into `page`, the column beside the sidebar, which the window has emptied.
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, page: WidgetId);
 
-    /// A refusal not yet spoken, taken once after a draw. No default: a page that shows an
+    /// A refusal not yet spoken. The window asks after a draw until there is none
+    /// ([`refusals`]), so each call takes away what it gives. No default: a page that shows an
     /// error must have it spoken.
     fn refusal(&mut self) -> Option<String>;
 
@@ -117,6 +118,12 @@ pub trait Page {
     fn section(&self, _id: &str) -> Option<WidgetId> {
         None
     }
+}
+
+/// Every refusal `page` has not spoken yet, as one text.
+pub(crate) fn refusals(page: &mut dyn Page) -> Option<String> {
+    let said: Vec<_> = std::iter::from_fn(|| page.refusal()).collect();
+    (!said.is_empty()).then(|| said.join(" "))
 }
 
 /// The note of a row whose last write was refused, with the reason.
@@ -470,8 +477,8 @@ pub(crate) mod test_harness {
                 dirty: &self.dirty,
             };
             page.draw(&ctx, &mut self.ui, self.column);
-            if let Some(refusal) = page.refusal() {
-                self.ui.announce(&refusal, athanor_sal::Priority::Polite);
+            if let Some(said) = refusals(page) {
+                self.ui.announce(&said, athanor_sal::Priority::Polite);
             }
             self.ui.layout();
         }

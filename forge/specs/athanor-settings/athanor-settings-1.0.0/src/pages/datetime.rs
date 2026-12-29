@@ -872,7 +872,11 @@ mod tests {
         assert!(page.bound.error(Control::Ntp).is_none(), "said once");
 
         // One of a key the page writes itself, with no draw since.
-        page.bound.refuse(Control::WeekNumbers, "locked".to_owned());
+        page.write_key(
+            &harness.ctx(),
+            Control::WeekNumbers,
+            Err("locked".to_owned()),
+        );
         page.leave();
         harness.draw(&mut page);
         assert!(page.bound.error(Control::WeekNumbers).is_some());
@@ -891,9 +895,11 @@ mod tests {
         harness.draw(&mut page);
         assert!(page.bound.error(Control::Ntp).is_some());
 
-        // A key the page writes itself takes its turn after timedated's answer.
+        // A key the page writes itself takes its turn after timedated's answer, and a failed
+        // read does not silence either.
         let answer = (Control::Ntp, Err("denied".to_owned()));
         state.borrow_mut().answers.push(answer);
+        state.borrow_mut().unread = Some("gone".to_owned());
         page.write_key(
             &harness.ctx(),
             Control::WeekNumbers,
@@ -901,6 +907,10 @@ mod tests {
         );
         harness.draw(&mut page);
         assert_eq!(page.bound.error(Control::WeekNumbers), Some("locked"));
+        assert_eq!(
+            harness.ui.announcement().map(|(text, _)| text),
+            Some("The time settings cannot be read: gone Not saved: denied Not saved: locked")
+        );
     }
 
     #[test]
