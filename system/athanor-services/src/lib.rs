@@ -55,6 +55,8 @@ pub mod props;
 ))]
 mod reopen;
 mod retry;
+#[cfg(feature = "bluetooth")]
+pub mod rfkill;
 pub mod runtime;
 #[cfg(all(
     feature = "audio",

@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use athanor_layout::preset::PanelEdge;
 use athanor_unit::dirs::Dirs;
 
-pub mod rfkill;
 pub mod tiles;
 
 /// The detail pages of CC5; the panel itself is the empty page id.

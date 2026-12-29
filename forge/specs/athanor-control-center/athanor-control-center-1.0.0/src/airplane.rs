@@ -1,5 +1,5 @@
 //! The airplane-mode device: `/dev/rfkill` opened once, read for the radios' state and
-//! written to block them all (CC8). The encoding and the arithmetic are in `athanor_control_center::rfkill`.
+//! written to block them all (CC8). The encoding and the arithmetic are in `athanor_services::rfkill`.
 
 use std::cell::RefCell;
 use std::fs::{File, OpenOptions};
@@ -11,7 +11,7 @@ use std::rc::Rc;
 use gio::glib;
 use gio::prelude::InputStreamExtManual;
 
-use athanor_control_center::rfkill::{self, Event, Radios, EVENT_SIZE};
+use athanor_services::rfkill::{self, Event, Radios, EVENT_SIZE};
 
 pub struct Rfkill {
     file: File,
