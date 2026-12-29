@@ -3,7 +3,7 @@
 //! notification service gets it.
 
 use super::keyboard_monitor::Bus;
-use crate::lock::{lock_session, tell_if_unlocked, LOCK_TIMEOUT};
+use crate::lock::{lock_session, tell_if_unlocked, LOCK_TIMEOUT, NOTICE_CATALOG};
 use athanor_i18n::Catalog;
 use std::collections::HashMap;
 use std::os::unix::net::UnixListener;
@@ -14,8 +14,8 @@ use zbus::connection::Builder;
 use zbus::Connection;
 use zbus::OwnedVariant;
 
-/// The summary and the urgency of a notice.
-type Notice = (String, Option<u8>);
+/// The notice a notice replaces, its summary and its urgency.
+type Notice = (u32, String, Option<u8>);
 
 #[derive(Clone, Default)]
 struct Notices(Arc<Mutex<Vec<Notice>>>);
@@ -26,7 +26,7 @@ impl Notices {
     fn notify(
         &self,
         _app_name: &str,
-        _replaces_id: u32,
+        replaces_id: u32,
         _app_icon: &str,
         summary: &str,
         _body: &str,
@@ -38,8 +38,8 @@ impl Notices {
         self.0
             .lock()
             .expect("the notices")
-            .push((summary.to_owned(), urgency));
-        1
+            .push((replaces_id, summary.to_owned(), urgency));
+        7
     }
 }
 
@@ -67,7 +67,7 @@ fn a_lock_request_that_fails_is_told_and_one_that_is_answered_is_not() {
     let told = || notices.0.lock().expect("the notices").clone();
 
     // In the language of the PC the test runs on, as the notice is.
-    let summary = Catalog::load("athanor-idle").map_or_else(
+    let summary = Catalog::load(NOTICE_CATALOG).map_or_else(
         |_| "The screen did not lock".to_owned(),
         |catalog| catalog.tr("The screen did not lock").to_owned(),
     );
@@ -76,8 +76,14 @@ fn a_lock_request_that_fails_is_told_and_one_that_is_answered_is_not() {
     tell_if_unlocked(refused, session.builder());
     assert_eq!(
         told(),
-        [(summary, Some(2))],
+        [(0, summary.clone(), Some(2))],
         "a critical notice, which do not disturb does not hide"
+    );
+    tell_if_unlocked(lock_session(system.builder()), session.builder());
+    assert_eq!(
+        told()[1..],
+        [(7, summary, Some(2))],
+        "in place of the first"
     );
 
     let login = system
@@ -88,7 +94,7 @@ fn a_lock_request_that_fails_is_told_and_one_that_is_answered_is_not() {
     let locked = lock_session(system.builder());
     assert!(locked.is_ok(), "{locked:?}");
     tell_if_unlocked(locked, session.builder());
-    assert_eq!(told().len(), 1, "nothing is said of a request logind took");
+    assert_eq!(told().len(), 2, "nothing is said of a request logind took");
 }
 
 /// A bus that accepts the connection and never says a word holds neither the request nor the
@@ -122,9 +128,13 @@ fn a_bus_that_never_answers_holds_neither_the_request_nor_the_notice() {
 
 /// The words are athanor-idle's, so its catalog translates them: they change together.
 #[test]
-fn the_catalog_of_athanor_idle_has_the_words_of_the_notice() {
-    let template = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../athanor-idle/athanor-idle-1.0.0/po/athanor-idle.pot");
-    let template = std::fs::read_to_string(template).expect("athanor-idle.pot");
-    assert!(template.contains("msgid \"The screen did not lock\"\n"));
+fn the_catalog_of_the_notice_translates_its_words() {
+    let po = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../{NOTICE_CATALOG}/{NOTICE_CATALOG}-1.0.0/po"));
+    let read = |name: &str| std::fs::read_to_string(po.join(name)).expect("a catalog");
+    let words = "msgid \"The screen did not lock\"\nmsgstr \"";
+    assert!(read(&format!("{NOTICE_CATALOG}.pot")).contains(words));
+    let italian = read("it.po");
+    let (_, translated) = italian.split_once(words).expect("the words");
+    assert!(!translated.starts_with('"'), "translated");
 }

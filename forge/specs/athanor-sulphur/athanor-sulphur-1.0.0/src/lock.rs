@@ -23,6 +23,7 @@ use smithay::wayland::session_lock::{
 };
 use std::collections::HashMap;
 use std::future::Future;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use zbus::connection::Builder;
@@ -356,6 +357,12 @@ fn end_request(slot: &Mutex<Option<Instant>>, now: Instant) {
     }
 }
 
+/// The last notice of a failed lock, which the next one replaces; 0 before the first.
+static NOTICE: AtomicU32 = AtomicU32::new(0);
+
+/// The catalog the notice's words are translated by.
+pub(crate) const NOTICE_CATALOG: &str = "athanor-idle";
+
 /// How long a request to a bus may take, from the connection to the answer.
 pub(crate) const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -433,7 +440,7 @@ pub(crate) fn tell_if_unlocked(locked: zbus::Result<()>, session: Builder<'stati
         return;
     };
     tracing::error!(%error, "logind did not lock the session");
-    let catalog = Catalog::load("athanor-idle").unwrap_or_else(|(path, error)| {
+    let catalog = Catalog::load(NOTICE_CATALOG).unwrap_or_else(|(path, error)| {
         tracing::warn!(?path, %error, "the notice of a failed lock is not translated");
         Catalog::empty()
     });
@@ -441,7 +448,7 @@ pub(crate) fn tell_if_unlocked(locked: zbus::Result<()>, session: Builder<'stati
     let hints = HashMap::from([("urgency", Variant::U8(2))]);
     let notice = (
         "Athanor",
-        0u32,
+        NOTICE.load(Ordering::Relaxed),
         "",
         catalog.tr("The screen did not lock"),
         "",
@@ -450,7 +457,7 @@ pub(crate) fn tell_if_unlocked(locked: zbus::Result<()>, session: Builder<'stati
         -1i32,
     );
     let told = within_deadline(async {
-        session
+        let reply = session
             .build()
             .await?
             .call_method(
@@ -460,8 +467,9 @@ pub(crate) fn tell_if_unlocked(locked: zbus::Result<()>, session: Builder<'stati
                 "Notify",
                 &notice,
             )
-            .await
-            .map(drop)
+            .await?;
+        NOTICE.store(reply.body().deserialize()?, Ordering::Relaxed);
+        Ok(())
     });
     if let Err(error) = told {
         tracing::error!(%error, "the failed lock could not be told");

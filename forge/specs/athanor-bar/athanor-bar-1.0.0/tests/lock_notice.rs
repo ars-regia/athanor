@@ -39,6 +39,14 @@ fn a_lock_that_logind_does_not_take_is_told_and_no_other_action_is() {
         "critical, which do not disturb does not hide"
     );
 
+    context.block_on(logind::run_or_tell(Action::Lock));
+    let replaced: Vec<_> = notices
+        .borrow()
+        .iter()
+        .map(|notice| notice.child_value(1).get::<u32>())
+        .collect();
+    assert_eq!(replaced, [Some(0), Some(1)], "one notice stays, the last");
+
     let (_login, locks) = serve(
         &system,
         "org.freedesktop.login1",
@@ -48,7 +56,7 @@ fn a_lock_that_logind_does_not_take_is_told_and_no_other_action_is() {
     );
     context.block_on(logind::run_or_tell(Action::Lock));
     assert_eq!(locks.borrow().len(), 1, "logind takes the request");
-    assert_eq!(notices.borrow().len(), 1, "nothing is said of it");
+    assert_eq!(notices.borrow().len(), 2, "nothing is said of it");
     // `down` would wait for the process's own connections, which last as long as it does.
     buses.iter().for_each(gio::TestDBus::stop);
 }

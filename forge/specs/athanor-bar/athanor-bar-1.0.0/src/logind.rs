@@ -10,6 +10,7 @@ use crate::i18n::tr;
 use crate::power::{self, Action};
 use athanor_bus_api::osd1;
 use gio::prelude::*;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -200,22 +201,39 @@ async fn run(action: Action) -> Result<(), glib::Error> {
     reply.map(|_| ())
 }
 
+thread_local! {
+    /// Whether a request to lock waits for logind: another press asks nothing more. The menus
+    /// all run on the main thread.
+    static LOCKING: Cell<bool> = const { Cell::new(false) };
+    /// The last notice of a failed lock, which the next one replaces; 0 before the first.
+    static NOTICE: Cell<u32> = const { Cell::new(0) };
+}
+
 /// Carries `action` out; a failure is logged, and one of the lock is told to the person, who may
 /// be about to leave the PC. athanor-idle tells only of a lock logind was asked for and that did
 /// not come (doc_session_daemons.md SD4).
 pub async fn run_or_tell(action: Action) {
-    let Err(error) = run(action).await else {
+    let lock = action == Action::Lock;
+    if lock && LOCKING.replace(true) {
+        tracing::debug!("a lock request is in flight; not asked again");
+        return;
+    }
+    let done = run(action).await;
+    if lock {
+        LOCKING.set(false);
+    }
+    let Err(error) = done else {
         return;
     };
     tracing::error!(%error, action = action.id(), "the power action failed");
-    if action != Action::Lock {
+    if !lock {
         return;
     }
     // Critical: do not disturb does not hide it, and it stays until closed (doc_bar.md BR4).
     let hints = HashMap::from([("urgency", 2u8.to_variant())]);
     let notice = (
         "Athanor",
-        0u32,
+        NOTICE.get(),
         "",
         tr("The screen did not lock"),
         "",
@@ -223,7 +241,7 @@ pub async fn run_or_tell(action: Action) {
         hints,
         -1i32,
     );
-    if let Err(error) = call(
+    let told = call(
         gio::BusType::Session,
         "org.freedesktop.Notifications",
         "/org/freedesktop/Notifications",
@@ -231,9 +249,10 @@ pub async fn run_or_tell(action: Action) {
         "Notify",
         Some(&notice.to_variant()),
     )
-    .await
-    {
-        tracing::error!(%error, "the failed lock could not be told");
+    .await;
+    match told {
+        Ok(reply) => NOTICE.set(reply.get::<(u32,)>().map_or(0, |(id,)| id)),
+        Err(error) => tracing::error!(%error, "the failed lock could not be told"),
     }
 }
 

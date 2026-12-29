@@ -24,9 +24,14 @@ fn a_lock_asked_of_a_bus_that_never_answers_is_told() {
     );
     std::env::set_var("DBUS_SESSION_BUS_ADDRESS", &address);
     let (_server, notices) = notices_on(&address);
+    // The second press, while the first waits, asks nothing more and tells nothing more.
     let asked = glib::MainContext::default().block_on(glib::future_with_timeout(
         Duration::from_secs(10),
-        logind::run_or_tell(Action::Lock),
+        async {
+            let other = glib::spawn_future_local(logind::run_or_tell(Action::Lock));
+            logind::run_or_tell(Action::Lock).await;
+            other.await
+        },
     ));
     std::fs::remove_dir_all(&dir).expect("the bus's directory removed");
     assert!(asked.is_ok(), "the request has a deadline");
