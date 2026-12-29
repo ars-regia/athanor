@@ -182,9 +182,16 @@ struct State<'a> {
 
 /// The menu: high contrast, the screen reader with its key, the magnifier, inverted colours
 /// and the colour filter with the compositor's state, and the keyboard aid offered with its
-/// button.
+/// button. The line of a failure is on the side the menu grows to, where it moves no switch.
 fn menu(cx: &Cx, state: &State) -> (Ui, Widgets) {
     let (mut ui, frame) = look::popover(&tr("Accessibility"), cx.theme.clone(), cx.rtl, cx.top);
+    let line = |ui: &mut Ui| {
+        let message = state.failed.as_ref()?;
+        let label = ui.add(frame, Kind::Label(message.clone()));
+        look::note(ui, label);
+        Some(label)
+    };
+    let above = if cx.top { None } else { line(&mut ui) };
     let high_contrast = ui.switch(
         frame,
         &tr("High contrast"),
@@ -212,11 +219,7 @@ fn menu(cx: &Cx, state: &State) -> (Ui, Widgets) {
         ui.add(row, Kind::Label(aids::offer_text(aid)));
         ui.add(row, Kind::Button(tr("Turn on")))
     });
-    let failed = state.failed.as_ref().map(|message| {
-        let label = ui.add(frame, Kind::Label(message.clone()));
-        look::note(&mut ui, label);
-        label
-    });
+    let failed = if cx.top { line(&mut ui) } else { above };
     let switches = [
         (reader, "reader"),
         (magnifier, "magnifier"),
@@ -355,7 +358,7 @@ impl Module for AccessModule {
     }
 
     /// Acts on the menu's widget, as the GTK menu's rows do.
-    fn event(&mut self, _cx: &mut Cx, ui: &mut Ui, event: Event) -> Reply {
+    fn event(&mut self, cx: &mut Cx, ui: &mut Ui, event: Event) -> Reply {
         let (Event::Toggled(widget) | Event::Selected(widget) | Event::Clicked(widget)) = event
         else {
             return Reply::Stay;
@@ -364,8 +367,12 @@ impl Module for AccessModule {
             return Reply::Stay;
         };
         // The person moved on: the last failure is not what the menu says now.
+        let mut done = Reply::Stay;
         if self.failed.take().is_some() {
-            if let Some(line) = widgets.failed {
+            if !cx.top {
+                // The menu stands on the bar: without the line above it, it is placed again.
+                done = Reply::Reopen;
+            } else if let Some(line) = widgets.failed {
                 ui.set_visible(line, false);
             }
         }
@@ -373,7 +380,10 @@ impl Module for AccessModule {
         if widget == widgets.high_contrast {
             if let Err(err) = appearance::apply(|choice| choice.high_contrast = on, theme::write) {
                 tracing::error!(error = %err, "cannot switch high contrast");
-                return self.contrast_failed(on, Appearance::read().high_contrast);
+                return match self.contrast_failed(on, Appearance::read().high_contrast) {
+                    Reply::Stay => done,
+                    reply => reply,
+                };
             }
         } else if Some(widget) == widgets.reader {
             if let Some(key) = &self.reader_key {
@@ -425,7 +435,7 @@ impl Module for AccessModule {
                 }
             }
         }
-        Reply::Stay
+        done
     }
 
     fn refresh(&mut self, _cx: &mut Cx, ui: &mut Ui) -> Reply {
@@ -529,6 +539,84 @@ mod tests {
         let (mut after, new) = menu(&cx, &state);
         after.carry(&before);
         assert_eq!(after.focus(), new.inverted);
+    }
+
+    /// The line of a failure moves no switch under the pointer: a menu hangs from a bar at the
+    /// top and grows down, and stands on a bar at the bottom and grows up.
+    #[test]
+    fn the_line_of_a_failure_moves_no_switch() {
+        let mut icons = Icons::new("Adwaita", Theme::default().text);
+        let theme = Theme::default();
+        let mut cx = Cx {
+            icons: &mut icons,
+            theme: &theme,
+            secondary: theme.text,
+            rtl: false,
+            top: true,
+            scale: 1,
+            connector: None,
+        };
+        for top in [true, false] {
+            cx.top = top;
+            // How far each control is from the side of the menu that stays in place.
+            let places = |failed: Option<&str>| {
+                let state = State {
+                    reader: None,
+                    compositor: Some(Accessibility::default()),
+                    offer: Some(KeyboardAid::Sticky),
+                    failed: failed.map(str::to_owned),
+                };
+                let (mut ui, widgets) = menu(&cx, &state);
+                let (_, height) = ui.layout();
+                let mut controls = vec![widgets.high_contrast];
+                controls.extend(
+                    [widgets.magnifier, widgets.inverted, widgets.accept]
+                        .iter()
+                        .flatten(),
+                );
+                controls.extend(widgets.filters.iter().map(|(radio, _)| *radio));
+                let at = controls.into_iter().map(|id| ui.widget(id).rect.y);
+                at.map(|y| if top { y } else { height - y })
+                    .collect::<Vec<f32>>()
+            };
+            assert_eq!(
+                places(Some("It could not be changed.")),
+                places(None),
+                "with the bar at the top: {top}"
+            );
+        }
+    }
+
+    /// The line above the switches is taken away with the menu drawn again, which keeps them in
+    /// place on the bar; below them it is hidden where it is.
+    #[test]
+    fn the_line_of_a_failure_goes_without_moving_a_switch() {
+        let mut icons = Icons::new("Adwaita", Theme::default().text);
+        let theme = Theme::default();
+        let mut cx = Cx {
+            icons: &mut icons,
+            theme: &theme,
+            secondary: theme.text,
+            rtl: false,
+            top: true,
+            scale: 1,
+            connector: None,
+        };
+        for (top, reply) in [(true, Reply::Stay), (false, Reply::Reopen)] {
+            cx.top = top;
+            let mut module = access();
+            module.not_changed("Magnifier");
+            let mut ui = module.open(&mut cx).expect("a menu");
+            let event = Event::Clicked(Ui::ROOT);
+            assert_eq!(module.event(&mut cx, &mut ui, event), reply, "top: {top}");
+            let mut ui = module.open(&mut cx).expect("a menu");
+            let event = Event::Clicked(Ui::ROOT);
+            assert_eq!(
+                module.event(&mut cx, &mut ui, event),
+                Reply::Stay,
+                "no line"
+            );
+        }
     }
 
     /// A change the menu could not make is said on a line, which a screen reader reads.

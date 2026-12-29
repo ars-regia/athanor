@@ -1260,7 +1260,8 @@ struct List {
 }
 
 /// The list popover: the header with "Clear all", the cards by application, newest first,
-/// and do not disturb. The cards scroll once they are taller than `LIST_HEIGHT`.
+/// and do not disturb. The cards scroll once they are taller than `LIST_HEIGHT`. The line of a
+/// failure is on the side the list grows to, where it moves no card.
 fn build_list(
     cx: &mut Cx,
     service: &Service,
@@ -1273,6 +1274,19 @@ fn build_list(
     ui.set_key(Ui::ROOT, "notifications");
     let ink = cx.theme.text;
     let content = column(&mut ui, frame, 10.0);
+    let line = |ui: &mut Ui| {
+        let message = service.failed.borrow();
+        let message = message.as_deref()?;
+        let label = ui.add(content, Kind::Label(message.into()));
+        // Keyed: the line comes and goes beside the switch, which keeps the focus.
+        ui.set_key(label, "failed");
+        ui.set_text_style(label, style.note.clone());
+        if service.unread.replace(false) {
+            ui.announce(message, athanor_sal::Priority::Polite);
+        }
+        Some(label)
+    };
+    let above = if cx.top { None } else { line(&mut ui) };
     let header = row(&mut ui, content, 8.0);
     let heading = ui.add(header, Kind::Label(name));
     ui.set_text_style(heading, style.title.clone());
@@ -1328,16 +1342,7 @@ fn build_list(
     let separator = ui.add(content, Kind::Separator);
     ui.set_fill(separator, true);
     let switch = ui.switch(content, &tr("Do not disturb"), service.dnd.get());
-    let failed = service.failed.borrow().as_deref().map(|message| {
-        let label = ui.add(content, Kind::Label(message.into()));
-        // Keyed: the line comes and goes beside the switch, which keeps the focus.
-        ui.set_key(label, "failed");
-        ui.set_text_style(label, style.note.clone());
-        if service.unread.replace(false) {
-            ui.announce(message, athanor_sal::Priority::Polite);
-        }
-        label
-    });
+    let failed = if cx.top { line(&mut ui) } else { above };
     let list = List {
         acts,
         before: Acts::default(),
@@ -1569,15 +1574,19 @@ impl Module for Notifications {
         }
     }
 
-    fn event(&mut self, _cx: &mut Cx, ui: &mut Ui, event: Event) -> Reply {
+    fn event(&mut self, cx: &mut Cx, ui: &mut Ui, event: Event) -> Reply {
         let Some(list) = &self.list else {
             return Reply::Stay;
         };
+        let mut done = Reply::Stay;
         // The person moved on: the last failure is not what the list says now.
         if matches!(event, Event::Toggled(_) | Event::Clicked(_))
             && self.service.failed.take().is_some()
         {
-            if let Some(line) = list.failed {
+            if !cx.top {
+                // The list stands on the bar: without the line above it, it is placed again.
+                done = Reply::Reopen;
+            } else if let Some(line) = list.failed {
                 ui.set_visible(line, false);
             }
         }
@@ -1592,7 +1601,7 @@ impl Module for Notifications {
             }
             _ => {}
         }
-        Reply::Stay
+        done
     }
 
     /// The list follows the notifications; the switch follows do not disturb in place.
@@ -2082,6 +2091,62 @@ mod tests {
                 assert!(!read(module), "once");
                 assert_eq!(service.refused("InvokeAction", None), None);
                 assert!(read(module), "a later failure is read");
+            });
+        });
+    }
+
+    /// The line of a failure moves nothing under the pointer: the list hangs from a bar at the
+    /// top and grows down, and stands on a bar at the bottom and grows up.
+    #[test]
+    fn the_line_of_a_failure_moves_no_card() {
+        live(|service, _| {
+            service.list_open.set(true);
+            service.arrived(notice(1, ""));
+            module(&service, |module, cx| {
+                for top in [true, false] {
+                    cx.top = top;
+                    // How far each control is from the side of the list that stays in place.
+                    let mut places = || {
+                        let mut ui = module.open(cx).expect("a list");
+                        let (_, height) = ui.layout();
+                        let list = module.list.as_ref().expect("the list");
+                        let mut controls = vec![list.switch];
+                        controls.extend(list.acts.buttons.iter().map(|(button, _)| *button));
+                        let at = controls.into_iter().map(|id| ui.widget(id).rect.y);
+                        at.map(|y| if top { y } else { height - y })
+                            .collect::<Vec<f32>>()
+                    };
+                    let before = places();
+                    assert!(
+                        before.len() > 2,
+                        "the switch, \"Clear all\" and a card's own"
+                    );
+                    assert_eq!(service.refused("InvokeAction", None), None);
+                    assert_eq!(places(), before, "with the bar at the top: {top}");
+                    service.failed.take();
+                }
+            });
+        });
+    }
+
+    /// The line above the cards is taken away with the list drawn again, which keeps them in
+    /// place on the bar; below them it is hidden where it is.
+    #[test]
+    fn the_line_of_a_failure_goes_without_moving_a_card() {
+        live(|service, _| {
+            service.list_open.set(true);
+            service.arrived(notice(1, ""));
+            module(&service, |module, cx| {
+                for (top, reply) in [(true, Reply::Stay), (false, Reply::Reopen)] {
+                    cx.top = top;
+                    assert_eq!(service.refused("InvokeAction", None), None);
+                    let mut ui = module.open(cx).expect("a list");
+                    let event = Event::Clicked(Ui::ROOT);
+                    assert_eq!(module.event(cx, &mut ui, event), reply, "top: {top}");
+                    let mut ui = module.open(cx).expect("a list");
+                    let event = Event::Clicked(Ui::ROOT);
+                    assert_eq!(module.event(cx, &mut ui, event), Reply::Stay, "no line");
+                }
             });
         });
     }
