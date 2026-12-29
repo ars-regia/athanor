@@ -647,7 +647,8 @@ impl Page {
         };
         self.service.answer(confirmed);
         self.close = digits && confirmed;
-        self.show(ui);
+        // The question alone: what the model said meanwhile is the next turn's to show.
+        self.show_question(ui);
     }
 
     /// The page is off screen: a confirmation it showed is declined, a code it showed is let
@@ -1492,6 +1493,47 @@ mod tests {
         let mut answer = confirm(&service, "Headphones");
         page.dropped();
         assert_eq!(answer.try_recv(), Ok(false));
+    }
+
+    /// An answer in the turn a refusal and a device's new state came: the next `turn` still shows
+    /// both.
+    #[test]
+    fn an_answer_hides_no_refusal_and_no_change_that_came_before_it() {
+        let (service, _received) = service(state(vec![device("Keyboard", false)]));
+        let mut page = Page::with(service.clone(), true);
+        let _answer = confirm(&service, "Headphones");
+        let mut ui = Ui::new("t", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, &mut Look::plain());
+
+        service.follow(&Some(BluetoothState {
+            refused: 1,
+            ..state(vec![device("Keyboard", true)])
+        }));
+        let clicked = ui.activate(buttons(&page).0);
+        assert!(clicked.is_some_and(|event| page.event(&mut ui, &event)));
+        assert!(!ui.is_visible(ids(&page).prompt), "back to the list");
+        assert!(page.changed());
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        assert!(ui.is_visible(ids(&page).failure.note), "the refusal");
+        assert!(ids(&page).rows[0].1.connected, "the device's row");
+
+        // With a device that came: the page built again shows it, and says the refusal.
+        let _answer = confirm(&service, "Speaker");
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        service.follow(&Some(BluetoothState {
+            refused: 2,
+            ..state(vec![device("Keyboard", true), device("Mouse", false)])
+        }));
+        let clicked = ui.activate(buttons(&page).0);
+        assert!(clicked.is_some_and(|event| page.event(&mut ui, &event)));
+        assert_eq!(page.turn(&mut ui), Turn::Rebuild);
+        let mut again = Ui::new("t", Theme::default(), false);
+        page.build(&mut again, Ui::ROOT, &mut Look::plain());
+        assert_eq!(ids(&page).rows.len(), 2);
+        assert_eq!(
+            again.announcement().map(|(text, _)| text.to_owned()),
+            Some(tr("The action did not complete."))
+        );
     }
 
     #[test]
