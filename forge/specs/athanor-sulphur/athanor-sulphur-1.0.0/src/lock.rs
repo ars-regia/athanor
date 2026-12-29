@@ -22,10 +22,11 @@ use smithay::wayland::session_lock::{
     LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker,
 };
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use zbus::connection::Builder;
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 /// How often the DRM leases a lock waits on are tried again (decision 36).
 const LEASE_RETRY: Duration = Duration::from_secs(1);
@@ -333,8 +334,8 @@ impl State {
 }
 
 /// When the request to logind in flight started: a press meanwhile escapes locally and asks no
-/// more. The method timeout bounds the call but not the connection or its handshake, so a
-/// request older than twice `LOCK_TIMEOUT` counts as gone.
+/// more. A request ends within `LOCK_TIMEOUT`; one older than twice that counts as gone, so
+/// that no fault of its thread keeps a later press from asking.
 static REQUEST_STARTED: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Marks a request as started at `now`, unless one is in flight; whether it was.
@@ -355,8 +356,8 @@ fn end_request(slot: &Mutex<Option<Instant>>, now: Instant) {
     }
 }
 
-/// How long logind has to answer `Lock`.
-const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a request to a bus may take, from the connection to the answer.
+pub(crate) const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl State {
     /// Super+Escape: the keyboard leaves an exclusive surface at the press (`escape_exclusive`),
@@ -388,17 +389,27 @@ impl State {
             });
         if let Err(error) = spawned {
             end_request(&REQUEST_STARTED, now);
+            // Only logged: the notice needs a thread as well, and the loop must not wait.
             tracing::error!(%error, "the lock request could not be started");
         }
     }
 }
 
+/// Runs `request` on zbus's runtime, on this thread, and gives it up after `LOCK_TIMEOUT`: a
+/// method timeout would leave the connection and its handshake without a bound.
+fn within_deadline(request: impl Future<Output = zbus::Result<()>>) -> zbus::Result<()> {
+    zbus::block_on(async {
+        tokio::time::timeout(LOCK_TIMEOUT, request)
+            .await
+            .unwrap_or_else(|_| Err(zbus::Error::Failure("no answer in time".into())))
+    })
+}
+
 /// `org.freedesktop.login1.Session.Lock` on the compositor's own session (`session/auto` is the
 /// session of the caller), which is what `loginctl lock-session` calls.
 pub(crate) fn lock_session(system: Builder<'static>) -> zbus::Result<()> {
-    zbus::block_on(async {
+    within_deadline(async {
         system
-            .method_timeout(LOCK_TIMEOUT)
             .build()
             .await?
             .call_method(
@@ -415,7 +426,8 @@ pub(crate) fn lock_session(system: Builder<'static>) -> zbus::Result<()> {
 
 /// Tells the person of a lock request that failed, who may be about to leave the PC, in the words
 /// athanor-idle uses for a lock logind was asked for and that did not come
-/// (doc_session_daemons.md SD4).
+/// (doc_session_daemons.md SD4). A logind that locks only after the deadline is told as well: a
+/// notice too many is safer than a PC left open.
 pub(crate) fn tell_if_unlocked(locked: zbus::Result<()>, session: Builder<'static>) {
     let Err(error) = locked else {
         return;
@@ -426,7 +438,7 @@ pub(crate) fn tell_if_unlocked(locked: zbus::Result<()>, session: Builder<'stati
         Catalog::empty()
     });
     // Critical: do not disturb does not hide it, and it stays until closed (doc_bar.md BR4).
-    let hints = HashMap::from([("urgency", Value::U8(2))]);
+    let hints = HashMap::from([("urgency", Variant::U8(2))]);
     let notice = (
         "Athanor",
         0u32,
@@ -437,9 +449,8 @@ pub(crate) fn tell_if_unlocked(locked: zbus::Result<()>, session: Builder<'stati
         hints,
         -1i32,
     );
-    let told = zbus::block_on(async {
+    let told = within_deadline(async {
         session
-            .method_timeout(LOCK_TIMEOUT)
             .build()
             .await?
             .call_method(
@@ -450,6 +461,7 @@ pub(crate) fn tell_if_unlocked(locked: zbus::Result<()>, session: Builder<'stati
                 &notice,
             )
             .await
+            .map(drop)
     });
     if let Err(error) = told {
         tracing::error!(%error, "the failed lock could not be told");

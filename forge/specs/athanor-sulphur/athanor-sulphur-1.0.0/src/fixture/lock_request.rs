@@ -3,11 +3,16 @@
 //! notification service gets it.
 
 use super::keyboard_monitor::Bus;
-use crate::lock::{lock_session, tell_if_unlocked};
+use crate::lock::{lock_session, tell_if_unlocked, LOCK_TIMEOUT};
+use athanor_i18n::Catalog;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-use zbus::zvariant::OwnedValue;
+use std::os::unix::net::UnixListener;
+use std::path::Path;
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
+use zbus::connection::Builder;
 use zbus::Connection;
+use zbus::OwnedVariant;
 
 /// The summary and the urgency of each notice.
 #[derive(Clone, Default)]
@@ -24,7 +29,7 @@ impl Notices {
         summary: &str,
         _body: &str,
         _actions: Vec<String>,
-        hints: HashMap<String, OwnedValue>,
+        hints: HashMap<String, OwnedVariant>,
         _expire_timeout: i32,
     ) -> u32 {
         let urgency = hints.get("urgency").and_then(|v| u8::try_from(v).ok());
@@ -59,12 +64,17 @@ fn a_lock_request_that_fails_is_told_and_one_that_is_answered_is_not() {
     let (notices, _server) = notices_on(&session);
     let told = || notices.0.lock().expect("the notices").clone();
 
+    // In the language of the PC the test runs on, as the notice is.
+    let summary = Catalog::load("athanor-idle").map_or_else(
+        |_| "The screen did not lock".to_owned(),
+        |catalog| catalog.tr("The screen did not lock").to_owned(),
+    );
     let refused = lock_session(system.builder());
     assert!(refused.is_err(), "no logind is on this bus");
     tell_if_unlocked(refused, session.builder());
     assert_eq!(
         told(),
-        [("The screen did not lock".to_owned(), Some(2))],
+        [(summary, Some(2))],
         "a critical notice, which do not disturb does not hide"
     );
 
@@ -77,4 +87,42 @@ fn a_lock_request_that_fails_is_told_and_one_that_is_answered_is_not() {
     assert!(locked.is_ok(), "{locked:?}");
     tell_if_unlocked(locked, session.builder());
     assert_eq!(told().len(), 1, "nothing is said of a request logind took");
+}
+
+/// A bus that accepts the connection and never says a word holds neither the request nor the
+/// notice past the deadline, so no thread is left behind.
+#[test]
+fn a_bus_that_never_answers_holds_neither_the_request_nor_the_notice() {
+    let dir = std::env::temp_dir().join(format!("athanor-sulphur-mute-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("the bus's directory");
+    let path = dir.join("bus");
+    let _mute = UnixListener::bind(&path).expect("a mute bus");
+    let address = format!("unix:path={}", path.display());
+    let (ended, end) = mpsc::channel();
+    let (asking, telling) = ((ended.clone(), address.clone()), (ended, address));
+    std::thread::spawn(move || {
+        let locked = lock_session(Builder::address(asking.1.as_str()));
+        asking.0.send(("request", locked.is_err()))
+    });
+    std::thread::spawn(move || {
+        let failed = Err(zbus::Error::Failure("no logind".into()));
+        tell_if_unlocked(failed, Builder::address(telling.1.as_str()));
+        telling.0.send(("notice", true))
+    });
+    let within = LOCK_TIMEOUT + Duration::from_secs(5);
+    let mut over: Vec<_> = (0..2)
+        .filter_map(|_| end.recv_timeout(within).ok())
+        .collect();
+    over.sort_unstable();
+    std::fs::remove_dir_all(&dir).expect("the bus's directory removed");
+    assert_eq!(over, [("notice", true), ("request", true)]);
+}
+
+/// The words are athanor-idle's, so its catalog translates them: they change together.
+#[test]
+fn the_catalog_of_athanor_idle_has_the_words_of_the_notice() {
+    let template = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../athanor-idle/athanor-idle-1.0.0/po/athanor-idle.pot");
+    let template = std::fs::read_to_string(template).expect("athanor-idle.pot");
+    assert!(template.contains("msgid \"The screen did not lock\"\n"));
 }

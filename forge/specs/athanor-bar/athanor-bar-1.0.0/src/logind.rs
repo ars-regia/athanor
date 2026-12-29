@@ -11,8 +11,9 @@ use crate::power::{self, Action};
 use athanor_bus_api::osd1;
 use gio::prelude::*;
 use std::collections::HashMap;
+use std::time::Duration;
 
-const TIMEOUT_MS: i32 = 5000;
+const TIMEOUT: Duration = Duration::from_secs(5);
 const LOGIN1: &str = "org.freedesktop.login1";
 const MANAGER_PATH: &str = "/org/freedesktop/login1";
 const MANAGER: &str = "org.freedesktop.login1.Manager";
@@ -31,7 +32,11 @@ async fn call(
     method: &str,
     args: Option<&glib::Variant>,
 ) -> Result<glib::Variant, glib::Error> {
-    let connection = gio::bus_get_future(bus).await?;
+    // Two bounds, one for the connection and one for the call: a bus that accepts the
+    // connection and stays silent never ends the first on its own.
+    let connection = glib::future_with_timeout(TIMEOUT, gio::bus_get_future(bus))
+        .await
+        .map_err(|_| glib::Error::new(gio::IOErrorEnum::TimedOut, "the bus did not answer"))??;
     connection
         .call_future(
             Some(name),
@@ -41,7 +46,7 @@ async fn call(
             args,
             None,
             gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
-            TIMEOUT_MS,
+            TIMEOUT.as_millis() as i32,
         )
         .await
 }
@@ -147,7 +152,7 @@ pub async fn offered(action: Action) -> bool {
     }
 }
 
-pub async fn run(action: Action) -> Result<(), glib::Error> {
+async fn run(action: Action) -> Result<(), glib::Error> {
     let reply = match (action, action.manager_method()) {
         (_, Some(method)) => {
             let interactive = (true,).to_variant();
