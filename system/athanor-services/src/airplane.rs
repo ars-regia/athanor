@@ -25,7 +25,7 @@ use zbus::{Connection, Variant};
 use crate::bluetooth::{has_input, ADAPTER, BLUEZ};
 use crate::mirror::TIMEOUT;
 use crate::network::{failure, no_answer, NetworkCommand, NetworkState};
-use crate::props::{self, Objects, OBJECT_MANAGER, PROPERTIES};
+use crate::props::{self, Objects, Props, OBJECT_MANAGER, PROPERTIES};
 use crate::runtime::{Bus, Buses};
 
 /// How long a request may take before its caller hears an error.
@@ -36,6 +36,8 @@ pub const LATEST: Duration = Duration::from_secs(19);
 /// A request with less time left is not begun, as it would stop halfway. Below what one request
 /// that took its whole [`DEADLINE`] leaves to the next.
 const LEAST: Duration = Duration::from_secs(3);
+/// Between two writes to an adapter that is busy with an earlier one.
+const BUSY: Duration = Duration::from_millis(100);
 /// The requests that wait at most while a radio does not answer.
 const QUEUE: usize = 4;
 /// The list's file at most.
@@ -213,7 +215,8 @@ impl Airplane {
         let Some(bluez) = self.bluez().await? else {
             return Ok(());
         };
-        self.switch_off(&bluez, bluez.adapters(true)).await
+        let (_, others) = bluez.on();
+        self.switch_off(&bluez, others).await
     }
 
     /// Switches off the listed adapters that BlueZ switched on as the computer started. One that
@@ -224,9 +227,9 @@ impl Airplane {
         self.save().await;
         let outcome = match self.bluez().await {
             Ok(Some(bluez)) => {
-                let mut powered = bluez.adapters(true);
-                powered.retain(|path| self.adapters.contains(path));
-                self.switch_off(&bluez, powered).await
+                let (_, mut others) = bluez.on();
+                others.retain(|path| self.adapters.contains(path));
+                self.switch_off(&bluez, others).await
             }
             Ok(None) => Err("BlueZ is not running".to_owned()),
             Err(error) => Err(error),
@@ -236,10 +239,7 @@ impl Airplane {
         }
     }
 
-    /// Lists the `powered` adapters and switches them off, but spares one that a keyboard or a
-    /// mouse is connected through: the person may have no other to leave airplane mode with.
-    async fn switch_off(&mut self, bluez: &Bluez, mut powered: Vec<String>) -> Result<(), String> {
-        powered.retain(|path| !has_input(&bluez.objects, path));
+    async fn switch_off(&mut self, bluez: &Bluez, powered: Vec<String>) -> Result<(), String> {
         if powered.is_empty() {
             return Ok(());
         }
@@ -250,7 +250,7 @@ impl Airplane {
         let mut answers = bluez.power_all(powered, false);
         while let Some((path, answer)) = answers.next().await {
             if let Err(error) = answer {
-                // One that did not answer, or is busy, may still go off, and stays listed.
+                // One that did not answer may still go off, and stays listed.
                 if refused(&error) {
                     self.adapters.remove(&path);
                     self.save().await;
@@ -261,8 +261,6 @@ impl Airplane {
         outcome
     }
 
-    /// An adapter that is on again leaves the list at once: airplane mode may go on, when
-    /// NetworkManager refuses to leave it.
     async fn power_on(&mut self) -> Result<(), String> {
         if self.adapters.is_empty() {
             return Ok(());
@@ -270,12 +268,16 @@ impl Airplane {
         let Some(bluez) = self.bluez().await? else {
             return Err("BlueZ is not running".to_owned());
         };
-        let on = bluez.adapters(true);
-        self.adapters.retain(|path| !on.contains(path));
-        self.save().await;
         // The list only chooses among BlueZ's own objects: no path of the file is called.
-        let mut listed = bluez.adapters(false);
+        let mut listed = bluez.adapters(|_| true);
         listed.retain(|path| self.adapters.contains(path));
+        self.put_back(&bluez, listed).await
+    }
+
+    /// Switches the `listed` adapters on. BlueZ is asked for one that shows as on too: it may
+    /// still be going off, and only the answer tells. An adapter that is on leaves the list at
+    /// once: airplane mode may go on, when NetworkManager refuses to leave it.
+    async fn put_back(&mut self, bluez: &Bluez, listed: Vec<String>) -> Result<(), String> {
         let mut outcome = Ok(());
         let mut answers = bluez.power_all(listed, true);
         while let Some((path, answer)) = answers.next().await {
@@ -381,14 +383,25 @@ impl Bluez {
         }))
     }
 
-    /// The paths of the adapters that are on, or of those that are off.
-    fn adapters(&self, powered: bool) -> Vec<String> {
-        let adapters = self.objects.iter().filter(|(_, interfaces)| {
-            interfaces
-                .get(ADAPTER)
-                .is_some_and(|adapter| props::get_bool(adapter, "Powered") == Some(powered))
-        });
+    /// The paths of the adapters whose properties are `wanted`.
+    fn adapters(&self, wanted: impl Fn(&Props) -> bool) -> Vec<String> {
+        let adapters = self
+            .objects
+            .iter()
+            .filter(|(_, interfaces)| interfaces.get(ADAPTER).is_some_and(&wanted));
         adapters.map(|(path, _)| path.clone()).collect()
+    }
+
+    /// The adapters that are on, or that BlueZ is still switching on: first those that stay on in
+    /// airplane mode, because a keyboard or a mouse is connected through them and the person may
+    /// have no other to leave it with, then the others.
+    fn on(&self) -> (Vec<String>, Vec<String>) {
+        let on = self.adapters(|adapter| {
+            props::get_bool(adapter, "Powered") == Some(true)
+                || props::get_str(adapter, "PowerState") == Some("off-enabling")
+        });
+        on.into_iter()
+            .partition(|path| has_input(&self.objects, path))
     }
 
     /// Asks all of `paths` at once, so that those that never answer take no longer than one.
@@ -405,20 +418,37 @@ impl Bluez {
         asked.collect()
     }
 
+    /// Writes `Powered`. BlueZ refuses with `Busy` while an earlier write is under way, which may
+    /// be one of ours that ran out of time: it is asked again until it takes this one.
     async fn power(&self, path: &str, on: bool) -> zbus::Result<()> {
         let body = (ADAPTER, "Powered", Variant::from(on));
-        let call =
-            self.connection
-                .call_method(Some(&*self.owner), path, Some(PROPERTIES), "Set", &body);
-        no_answer(timeout(TIMEOUT, call).await).map(|_| ())
+        let write = async {
+            loop {
+                let call = self.connection.call_method(
+                    Some(&*self.owner),
+                    path,
+                    Some(PROPERTIES),
+                    "Set",
+                    &body,
+                );
+                match call.await {
+                    Err(zbus::Error::MethodError(name, ..))
+                        if name.as_str() == "org.bluez.Error.Busy" =>
+                    {
+                        tokio::time::sleep(BUSY).await;
+                    }
+                    answer => return answer.map(|_| ()),
+                }
+            }
+        };
+        no_answer(timeout(TIMEOUT, write).await)
     }
 }
 
-/// Whether `error` says that the write was not done, rather than that no answer came.
+/// Whether `error` is an answer to the call, rather than the bus's word that none came.
 fn refused(error: &zbus::Error) -> bool {
     match error {
-        // An earlier write is still under way, which may be one of ours that ran out of time.
-        zbus::Error::MethodError(name, ..) => name.as_str() != "org.bluez.Error.Busy",
+        zbus::Error::MethodError(..) => true,
         zbus::Error::FDO(error) => !matches!(
             **error,
             fdo::Error::NoReply(_)
@@ -509,8 +539,10 @@ mod tests {
         hold: Vec<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
         /// BlueZ never answers a write of `Powered`.
         mute: bool,
-        /// BlueZ is still carrying out an earlier write of `Powered`, and refuses another.
-        busy: bool,
+        /// What each adapter is on its way to, which its `Powered` does not show yet.
+        under_way: [Option<bool>; 2],
+        /// A write of `Powered` stays under way, and unanswered.
+        slow: bool,
     }
 
     #[derive(Debug, zbus::DBusError)]
@@ -529,7 +561,8 @@ mod tests {
                 refuse: None,
                 hold: Vec::new(),
                 mute: false,
-                busy: false,
+                under_way: [None; 2],
+                slow: false,
             }
         }
 
@@ -630,10 +663,44 @@ mod tests {
         fn powered(&self) -> bool {
             self.radios.lock().unwrap().powered[self.at]
         }
-        /// Refused while the kernel blocks the adapter, as BlueZ's `org.bluez.Error.Blocked`
-        /// (`property_set_mode_complete`, src/adapter.c).
         #[zbus(property)]
-        async fn set_powered(&mut self, on: bool) -> zbus::fdo::Result<()> {
+        fn power_state(&self) -> &str {
+            let radios = self.radios.lock().unwrap();
+            match (radios.under_way[self.at], radios.powered[self.at]) {
+                (Some(true), _) => "off-enabling",
+                (Some(false), _) => "on-disabling",
+                (None, true) => "on",
+                (None, false) => "off",
+            }
+        }
+        /// Refused while the kernel blocks the adapter, as BlueZ's `org.bluez.Error.Blocked`
+        /// (`property_set_mode_complete`, src/adapter.c). While a write is under way, `Busy` to the
+        /// opposite one and the same answer to another like it (`property_set_mode`, BlueZ 5.88).
+        #[zbus(property)]
+        async fn set_powered(&self, on: bool) -> zbus::fdo::Result<()> {
+            let waits = {
+                let mut radios = self.radios.lock().unwrap();
+                match radios.under_way[self.at] {
+                    Some(other) if other != on => {
+                        let busy = zbus::Error::DBus(Arc::new(BluezError::Busy));
+                        return Err(zbus::fdo::Error::ZBus(busy));
+                    }
+                    Some(_) => true,
+                    None if radios.powered[self.at] == on => return Ok(()),
+                    None => {
+                        if radios.slow {
+                            radios.under_way[self.at] = Some(on);
+                        }
+                        radios.slow
+                    }
+                }
+            };
+            if waits {
+                while self.radios.lock().unwrap().under_way[self.at].is_some() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                return Ok(());
+            }
             let mute = self.radios.lock().unwrap().mute;
             if mute {
                 std::future::pending::<()>().await;
@@ -645,11 +712,6 @@ mod tests {
                 return Err(zbus::fdo::Error::Failed("held".into()));
             }
             let mut radios = self.radios.lock().unwrap();
-            // `property_set_mode`, src/adapter.c.
-            if radios.busy {
-                let busy = zbus::Error::DBus(Arc::new(BluezError::Busy));
-                return Err(zbus::fdo::Error::ZBus(busy));
-            }
             radios.refused("Powered")?;
             if on && radios.blocked[BLUETOOTH] {
                 return Err(zbus::fdo::Error::Failed("blocked through rfkill".into()));
@@ -904,6 +966,34 @@ mod tests {
         /// The person switches the adapters by hand.
         fn power(&self, powered: [bool; 2]) {
             self.radios.lock().unwrap().powered = powered;
+        }
+
+        /// BlueZ is slow with every write of `Powered` from now on.
+        fn slow(&self) {
+            self.radios.lock().unwrap().slow = true;
+        }
+
+        /// BlueZ ends the writes that are under way, and is quick again.
+        fn catch_up(&self) {
+            let mut radios = self.radios.lock().unwrap();
+            radios.slow = false;
+            for at in 0..ADAPTERS.len() {
+                if let Some(on) = radios.under_way[at].take() {
+                    radios.powered[at] = on;
+                }
+            }
+        }
+
+        /// The key or the bar's switch, and BlueZ catches up only after that.
+        async fn switch_then_catch_up(&self, on: bool) -> Result<(), String> {
+            let mut answered = self.ask(on).await;
+            let early = timeout(Duration::from_millis(500), &mut answered).await;
+            self.catch_up();
+            let answer = match early {
+                Ok(answer) => answer,
+                Err(_) => timeout(WAIT, answered).await.expect("answered in time"),
+            };
+            answer.expect("answered")
         }
 
         async fn connect(&self, device: FakeDevice) {
@@ -1266,19 +1356,45 @@ mod tests {
         assert_eq!(rig.listed(), None, "it refused: there is nothing to undo");
     }
 
-    /// BlueZ is still switching the adapter off for a request that ran out of time: it goes off
-    /// all the same, and has to be put back.
+    /// The write of a request that ran out of time, or of another program, is still under way as
+    /// airplane mode ends: `Powered` still says that the adapter is on, and it goes off after that.
     #[tokio::test(flavor = "current_thread")]
-    async fn an_adapter_that_is_busy_going_off_stays_listed() {
+    async fn an_adapter_still_going_off_is_put_back_as_airplane_mode_ends() {
+        for (ours, ends_before) in [(true, false), (false, false), (true, true)] {
+            let case = format!("ours: {ours}, ends before: {ends_before}");
+            let rig = radios_on().await;
+            if ours {
+                rig.slow();
+            } else {
+                rig.radios.lock().unwrap().under_way[0] = Some(false);
+            }
+            assert!(rig.switch(true).await.is_err(), "{case}");
+            assert_eq!(rig.powered(), [true, false], "{case}");
+            assert_eq!(rig.listed(), list(ADAPTERS[0]), "{case}");
+            if ends_before {
+                rig.catch_up();
+                assert_eq!(rig.powered(), [false; 2], "{case}");
+            }
+            assert_eq!(rig.switch_then_catch_up(false).await, Ok(()), "{case}");
+            assert_eq!(rig.working(), [true; 3], "{case}");
+            assert_eq!(rig.powered(), [true, false], "{case}");
+            assert_eq!(rig.listed(), None, "{case}");
+        }
+    }
+
+    /// Airplane mode is asked for again while BlueZ still puts the adapter back.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_adapter_still_going_on_goes_off_with_airplane_mode() {
         let rig = radios_on().await;
-        rig.radios.lock().unwrap().busy = true;
-        assert!(rig.switch(true).await.is_err());
+        assert_eq!(rig.switch(true).await, Ok(()));
+        rig.slow();
+        assert!(rig.switch(false).await.is_err());
+        assert_eq!((rig.powered(), rig.listed()), ([false; 2], None));
+        assert_eq!(rig.switch_then_catch_up(true).await, Ok(()));
+        assert_eq!(rig.working(), [false; 3]);
         assert_eq!(rig.listed(), list(ADAPTERS[0]));
-        rig.radios.lock().unwrap().busy = false;
-        rig.power([false; 2]);
         assert_eq!(rig.switch(false).await, Ok(()));
-        assert_eq!(rig.working(), [true; 3]);
-        assert_eq!(rig.listed(), None);
+        assert_eq!(rig.powered(), [true, false]);
     }
 
     /// A stop while another adapter is silent must not leave the one that refused in the list.
@@ -1391,12 +1507,12 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn an_adapter_that_is_on_already_is_not_asked() {
+    async fn an_adapter_that_is_on_already_is_no_error() {
         let rig = radios_on().await;
         assert_eq!(rig.switch(true).await, Ok(()));
         assert_eq!(rig.powered(), [false; 2]);
         rig.power([true, false]);
-        // A write would be refused, and the refusal said.
+        // A write that changes something would be refused, and the refusal said.
         rig.refuse(Some("Powered"));
         assert_eq!(rig.switch(false).await, Ok(()));
         assert_eq!(rig.working(), [true; 3]);
