@@ -1127,6 +1127,10 @@ impl Page for Displays {
             self.osd.identify(false);
         }
     }
+
+    fn keeps_refusal(&self) -> bool {
+        true
+    }
 }
 
 /// Ticks `keeper` each second until its apply is answered. The timer holds it, so the deadline
@@ -1851,6 +1855,7 @@ mod tests {
     #[test]
     fn leaving_keeps_an_error_not_yet_spoken() {
         let mut rig = rig("leave-unsaid", vec![head("eDP-1", 0)], false);
+        assert!(rig.page.keeps_refusal());
         rig.harness.choose(&mut rig.page, "Resolution", 1);
         rig.fake.borrow_mut().answers.push_back(Outcome::Failed);
         rig.page.keeper.borrow_mut().tick(Some(Answer::Revert));

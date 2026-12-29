@@ -700,8 +700,15 @@ impl Settings {
 
     /// Leaves the open page for `target`, where a `Show` or the person leads.
     fn go(&mut self, ui: &mut Ui, target: Target) {
-        // The page's answers first: leaving it drops a refusal that it has not said.
-        self.update(ui, false);
+        let mut keeps = false;
+        self.on_page(|page, _| keeps = page.keeps_refusal());
+        if keeps {
+            // The draw it asked for is the one of its next visit.
+            let _asked = self.dirty.take();
+        } else {
+            // The page's answers first: leaving it drops a refusal that it has not said.
+            self.update(ui, false);
+        }
         self.navigate(ui, target);
     }
 
@@ -1027,17 +1034,22 @@ mod tests {
         (settings, flag)
     }
 
-    /// A page with a refusal to say, which leaving it drops: at its next turn, or as it is drawn
-    /// again.
+    /// A page with a refusal to say, at its next turn or as it is drawn again, which leaving it
+    /// drops unless the page `keeps` it.
     struct Refused {
         present: Rc<Cell<bool>>,
         refused: Rc<Cell<bool>>,
         at_turn: bool,
+        keeps: bool,
     }
 
     impl pages::Page for Refused {
         fn leave(&mut self) {
-            self.refused.set(false);
+            self.refused.set(self.keeps && self.refused.get());
+        }
+
+        fn keeps_refusal(&self) -> bool {
+            self.keeps
         }
 
         fn refusal(&mut self) -> Option<String> {
@@ -1059,7 +1071,10 @@ mod tests {
     }
 
     /// Settings open on Mouse, replaced by a [`Refused`] page, with the page's two flags.
-    fn with_refused_mouse(at_turn: bool) -> (Settings, Rc<Cell<bool>>, Rc<Cell<bool>>) {
+    fn with_refused_mouse(
+        at_turn: bool,
+        keeps: bool,
+    ) -> (Settings, Rc<Cell<bool>>, Rc<Cell<bool>>) {
         let mut settings = settings(Target::Page("mouse"));
         let (present, refused) = (Rc::new(Cell::new(true)), Rc::new(Cell::new(true)));
         if let Some((_, page)) = settings.pages.iter_mut().find(|(id, _)| *id == "mouse") {
@@ -1067,6 +1082,7 @@ mod tests {
                 present: present.clone(),
                 refused: refused.clone(),
                 at_turn,
+                keeps,
             });
         }
         (settings, present, refused)
@@ -1074,7 +1090,7 @@ mod tests {
 
     #[test]
     fn a_page_that_goes_is_left_with_its_refusal() {
-        let (mut settings, present, refused) = with_refused_mouse(true);
+        let (mut settings, present, refused) = with_refused_mouse(true, false);
         let mut ui = settings.ui.take().expect("not started");
         present.set(false);
         settings.follow_presence(&mut ui);
@@ -1090,7 +1106,7 @@ mod tests {
         let mut unsaid = Vec::new();
         for target in ["mouse", "about"] {
             for (at_turn, shown) in [(true, true), (true, false), (false, true), (false, false)] {
-                let (mut settings, _, _) = with_refused_mouse(at_turn);
+                let (mut settings, _, _) = with_refused_mouse(at_turn, false);
                 let mut ui = settings.ui.take().expect("not started");
                 if !at_turn {
                     settings.dirty.notify();
@@ -1111,6 +1127,29 @@ mod tests {
             }
         }
         assert!(unsaid.is_empty(), "{unsaid:#?}");
+    }
+
+    #[test]
+    fn a_refusal_that_its_page_keeps_waits_for_the_page_to_come_back() {
+        for shown in [true, false] {
+            let (mut settings, _, refused) = with_refused_mouse(false, true);
+            let mut ui = settings.ui.take().expect("not started");
+            settings.dirty.notify();
+            if shown {
+                let show = Show {
+                    target: "about".to_owned(),
+                    token: None,
+                };
+                settings.take_shows(&mut ui, &[show]);
+            } else {
+                settings.go(&mut ui, Target::Page("about"));
+            }
+            assert!(refused.get(), "the page has not shown it");
+            assert_eq!(ui.announcement(), None);
+            assert!(!settings.dirty.take(), "About is not drawn again for it");
+            settings.go(&mut ui, Target::Page("mouse"));
+            assert_eq!(ui.announcement(), Some(("Refused", Priority::Polite)));
+        }
     }
 
     #[test]

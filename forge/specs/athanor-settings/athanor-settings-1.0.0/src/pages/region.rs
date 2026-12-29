@@ -401,6 +401,8 @@ impl Region {
             Err(error) => {
                 tracing::error!(%error, ?control, "a language setting was refused");
                 state.refused = Some((control, error));
+                // An earlier answer, which the draw would take after this one.
+                state.saved = None;
             }
         }
         dirty.notify();
@@ -639,17 +641,21 @@ fn mark(complete: bool) -> String {
 
 impl Page for Region {
     fn leave(&mut self) {
-        self.bound.saved();
+        self.bound.left();
         self.started = false;
         self.failed = [None, None];
         let mut state = self.state.borrow_mut();
-        (state.unread, state.refused, state.saved) = (None, None, None);
+        state.unread = None;
         let again = state.unnamed || matches!(state.offered, Some(Err(_)));
         // One still in flight is left to answer.
         if again && state.offered.is_some() {
             state.offered = None;
             self.listing = false;
         }
+    }
+
+    fn keeps_refusal(&self) -> bool {
+        true
     }
 
     fn refusal(&mut self) -> Option<String> {
@@ -1116,6 +1122,54 @@ mod tests {
             .labels()
             .iter()
             .any(|label| label.contains("cannot be read")));
+    }
+
+    /// The answer came while no window was open: nothing drew it before the page is left.
+    #[test]
+    fn leaving_the_page_keeps_a_refusal_not_yet_shown() {
+        let (mut page, fake, mut harness, _private) = ready("region-leave-unsaid");
+        fake.deny.set(true);
+        harness.choose(&mut page, "Language", 1);
+        let state = page.state.clone();
+        pump(|| state.borrow().refused.is_some());
+        page.leave();
+        harness.draw(&mut page);
+        assert!(page.bound.error(Control::UserLanguage).is_some());
+        page.leave();
+        harness.draw(&mut page);
+        assert!(
+            page.bound.error(Control::UserLanguage).is_none(),
+            "said once"
+        );
+        assert!(page.keeps_refusal(), "the window leaves it to the page");
+    }
+
+    /// Both answers of two writes of a row came before a draw: the last one counts.
+    #[test]
+    fn the_last_answer_of_a_row_is_the_one_shown() {
+        for refused_last in [true, false] {
+            let (mut page, fake, mut harness, _private) =
+                ready(&format!("region-last-{refused_last}"));
+            let state = page.state.clone();
+            for (choice, deny) in [(1, !refused_last), (2, refused_last)] {
+                fake.deny.set(deny);
+                harness.choose(&mut page, "Language", choice);
+                pump(|| {
+                    let state = state.borrow();
+                    if deny {
+                        state.refused.is_some()
+                    } else {
+                        state.saved.is_some()
+                    }
+                });
+            }
+            page.leave();
+            harness.draw(&mut page);
+            assert_eq!(
+                page.bound.error(Control::UserLanguage).is_some(),
+                refused_last
+            );
+        }
     }
 
     /// M17f: a locale is called by its language and country, in the interface's language.

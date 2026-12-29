@@ -284,6 +284,8 @@ impl DateTime {
                     Err(error) => {
                         tracing::error!(%error, method, "timedated refused");
                         state.refused = Some((control, error));
+                        // An earlier answer, which the draw would take after this one.
+                        state.saved = None;
                     }
                 }
                 dirty.notify();
@@ -382,6 +384,7 @@ impl DateTime {
                 let mut state = state.borrow_mut();
                 state.setting = false;
                 state.refused = Some((Control::SetTime, error));
+                state.saved = None;
                 dirty.notify();
             };
             let bus = match bus {
@@ -603,12 +606,16 @@ impl Page for DateTime {
 
     /// Forgets what was chosen and not sent; the next visit reads timedated again.
     fn leave(&mut self) {
-        self.bound.saved();
+        self.bound.left();
         let mut state = self.state.borrow_mut();
         state.chosen = (None, None);
         state.unread = None;
         self.failed = None;
         self.started = false;
+    }
+
+    fn keeps_refusal(&self) -> bool {
+        true
     }
 }
 
@@ -866,6 +873,41 @@ mod tests {
         harness.draw(&mut page);
         assert!(page.bound.error(Control::Ntp).is_some());
         assert!(fake.ntp.get());
+    }
+
+    #[test]
+    fn leaving_keeps_a_refusal_not_yet_spoken() {
+        let (mut page, fake, mut harness, _private) = ready("datetime-leave-unsaid");
+        fake.deny.set(true);
+        harness.toggle(&mut page, "Set the time automatically", false);
+        let state = page.state.clone();
+        pump(|| state.borrow().refused.is_some());
+        page.leave();
+        harness.draw(&mut page);
+        assert!(page.bound.error(Control::Ntp).is_some());
+        page.leave();
+        harness.draw(&mut page);
+        assert!(page.bound.error(Control::Ntp).is_none(), "said once");
+
+        // One of a key the page writes itself, with no draw since.
+        page.bound.refuse(Control::WeekNumbers, "locked".to_owned());
+        page.leave();
+        harness.draw(&mut page);
+        assert!(page.bound.error(Control::WeekNumbers).is_some());
+        assert!(page.keeps_refusal(), "the window leaves it to the page");
+    }
+
+    #[test]
+    fn a_refusal_after_a_write_that_succeeded_is_shown() {
+        let (mut page, fake, mut harness, _private) = ready("datetime-last");
+        let state = page.state.clone();
+        fake.deny.set(true);
+        harness.toggle(&mut page, "Set the time automatically", false);
+        // An earlier write of the row was answered, and not drawn yet.
+        state.borrow_mut().saved = Some(Control::Ntp);
+        pump(|| state.borrow().refused.is_some());
+        harness.draw(&mut page);
+        assert!(page.bound.error(Control::Ntp).is_some());
     }
 
     #[test]

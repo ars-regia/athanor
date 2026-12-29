@@ -106,6 +106,13 @@ pub trait Page {
     /// every page decides.
     fn leave(&mut self);
 
+    /// Whether [`Page::leave`] keeps a refusal not yet spoken, which the page then shows and
+    /// has spoken at its next draw. The window has any other page speak its own before it
+    /// leaves it.
+    fn keeps_refusal(&self) -> bool {
+        false
+    }
+
     /// The first control of the registry's section `id`, as drawn.
     fn section(&self, _id: &str) -> Option<WidgetId> {
         None
@@ -202,6 +209,14 @@ impl<C: Bind> Bound<C> {
     /// A write succeeded: the refusal goes, whatever its row. Whether there was one.
     pub fn saved(&mut self) -> bool {
         self.error.take().is_some()
+    }
+
+    /// The page was left: a refusal already spoken goes, one not yet spoken stays for the next
+    /// draw. For a page that [`Page::keeps_refusal`].
+    pub fn left(&mut self) {
+        if !self.fresh {
+            self.error = None;
+        }
     }
 
     /// A write of `control` succeeded: the refusal goes if it is on that control's row.
