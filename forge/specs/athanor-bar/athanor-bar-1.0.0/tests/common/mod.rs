@@ -2,8 +2,11 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gio::prelude::*;
+
+const LATE: Duration = Duration::from_millis(300);
 
 const NOTIFICATIONS: &str = r#"<node><interface name="org.freedesktop.Notifications">
   <method name="Notify"><arg type="s" direction="in"/><arg type="u" direction="in"/>
@@ -11,7 +14,8 @@ const NOTIFICATIONS: &str = r#"<node><interface name="org.freedesktop.Notificati
   <arg type="as" direction="in"/><arg type="a{sv}" direction="in"/><arg type="i" direction="in"/>
   <arg type="u" direction="out"/></method></interface></node>"#;
 
-/// Serves `interface` of `xml` at `path` under `name`: each call is kept and gets `answer`.
+/// Serves the interface of `xml` at `path` under `name`: each call is kept, and gets `answer`
+/// after `LATE`, in which a program can ask again.
 pub fn serve(
     address: &str,
     name: &str,
@@ -34,7 +38,11 @@ pub fn serve(
         .register_object(path, &node.interfaces()[0])
         .method_call(move |_, _, _, _, _, args, invocation| {
             kept.borrow_mut().push(args);
-            invocation.return_value(answer.as_ref());
+            let answer = answer.clone();
+            glib::spawn_future_local(async move {
+                glib::timeout_future(LATE).await;
+                invocation.return_value(answer.as_ref());
+            });
         })
         .build()
         .expect("the object");

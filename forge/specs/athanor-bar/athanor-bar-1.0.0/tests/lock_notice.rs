@@ -1,8 +1,10 @@
 //! The power menu's Lock tells the person when logind does not take the request
-//! (doc_bar.md BR3): real calls on private buses, the notice read as the notification
+//! (doc_session_daemons.md SD4): real calls on private buses, the notice read as the notification
 //! service gets it. A process of its own: GIO reads the buses' addresses once.
 
 mod common;
+
+use std::time::Duration;
 
 use athanor_bar::{i18n::tr, logind, power::Action};
 use common::{notices_on, serve};
@@ -47,6 +49,18 @@ fn a_lock_that_logind_does_not_take_is_told_and_no_other_action_is() {
         .collect();
     assert_eq!(replaced, [Some(0), Some(1)], "one notice stays, the last");
 
+    // Pressed again while the notice of the first is being sent.
+    let sent = notices.borrow().len();
+    context.block_on(async {
+        let first = glib::spawn_future_local(logind::run_or_tell(Action::Lock));
+        while notices.borrow().len() == sent {
+            glib::timeout_future(Duration::from_millis(5)).await;
+        }
+        logind::run_or_tell(Action::Lock).await;
+        first.await.expect("the first request ends");
+    });
+    assert_eq!(notices.borrow().len(), 3, "one notice for the two");
+
     let (_login, locks) = serve(
         &system,
         "org.freedesktop.login1",
@@ -56,7 +70,7 @@ fn a_lock_that_logind_does_not_take_is_told_and_no_other_action_is() {
     );
     context.block_on(logind::run_or_tell(Action::Lock));
     assert_eq!(locks.borrow().len(), 1, "logind takes the request");
-    assert_eq!(notices.borrow().len(), 2, "nothing is said of it");
+    assert_eq!(notices.borrow().len(), 3, "nothing is said of it");
     // `down` would wait for the process's own connections, which last as long as it does.
     buses.iter().for_each(gio::TestDBus::stop);
 }

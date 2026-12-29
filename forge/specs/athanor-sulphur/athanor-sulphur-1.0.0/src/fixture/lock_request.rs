@@ -71,15 +71,20 @@ fn a_lock_request_that_fails_is_told_and_one_that_is_answered_is_not() {
         |_| "The screen did not lock".to_owned(),
         |catalog| catalog.tr("The screen did not lock").to_owned(),
     );
+    let last = Mutex::new(0);
     let refused = lock_session(system.builder());
     assert!(refused.is_err(), "no logind is on this bus");
-    tell_if_unlocked(refused, session.builder());
+    tell_if_unlocked(refused, session.builder(), &last);
     assert_eq!(
         told(),
         [(0, summary.clone(), Some(2))],
         "a critical notice, which do not disturb does not hide"
     );
-    tell_if_unlocked(lock_session(system.builder()), session.builder());
+    let sending = last.lock().expect("the last notice");
+    tell_if_unlocked(lock_session(system.builder()), session.builder(), &last);
+    assert_eq!(told().len(), 1, "not while the same words are being sent");
+    drop(sending);
+    tell_if_unlocked(lock_session(system.builder()), session.builder(), &last);
     assert_eq!(
         told()[1..],
         [(7, summary, Some(2))],
@@ -93,7 +98,7 @@ fn a_lock_request_that_fails_is_told_and_one_that_is_answered_is_not() {
     let _login = zbus::block_on(login.build()).expect("logind");
     let locked = lock_session(system.builder());
     assert!(locked.is_ok(), "{locked:?}");
-    tell_if_unlocked(locked, session.builder());
+    tell_if_unlocked(locked, session.builder(), &last);
     assert_eq!(told().len(), 2, "nothing is said of a request logind took");
 }
 
@@ -114,7 +119,7 @@ fn a_bus_that_never_answers_holds_neither_the_request_nor_the_notice() {
     });
     std::thread::spawn(move || {
         let failed = Err(zbus::Error::Failure("no logind".into()));
-        tell_if_unlocked(failed, Builder::address(telling.1.as_str()));
+        tell_if_unlocked(failed, Builder::address(telling.1.as_str()), &Mutex::new(0));
         telling.0.send(("notice", true))
     });
     let within = LOCK_TIMEOUT + Duration::from_secs(5);

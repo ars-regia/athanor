@@ -205,8 +205,9 @@ thread_local! {
     /// Whether a request to lock waits for logind: another press asks nothing more. The menus
     /// all run on the main thread.
     static LOCKING: Cell<bool> = const { Cell::new(false) };
-    /// The last notice of a failed lock, which the next one replaces; 0 before the first.
-    static NOTICE: Cell<u32> = const { Cell::new(0) };
+    /// The last notice of a failed lock, which the next one replaces; 0 before the first. `None`
+    /// while one is sent, to which another failure has nothing to add.
+    static NOTICE: Cell<Option<u32>> = const { Cell::new(Some(0)) };
 }
 
 /// Carries `action` out; a failure is logged, and one of the lock is told to the person, who may
@@ -229,11 +230,14 @@ pub async fn run_or_tell(action: Action) {
     if !lock {
         return;
     }
+    let Some(last) = NOTICE.take() else {
+        return;
+    };
     // Critical: do not disturb does not hide it, and it stays until closed (doc_bar.md BR4).
     let hints = HashMap::from([("urgency", 2u8.to_variant())]);
     let notice = (
         "Athanor",
-        NOTICE.get(),
+        last,
         "",
         tr("The screen did not lock"),
         "",
@@ -250,10 +254,13 @@ pub async fn run_or_tell(action: Action) {
         Some(&notice.to_variant()),
     )
     .await;
-    match told {
-        Ok(reply) => NOTICE.set(reply.get::<(u32,)>().map_or(0, |(id,)| id)),
-        Err(error) => tracing::error!(%error, "the failed lock could not be told"),
-    }
+    NOTICE.set(Some(match told {
+        Ok(reply) => reply.get::<(u32,)>().map_or(0, |(id,)| id),
+        Err(error) => {
+            tracing::error!(%error, "the failed lock could not be told");
+            last
+        }
+    }));
 }
 
 #[cfg(test)]

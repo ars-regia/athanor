@@ -23,7 +23,6 @@ use smithay::wayland::session_lock::{
 };
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use zbus::connection::Builder;
@@ -357,8 +356,9 @@ fn end_request(slot: &Mutex<Option<Instant>>, now: Instant) {
     }
 }
 
-/// The last notice of a failed lock, which the next one replaces; 0 before the first.
-static NOTICE: AtomicU32 = AtomicU32::new(0);
+/// The last notice of a failed lock, which the next one replaces; 0 before the first. Held while
+/// one is sent.
+static NOTICE: Mutex<u32> = Mutex::new(0);
 
 /// The catalog the notice's words are translated by.
 pub(crate) const NOTICE_CATALOG: &str = "athanor-idle";
@@ -392,7 +392,7 @@ impl State {
             .spawn(move || {
                 let locked = lock_session(Builder::system());
                 end_request(&REQUEST_STARTED, now);
-                tell_if_unlocked(locked, Builder::session());
+                tell_if_unlocked(locked, Builder::session(), &NOTICE);
             });
         if let Err(error) = spawned {
             end_request(&REQUEST_STARTED, now);
@@ -404,7 +404,7 @@ impl State {
 
 /// Runs `request` on zbus's runtime, on this thread, and gives it up after `LOCK_TIMEOUT`: a
 /// method timeout would leave the connection and its handshake without a bound.
-fn within_deadline(request: impl Future<Output = zbus::Result<()>>) -> zbus::Result<()> {
+fn within_deadline<T>(request: impl Future<Output = zbus::Result<T>>) -> zbus::Result<T> {
     zbus::block_on(async {
         tokio::time::timeout(LOCK_TIMEOUT, request)
             .await
@@ -434,12 +434,20 @@ pub(crate) fn lock_session(system: Builder<'static>) -> zbus::Result<()> {
 /// Tells the person of a lock request that failed, who may be about to leave the PC, in the words
 /// athanor-idle uses for a lock logind was asked for and that did not come
 /// (doc_session_daemons.md SD4). A logind that locks only after the deadline is told as well: a
-/// notice too many is safer than a PC left open.
-pub(crate) fn tell_if_unlocked(locked: zbus::Result<()>, session: Builder<'static>) {
+/// notice too many is safer than a PC left open. `last` is the notice to replace; while another
+/// thread sends the same words, this one has nothing to add.
+pub(crate) fn tell_if_unlocked(
+    locked: zbus::Result<()>,
+    session: Builder<'static>,
+    last: &Mutex<u32>,
+) {
     let Err(error) = locked else {
         return;
     };
     tracing::error!(%error, "logind did not lock the session");
+    let Ok(mut last) = last.try_lock() else {
+        return;
+    };
     let catalog = Catalog::load(NOTICE_CATALOG).unwrap_or_else(|(path, error)| {
         tracing::warn!(?path, %error, "the notice of a failed lock is not translated");
         Catalog::empty()
@@ -448,7 +456,7 @@ pub(crate) fn tell_if_unlocked(locked: zbus::Result<()>, session: Builder<'stati
     let hints = HashMap::from([("urgency", Variant::U8(2))]);
     let notice = (
         "Athanor",
-        NOTICE.load(Ordering::Relaxed),
+        *last,
         "",
         catalog.tr("The screen did not lock"),
         "",
@@ -468,11 +476,11 @@ pub(crate) fn tell_if_unlocked(locked: zbus::Result<()>, session: Builder<'stati
                 &notice,
             )
             .await?;
-        NOTICE.store(reply.body().deserialize()?, Ordering::Relaxed);
-        Ok(())
+        reply.body().deserialize()
     });
-    if let Err(error) = told {
-        tracing::error!(%error, "the failed lock could not be told");
+    match told {
+        Ok(id) => *last = id,
+        Err(error) => tracing::error!(%error, "the failed lock could not be told"),
     }
 }
 

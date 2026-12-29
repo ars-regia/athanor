@@ -1,5 +1,5 @@
 //! A system bus that accepts the connection and never says a word is a lock that failed: the
-//! person is told (doc_bar.md BR3). A process of its own: GIO reads the buses' addresses once.
+//! person is told (doc_session_daemons.md SD4). A process of its own: GIO reads the buses' addresses once.
 
 mod common;
 
