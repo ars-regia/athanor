@@ -2,8 +2,8 @@
 //! (doc_osd.md OD4, OD6).
 //!
 //! The network model switches Wi-Fi and mobile broadband. Bluetooth goes off through BlueZ, and
-//! the adapters that went off here are listed in a file until airplane mode ends, so leaving it
-//! powers those on again and no others, after a restart too.
+//! the adapters that went off here are listed in a file until they are back on or airplane mode
+//! ends, so leaving it powers those on again and no others, after a restart too.
 
 use std::collections::BTreeSet;
 use std::io::{self, Read};
@@ -213,7 +213,9 @@ impl Airplane {
         outcome
     }
 
-    async fn power_on(&self) -> Result<(), String> {
+    /// An adapter that is on again leaves the list at once: airplane mode may go on, when
+    /// NetworkManager refuses to leave it.
+    async fn power_on(&mut self) -> Result<(), String> {
         if self.adapters.is_empty() {
             return Ok(());
         }
@@ -228,7 +230,10 @@ impl Airplane {
             }
             if let Err(error) = bluez.power(&path, true).await {
                 outcome = Err(format!("{path}: {error}"));
+                continue;
             }
+            self.adapters.remove(&path);
+            self.save().await;
         }
         outcome
     }
@@ -1253,6 +1258,44 @@ mod tests {
         let answer = timeout(WAIT, answered).await.expect("in time");
         assert_eq!(answer, Ok(Ok(())));
         assert_eq!(played.powered(), [true, false]);
+    }
+
+    /// NetworkManager refuses to leave airplane mode, so it is still on. The adapter is on again
+    /// by then, and what the person does with it from there on stands.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_adapter_put_back_is_off_the_list_when_network_manager_refuses_to_leave() {
+        let mut played = played().await;
+        let answered = played.ask(true).await;
+        let end = played.taken(true).await;
+        played.states.send_replace(Some(network(true)));
+        end.send(None).expect("awaited");
+        let answer = timeout(WAIT, answered).await.expect("in time");
+        assert_eq!(answer, Ok(Ok(())));
+        assert_eq!(played.powered(), [false; 2]);
+
+        let answered = played.ask(false).await;
+        let end = played.taken(false).await;
+        played.states.send_replace(Some(NetworkState {
+            refused: 1,
+            ..network(true)
+        }));
+        end.send(None).expect("awaited");
+        let answer = timeout(WAIT, answered).await.expect("in time");
+        assert!(answer.expect("answered").is_err());
+        assert_eq!(played.powered(), [true, false]);
+        assert!(!played.dir.file().exists(), "it was put back");
+
+        played.radios.lock().unwrap().powered = [false; 2];
+        let answered = played.ask(false).await;
+        let end = played.taken(false).await;
+        played.states.send_replace(Some(NetworkState {
+            refused: 1,
+            ..network(false)
+        }));
+        end.send(None).expect("awaited");
+        let answer = timeout(WAIT, answered).await.expect("in time");
+        assert_eq!(answer, Ok(Ok(())));
+        assert_eq!(played.powered(), [false; 2]);
     }
 
     /// NetworkManager never answers: the caller hears so at the deadline, and the next request
