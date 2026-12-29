@@ -1025,8 +1025,8 @@ struct Acts {
     buttons: Vec<(WidgetId, Act)>,
     /// The text of each card whose application offers "default": a click on it invokes it.
     texts: Vec<(WidgetId, u32)>,
-    /// The title of each card.
-    titles: Vec<(u32, String)>,
+    /// The title and the body of each card.
+    said: Vec<(u32, [String; 2])>,
 }
 
 impl Acts {
@@ -1039,7 +1039,8 @@ impl Acts {
 
     /// Ends the press or the held Space of `old`, drawn with these, on a button whose words, or
     /// whose card's title, changed in `new`, drawn with `now`: the person pressed the old ones,
-    /// and an application may give another message the same id. It keeps the focus.
+    /// and an application may give another message the same id. So does another body, but for the
+    /// card's Close, as a progress changes it. The button keeps the focus.
     fn follow(&self, old: &mut Ui, now: &Acts, new: &Ui) {
         let words = |ui: &Ui, button: WidgetId| match &ui.widget(button).kind {
             Kind::LabelledButton { label, .. } => Some(label.clone()),
@@ -1050,10 +1051,14 @@ impl Acts {
         let (Act::Invoke(id, _) | Act::Close(id)) = act else {
             return;
         };
-        let title = |acts: &Acts| acts.titles.iter().find(|(of, _)| *of == id).cloned();
+        let said = |acts: &Acts| {
+            let [title, body] = &acts.said.iter().find(|(of, _)| *of == id)?.1;
+            let body = matches!(act, Act::Invoke(..)).then(|| body.clone());
+            Some((title.clone(), body))
+        };
         let was = words(old, focus);
         let same = |(button, of): &(WidgetId, Act)| *of == act && words(new, *button) == was;
-        if title(self) != title(now) || !now.buttons.iter().any(same) {
+        if said(self) != said(now) || !now.buttons.iter().any(same) {
             // Both end here, on a surface that is leaving: the click goes nowhere.
             old.pointer_leave();
             let _ = old.release_key(Key::Text(" ".into()));
@@ -1251,7 +1256,8 @@ fn card(
     if notice.has_default {
         acts.texts.push((text, notice.id));
     }
-    acts.titles.push((notice.id, title.clone()));
+    acts.said
+        .push((notice.id, [title.clone(), notice.body.clone()]));
     let end = ui.add(top, Kind::Column);
     let close_name = tr_with("Close {title}", "title", &title);
     let close = match paint.close {
@@ -2357,8 +2363,8 @@ mod tests {
     fn a_press_on_an_action_ends_with_its_words() {
         live(|service, _| {
             module(&service, |module, cx| {
-                let mut draw = |old: Option<&mut Ui>, title: &str, label: &str| {
-                    let mut shown = notice(1, "A song");
+                let mut draw = |old: Option<&mut Ui>, title: &str, body: &str, label: &str| {
+                    let mut shown = notice(1, body);
                     shown.summary = title.into();
                     shown.actions = vec![notices::Action {
                         key: "toggle".into(),
@@ -2390,17 +2396,19 @@ mod tests {
                     let r = ui.widget(id).rect;
                     (r.x + r.w / 2.0, r.y + r.h / 2.0)
                 };
-                // The third: an application may give another message the same id.
-                for (title, label, on, clicked) in [
-                    ("Alice", "Pause", 0, true),
-                    ("Alice", "Play", 0, false),
-                    ("Bob", "Pause", 0, false),
-                    ("Alice", "Play", 1, true),
-                    ("Bob", "Pause", 1, false),
+                // An application may give another message the same id: its title or its text says
+                // so. The card's Close is of any text, which a progress changes.
+                for (title, body, label, on, clicked) in [
+                    ("Alice", "A song", "Pause", 0, true),
+                    ("Alice", "A song", "Play", 0, false),
+                    ("Bob", "A song", "Pause", 0, false),
+                    ("Alice", "A film", "Pause", 0, false),
+                    ("Alice", "A film", "Play", 1, true),
+                    ("Bob", "A song", "Pause", 1, false),
                 ] {
                     let space = || athanor_sal::Key::Text(" ".into());
                     for held in [false, true] {
-                        let (mut ui, buttons) = draw(None, "Alice", "Pause");
+                        let (mut ui, buttons) = draw(None, "Alice", "A song", "Pause");
                         let button = buttons[on];
                         ui.set_focus(Some(button));
                         if held {
@@ -2409,9 +2417,9 @@ mod tests {
                             let (x, y) = centre(&ui, button);
                             ui.pointer_press(x, y, athanor_sal::PointerButton::Primary);
                         }
-                        let (mut new, buttons) = draw(Some(&mut ui), title, label);
+                        let (mut new, buttons) = draw(Some(&mut ui), title, body, label);
                         let button = buttons[on];
-                        assert_eq!(new.focus(), Some(button), "{title}, {label}");
+                        assert_eq!(new.focus(), Some(button), "{title}, {body}, {label}");
                         let released = if held {
                             new.release_key(space())
                         } else {
@@ -2421,7 +2429,7 @@ mod tests {
                         let expected = clicked.then_some(Event::Clicked(button));
                         assert_eq!(
                             released, expected,
-                            "{title}, {label}, {on}, a Space: {held}"
+                            "{title}, {body}, {label}, {on}, a Space: {held}"
                         );
                     }
                 }
