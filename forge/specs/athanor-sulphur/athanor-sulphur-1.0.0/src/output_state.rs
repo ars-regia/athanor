@@ -12,7 +12,13 @@
 //! the order of their connectors' names. A record is refused whole, logged, and changes nothing
 //! when it names a mode a monitor does not list (a custom mode of refresh 0 at the size of the
 //! current mode aside, as OS14 takes it), a position beyond 2^24 pixels of the origin, or no
-//! enabled head; the whole file is when it is larger than 64 KiB or does not parse.
+//! enabled head; the whole file is when it is larger than 64 KiB or does not parse. The next
+//! configuration stored sets a refused file aside, as `outputs.refused`; one of a newer version,
+//! or one that cannot be read now, is never written over.
+//!
+//! When no plugged-in output is left shown, the one shown unplugged and the others turned off,
+//! the first that takes it is shown, and nothing of that is written: the record of the set that
+//! had it turned off holds again when that set returns.
 
 use crate::output_management::{Change, Plan, Sent, REACH};
 use crate::state::State;
@@ -30,7 +36,8 @@ const RELATIVE: &str = "athanor-sulphur/outputs";
 /// The largest file written and read (`xkb_config::read` refuses a larger one).
 const LIMIT: usize = 64 * 1024;
 
-/// The format's version, the file's first key.
+/// The format's version, the file's first key. A change that adds a key raises it, so that an
+/// older compositor keeps the file instead of setting it aside.
 const VERSION: i64 = 1;
 
 /// Marks an output whose identity was read from its monitor's EDID; one without it is known by
@@ -108,6 +115,8 @@ pub enum Refusal {
     Read(Refused),
     /// The file is no TOML.
     Syntax(String),
+    /// The file is of this version, newer than `VERSION`.
+    Version(i64),
     /// The file is TOML but not a file of records, for this reason.
     Format(String),
     /// A head names a mode its monitor does not list.
@@ -125,6 +134,7 @@ impl fmt::Display for Refusal {
         match self {
             Self::Read(reason) => write!(f, "{reason}"),
             Self::Syntax(reason) => write!(f, "not TOML: {reason}"),
+            Self::Version(version) => write!(f, "of version {version}, newer than {VERSION}"),
             Self::Format(reason) => write!(f, "not a file of output records: {reason}"),
             Self::Mode(output) => write!(f, "{output} does not list the recorded mode"),
             Self::Position(output) => write!(f, "{output} lies beyond 2^24 pixels of the origin"),
@@ -252,10 +262,13 @@ pub fn parse(text: &str) -> Result<Vec<Record>, Refusal> {
         .parse()
         .map_err(|error: toml::de::Error| Refusal::Syntax(error.message().to_owned()))?;
     let format = |reason: &str| Refusal::Format(reason.to_owned());
-    only(&root, &["version", "set"])?;
-    if root.get("version").and_then(Value::as_integer) != Some(VERSION) {
-        return Err(format("no version 1"));
+    // The version first: a newer one may have keys this one does not know.
+    match root.get("version").and_then(Value::as_integer) {
+        Some(VERSION) => {}
+        Some(newer) if newer > VERSION => return Err(Refusal::Version(newer)),
+        _ => return Err(format("no version 1")),
     }
+    only(&root, &["version", "set"])?;
     let sets = match root.get("set") {
         None => return Ok(Vec::new()),
         Some(Value::Array(sets)) => sets,
@@ -492,6 +505,27 @@ pub fn kept(mut records: Vec<Record>, record: Record) -> String {
     }
 }
 
+/// The records to keep beside the one about to be written at `path`. A refused file is set aside
+/// first, so that nothing it holds is lost; one of a newer version, or one that cannot be read
+/// now, may be sound: the refusal is returned and the file stays.
+fn records_to_keep(path: &Path) -> Result<Vec<Record>, Refusal> {
+    match load(path) {
+        Err(Refusal::Read(Refused::Read(error)))
+            if error.kind() != std::io::ErrorKind::InvalidData =>
+        {
+            Err(Refusal::Read(Refused::Read(error)))
+        }
+        Err(Refusal::Version(version)) => Err(Refusal::Version(version)),
+        Err(reason) => {
+            let aside = path.with_extension("refused");
+            std::fs::rename(path, &aside).map_err(|error| Refusal::Read(Refused::Read(error)))?;
+            tracing::warn!(?path, %reason, ?aside, "the refused output records are set aside");
+            Ok(Vec::new())
+        }
+        records => records,
+    }
+}
+
 impl State {
     /// Keeps the arrangement of the outputs as they are now as the session's record of their set,
     /// before the set changes (`remove_output`, `map_output`), so that the set takes it back when
@@ -515,8 +549,40 @@ impl State {
     /// the new set is applied, whole or not at all, else the positions the set last had in this
     /// session (`remember_outputs`), each output keeping its mode, scale, turn and state, and only
     /// while those are the ones the positions were taken under. A set with neither keeps what it
-    /// has.
+    /// has. Whatever came of it, one output is shown when any is plugged in.
     pub fn restore_outputs(&mut self) {
+        self.apply_record_of_set();
+        if self.space.outputs().next().is_none() {
+            self.show_an_output();
+        }
+    }
+
+    /// Shows the first plugged-in output that takes it, in a record's order, with the mode, scale
+    /// and turn it has; the file keeps what it says of the set.
+    fn show_an_output(&mut self) {
+        let outputs = heads_of(&self.heads());
+        for (index, (output, ..)) in outputs.iter().enumerate() {
+            let mut record = record_of(&self.heads());
+            if let Some(head) = record.heads.get_mut(index) {
+                head.enabled = true;
+            }
+            let applied = plans(&record, &outputs)
+                .and_then(|plans| self.apply_recorded(&plans).map_err(Refusal::Refused));
+            let output = output.name();
+            match applied {
+                Ok(()) => {
+                    tracing::info!(%output, "shown again: no other output was");
+                    return;
+                }
+                Err(reason) => {
+                    tracing::warn!(%output, %reason, "no output is shown, and this one stays off")
+                }
+            }
+        }
+    }
+
+    /// `restore_outputs` but for its last step.
+    fn apply_record_of_set(&mut self) {
         let Some(path) = self.output_management.store.path.clone() else {
             return;
         };
@@ -591,10 +657,13 @@ impl State {
             return;
         };
         let record = record_of(&self.heads());
-        let records = load(path).unwrap_or_else(|reason| {
-            tracing::warn!(?path, %reason, "the output records are refused: they are written anew");
-            Vec::new()
-        });
+        let records = match records_to_keep(path) {
+            Ok(records) => records,
+            Err(reason) => {
+                tracing::warn!(?path, %reason, "the output configuration is not stored");
+                return;
+            }
+        };
         let written = path
             .parent()
             .ok_or_else(|| std::io::Error::other("no directory"))
@@ -772,7 +841,12 @@ mod tests {
         }]);
         let refused = |text: &str| parse(text).expect_err(text);
         refused("not toml [");
-        refused("version = 2\n");
+        // A newer version is named, whatever keys it brings, and an older one is no file of ours.
+        assert_eq!(
+            refused("version = 2\nlayout = \"grid\"\n").to_string(),
+            "of version 2, newer than 1"
+        );
+        refused("version = 0\n");
         refused("set = []\n");
         refused(&good.replace("version = 1", "version = 1\nextra = 1"));
         refused(&good.replace("scale = 1.5", "scale = nan"));
