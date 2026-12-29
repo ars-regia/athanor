@@ -31,6 +31,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use athanor_bus_api::osd1;
 use athanor_unit::text::{line, NAME_CHARS};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, watch, Notify};
@@ -67,6 +68,12 @@ const MAX_CODE_CHARS: usize = 16;
 pub const REPLY_TIMEOUT: Duration = Duration::from_secs(50);
 /// `Pair` waits for the person, so it is allowed longer than any other call.
 const PAIR_TIMEOUT: Duration = Duration::from_secs(120);
+/// BlueZ's answer to `Powered = true` while the kernel blocks the adapter.
+const BLOCKED: &str = "org.bluez.Error.Blocked";
+/// Past the last moment athanor-osd answers.
+const UNBLOCK_TIMEOUT: Duration = Duration::from_secs(20);
+#[cfg(feature = "network")]
+const _: () = assert!(UNBLOCK_TIMEOUT.as_secs() > crate::airplane::LATEST.as_secs());
 /// What the shell has not taken yet: a request is rejected rather than queued behind one.
 const REQUESTS: usize = 8;
 
@@ -970,6 +977,7 @@ async fn run(
                     shared.abandoned.store(false, Ordering::SeqCst);
                 }
                 let context = Context {
+                    buses: client.buses().clone(),
                     connection: connection.clone(),
                     adapter: current.as_ref().map(|state| state.adapter.clone()),
                     powered,
@@ -1057,6 +1065,7 @@ fn state_of(snapshot: &Snapshot) -> Option<BluetoothState> {
 
 /// What a job needs of the world as it was when the job started.
 struct Context {
+    buses: Buses,
     connection: Connection,
     adapter: Option<String>,
     powered: bool,
@@ -1101,6 +1110,25 @@ impl Context {
         self.set_property(self.adapter()?, ADAPTER, property, on)
             .await
     }
+
+    /// Powers the adapter. BlueZ cannot while the kernel blocks it, as airplane mode and a
+    /// keyboard's radio key do: athanor-osd, the one program that switches the blocks, lifts it,
+    /// and BlueZ is asked once more, whose answer is the outcome.
+    async fn power_on(&self) -> zbus::Result<()> {
+        match self.set_adapter("Powered", true).await {
+            Err(zbus::Error::MethodError(name, ..)) if name.as_str() == BLOCKED => {}
+            answer => return answer,
+        }
+        let unblock = async {
+            let session = self.buses.connection(Bus::Session).await?;
+            let (to, method) = (Some(osd1::NAME), "UnblockBluetooth");
+            session
+                .call_method(to, osd1::PATH, Some(osd1::INTERFACE), method, &())
+                .await
+        };
+        no_answer(timeout(UNBLOCK_TIMEOUT, unblock).await)?;
+        self.set_adapter("Powered", true).await
+    }
 }
 
 async fn execute(context: Context, job: Job) -> zbus::Result<()> {
@@ -1118,7 +1146,8 @@ async fn command_of(context: &Context, command: BluetoothCommand) -> zbus::Resul
         #[cfg(feature = "agents")]
         BluetoothCommand::RegisterAgent | BluetoothCommand::RegisterGuestAgent => Ok(()),
         BluetoothCommand::CancelPairing(_) => Ok(()),
-        BluetoothCommand::Power(on) => context.set_adapter("Powered", on).await,
+        BluetoothCommand::Power(true) => context.power_on().await,
+        BluetoothCommand::Power(false) => context.set_adapter("Powered", false).await,
         BluetoothCommand::Discoverable(on) => context.set_adapter("Discoverable", on).await,
         BluetoothCommand::Discovery(on) => {
             if !context.powered {
@@ -1247,7 +1276,7 @@ mod tests {
     use zbus::{ObjectPath, OwnedVariant, Variant};
 
     use super::*;
-    use crate::fake_bluez::{self, Log, SharedLog, ADAPTER_PATH, HEADSET, PHONE};
+    use crate::fake_bluez::{self, Log, PowerError, SharedLog, ADAPTER_PATH, HEADSET, PHONE};
     use crate::testbus::{self, TestBus};
 
     fn owned(value: Variant<'_>) -> OwnedVariant {
@@ -1705,6 +1734,78 @@ mod tests {
             .unwrap();
         let state = wait_for(&mut rig.states, |state| state.refused == 1).await;
         assert!(!state.powered && state.discoverable);
+    }
+
+    /// athanor-osd as this model asks it: what it does with the kernel's block, and how often it
+    /// was asked.
+    struct FakeOsd {
+        log: Shared,
+        lifts: bool,
+        fails: bool,
+        asked: Arc<Mutex<u32>>,
+    }
+
+    // nosemgrep: own-bus-name-outside-bus-api (zbus takes a literal; another name fails the test)
+    #[zbus::interface(name = "os.athanor.Osd1")]
+    impl FakeOsd {
+        fn unblock_bluetooth(&self) -> zbus::fdo::Result<()> {
+            *self.asked.lock().unwrap() += 1;
+            if self.fails {
+                return Err(zbus::fdo::Error::Failed("the radios were busy".into()));
+            }
+            if self.lifts {
+                self.log.lock().unwrap().power_error = None;
+            }
+            Ok(())
+        }
+    }
+
+    /// Switches the adapter on while BlueZ answers `error`: whether it went on, how often
+    /// athanor-osd was asked, and how often BlueZ.
+    async fn powered_on(error: PowerError, osd: Option<(bool, bool)>) -> (bool, u32, usize) {
+        let mut rig = rig(REPLY_TIMEOUT).await;
+        let asked = Arc::new(Mutex::new(0));
+        let mut served = None;
+        if let Some((lifts, fails)) = osd {
+            let osd = FakeOsd {
+                log: rig.log.clone(),
+                lifts,
+                fails,
+                asked: asked.clone(),
+            };
+            let osd = rig._bus.builder().serve_at(osd1::PATH, osd);
+            served = Some(osd.name(osd1::NAME).build().await.expect("athanor-osd"));
+        }
+        rig.commands.send(BluetoothCommand::Power(false)).unwrap();
+        wait_for(&mut rig.states, |state| !state.powered).await;
+        {
+            let mut log = rig.log.lock().unwrap();
+            log.power_error = Some(error);
+            log.power_writes.clear();
+        }
+        rig.commands.send(BluetoothCommand::Power(true)).unwrap();
+        let state = wait_for(&mut rig.states, |state| state.powered || state.refused > 0).await;
+        drop(served);
+        let asked = *asked.lock().unwrap();
+        let writes = rig.log.lock().unwrap().power_writes.clone();
+        assert!(writes.iter().all(|on| *on), "{writes:?}");
+        (state.powered, asked, writes.len())
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_adapter_the_kernel_blocks_is_unblocked_and_asked_once_more() {
+        let blocked = PowerError::Blocked;
+        assert_eq!(powered_on(blocked, Some((true, false))).await, (true, 1, 2));
+        // Blocked again at once, by a hardware switch or another program: no loop.
+        assert_eq!(
+            powered_on(blocked, Some((false, false))).await,
+            (false, 1, 2)
+        );
+        assert_eq!(powered_on(blocked, Some((true, true))).await, (false, 1, 1));
+        assert_eq!(powered_on(blocked, None).await, (false, 0, 1));
+        // Any other refusal is BlueZ's own.
+        let failed = PowerError::Failed;
+        assert_eq!(powered_on(failed, Some((true, false))).await, (false, 0, 1));
     }
 
     #[tokio::test(flavor = "current_thread")]

@@ -53,6 +53,19 @@ pub struct Log {
     /// on the device as BlueZ does, then pairs, instead of asking for a confirmation.
     pub display: Vec<u32>,
     pub cancel: Arc<tokio::sync::Notify>,
+    /// What a write of `Powered` to true is refused with.
+    pub power_error: Option<PowerError>,
+    /// The writes of `Powered`.
+    pub power_writes: Vec<bool>,
+}
+
+/// BlueZ's errors of a write of `Powered`: `Blocked` while the kernel blocks the adapter
+/// (`property_set_mode_complete`, src/adapter.c).
+#[derive(Clone, Copy, Debug, zbus::DBusError)]
+#[zbus(prefix = "org.bluez.Error")]
+pub enum PowerError {
+    Blocked,
+    Failed,
 }
 
 pub type SharedLog = Arc<Mutex<Log>>;
@@ -94,8 +107,15 @@ impl FakeAdapter {
         self.powered
     }
     #[zbus(property)]
-    fn set_powered(&mut self, on: bool) {
+    fn set_powered(&mut self, on: bool) -> zbus::fdo::Result<()> {
+        let mut log = lock(&self.log);
+        log.power_writes.push(on);
+        if let Some(error) = log.power_error.filter(|_| on) {
+            let error = zbus::Error::DBus(Arc::new(error));
+            return Err(zbus::fdo::Error::ZBus(error));
+        }
         self.powered = on;
+        Ok(())
     }
     #[zbus(property)]
     fn discovering(&self) -> bool {
