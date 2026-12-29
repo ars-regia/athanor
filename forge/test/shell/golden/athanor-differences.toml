@@ -1,7 +1,8 @@
 # Each case of `rig.sh golden-report` whose capture under athanor-sulphur differs from
 # cosmic-comp's golden by more than compare.py's tolerance. One entry per case and cause: the
-# cause and the issue that tracks it. A case with several causes has several entries,
-# except where two causes move the same rows and so cannot be measured apart: one entry then names both. The
+# cause and the issue that tracks it. A case with several causes has several entries.
+# Where two causes move the same rows, as #136 and #2230 do in the control center, their entries
+# cannot be measured apart: each bounds what both move inside its regions. The
 # report fails on a difference without an entry and on an entry without a difference. An entry
 # bounds its difference by `regions`, rectangles [x, y, width, height] in capture pixels, and
 # `pixels`, the most differing pixels they hold (golden_report.py). The bounds of #1994 are the bounding box of the sheet's mask in the golden report
