@@ -440,7 +440,9 @@ impl Module for AccessModule {
                 return self.unmet(&tr("Magnifier"), &err, asked);
             }
         } else if Some(widget) == widgets.accept {
-            self.aids.accept();
+            if let Err(aid) = self.aids.accept() {
+                return self.not_changed(&aids::aid_name(aid));
+            }
             // The menu again, without the offer; the button follows once it closes.
             return Reply::Reopen;
         } else if Some(widget) == widgets.inverted
@@ -847,6 +849,32 @@ mod tests {
         assert_eq!(again.announcement(), None, "read once");
         module.event(&mut cx, &mut again, Event::Clicked(Ui::ROOT));
         assert_eq!(module.failed, None);
+    }
+
+    /// An offer taken whose key could not be written says so, on the line of the other switches.
+    #[test]
+    fn an_aid_that_could_not_be_turned_on_is_said() {
+        let mut icons = Icons::new("Adwaita", Theme::default().text);
+        let theme = Theme::default();
+        let mut cx = Cx {
+            icons: &mut icons,
+            theme: &theme,
+            secondary: theme.text,
+            rtl: false,
+            top: true,
+            scale: 1,
+            connector: None,
+        };
+        let mut module = access();
+        module.heard(&Compositor::AidGesture(KeyboardAid::Sticky));
+        let mut ui = module.open(&mut cx).expect("a menu");
+        let accept = module.open.as_ref().and_then(|widgets| widgets.accept);
+        let event = Event::Clicked(accept.expect("the offer"));
+        assert_eq!(module.event(&mut cx, &mut ui, event), Reply::Reopen);
+        let after = module.open(&mut cx).expect("a menu");
+        let failed = "“sticky keys” could not be changed.";
+        assert!(says(&after, Ui::ROOT, failed), "the line");
+        assert!(after.announcement().is_some(), "read");
     }
 
     /// The module with no compositor and no key.
