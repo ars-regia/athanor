@@ -34,6 +34,10 @@ MemoryMax=96M
 RuntimeDirectory=dconf
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
+# The Bluetooth adapters that airplane mode switched off, kept until it ends (OD12). Private, as
+# the cache.
+StateDirectory=athanor/osd
+StateDirectoryMode=0700
 
 ProtectSystem=strict
 ProtectHome=read-only

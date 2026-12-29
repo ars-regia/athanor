@@ -1,7 +1,8 @@
 //! athanor-osd: the on-screen display of doc_osd.md, steps 1 to 4b of OD17. It serves the
 //! volume, mute, microphone, brightness, airplane, touchpad and media keys on
-//! `os.athanor.Osd1`, carries each out through the audio, battery, network or media model of
-//! athanor-services, and shows it on a Sal layer surface, as it shows a backlight change the battery model did not
+//! `os.athanor.Osd1`, carries each out through the audio, battery or media model of
+//! athanor-services or its airplane mode, which serves the bar's switch too (`SetAirplane`), and
+//! shows it on a Sal layer surface, as it shows a backlight change the battery model did not
 //! command, a radio block by a hardware switch, and the compositor's layout and touchpad
 //! changes (OD5). It draws the end-of-session dialogs of `AskLogOut`, `AskRestart` and
 //! `AskPowerOff` on the same surface and ends the session through logind and the user's systemd
@@ -24,7 +25,8 @@
 //! main context in it. The core hands what to show to the main thread over a channel, which a
 //! task of GLib's context drains into the surfaces' queue. The overlay's channels are
 //! bounded: the bus drops a key the core's queue cannot hold (`bus::KEYS`), and refuses a
-//! dialog's call past `bus::ASKS`, and the core waits
+//! dialog's call past `bus::ASKS`, the core refuses a request that airplane mode has no room
+//! for, and the core waits
 //! for room in the surfaces' channel ([`VIEWS`]), so a stalled main thread holds the keys at
 //! the bus rather than a growing queue.
 
@@ -46,11 +48,12 @@ use athanor_osd::{bus, confine, i18n, link};
 use athanor_sal::driver::{self, Layer};
 use athanor_sal::LayerProbe;
 use athanor_services::agents::{self, Units};
+use athanor_services::airplane;
 use athanor_services::audio::{self, AudioCommand, AudioState, ClientIdentity};
 use athanor_services::battery::{self, BatteryCommand, BatteryState, BACKLIGHT_ROOT, LEDS_ROOT};
 use athanor_services::logind;
 use athanor_services::media::{self, MediaCommand, MediaState};
-use athanor_services::network::{self, NetworkCommand, NetworkState};
+use athanor_services::network::{self, NetworkState};
 use athanor_services::runtime::Buses;
 use athanor_services::Bus;
 use athanor_style::appearance::Watch;
@@ -58,6 +61,7 @@ use athanor_sulphur_client::glib_loop::GlibSource;
 use athanor_sulphur_client::Client;
 use athanor_unit::dirs::Dirs;
 use athanor_unit::{journal, sandbox};
+use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot, watch};
 use wayland_client::Connection;
 
@@ -126,6 +130,7 @@ fn main() -> ExitCode {
     };
     let (state, commands) = audio::spawn(runtime.handle(), identity);
     let headset_commands = commands.clone();
+    let airplane_list = grants.state.map(|dir| dir.join("airplane"));
     runtime.spawn(async move {
         let handle = tokio::runtime::Handle::current();
         // Beside the keys: a slow athanor-sessiond or systemd delays no key.
@@ -149,12 +154,20 @@ fn main() -> ExitCode {
         let (keys, key_rx) = mpsc::channel(bus::KEYS);
         let (asks, ask_rx) = mpsc::channel(bus::ASKS);
         let (headsets, headset_rx) = mpsc::channel(bus::ASKS);
+        let (airplanes, airplane_rx) = mpsc::channel(bus::ASKS);
+        let airplane = airplane::spawn(
+            &handle,
+            Buses::new(handle.clone()),
+            network.clone(),
+            network_commands,
+            airplane_list,
+        );
         if ready_rx.await.is_err() {
             tracing::error!("the overlay's loop ended before the compositor's answer");
             return;
         }
         // Held for the life of the service: dropping them releases the name.
-        let _connections = match bus::serve(keys, asks, headsets).await {
+        let _connections = match bus::serve(keys, asks, headsets, airplanes).await {
             Ok(connections) => connections,
             Err(error) => {
                 let error = format!("cannot serve {} on the session bus: {error}", bus::NAME);
@@ -170,7 +183,7 @@ fn main() -> ExitCode {
             battery: lights.0,
             battery_commands: lights.1,
             network,
-            network_commands,
+            airplane,
             media,
             media_commands,
         };
@@ -181,7 +194,7 @@ fn main() -> ExitCode {
         };
         drive(
             Core::default(),
-            (key_rx, ask_rx, headset_rx),
+            (key_rx, ask_rx, headset_rx, airplane_rx),
             answered_rx,
             from_surface,
             models,
@@ -288,7 +301,7 @@ struct Models {
     battery: watch::Receiver<BatteryState>,
     battery_commands: mpsc::UnboundedSender<BatteryCommand>,
     network: watch::Receiver<Option<NetworkState>>,
-    network_commands: mpsc::UnboundedSender<NetworkCommand>,
+    airplane: mpsc::Sender<airplane::Request>,
     media: watch::Receiver<MediaState>,
     media_commands: mpsc::UnboundedSender<MediaCommand>,
 }
@@ -363,6 +376,22 @@ async fn hold_power_key(buses: Buses) {
     }
 }
 
+/// Hands `request` to airplane mode without waiting for room, so the other keys are served while a
+/// radio does not answer. One that finds none is answered here.
+fn set_airplane(airplane: &mpsc::Sender<airplane::Request>, request: airplane::Request) {
+    let Err(error) = airplane.try_send(request) else {
+        return;
+    };
+    let why = match error {
+        TrySendError::Full(_) => "airplane mode is behind; the request is refused",
+        TrySendError::Closed(_) => "airplane mode stopped; the request is refused",
+    };
+    let (on, reply) = error.into_inner();
+    tracing::warn!(on, "{why}");
+    // The key, or a caller that left, hears nothing.
+    reply.send(Err(why.to_owned())).ok();
+}
+
 /// The keys' core: each key against the models' states, their changes, the compositor's events,
 /// and the clock of the timeout and the announcement. Ends when the bus, the audio model or the
 /// surfaces do. The battery, network and media models follow their buses and services through
@@ -372,10 +401,11 @@ async fn hold_power_key(buses: Buses) {
 /// at the end of its time.
 async fn drive(
     mut core: Core,
-    (mut keys, mut asks, mut headsets): (
+    (mut keys, mut asks, mut headsets, mut airplanes): (
         mpsc::Receiver<Key>,
         mpsc::Receiver<bus::Asked>,
         mpsc::Receiver<bus::Headset>,
+        mpsc::Receiver<airplane::Request>,
     ),
     mut answered: watch::Receiver<bool>,
     from_surface: FromSurface,
@@ -393,7 +423,7 @@ async fn drive(
         mut battery,
         battery_commands,
         mut network,
-        network_commands,
+        airplane,
         mut media,
         media_commands,
     } = models;
@@ -463,6 +493,16 @@ async fn drive(
                 }
                 None => {
                     tracing::error!("the bus stopped; the overlay opens no more headset dialogs");
+                    return;
+                }
+            },
+            asked = airplanes.recv() => match asked {
+                Some(request) => {
+                    set_airplane(&airplane, request);
+                    Vec::new()
+                }
+                None => {
+                    tracing::error!("the bus stopped; the overlay sets airplane mode no more");
                     return;
                 }
             },
@@ -552,11 +592,8 @@ async fn drive(
         }
         for effect in effects {
             match effect {
-                Effect::Airplane(on) => {
-                    if network_commands.send(NetworkCommand::Airplane(on)).is_err() {
-                        tracing::warn!("the network model stopped; the key is not carried out");
-                    }
-                }
+                // The key hears no answer; airplane mode logs a failure.
+                Effect::Airplane(on) => set_airplane(&airplane, (on, oneshot::channel().0)),
                 Effect::Media(command) => {
                     if media_commands.send(command).is_err() {
                         tracing::warn!("the media model stopped; the key is not carried out");
@@ -586,38 +623,61 @@ async fn drive(
 #[cfg(test)]
 mod tests {
     use athanor_osd::dialog::Ask;
+    use athanor_services::audio::Device;
+    use tokio::time::timeout;
 
     use super::*;
 
-    /// The call reaches logind only then: without a bus the reply is an error, but no answer
-    /// comes before the surfaces can show the dialog, and the keys do not wait for it.
-    #[tokio::test]
-    async fn a_dialogs_call_waits_until_the_surfaces_can_show_it() {
+    const WAIT: Duration = Duration::from_secs(10);
+
+    /// The core, with the bus, the surfaces and the models played by the test.
+    struct Played {
+        keys: mpsc::Sender<Key>,
+        asks: mpsc::Sender<bus::Asked>,
+        airplanes: mpsc::Sender<airplane::Request>,
+        answered: watch::Sender<bool>,
+        shown: mpsc::Receiver<Input>,
+        network: watch::Sender<Option<NetworkState>>,
+        audio_commands: mpsc::UnboundedReceiver<AudioCommand>,
+        /// What reaches airplane mode, which has room for one request.
+        radios: mpsc::Receiver<airplane::Request>,
+        _headsets: mpsc::Sender<bus::Headset>,
+        _compositor: mpsc::Sender<Compositor>,
+        _answers: mpsc::Sender<(u64, Answer)>,
+        _audio: watch::Sender<AudioState>,
+        _battery: watch::Sender<BatteryState>,
+        _media: watch::Sender<MediaState>,
+    }
+
+    fn played(audio: AudioState) -> Played {
         let (keys, key_rx) = mpsc::channel(1);
         let (asks, ask_rx) = mpsc::channel(1);
         let (_headsets, headset_rx) = mpsc::channel(1);
+        let (airplanes, airplane_rx) = mpsc::channel(1);
         let (answered, answered_rx) = watch::channel(false);
         let (_compositor, compositor) = mpsc::channel(1);
         let (_answers, answers) = mpsc::channel(1);
-        let (_audio, state) = watch::channel(AudioState::default());
+        let (_audio, state) = watch::channel(audio);
+        let (commands, audio_commands) = mpsc::unbounded_channel();
         let (_battery, battery) = watch::channel(BatteryState::default());
-        let (_network, network) = watch::channel(None);
+        let (network, network_rx) = watch::channel(None);
+        let (airplane, radios) = mpsc::channel(1);
         let (_media, media) = watch::channel(MediaState::default());
         let models = Models {
             state,
-            commands: mpsc::unbounded_channel().0,
+            commands,
             battery,
             battery_commands: mpsc::unbounded_channel().0,
-            network,
-            network_commands: mpsc::unbounded_channel().0,
+            network: network_rx,
+            airplane,
             media,
             media_commands: mpsc::unbounded_channel().0,
         };
-        let (views, mut shown) = mpsc::channel(4);
+        let (views, shown) = mpsc::channel(4);
         tokio::spawn(async move {
             drive(
                 Core::default(),
-                (key_rx, ask_rx, headset_rx),
+                (key_rx, ask_rx, headset_rx, airplane_rx),
                 answered_rx,
                 FromSurface {
                     compositor,
@@ -629,6 +689,114 @@ mod tests {
             )
             .await;
         });
+        Played {
+            keys,
+            asks,
+            airplanes,
+            answered,
+            shown,
+            network,
+            audio_commands,
+            radios,
+            _headsets,
+            _compositor,
+            _answers,
+            _audio,
+            _battery,
+            _media,
+        }
+    }
+
+    impl Played {
+        /// The network model says airplane mode `on`, and the core has seen it.
+        async fn sees_airplane(&self, on: bool) {
+            self.network.send_replace(Some(NetworkState {
+                wired: None,
+                wifi: None,
+                vpns: Vec::new(),
+                airplane: on,
+                hardware_blocked: false,
+                refused: 0,
+            }));
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// The bar's switch and the key ask the same task (OD6), the switch without the overlay.
+    #[tokio::test]
+    async fn the_key_and_the_bars_switch_reach_the_same_airplane_mode() {
+        let mut played = played(AudioState::default());
+        let (reply, answer) = oneshot::channel();
+        played.airplanes.send((true, reply)).await.unwrap();
+        let (on, reply) = timeout(WAIT, played.radios.recv())
+            .await
+            .expect("asked in time")
+            .expect("the core runs");
+        assert!(on);
+        reply.send(Err("Bluetooth stayed on".into())).unwrap();
+        assert_eq!(answer.await, Ok(Err("Bluetooth stayed on".into())));
+        assert!(played.shown.try_recv().is_err(), "nothing is shown");
+
+        played.sees_airplane(true).await;
+        played.keys.send(Key::ToggleAirplane).await.unwrap();
+        let (on, _) = timeout(WAIT, played.radios.recv())
+            .await
+            .expect("asked in time")
+            .expect("the core runs");
+        assert!(!on, "the key leaves what the switch set");
+        assert!(matches!(played.shown.recv().await, Some(Input::View(_))));
+    }
+
+    /// A radio does not answer: the requests that find no room are refused, and the volume key
+    /// is served.
+    #[tokio::test]
+    async fn a_volume_key_is_served_while_a_radio_does_not_answer() {
+        let mut played = played(AudioState {
+            outputs: vec![Device {
+                name: "speakers".into(),
+                label: "Speakers".into(),
+                percent: 40.0,
+                muted: false,
+                balance: None,
+                card: None,
+            }],
+            default_output: Some("speakers".into()),
+            settled: true,
+            ..AudioState::default()
+        });
+        played.sees_airplane(false).await;
+        let (reply, mut waits) = oneshot::channel();
+        played.airplanes.send((true, reply)).await.unwrap();
+        let (reply, refused) = oneshot::channel();
+        played.airplanes.send((false, reply)).await.unwrap();
+        played.keys.send(Key::VolumeUp).await.unwrap();
+        let command = timeout(WAIT, played.audio_commands.recv())
+            .await
+            .expect("the volume key is served");
+        assert!(matches!(
+            command,
+            Some(AudioCommand::Volume { sink: true, .. })
+        ));
+        let refused = timeout(WAIT, refused).await.expect("refused in time");
+        assert!(refused.expect("an answer").is_err());
+        assert_eq!(waits.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+
+        // The key's own request finds no room either, and holds nothing.
+        played.keys.send(Key::ToggleAirplane).await.unwrap();
+        played.keys.send(Key::VolumeUp).await.unwrap();
+        let command = timeout(WAIT, played.audio_commands.recv())
+            .await
+            .expect("the volume key is served");
+        assert!(command.is_some());
+    }
+
+    /// The call reaches logind only then: without a bus the reply is an error, but no answer
+    /// comes before the surfaces can show the dialog, and the keys do not wait for it.
+    #[tokio::test]
+    async fn a_dialogs_call_waits_until_the_surfaces_can_show_it() {
+        let mut played = played(AudioState::default());
+        let (keys, asks, answered) = (&played.keys, &played.asks, &played.answered);
+        let shown = &mut played.shown;
 
         let (reply, mut answer) = oneshot::channel();
         asks.send((Ask::PowerOff, reply)).await.unwrap();

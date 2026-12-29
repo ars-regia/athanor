@@ -1,0 +1,133 @@
+//! `os.athanor.Osd1`'s `SetAirplane` over a private session bus (doc_osd.md OD4): the request
+//! reaches the core, and the core's answer reaches the caller.
+//!
+//! One test in this file: it sets the session bus of the whole process.
+
+use std::io::{BufRead, BufReader};
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+use std::{env, fs, process};
+
+use athanor_osd::bus::{self, NAME, PATH};
+use tokio::sync::mpsc;
+use tokio::time::timeout;
+use zbus::{Connection, DBusError};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+/// Ends the bus with the test, however it ends.
+struct Daemon(Child);
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        // Teardown: a bus already gone is fine.
+        self.0.kill().ok();
+        self.0.wait().ok();
+    }
+}
+
+async fn set(client: &Connection, on: bool) -> zbus::Result<()> {
+    let body = (on,);
+    let call = client.call_method(Some(NAME), PATH, Some(NAME), "SetAirplane", &body);
+    timeout(WAIT, call)
+        .await
+        .expect("answered in time")
+        .map(|_| ())
+}
+
+fn error(result: zbus::Result<()>) -> (String, String) {
+    match result {
+        Err(zbus::Error::MethodError(name, text, _)) => {
+            (name.to_string(), text.unwrap_or_default())
+        }
+        Err(zbus::Error::FDO(error)) => (
+            error.name().to_string(),
+            error.description().unwrap_or_default().to_owned(),
+        ),
+        other => panic!("not an error of the method: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn set_airplane_answers_what_the_radios_answered() {
+    let dir = env::temp_dir().join(format!("athanor-osd-bus-{}", process::id()));
+    fs::create_dir_all(&dir).expect("mkdir");
+    // Its own configuration: the host's has no <listen> element where dbus-broker runs.
+    let config = dir.join("bus.conf");
+    fs::write(
+        &config,
+        format!(
+            "<busconfig><type>session</type><listen>unix:path={}</listen>\
+             <policy context=\"default\"><allow send_destination=\"*\"/>\
+             <allow receive_sender=\"*\"/><allow own=\"*\"/></policy></busconfig>",
+            dir.join("bus").display()
+        ),
+    )
+    .expect("bus.conf");
+    let mut daemon = Command::new("dbus-daemon")
+        .args(["--nofork", "--nopidfile", "--print-address"])
+        .arg(format!("--config-file={}", config.display()))
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("dbus-daemon on PATH");
+    let mut address = String::new();
+    BufReader::new(daemon.stdout.take().expect("stdout"))
+        .read_line(&mut address)
+        .expect("address");
+    let _daemon = Daemon(daemon);
+    // The bus listens: its files are no longer needed after the connections below.
+    env::set_var("DBUS_SESSION_BUS_ADDRESS", address.trim());
+
+    let (airplanes, mut asked) = mpsc::channel(1);
+    let served = bus::serve(
+        mpsc::channel(1).0,
+        mpsc::channel(1).0,
+        mpsc::channel(1).0,
+        airplanes,
+    );
+    let _served = served.await.expect("the interface is served");
+    let client = Connection::session().await.expect("a client");
+    fs::remove_dir_all(&dir).expect("rm");
+
+    for (on, answer) in [
+        (true, Ok(())),
+        (false, Err("Bluetooth stayed off".to_owned())),
+    ] {
+        let core = async {
+            let (found, reply) = timeout(WAIT, asked.recv())
+                .await
+                .expect("the core is asked in time")
+                .expect("the bus is served");
+            assert_eq!(found, on);
+            reply.send(answer.clone()).expect("the caller waits");
+        };
+        let (answered, ()) = tokio::join!(set(&client, on), core);
+        match answer {
+            Ok(()) => answered.expect("the radios answered"),
+            Err(why) => assert_eq!(
+                error(answered),
+                ("org.freedesktop.DBus.Error.Failed".to_owned(), why)
+            ),
+        }
+    }
+
+    // The core is behind: a call waits in its queue, and the one after is refused at once.
+    let waiting = tokio::spawn({
+        let client = client.clone();
+        async move { set(&client, true).await }
+    });
+    let queued = async {
+        while asked.is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(WAIT, queued).await.expect("the call is queued");
+    let (name, text) = error(set(&client, false).await);
+    assert_eq!(name, "org.freedesktop.DBus.Error.LimitsExceeded");
+    assert!(!text.contains("dialog"), "no dialog was asked: {text}");
+
+    // The core stops: the call that waited hears so.
+    drop(asked);
+    let waited = waiting.await.expect("the call returns");
+    assert_eq!(error(waited).0, "org.freedesktop.DBus.Error.Failed");
+}

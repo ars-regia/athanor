@@ -5,7 +5,8 @@
 //! OD18, `AskLogOut`, `AskRestart` and `AskPowerOff`, and those of OD19's monitor
 //! identification, `IdentifyOutputs` and `DismissOutputIdentifiers`, and its headset dialog,
 //! `ConfirmHeadset`, which only athanor-sessiond.service may call, since the dialog takes the
-//! keyboard ([`sessiond`]). Any other method is open to any peer on
+//! keyboard ([`sessiond`]), and `SetAirplane`, which the bar's switch calls and which answers
+//! once the radios have. Any other method is open to any peer on
 //! the session bus; more than
 //! [`logic::RATE_LIMIT`] calls a second from one sender are dropped, and each caller is logged
 //! once by its unique name and user. A key's method only hands its key
@@ -23,6 +24,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use athanor_services::agents::{self, Admit as AdmitUnit, Units};
+use athanor_services::airplane;
 use athanor_unit::bus_caller::Service;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{error::TrySendError, Sender};
@@ -44,11 +46,12 @@ const ASK: Duration = Duration::from_secs(2);
 const CHECKED: usize = 256;
 /// The keys queued for the core at most.
 pub const KEYS: usize = 16;
-/// The dialogs asked of the core at most, while it is behind.
+/// The dialogs asked of the core at most, while it is behind, and so for `SetAirplane`.
 pub const ASKS: usize = 4;
 
-/// What the core answers a dialog's call: `Ok` once the dialog is open, or for
-/// `ConfirmHeadset` once the surfaces have the question, else why it is not.
+/// What the core answers a call: `Ok` once the dialog is open, for `ConfirmHeadset` once the
+/// surfaces have the question, and for `SetAirplane` once the radios have answered; else why
+/// it is not.
 pub type Opened = Result<(), String>;
 /// A dialog asked of the core, and where the core answers it.
 pub type Asked = (Ask, oneshot::Sender<Opened>);
@@ -61,6 +64,7 @@ struct Osd {
     keys: Sender<Key>,
     asks: Sender<Asked>,
     headsets: Sender<Headset>,
+    airplanes: Sender<airplane::Request>,
     /// Who calls `ConfirmHeadset`, asked on `query`.
     units: Units,
     admission: Mutex<Admission>,
@@ -171,6 +175,14 @@ impl Osd {
         let answer = offer(&self.headsets, card)?;
         reply(answer.await)
     }
+
+    /// Airplane mode as the key sets it, with no overlay. Answers once the radios have, with an
+    /// error if one refused.
+    async fn set_airplane(&self, on: bool, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
+        self.admit(&header)?;
+        let answer = offer(&self.airplanes, on)?;
+        reply(answer.await)
+    }
 }
 
 impl Osd {
@@ -264,17 +276,14 @@ fn offer<T: Debug>(
             tracing::warn!(
                 ?ask,
                 limit = ASKS,
-                "the core is behind; the dialog's call is refused"
+                "the core is behind; the call is refused"
             );
             Err(fdo::Error::LimitsExceeded(
-                "the overlay is behind; the dialog was not asked".into(),
+                "the overlay is behind; the call was not taken".into(),
             ))
         }
         Err(TrySendError::Closed((ask, _))) => {
-            tracing::error!(
-                ?ask,
-                "the overlay's core stopped; the dialog's call is refused"
-            );
+            tracing::error!(?ask, "the overlay's core stopped; the call is refused");
             Err(fdo::Error::Failed("the overlay's core stopped".into()))
         }
     }
@@ -350,12 +359,14 @@ pub async fn serve(
     keys: Sender<Key>,
     asks: Sender<Asked>,
     headsets: Sender<Headset>,
+    airplanes: Sender<airplane::Request>,
 ) -> zbus::Result<(Connection, Connection)> {
     let query = connection::Builder::session().build().await?;
     let osd = Osd {
         keys,
         asks,
         headsets,
+        airplanes,
         units: Units::new(&query).await?,
         admission: Mutex::new(Admission::default()),
         query: query.clone(),

@@ -1,0 +1,1219 @@
+//! Airplane mode, which athanor-osd alone carries out, for its key and for the bar's switch
+//! (doc_osd.md OD4, OD6).
+//!
+//! The network model switches Wi-Fi and mobile broadband. Bluetooth goes off through BlueZ, and
+//! the adapters that went off here are listed in a file until airplane mode ends, so leaving it
+//! powers those on again and no others, after a restart too.
+
+use std::collections::BTreeSet;
+use std::io::{self, Read};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use athanor_unit::atomic;
+use tokio::runtime::Handle;
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::timeout;
+use zbus::fdo::{self, DBusProxy};
+use zbus::names::BusName;
+use zbus::{Connection, Variant};
+
+use crate::mirror::TIMEOUT;
+use crate::network::{failure, no_answer, ConnectionInfo, NetworkCommand, NetworkState};
+use crate::props::{self, Objects, OBJECT_MANAGER, PROPERTIES};
+use crate::runtime::{Bus, Buses};
+
+const BLUEZ: &str = "org.bluez";
+const ADAPTER: &str = "org.bluez.Adapter1";
+
+/// How long a request may take before its caller hears an error.
+pub const DEADLINE: Duration = Duration::from_secs(15);
+/// The requests that wait at most while a radio does not answer.
+const QUEUE: usize = 4;
+/// The list's file at most.
+const MAX_BYTES: usize = 4096;
+
+/// Airplane mode on or off, and where the outcome goes.
+pub type Request = (bool, oneshot::Sender<Result<(), String>>);
+
+/// Starts airplane mode over the network model's `states` and `commands`. Without a `file` the
+/// list stays in memory. Requests run one at a time, so the last one wins.
+pub fn spawn(
+    handle: &Handle,
+    buses: Buses,
+    states: watch::Receiver<Option<NetworkState>>,
+    commands: mpsc::UnboundedSender<NetworkCommand>,
+    file: Option<PathBuf>,
+) -> mpsc::Sender<Request> {
+    let (requests, rx) = mpsc::channel(QUEUE);
+    handle.spawn(Airplane::new(buses, states, commands, file).run(rx));
+    requests
+}
+
+/// The network model's count of refusals before a command, and what is answered after it.
+type Asked = (Option<u32>, oneshot::Receiver<Option<ConnectionInfo>>);
+
+struct Airplane {
+    buses: Buses,
+    states: watch::Receiver<Option<NetworkState>>,
+    commands: mpsc::UnboundedSender<NetworkCommand>,
+    file: Option<PathBuf>,
+    /// BlueZ's paths of the adapters that went off here.
+    adapters: BTreeSet<String>,
+    /// Airplane mode was seen on: only then is a state without it its end, and not a state of
+    /// before it.
+    active: bool,
+}
+
+impl Airplane {
+    fn new(
+        buses: Buses,
+        states: watch::Receiver<Option<NetworkState>>,
+        commands: mpsc::UnboundedSender<NetworkCommand>,
+        file: Option<PathBuf>,
+    ) -> Airplane {
+        Airplane {
+            buses,
+            states,
+            commands,
+            file,
+            adapters: BTreeSet::new(),
+            active: false,
+        }
+    }
+
+    async fn run(mut self, mut requests: mpsc::Receiver<Request>) {
+        self.load().await;
+        loop {
+            self.observe().await;
+            tokio::select! {
+                changed = self.states.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                }
+                request = requests.recv() => {
+                    let Some((on, answer)) = request else {
+                        return;
+                    };
+                    let outcome = timeout(DEADLINE, self.set(on))
+                        .await
+                        .unwrap_or_else(|_| Err("the radios did not answer in time".to_owned()));
+                    if let Err(error) = &outcome {
+                        // The key has no one to answer.
+                        tracing::warn!(%error, on, "airplane mode was not set whole");
+                    }
+                    // A caller that is gone asks for nothing more.
+                    answer.send(outcome).ok();
+                }
+            }
+        }
+    }
+
+    /// Airplane mode that ended by another way leaves nothing to put back.
+    async fn observe(&mut self) {
+        let airplane = self
+            .states
+            .borrow_and_update()
+            .as_ref()
+            .map(|state| state.airplane);
+        match airplane {
+            Some(true) => self.active = true,
+            Some(false) if self.active => self.clear().await,
+            _ => {}
+        }
+    }
+
+    async fn set(&mut self, on: bool) -> Result<(), String> {
+        let known = timeout(TIMEOUT, self.states.wait_for(Option::is_some))
+            .await
+            .is_ok_and(|state| state.is_ok());
+        if !known {
+            return Err("NetworkManager is not running".to_owned());
+        }
+        self.observe().await;
+        if on {
+            let network = self.ask_network(on);
+            let bluetooth = self.power_off().await;
+            self.network_outcome(on, network).await?;
+            self.active = true;
+            return bluetooth;
+        }
+        let bluetooth = self.power_on().await;
+        let network = self.ask_network(on);
+        let network = self.network_outcome(on, network).await;
+        let ended = self
+            .states
+            .borrow()
+            .as_ref()
+            .is_some_and(|state| !state.airplane);
+        if ended {
+            self.clear().await;
+        }
+        bluetooth.and(network)
+    }
+
+    /// Sends the command, and a question that the network model answers once the command has
+    /// ended: its refusals are in the state by then.
+    fn ask_network(&self, on: bool) -> Asked {
+        let refused = self.states.borrow().as_ref().map(|state| state.refused);
+        let (answer, ended) = oneshot::channel();
+        // A model that stopped drops the question, which `network_outcome` hears.
+        self.commands.send(NetworkCommand::Airplane(on)).ok();
+        self.commands
+            .send(NetworkCommand::Details("/".to_owned(), answer))
+            .ok();
+        (refused, ended)
+    }
+
+    async fn network_outcome(&mut self, on: bool, (refused, ended): Asked) -> Result<(), String> {
+        let lost = || "NetworkManager stopped".to_owned();
+        ended.await.map_err(|_| lost())?;
+        let reached = self.states.wait_for(|state| {
+            state
+                .as_ref()
+                .is_none_or(|state| Some(state.refused) != refused || state.airplane == on)
+        });
+        let state = timeout(TIMEOUT, reached)
+            .await
+            .map_err(|_| "NetworkManager did not switch the radios in time".to_owned())?
+            .map_err(|_| lost())?;
+        match state.as_ref() {
+            None => Err(lost()),
+            Some(state) if Some(state.refused) != refused => {
+                Err("NetworkManager refused to switch a radio".to_owned())
+            }
+            Some(_) => Ok(()),
+        }
+    }
+
+    async fn power_off(&mut self) -> Result<(), String> {
+        let Some(bluez) = self.bluez().await? else {
+            return Ok(());
+        };
+        let powered = bluez.adapters(true);
+        if powered.is_empty() {
+            return Ok(());
+        }
+        self.adapters.extend(powered.iter().cloned());
+        // Before the first adapter goes off: a stop in between must not lose it.
+        self.save().await;
+        let mut outcome = Ok(());
+        for path in powered {
+            if let Err(error) = bluez.power(&path, false).await {
+                // One that did not answer may still go off, and stays listed.
+                if refused(&error) {
+                    self.adapters.remove(&path);
+                }
+                outcome = Err(format!("{path}: {error}"));
+            }
+        }
+        if outcome.is_err() {
+            self.save().await;
+        }
+        outcome
+    }
+
+    async fn power_on(&self) -> Result<(), String> {
+        if self.adapters.is_empty() {
+            return Ok(());
+        }
+        let Some(bluez) = self.bluez().await? else {
+            return Ok(());
+        };
+        let mut outcome = Ok(());
+        // The list only chooses among BlueZ's own objects: no path of the file is called.
+        for path in bluez.adapters(false) {
+            if !self.adapters.contains(&path) {
+                continue;
+            }
+            if let Err(error) = bluez.power(&path, true).await {
+                outcome = Err(format!("{path}: {error}"));
+            }
+        }
+        outcome
+    }
+
+    /// BlueZ and its objects; `None` where it does not run, so there is no Bluetooth to switch.
+    async fn bluez(&self) -> Result<Option<Bluez>, String> {
+        let open = async {
+            let connection = self.buses.connection(Bus::System).await?;
+            Bluez::open(connection).await
+        };
+        no_answer(timeout(TIMEOUT, open).await).map_err(|error| format!("BlueZ: {error}"))
+    }
+
+    async fn clear(&mut self) {
+        self.adapters.clear();
+        self.active = false;
+        self.save().await;
+    }
+
+    async fn load(&mut self) {
+        let Some(file) = self.file.clone() else {
+            return;
+        };
+        match blocking(move || read(&file)).await {
+            Ok(text) => {
+                let lines = text.lines().filter(|line| !line.is_empty());
+                self.adapters = lines.map(str::to_owned).collect();
+                self.active = true;
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                tracing::warn!(%error, "airplane mode's list is not readable; no Bluetooth adapter will be powered on for it");
+            }
+        }
+    }
+
+    /// Writes the list, or removes the file of an empty one. On a failure airplane mode goes on
+    /// with the list in memory.
+    // shortcut: a write that outlives its request's deadline may land after the next one; give
+    // the file a thread of its own if a disk is ever that slow.
+    async fn save(&self) {
+        let Some(file) = self.file.clone() else {
+            return;
+        };
+        let text: String = self.adapters.iter().flat_map(|path| [path, "\n"]).collect();
+        let saved = blocking(move || {
+            if !text.is_empty() {
+                return atomic::write_atomically_mode(&file, &text, 0o600);
+            }
+            match std::fs::remove_file(&file) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            }
+        });
+        if let Err(error) = saved.await {
+            tracing::warn!(%error, "airplane mode's list is not saved; it stays in memory");
+        }
+    }
+}
+
+/// BlueZ as one request finds it.
+struct Bluez {
+    connection: Connection,
+    owner: String,
+    objects: Objects,
+}
+
+impl Bluez {
+    async fn open(connection: Connection) -> zbus::Result<Option<Bluez>> {
+        let dbus = DBusProxy::new(&connection).await?;
+        // Its owner, so that no call starts it.
+        let owner = match dbus.get_name_owner(BusName::try_from(BLUEZ)?).await {
+            Ok(owner) => owner.to_string(),
+            Err(fdo::Error::NameHasNoOwner(_)) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let reply = connection
+            .call_method(
+                Some(&*owner),
+                "/",
+                Some(OBJECT_MANAGER),
+                "GetManagedObjects",
+                &(),
+            )
+            .await?;
+        let objects = props::managed_objects(&reply)
+            .ok_or_else(|| failure("the objects had an unexpected type"))?;
+        Ok(Some(Bluez {
+            connection,
+            owner,
+            objects,
+        }))
+    }
+
+    /// The paths of the adapters that are on, or of those that are off.
+    fn adapters(&self, powered: bool) -> Vec<String> {
+        let adapters = self.objects.iter().filter(|(_, interfaces)| {
+            interfaces
+                .get(ADAPTER)
+                .is_some_and(|adapter| props::get_bool(adapter, "Powered") == Some(powered))
+        });
+        adapters.map(|(path, _)| path.clone()).collect()
+    }
+
+    async fn power(&self, path: &str, on: bool) -> zbus::Result<()> {
+        let body = (ADAPTER, "Powered", Variant::from(on));
+        let call =
+            self.connection
+                .call_method(Some(&*self.owner), path, Some(PROPERTIES), "Set", &body);
+        no_answer(timeout(TIMEOUT, call).await).map(|_| ())
+    }
+}
+
+/// Whether `error` is an answer to the call, rather than the bus's word that none came.
+fn refused(error: &zbus::Error) -> bool {
+    match error {
+        zbus::Error::MethodError(..) => true,
+        zbus::Error::FDO(error) => !matches!(
+            **error,
+            fdo::Error::NoReply(_)
+                | fdo::Error::Timeout(_)
+                | fdo::Error::TimedOut(_)
+                | fdo::Error::Disconnected(_)
+        ),
+        _ => false,
+    }
+}
+
+/// File work, off the runtime's thread.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    tokio::task::spawn_blocking(work).await?
+}
+
+/// The list's file: a regular file, no link, of [`MAX_BYTES`] at most. Opened without blocking
+/// and judged by its descriptor, so a FIFO in its place cannot hang the program.
+fn read(path: &Path) -> io::Result<String> {
+    let refused = |why| Err(io::Error::new(io::ErrorKind::InvalidData, why));
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return refused("not a regular file");
+    }
+    let mut text = String::new();
+    // One byte over the cap, which tells a file that is too long.
+    let limit = (MAX_BYTES as u64).saturating_add(1);
+    file.by_ref().take(limit).read_to_string(&mut text)?;
+    if text.len() > MAX_BYTES {
+        return refused("too long");
+    }
+    Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::{env, fs, process};
+
+    use tokio::task::JoinHandle;
+
+    use super::*;
+    use crate::network::{self, NM, NM_PATH, NM_ROOT};
+    use crate::testbus::{self, TestBus, WAIT};
+
+    const WIFI: usize = 0;
+    const WWAN: usize = 1;
+    const BLUETOOTH: usize = 2;
+    const ADAPTERS: [&str; 2] = ["/org/bluez/hci0", "/org/bluez/hci1"];
+
+    /// The radios of one computer, by the rules of the services that share them: the kernel
+    /// blocks a kind of radio, NetworkManager remembers what it was told, and BlueZ powers its
+    /// adapters. No hardware switch.
+    struct Radios {
+        /// The kernel's soft block of each kind.
+        blocked: [bool; 3],
+        /// What NetworkManager was last told of Wi-Fi and of mobile broadband.
+        wanted: [bool; 2],
+        /// BlueZ's adapters.
+        powered: [bool; 2],
+        /// The property whose writes are refused.
+        refuse: Option<&'static str>,
+        /// The next write of `Powered` says that it was asked, waits for the release and fails.
+        hold: Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
+    }
+
+    impl Radios {
+        /// Every radio on, but the second Bluetooth adapter.
+        fn on() -> Radios {
+            Radios {
+                blocked: [false; 3],
+                wanted: [true; 2],
+                powered: [true, false],
+                refuse: None,
+                hold: None,
+            }
+        }
+
+        /// Airplane mode, set before the program started.
+        fn airplane() -> Radios {
+            Radios {
+                blocked: [true, true, false],
+                wanted: [false; 2],
+                powered: [false; 2],
+                ..Radios::on()
+            }
+        }
+
+        /// `WirelessEnabled` and `WwanEnabled` as NetworkManager reads them: what it was told,
+        /// unless the kernel blocks the kind (`_rfkill_radio_state_get_enabled`,
+        /// src/core/nm-manager.c). A block that another program sets or lifts never changes what
+        /// NetworkManager was told (`_rfkill_update_one_type`).
+        fn enabled(&self, kind: usize) -> bool {
+            self.wanted[kind] && !self.blocked[kind]
+        }
+
+        /// A write of either: NetworkManager keeps it, and sets the kernel's block of that kind
+        /// when what it read before was the opposite (`_rfkill_update_from_user`).
+        fn tell(&mut self, kind: usize, on: bool) {
+            let before = self.enabled(kind);
+            self.wanted[kind] = on;
+            if before != on {
+                self.blocked[kind] = !on;
+            }
+        }
+
+        /// The control center's tile: one write to `/dev/rfkill` for every kind. BlueZ powers
+        /// each adapter whose block is lifted (`btd_adapter_restore_powered`, src/adapter.c),
+        /// and hears nothing of a kind whose block did not change.
+        fn tile(&mut self, on: bool) {
+            if self.blocked[BLUETOOTH] != on {
+                self.powered = [!on; 2];
+            }
+            self.blocked = [on; 3];
+        }
+
+        /// What the tile shows: airplane mode is every radio blocked.
+        fn tile_shows(&self) -> bool {
+            self.blocked == [true; 3]
+        }
+
+        /// Wi-Fi, mobile broadband and the first adapter, as they work.
+        fn working(&self) -> [bool; 3] {
+            [self.enabled(WIFI), self.enabled(WWAN), self.powered[0]]
+        }
+
+        fn refused(&self, property: &str) -> zbus::fdo::Result<()> {
+            if self.refuse == Some(property) {
+                return Err(zbus::fdo::Error::AccessDenied("refused".into()));
+            }
+            Ok(())
+        }
+    }
+
+    type Shared = Arc<Mutex<Radios>>;
+
+    struct FakeManager(Shared);
+
+    #[zbus::interface(name = "org.freedesktop.NetworkManager")]
+    impl FakeManager {
+        #[zbus(property)]
+        fn wireless_enabled(&self) -> bool {
+            self.0.lock().unwrap().enabled(WIFI)
+        }
+        #[zbus(property)]
+        fn set_wireless_enabled(&mut self, on: bool) -> zbus::fdo::Result<()> {
+            let mut radios = self.0.lock().unwrap();
+            radios.refused("WirelessEnabled")?;
+            radios.tell(WIFI, on);
+            Ok(())
+        }
+        #[zbus(property)]
+        fn wwan_enabled(&self) -> bool {
+            self.0.lock().unwrap().enabled(WWAN)
+        }
+        #[zbus(property)]
+        fn set_wwan_enabled(&mut self, on: bool) -> zbus::fdo::Result<()> {
+            let mut radios = self.0.lock().unwrap();
+            radios.refused("WwanEnabled")?;
+            radios.tell(WWAN, on);
+            Ok(())
+        }
+    }
+
+    struct FakeAdapter {
+        at: usize,
+        radios: Shared,
+    }
+
+    #[zbus::interface(name = "org.bluez.Adapter1")]
+    impl FakeAdapter {
+        #[zbus(property)]
+        fn powered(&self) -> bool {
+            self.radios.lock().unwrap().powered[self.at]
+        }
+        /// Refused while the kernel blocks the adapter, as BlueZ's `org.bluez.Error.Blocked`
+        /// (`property_set_mode_complete`, src/adapter.c).
+        #[zbus(property)]
+        async fn set_powered(&mut self, on: bool) -> zbus::fdo::Result<()> {
+            let hold = self.radios.lock().unwrap().hold.take();
+            if let Some((asked, released)) = hold {
+                asked.send(()).expect("the test waits for it");
+                released.await.expect("the test releases it");
+                return Err(zbus::fdo::Error::Failed("held".into()));
+            }
+            let mut radios = self.radios.lock().unwrap();
+            radios.refused("Powered")?;
+            if on && radios.blocked[BLUETOOTH] {
+                return Err(zbus::fdo::Error::Failed("blocked through rfkill".into()));
+            }
+            radios.powered[self.at] = on;
+            Ok(())
+        }
+    }
+
+    async fn network_manager(bus: &TestBus, radios: &Shared) -> Connection {
+        bus.builder()
+            .serve_at(NM_ROOT, zbus::fdo::ObjectManager)
+            .serve_at(NM_PATH, FakeManager(radios.clone()))
+            .name(NM)
+            .build()
+            .await
+            .expect("NetworkManager")
+    }
+
+    async fn bluez(bus: &TestBus, radios: &Shared) -> Connection {
+        let adapter = |at: usize| FakeAdapter {
+            at,
+            radios: radios.clone(),
+        };
+        bus.builder()
+            .serve_at("/", zbus::fdo::ObjectManager)
+            .serve_at(ADAPTERS[0], adapter(0))
+            .serve_at(ADAPTERS[1], adapter(1))
+            .name("org.bluez")
+            .build()
+            .await
+            .expect("BlueZ")
+    }
+
+    /// The state directory of one test, removed at its end.
+    struct StateDir(PathBuf);
+
+    impl StateDir {
+        fn new() -> StateDir {
+            static COUNT: AtomicU32 = AtomicU32::new(0);
+            let dir = env::temp_dir().join(format!(
+                "athanor-airplane-{}-{}",
+                process::id(),
+                COUNT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir_all(&dir).expect("mkdir");
+            StateDir(dir)
+        }
+
+        fn file(&self) -> PathBuf {
+            self.0.join("list")
+        }
+    }
+
+    impl Drop for StateDir {
+        fn drop(&mut self) {
+            // Teardown: a directory already gone is fine.
+            fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
+    /// The program: the network model and airplane mode over it, on a bus with NetworkManager
+    /// and BlueZ unless one is absent.
+    struct Rig {
+        nm: Option<Connection>,
+        _bluez: Option<Connection>,
+        buses: Buses,
+        radios: Shared,
+        dir: StateDir,
+        file: Option<PathBuf>,
+        states: watch::Receiver<Option<NetworkState>>,
+        commands: mpsc::UnboundedSender<NetworkCommand>,
+        requests: mpsc::Sender<Request>,
+        task: JoinHandle<()>,
+        _bus: TestBus,
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Without {
+        Nothing,
+        NetworkManager,
+        Bluez,
+    }
+
+    fn start(
+        buses: &Buses,
+        file: Option<PathBuf>,
+    ) -> (
+        watch::Receiver<Option<NetworkState>>,
+        mpsc::UnboundedSender<NetworkCommand>,
+        mpsc::Sender<Request>,
+        JoinHandle<()>,
+    ) {
+        let (states, commands) = network::spawn(&Handle::current(), buses.clone());
+        let (requests, rx) = mpsc::channel(QUEUE);
+        let airplane = Airplane::new(buses.clone(), states.clone(), commands.clone(), file);
+        (states, commands, requests, tokio::spawn(airplane.run(rx)))
+    }
+
+    async fn rig(radios: Radios, without: Without, dir: StateDir, file: Option<PathBuf>) -> Rig {
+        let bus = TestBus::start();
+        let radios = Arc::new(Mutex::new(radios));
+        let mut nm = None;
+        if without != Without::NetworkManager {
+            nm = Some(network_manager(&bus, &radios).await);
+        }
+        let mut adapters = None;
+        if without != Without::Bluez {
+            adapters = Some(bluez(&bus, &radios).await);
+        }
+        let buses = Buses::at(Handle::current(), &bus.address);
+        let (states, commands, requests, task) = start(&buses, file.clone());
+        Rig {
+            nm,
+            _bluez: adapters,
+            buses,
+            radios,
+            dir,
+            file,
+            states,
+            commands,
+            requests,
+            task,
+            _bus: bus,
+        }
+    }
+
+    /// The rig of most tests: both services, and the list on disk.
+    async fn radios_on() -> Rig {
+        let dir = StateDir::new();
+        let file = Some(dir.file());
+        rig(Radios::on(), Without::Nothing, dir, file).await
+    }
+
+    impl Rig {
+        async fn state(&mut self, wanted: impl Fn(&NetworkState) -> bool) {
+            let reached = self
+                .states
+                .wait_for(|state| state.as_ref().is_some_and(&wanted));
+            timeout(WAIT, reached)
+                .await
+                .expect("the state in time")
+                .expect("the model is running");
+        }
+
+        async fn ask(&self, on: bool) -> oneshot::Receiver<Result<(), String>> {
+            let (answer, answered) = oneshot::channel();
+            let asked = self.requests.send((on, answer)).await;
+            asked.expect("airplane mode is running");
+            answered
+        }
+
+        /// The key or the bar's switch, and what its caller hears.
+        async fn switch(&self, on: bool) -> Result<(), String> {
+            timeout(WAIT, self.ask(on).await)
+                .await
+                .expect("answered in time")
+                .expect("answered")
+        }
+
+        /// The program ends at once, as at a crash or a log-out.
+        async fn stop(&mut self) {
+            self.task.abort();
+            let ended = (&mut self.task).await;
+            assert!(ended.is_err_and(|error| error.is_cancelled()));
+        }
+
+        /// The program starts again, and its network model has no state yet.
+        fn start(&mut self) {
+            let (states, commands, requests, task) = start(&self.buses, self.file.clone());
+            self.states = states;
+            self.commands = commands;
+            self.requests = requests;
+            self.task = task;
+        }
+
+        /// The control center's tile, and what NetworkManager says of it.
+        async fn tile(&self, on: bool) {
+            self.radios.lock().unwrap().tile(on);
+            let object = self
+                .nm
+                .as_ref()
+                .expect("NetworkManager")
+                .object_server()
+                .interface::<_, FakeManager>(NM_PATH)
+                .await
+                .expect("manager object");
+            let manager = object.get().await;
+            let emitter = object.signal_emitter();
+            let said = manager.wireless_enabled_changed(emitter).await;
+            said.expect("PropertiesChanged");
+            let said = manager.wwan_enabled_changed(emitter).await;
+            said.expect("PropertiesChanged");
+        }
+
+        /// The next write of `Powered` waits: what tells that it came, and what lets it fail.
+        fn hold(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+            let (asked, was_asked) = oneshot::channel();
+            let (release, released) = oneshot::channel();
+            self.radios.lock().unwrap().hold = Some((asked, released));
+            (was_asked, release)
+        }
+
+        fn refuse(&self, property: Option<&'static str>) {
+            self.radios.lock().unwrap().refuse = property;
+        }
+
+        /// The person switches the adapters by hand.
+        fn power(&self, powered: [bool; 2]) {
+            self.radios.lock().unwrap().powered = powered;
+        }
+
+        fn working(&self) -> [bool; 3] {
+            self.radios.lock().unwrap().working()
+        }
+
+        fn powered(&self) -> [bool; 2] {
+            self.radios.lock().unwrap().powered
+        }
+
+        fn tile_shows(&self) -> bool {
+            self.radios.lock().unwrap().tile_shows()
+        }
+
+        fn listed(&self) -> Option<String> {
+            fs::read_to_string(self.dir.file()).ok()
+        }
+
+        /// The list's file goes: airplane mode ended, whoever ended it.
+        async fn forgotten(&self) {
+            let gone = async {
+                while self.dir.file().symlink_metadata().is_ok() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            };
+            timeout(WAIT, gone).await.expect("the list goes in time");
+        }
+    }
+
+    fn list(adapter: &str) -> Option<String> {
+        Some(format!("{adapter}\n"))
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn airplane_mode_switches_bluetooth_off_and_leaving_it_puts_it_back() {
+        let rig = radios_on().await;
+        assert_eq!(rig.switch(true).await, Ok(()));
+        assert_eq!(rig.working(), [false; 3]);
+        assert_eq!(
+            rig.listed(),
+            list(ADAPTERS[0]),
+            "the adapter that was off already is not listed"
+        );
+        assert_eq!(rig.switch(false).await, Ok(()));
+        assert_eq!(rig.working(), [true; 3]);
+        assert_eq!(rig.powered(), [true, false], "and it stays off");
+        assert_eq!(rig.listed(), None);
+    }
+
+    /// A crash or a log-out: the list is on disk. The request comes before the new network
+    /// model's first state.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_restart_in_airplane_mode_still_puts_bluetooth_back() {
+        let mut rig = radios_on().await;
+        assert_eq!(rig.switch(true).await, Ok(()));
+        assert_eq!(rig.powered(), [false; 2]);
+        rig.stop().await;
+        rig.start();
+        assert!(rig.states.borrow().is_none(), "no state yet");
+        assert_eq!(rig.switch(false).await, Ok(()));
+        assert_eq!(rig.working(), [true; 3]);
+        assert_eq!(rig.powered(), [true, false]);
+        assert_eq!(rig.listed(), None);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn airplane_mode_that_ended_while_the_program_was_down_is_forgotten() {
+        let mut rig = radios_on().await;
+        assert_eq!(rig.switch(true).await, Ok(()));
+        assert_eq!(rig.listed(), list(ADAPTERS[0]));
+        rig.stop().await;
+        rig.radios.lock().unwrap().tell(WIFI, true);
+        rig.start();
+        rig.forgotten().await;
+        assert_eq!(rig.powered(), [false; 2], "nothing is powered on");
+        // The person leaves Bluetooth off, and so does the next airplane mode.
+        assert_eq!(rig.switch(true).await, Ok(()));
+        assert_eq!(rig.switch(false).await, Ok(()));
+        assert_eq!(rig.working(), [true, true, false]);
+    }
+
+    /// Another program turns Wi-Fi on, which ends airplane mode, and then off: mobile broadband
+    /// stayed off, so airplane mode is back without a request.
+    #[tokio::test(flavor = "current_thread")]
+    async fn airplane_mode_left_another_way_leaves_nothing_to_put_back() {
+        let mut rig = radios_on().await;
+        assert_eq!(rig.switch(true).await, Ok(()));
+        assert_eq!(rig.listed(), list(ADAPTERS[0]));
+        rig.commands.send(NetworkCommand::Wireless(true)).unwrap();
+        rig.forgotten().await;
+        rig.commands.send(NetworkCommand::Wireless(false)).unwrap();
+        rig.state(|state| state.airplane).await;
+        assert_eq!(rig.switch(false).await, Ok(()));
+        assert_eq!(rig.working(), [true, true, false]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn of_two_requests_together_the_last_wins() {
+        for on in [false, true] {
+            let rig = radios_on().await;
+            let first = rig.ask(!on).await;
+            let last = rig.ask(on).await;
+            for answered in [first, last] {
+                let answer = timeout(WAIT, answered).await.expect("in time");
+                assert_eq!(answer, Ok(Ok(())));
+            }
+            assert_eq!(rig.working(), [!on; 3], "airplane mode {on}");
+            assert_eq!(rig.powered(), [!on, false]);
+            assert_eq!(rig.listed().is_some(), on);
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_second_request_and_a_new_connection_keep_what_to_put_back() {
+        let mut rig = radios_on().await;
+        assert_eq!(rig.switch(true).await, Ok(()));
+        assert_eq!(rig.switch(true).await, Ok(()));
+        testbus::cut(&rig.buses, Bus::System).await;
+        let gone = rig.states.wait_for(Option::is_none);
+        timeout(WAIT, gone).await.expect("in time").expect("runs");
+        assert_eq!(rig.switch(false).await, Ok(()));
+        assert_eq!(rig.powered(), [true, false]);
+
+        // Put back once: the person's own choice stands the next time.
+        rig.power([false; 2]);
+        assert_eq!(rig.switch(true).await, Ok(()));
+        assert_eq!(rig.switch(false).await, Ok(()));
+        assert_eq!(rig.powered(), [false; 2]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_radio_that_refuses_is_an_error_and_leaves_no_other_on() {
+        for (property, left, kept) in [
+            ("WirelessEnabled", [true, false, false], true),
+            ("WwanEnabled", [false, true, false], true),
+            ("Powered", [false, false, true], false),
+        ] {
+            let rig = radios_on().await;
+            rig.refuse(Some(property));
+            assert!(rig.switch(true).await.is_err(), "{property} refused");
+            assert_eq!(rig.working(), left, "{property} refused");
+            assert_eq!(rig.listed().is_some(), kept, "{property} refused");
+            // The person asks again: the same airplane mode.
+            rig.refuse(None);
+            assert_eq!(rig.switch(true).await, Ok(()));
+            assert_eq!(rig.working(), [false; 3]);
+            assert_eq!(rig.switch(false).await, Ok(()));
+            assert_eq!(rig.powered(), [true, false], "{property} refused");
+        }
+    }
+
+    /// The refusal is said, and keeps no other radio off.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_adapter_that_stays_off_as_airplane_mode_ends_is_an_error() {
+        let rig = radios_on().await;
+        assert_eq!(rig.switch(true).await, Ok(()));
+        rig.refuse(Some("Powered"));
+        assert!(rig.switch(false).await.is_err());
+        assert_eq!(rig.working(), [true, true, false]);
+        assert_eq!(rig.listed(), None);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_list_is_on_disk_before_an_adapter_goes_off() {
+        let rig = radios_on().await;
+        let (was_asked, release) = rig.hold();
+        let answered = rig.ask(true).await;
+        timeout(WAIT, was_asked)
+            .await
+            .expect("asked in time")
+            .expect("BlueZ is running");
+        assert_eq!(rig.listed(), list(ADAPTERS[0]));
+        release.send(()).expect("the write is still held");
+        let answer = timeout(WAIT, answered).await.expect("in time");
+        assert!(answer.expect("answered").is_err());
+        assert_eq!(rig.listed(), None, "it refused: there is nothing to undo");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_stop_halfway_out_of_airplane_mode_keeps_what_to_put_back() {
+        let mut rig = radios_on().await;
+        assert_eq!(rig.switch(true).await, Ok(()));
+        let (was_asked, release) = rig.hold();
+        let _answered = rig.ask(false).await;
+        timeout(WAIT, was_asked)
+            .await
+            .expect("asked in time")
+            .expect("BlueZ is running");
+        rig.stop().await;
+        release.send(()).expect("the write is still held");
+        assert_eq!(rig.listed(), list(ADAPTERS[0]));
+        rig.start();
+        assert_eq!(rig.switch(false).await, Ok(()));
+        assert_eq!(rig.working(), [true; 3]);
+        assert_eq!(rig.listed(), None);
+    }
+
+    /// What is in the list's place is no list: airplane mode ends with Bluetooth as it is, and
+    /// the next one works.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_file_that_is_no_list_powers_nothing_and_stops_nothing() {
+        let good = format!("{}\n", ADAPTERS[0]);
+        let made = |what: &str, dir: &Path| {
+            let file = dir.join("list");
+            match what {
+                "not text" => fs::write(&file, [good.as_bytes(), b"\xff\n"].concat()),
+                "over the cap" => fs::write(&file, good.repeat(MAX_BYTES / good.len() + 1)),
+                "a link" => fs::write(dir.join("other"), &good)
+                    .and_then(|()| std::os::unix::fs::symlink(dir.join("other"), &file)),
+                "a directory" => fs::create_dir(&file),
+                _ => process::Command::new("mkfifo")
+                    .arg(&file)
+                    .status()
+                    .map(|status| assert!(status.success(), "mkfifo")),
+            }
+            .expect(what);
+        };
+        for what in [
+            "not text",
+            "over the cap",
+            "a link",
+            "a directory",
+            "a FIFO",
+        ] {
+            let dir = StateDir::new();
+            made(what, &dir.0);
+            let file = Some(dir.file());
+            let rig = rig(Radios::airplane(), Without::Nothing, dir, file).await;
+            assert_eq!(rig.switch(false).await, Ok(()), "{what}");
+            assert_eq!(rig.working(), [true, true, false], "{what}");
+
+            rig.power([true, false]);
+            assert_eq!(rig.switch(true).await, Ok(()), "{what}");
+            assert_eq!(rig.working(), [false; 3], "{what}");
+            assert_eq!(rig.switch(false).await, Ok(()), "{what}");
+            assert_eq!(rig.working(), [true; 3], "{what}");
+            let other = fs::read_to_string(rig.dir.0.join("other")).ok();
+            assert_eq!(other, (what == "a link").then(|| good.clone()), "{what}");
+        }
+    }
+
+    /// The list only chooses among what BlueZ lists: a path of another kind, or of an adapter
+    /// that is gone, is not called.
+    #[tokio::test(flavor = "current_thread")]
+    async fn strange_lines_and_an_adapter_that_is_gone_are_passed_over() {
+        let dir = StateDir::new();
+        let lines = "\n  \n../../etc/passwd\n/\n/org/bluez/hci9\n/org/bluez/hci0/dev_1\n\u{0}\n";
+        fs::write(dir.file(), format!("{lines}{}\n", ADAPTERS[0])).expect("the list");
+        let file = Some(dir.file());
+        let rig = rig(Radios::airplane(), Without::Nothing, dir, file).await;
+        assert_eq!(rig.switch(false).await, Ok(()));
+        assert_eq!(rig.working(), [true; 3]);
+        assert_eq!(rig.powered(), [true, false]);
+        assert_eq!(rig.listed(), None);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_adapter_that_is_on_already_is_not_asked() {
+        let rig = radios_on().await;
+        assert_eq!(rig.switch(true).await, Ok(()));
+        assert_eq!(rig.powered(), [false; 2]);
+        rig.power([true, false]);
+        // A write would be refused, and the refusal said.
+        rig.refuse(Some("Powered"));
+        assert_eq!(rig.switch(false).await, Ok(()));
+        assert_eq!(rig.working(), [true; 3]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn without_network_manager_it_is_an_error_and_bluetooth_stays() {
+        let dir = StateDir::new();
+        let file = Some(dir.file());
+        let rig = rig(Radios::on(), Without::NetworkManager, dir, file).await;
+        assert!(rig.switch(true).await.is_err());
+        assert_eq!(rig.powered(), [true, false]);
+        assert_eq!(rig.listed(), None);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_computer_without_bluez_has_no_bluetooth_to_switch() {
+        let dir = StateDir::new();
+        let file = Some(dir.file());
+        let mut rig = rig(Radios::on(), Without::Bluez, dir, file).await;
+        assert_eq!(rig.switch(true).await, Ok(()));
+        rig.state(|state| state.airplane && state.refused == 0)
+            .await;
+        assert_eq!(rig.switch(false).await, Ok(()));
+        rig.state(|state| !state.airplane && state.refused == 0)
+            .await;
+    }
+
+    /// The state directory was refused, or cannot be written: the list stays in memory.
+    #[tokio::test(flavor = "current_thread")]
+    async fn without_a_place_for_the_list_airplane_mode_works_in_memory() {
+        for place in [None, Some("missing/list")] {
+            let dir = StateDir::new();
+            let file = place.map(|place| dir.0.join(place));
+            let rig = rig(Radios::on(), Without::Nothing, dir, file).await;
+            assert_eq!(rig.switch(true).await, Ok(()), "{place:?}");
+            assert_eq!(rig.working(), [false; 3], "{place:?}");
+            assert_eq!(rig.switch(false).await, Ok(()), "{place:?}");
+            assert_eq!(rig.powered(), [true, false], "{place:?}");
+            assert_eq!(fs::read_dir(&rig.dir.0).expect("list").count(), 0);
+        }
+    }
+
+    /// Set with the control center's tile, left with the bar's switch or the key. The kernel's
+    /// block of Bluetooth is the tile's, and stays.
+    #[tokio::test(flavor = "current_thread")]
+    async fn airplane_mode_set_by_the_tile_and_left_by_the_switch() {
+        let mut rig = radios_on().await;
+        rig.state(|_| true).await;
+        rig.tile(true).await;
+        assert_eq!((rig.working(), rig.tile_shows()), ([false; 3], true));
+        rig.state(|state| state.airplane).await;
+
+        assert_eq!(rig.switch(false).await, Ok(()));
+        assert_eq!(rig.working(), [true, true, false]);
+        assert!(!rig.tile_shows());
+        assert!(rig.radios.lock().unwrap().blocked[BLUETOOTH]);
+
+        // The tile lifts its own block.
+        rig.tile(true).await;
+        rig.tile(false).await;
+        assert_eq!(rig.working(), [true; 3]);
+    }
+
+    /// Set with the bar's switch or the key, left with the control center's tile. Nothing tells
+    /// NetworkManager to want Wi-Fi again, and the bar's switch, which still shows airplane mode,
+    /// does.
+    #[tokio::test(flavor = "current_thread")]
+    async fn airplane_mode_set_by_the_switch_and_left_by_the_tile() {
+        let rig = radios_on().await;
+        assert_eq!(rig.switch(true).await, Ok(()));
+        assert_eq!(rig.working(), [false; 3]);
+        assert!(
+            !rig.tile_shows(),
+            "Bluetooth is off, not blocked: the tile shows no airplane mode"
+        );
+
+        // So the first press sets it, and the second leaves it.
+        rig.tile(true).await;
+        assert!(rig.tile_shows());
+        rig.tile(false).await;
+        assert_eq!(rig.working(), [false, false, true]);
+        assert!(!rig.tile_shows());
+
+        assert_eq!(rig.switch(false).await, Ok(()));
+        assert_eq!(rig.working(), [true; 3]);
+        assert_eq!(rig.listed(), None);
+    }
+
+    fn network(airplane: bool) -> NetworkState {
+        NetworkState {
+            wired: None,
+            wifi: None,
+            vpns: Vec::new(),
+            airplane,
+            hardware_blocked: false,
+            refused: 0,
+        }
+    }
+
+    /// Airplane mode over a network model that the test plays.
+    struct Played {
+        states: watch::Sender<Option<NetworkState>>,
+        commands: mpsc::UnboundedReceiver<NetworkCommand>,
+        requests: mpsc::Sender<Request>,
+        radios: Shared,
+        dir: StateDir,
+        _bluez: Connection,
+        _bus: TestBus,
+    }
+
+    async fn played() -> Played {
+        let bus = TestBus::start();
+        let radios = Arc::new(Mutex::new(Radios::on()));
+        let adapters = bluez(&bus, &radios).await;
+        let buses = Buses::at(Handle::current(), &bus.address);
+        let (states, states_rx) = watch::channel(Some(network(false)));
+        let (commands, commands_rx) = mpsc::unbounded_channel();
+        let dir = StateDir::new();
+        let file = Some(dir.file());
+        Played {
+            states,
+            commands: commands_rx,
+            requests: spawn(&Handle::current(), buses, states_rx, commands, file),
+            radios,
+            dir,
+            _bluez: adapters,
+            _bus: bus,
+        }
+    }
+
+    impl Played {
+        async fn ask(&self, on: bool) -> oneshot::Receiver<Result<(), String>> {
+            let (answer, answered) = oneshot::channel();
+            let asked = self.requests.send((on, answer)).await;
+            asked.expect("airplane mode is running");
+            answered
+        }
+
+        /// The model takes airplane mode `on`: an answer to what it returns ends the command.
+        async fn taken(&mut self, on: bool) -> oneshot::Sender<Option<ConnectionInfo>> {
+            let taken = timeout(WAIT, self.commands.recv()).await.expect("in time");
+            assert!(matches!(taken, Some(NetworkCommand::Airplane(found)) if found == on));
+            let next = timeout(WAIT, self.commands.recv()).await.expect("in time");
+            let Some(NetworkCommand::Details(_, ended)) = next else {
+                panic!("not the question that is answered after the command");
+            };
+            ended
+        }
+
+        fn powered(&self) -> [bool; 2] {
+            self.radios.lock().unwrap().powered
+        }
+    }
+
+    /// A state of before airplane mode comes after the request: it is not its end.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_old_state_that_comes_late_does_not_end_airplane_mode() {
+        let mut played = played().await;
+        let mut answered = played.ask(true).await;
+        let end = played.taken(true).await;
+        end.send(None).expect("awaited");
+        played.states.send_replace(Some(NetworkState {
+            wired: Some(true),
+            ..network(false)
+        }));
+        let early = timeout(Duration::from_millis(300), &mut answered).await;
+        assert!(early.is_err(), "airplane mode is not on yet: {early:?}");
+        played.states.send_replace(Some(network(true)));
+        let answer = timeout(WAIT, answered).await.expect("in time");
+        assert_eq!(answer, Ok(Ok(())));
+        assert_eq!(
+            fs::read_to_string(played.dir.file()).ok(),
+            list(ADAPTERS[0])
+        );
+
+        let answered = played.ask(false).await;
+        let end = played.taken(false).await;
+        played.states.send_replace(Some(network(false)));
+        end.send(None).expect("awaited");
+        let answer = timeout(WAIT, answered).await.expect("in time");
+        assert_eq!(answer, Ok(Ok(())));
+        assert_eq!(played.powered(), [true, false]);
+    }
+
+    /// NetworkManager never answers: the caller hears so at the deadline, and the next request
+    /// is served.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_radio_that_never_answers_is_an_error_at_the_deadline() {
+        let mut played = played().await;
+        let answered = played.ask(true).await;
+        let _never = played.taken(true).await;
+        let answer = timeout(DEADLINE + WAIT, answered).await.expect("in time");
+        assert!(answer.expect("answered").is_err());
+        assert_eq!(played.powered(), [false; 2]);
+
+        let answered = played.ask(false).await;
+        let end = played.taken(false).await;
+        end.send(None).expect("awaited");
+        let answer = timeout(WAIT, answered).await.expect("in time");
+        assert_eq!(answer, Ok(Ok(())));
+        assert_eq!(played.powered(), [true, false]);
+    }
+}

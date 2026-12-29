@@ -205,8 +205,7 @@ pub enum View {
 pub enum Effect {
     Command(AudioCommand),
     Battery(BatteryCommand),
-    /// The network model's `NetworkCommand::Airplane`, which is neither `Clone` nor
-    /// `PartialEq`, as it carries a password in other variants.
+    /// Airplane mode, which [`athanor_services::airplane`] carries out.
     Airplane(bool),
     Media(MediaCommand),
     View(View),

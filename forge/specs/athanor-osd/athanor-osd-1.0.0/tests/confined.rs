@@ -1,6 +1,6 @@
 //! The overlay's Landlock (doc_osd.md OD12) under the grants it computes: it writes beneath its
-//! cache and dconf's runtime directory alone, reads nothing beneath `/proc`, its own
-//! environment included (maintainer decision, 2026-11-07), and of the backlights' classes reads
+//! cache, its state directory and dconf's runtime directory alone, reads nothing beneath
+//! `/proc`, its own environment included (maintainer decision, 2026-11-07), and of the backlights' classes reads
 //! the two devices it chose and no other, though each class entry is a link.
 //!
 //! Landlock binds the thread that applies it, so the test runs itself again as a child with
@@ -24,6 +24,7 @@ fn the_confined_overlay_writes_only_its_directories_and_reads_no_proc() {
     fs::remove_dir_all(&base).ok();
     for dir in [
         "home/.cache",
+        "home/.local/state/athanor",
         "runtime",
         "sys/class/backlight",
         "sys/class/leds",
@@ -52,19 +53,22 @@ fn the_confined_overlay_writes_only_its_directories_and_reads_no_proc() {
         .env("HOME", base.join("home"))
         .env("XDG_CACHE_HOME", base.join("home/.cache/athanor-osd"))
         .env("XDG_RUNTIME_DIR", base.join("runtime"))
+        .env("XDG_STATE_HOME", base.join("home/.local/state"))
         .output()
         .expect("child");
     let result = (
         out.status.success(),
         base.join("home/.cache/athanor-osd/written").is_file(),
         base.join("runtime/dconf/user").is_file(),
+        base.join("home/.local/state/athanor/osd/airplane")
+            .is_file(),
         base.join("outside").exists(),
     );
     // Teardown: a directory already gone is fine.
     fs::remove_dir_all(&base).ok();
     assert_eq!(
         result,
-        (true, true, true, false),
+        (true, true, true, true, false),
         "child: {}{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
@@ -79,7 +83,12 @@ fn child() {
     };
     let dirs = Dirs::from_vars("athanor-osd", |name| std::env::var_os(name)).expect("dirs");
     let mut grants = confine::overlay(&dirs, |name| std::env::var_os(name));
-    assert_eq!(grants.write.len(), 2, "the cache and dconf's: {grants:?}");
+    assert_eq!(
+        grants.write.len(),
+        3,
+        "the cache, dconf's and the state: {grants:?}"
+    );
+    let state = grants.state.clone().expect("the state directory");
     let class = base.join("sys/class");
     let backlights = confine::backlights(&class.join("backlight"), &class.join("leds"));
     grants.read.extend(backlights.read);
@@ -92,6 +101,12 @@ fn child() {
 
     fs::write(dirs.cache.join("written"), b"x").expect("a write beneath the cache");
     fs::write(dirs.runtime.join("dconf/user"), b"x").expect("dconf's flag");
+    // As airplane mode writes and forgets its list: beside it, then renamed over it.
+    let list = state.join("airplane");
+    let write = || athanor_unit::atomic::write_atomically_mode(&list, "/org/bluez/hci0\n", 0o600);
+    write().expect("airplane mode's list");
+    fs::remove_file(&list).expect("the list is forgotten");
+    write().expect("and written again");
     let refused = |path: &Path, error: std::io::Error| {
         assert_eq!(
             error.kind(),
@@ -100,7 +115,11 @@ fn child() {
             path.display()
         );
     };
-    for path in [base.join("outside"), dirs.runtime.join("stray")] {
+    for path in [
+        base.join("outside"),
+        dirs.runtime.join("stray"),
+        base.join("home/.local/state/athanor/stray"),
+    ] {
         let error = fs::write(&path, b"x").expect_err("a write outside the grants");
         refused(&path, error);
     }
