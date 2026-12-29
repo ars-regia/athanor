@@ -2414,14 +2414,18 @@ mod tests {
         bus
     }
 
-    /// Runs the calls in flight until `answered`, then ends the bus.
+    /// Runs the calls in flight until `answered`, for ten seconds at most, then ends the bus.
     fn until(mut bus: std::process::Child, answered: impl Fn() -> bool) {
         let context = glib::MainContext::ref_thread_default();
-        while !answered() {
-            context.iteration(true);
+        let end = Instant::now() + Duration::from_secs(10);
+        while !answered() && Instant::now() < end {
+            if !context.iteration(false) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
         bus.kill().expect("the bus ends");
         bus.wait().expect("the bus ended");
+        assert!(answered(), "no answer in ten seconds");
     }
 
     /// The daemon withdrew it and then answered the person's `Close` with a failure, as when it
