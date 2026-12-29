@@ -403,6 +403,48 @@ fn a_press_without_a_motion_ends_a_token() {
     }
 }
 
+/// A tip is counted for the program it is sent to, though the focus it gives changes what is
+/// under it: a full-screen window whose modal dialog, on the other output, takes the keyboard no
+/// longer stands above the panel.
+#[test]
+fn a_tip_down_counts_for_the_window_it_is_sent_to() {
+    use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity};
+    let mut run = Running::start(None);
+    let top = Anchor::Top | Anchor::Left | Anchor::Right;
+    let (_panel, panel, _) =
+        top_surface_on(&mut run, "panel", top, KeyboardInteractivity::None, Some(0));
+    let (mut app, toplevel, window) = super::full_screen::window(&mut run);
+    super::full_screen::enter(&mut run, &mut app, &toplevel, None);
+    let (_created, _dialog, dialog) =
+        super::parented::dialog_of(&mut run, &mut app, &toplevel, true);
+    let area = |index| {
+        let output = output_at(&run, index);
+        run.state.space.output_geometry(&output).expect("its area")
+    };
+    let (first, second) = (area(0), area(1));
+    let aside = second.loc + Point::from((100, 100));
+    run.state.space.map_element(dialog.clone(), aside, false);
+    run.state.focus(&window);
+    let at = (first.loc + Point::from((first.size.w / 2, 5))).to_f64();
+    let under = |run: &Running| run.state.surface_under(at).map(|(surface, _)| surface);
+    assert_eq!(under(&run), Some(surface_of(&window)), "above the panel");
+    let (_, tool, _) = super::devices::pen_at(&mut run, &mut app, at);
+    let token = own_token(&mut run, &mut app);
+    assert!(granted(&run, &token));
+    run.state
+        .tool_tip(&tool, TabletToolTipState::Down, InputTime::now());
+    assert_eq!(
+        keyboard_focus(&run),
+        Some(surface_of(&dialog)),
+        "the dialog"
+    );
+    assert_eq!(under(&run), Some(panel), "the panel is above again");
+    app.roundtrip(&mut run);
+    assert_eq!(app.client.devices.tool_downs, 1, "sent to the window");
+    assert!(granted(&run, &token), "a press in the token's own program");
+    run.stop();
+}
+
 /// Two programs a client starts itself each take the keyboard: the activation of the first is
 /// that client's own, and leaves its other token.
 #[test]

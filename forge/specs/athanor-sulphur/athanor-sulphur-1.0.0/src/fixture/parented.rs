@@ -457,7 +457,7 @@ fn a_revoked_handle_sets_no_parent() {
 }
 
 /// A child of `parent`, with the dialog object of xdg-dialog-v1, modal when `modal`.
-fn dialog_of(
+pub(super) fn dialog_of(
     run: &mut Running,
     owner: &mut Local,
     parent: &xdg_toplevel::XdgToplevel,

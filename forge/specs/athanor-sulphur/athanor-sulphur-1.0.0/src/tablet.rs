@@ -223,6 +223,9 @@ impl State {
                     return;
                 }
                 self.repoint_tool(&handle, time);
+                // Before the focus, which can change what is under the tool but not where the
+                // press goes.
+                self.tool_pressed_at(&handle);
                 // Where the tool is: a locked pointer does not follow it.
                 if let (Some(pointer), Some(at)) =
                     (self.seat.get_pointer(), handle.current_location())
@@ -236,7 +239,6 @@ impl State {
                 let serial = SERIAL_COUNTER.next_serial();
                 self.last_input_serial = Some(serial);
                 self.grab_serials.press = Some(serial);
-                self.tool_pressed_at(&handle);
                 handle.down(self, &DownEvent { serial, time });
             }
             TabletToolTipState::Up => {
