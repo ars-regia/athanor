@@ -293,9 +293,10 @@ pub struct Core {
     /// The network model's last state; `None` until NetworkManager is on the bus.
     network: Option<NetworkState>,
     /// The airplane mode the last key asked for, and when, while the model has not reported
-    /// it (OD6, "each key acts on the state it sees").
+    /// the change to it (OD6, "each key acts on the state it sees").
     airplane: Option<(bool, Instant)>,
-    /// The network model's count of refused commands when the airplane target was set.
+    /// The network model's count of refused commands when the airplane target was set: past a
+    /// refusal the key acts on the model's state.
     network_refused: u32,
     /// The media model's last state.
     media: MediaState,
@@ -542,7 +543,12 @@ impl Core {
             return vec![self.unavailable(AIRPLANE_OFF_ICON, text, now)];
         };
         let seen = match self.airplane {
-            Some((target, at)) if now.duration_since(at) < PENDING_FOR => target,
+            Some((target, at))
+                if now.duration_since(at) < PENDING_FOR
+                    && network.refused == self.network_refused =>
+            {
+                target
+            }
             _ => network.airplane,
         };
         self.airplane = Some((!seen, now));
@@ -606,17 +612,25 @@ impl Core {
             self.airplane = None;
             return Vec::new();
         };
-        let mut answered = false;
-        if network.refused != self.network_refused
-            || self
-                .airplane
-                .is_some_and(|(target, _)| target == network.airplane)
-        {
-            self.network_refused = network.refused;
-            // Past its request's time the change is not the key's.
-            let asked = self.airplane.take();
-            answered = asked.is_some_and(|(_, at)| now.duration_since(at) < airplane::LATEST);
+        // Past its request's time a change is not the key's.
+        let asked = self
+            .airplane
+            .filter(|(_, at)| now.duration_since(*at) < airplane::LATEST);
+        let reached = asked.is_some_and(|(target, _)| target == network.airplane)
+            && before
+                .as_ref()
+                .is_some_and(|before| before.airplane != network.airplane);
+        // The first refusal since the key. It may be another command's, which the count does not
+        // tell, so the change is still awaited.
+        let refused = asked.is_some()
+            && network.refused != self.network_refused
+            && before
+                .as_ref()
+                .is_some_and(|before| before.refused == self.network_refused);
+        if reached {
+            self.airplane = None;
         }
+        let answered = reached || refused;
         let switched = before
             .as_ref()
             .is_some_and(|before| before.hardware_blocked != network.hardware_blocked);
@@ -1887,16 +1901,6 @@ mod tests {
             let mut core = Core::default();
             core.observe_network(Some(&network(true, false)), start);
             core.key(Key::ToggleAirplane, &audio, start);
-            let announced = |core: &mut Core, until: Instant| {
-                let mut said = Vec::new();
-                while let Some(at) = core.deadline().filter(|at| *at < until) {
-                    said.extend(core.tick(&audio, at).into_iter().filter_map(|e| match e {
-                        Effect::View(View::Announce(text)) => Some(text),
-                        _ => None,
-                    }));
-                }
-                said
-            };
             let said = announced(&mut core, ms(at));
             assert_eq!(said, Vec::from_iter(before), "before {at} ms");
             let shows = core.observe_network(Some(answer), ms(at));
@@ -1904,6 +1908,60 @@ mod tests {
             let said = announced(&mut core, ms(at + 5000));
             assert_eq!(said, Vec::from_iter(after), "after {at} ms");
         }
+    }
+
+    /// Runs the timers up to `until`: what was announced.
+    fn announced(core: &mut Core, until: Instant) -> Vec<String> {
+        let mut said = Vec::new();
+        while let Some(at) = core.deadline().filter(|at| *at < until) {
+            let effects = core.tick(&state(40.0, false), at);
+            said.extend(effects.into_iter().filter_map(|effect| match effect {
+                Effect::View(View::Announce(text)) => Some(text),
+                _ => None,
+            }));
+        }
+        said
+    }
+
+    /// The outcome is a change to what the last key asked for. Neither a state that was there
+    /// already nor the refusal of another command, such as a Wi-Fi network's, ends the wait.
+    #[test]
+    fn only_the_change_the_airplane_key_asked_for_is_its_outcome() {
+        let audio = state(40.0, false);
+        let start = Instant::now();
+        let ms = |ms| start + Duration::from_millis(ms);
+
+        // Two presses before the radios answer the first.
+        let mut core = Core::default();
+        core.observe_network(Some(&network(false, false)), start);
+        core.key(Key::ToggleAirplane, &audio, start);
+        core.key(Key::ToggleAirplane, &audio, ms(100));
+        for (at, on) in [(200, false), (300, true), (5000, false)] {
+            announced(&mut core, ms(at));
+            core.observe_network(Some(&network(on, false)), ms(at));
+        }
+        assert_eq!(announced(&mut core, ms(9000)), ["Airplane mode off"]);
+
+        // Another command is refused while BlueZ is slow.
+        let refused = |airplane| NetworkState {
+            refused: 1,
+            ..network(airplane, false)
+        };
+        let mut core = Core::default();
+        core.observe_network(Some(&network(true, false)), start);
+        core.key(Key::ToggleAirplane, &audio, start);
+        core.observe_network(Some(&refused(true)), ms(200));
+        assert_eq!(announced(&mut core, ms(5000)), ["Airplane mode on"]);
+        core.observe_network(Some(&refused(false)), ms(5000));
+        assert_eq!(announced(&mut core, ms(9000)), ["Airplane mode off"]);
+
+        // After a refusal the key asks again, from the state it sees.
+        let mut core = Core::default();
+        core.observe_network(Some(&network(true, false)), start);
+        core.key(Key::ToggleAirplane, &audio, start);
+        core.observe_network(Some(&refused(true)), ms(200));
+        let effects = core.key(Key::ToggleAirplane, &audio, ms(400));
+        assert_eq!(airplanes(&effects), [false]);
     }
 
     #[test]
