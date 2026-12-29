@@ -1165,16 +1165,20 @@ impl State {
             .retain_tokens(|_, token| client.is_some() && token.client_id.as_ref() == client);
     }
 
+    /// The client whose surface has the keyboard.
+    fn keyboard_client(&self) -> Option<ClientId> {
+        self.seat
+            .get_keyboard()
+            .and_then(|keyboard| keyboard.current_focus())
+            .and_then(|surface| surface.client())
+            .map(|client| client.id())
+    }
+
     /// `keep_tokens_of` for a key press sent to the client with the keyboard. With none it is
     /// sent to nobody, and drops nothing.
     pub(crate) fn key_pressed_in_focus(&mut self) {
-        let focused = self
-            .seat
-            .get_keyboard()
-            .and_then(|keyboard| keyboard.current_focus())
-            .and_then(|surface| surface.client());
-        if let Some(client) = focused {
-            self.keep_tokens_of(Some(&client.id()));
+        if let Some(client) = self.keyboard_client() {
+            self.keep_tokens_of(Some(&client));
         }
     }
 
@@ -1918,9 +1922,14 @@ impl XdgActivationHandler for State {
                     self.unminimise(&window);
                 }
                 if let Some(window) = self.window_for(&surface) {
+                    let before = self.keyboard_client();
                     self.focus(&window);
-                    // The user chose this window with the token's press.
-                    self.keep_tokens_of(data.client_id.as_ref());
+                    // Another client has the keyboard now, and nothing takes it back. A client
+                    // that raises its own window with it, which takes no press, ends no token:
+                    // it could end a launcher's.
+                    if self.keyboard_client() != before {
+                        self.keep_tokens_of(data.client_id.as_ref());
+                    }
                 }
             }
         }

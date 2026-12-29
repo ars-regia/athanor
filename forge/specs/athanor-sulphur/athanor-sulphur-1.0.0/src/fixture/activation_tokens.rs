@@ -229,6 +229,46 @@ fn an_activation_ends_the_tokens_of_other_clients() {
     run.stop();
 }
 
+/// A client that raises its own window, which has the keyboard already, takes no press and ends no
+/// token: the one a launcher made for a program that is still starting holds.
+#[test]
+fn raising_the_window_with_the_keyboard_ends_no_token() {
+    let mut run = Running::start(None);
+    let mut bar = Local::connect(&mut run, None);
+    bar.bar(&mut run, 30);
+    let mut local = Local::connect(&mut run, None);
+    local.toplevel(&mut run);
+    let serial = click_bar(&mut run, &bar);
+    let token = run.activation_token(&mut bar, serial);
+    let own = own_token(&mut run, &mut local);
+    activate(&mut run, &mut local, own);
+    assert_eq!(keyboard_client(&run), local.id, "it had it already");
+    let started = started_window(&mut run, Some(token));
+    assert_eq!(keyboard_focus(&run), Some(started), "the bar's program");
+    run.stop();
+}
+
+/// A modifier pressed alone, as Super before the shortcut of a launcher, ends no token; the key
+/// typed after it does.
+#[test]
+fn a_modifier_alone_ends_no_token() {
+    let mut run = Running::start(None);
+    let mut local = Local::connect(&mut run, None);
+    local.toplevel(&mut run);
+    let (other, _) = beside(&mut run, &local);
+    let token = own_token(&mut run, &mut local);
+    let window = window_of(&run, other.id.as_ref().expect("an id"));
+    run.state.focus(&window);
+    for modifier in [KEY_LEFTCTRL, KEY_LEFTALT] {
+        key(&mut run.state, modifier, true);
+        key(&mut run.state, modifier, false);
+        assert!(granted(&run, &token), "the modifier {modifier}");
+    }
+    key(&mut run.state, KEY_Q, true);
+    assert!(!granted(&run, &token), "a key");
+    run.stop();
+}
+
 /// A launcher types nothing more, makes its token and closes, which moves the keyboard on its
 /// own: the program it started takes the keyboard.
 #[test]
