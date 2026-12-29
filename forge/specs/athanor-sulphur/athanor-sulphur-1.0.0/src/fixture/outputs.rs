@@ -137,6 +137,17 @@ fn a_file_of_a_newer_version_or_unreadable_is_never_written_over() {
             head.set_scale(3.0)
         });
         assert_eq!(scaled, "succeeded");
+        let output = unplug(&mut run, "headless-1");
+        let default = smithay::output::Scale::Fractional(OUTPUTS[1].scale);
+        output.change_current_state(None, None, Some(default), None);
+        crate::state::publish_output(&run.state.display_handle, &output);
+        run.state.map_output(&output);
+        run.state.restore_outputs();
+        assert_eq!(
+            scale_of(&run, "headless-1"),
+            3.0,
+            "the choice holds for the session: readable {readable}"
+        );
         run.stop();
         if readable {
             assert_eq!(std::fs::read_to_string(&file).expect("there"), newer);

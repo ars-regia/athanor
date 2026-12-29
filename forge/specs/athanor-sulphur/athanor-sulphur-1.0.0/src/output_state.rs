@@ -453,6 +453,9 @@ pub struct Store {
     /// session only and never written: a set the file has no record of takes back its positions,
     /// and only those, when it returns (OS14, #2156).
     pub(crate) session: Vec<Record>,
+    /// The records that could not be written, which hold for this session as the file's do, and
+    /// before them, being later.
+    pub(crate) unwritten: Vec<Record>,
 }
 
 /// Which of `kept`, the monitors whose workspaces are away, each with its connector's name, the
@@ -628,7 +631,8 @@ impl State {
             }
         };
         let of_set = |record: &&Record| record.key().into_iter().eq(key.iter());
-        let (planned, source) = match records.iter().find(of_set) {
+        let unwritten = &self.output_management.store.unwritten;
+        let (planned, source) = match unwritten.iter().chain(&records).find(of_set) {
             Some(record) => (plans(record, &outputs), "the output record of this set"),
             None => match self.output_management.store.session.iter().find(of_set) {
                 Some(record) => {
@@ -673,30 +677,34 @@ impl State {
     }
 
     /// Writes the outputs as they are now as the record of their set, after a client's
-    /// configuration was applied. A write that fails is logged; the outputs stay as applied.
-    pub fn store_outputs(&self) {
-        let Some(path) = &self.output_management.store.path else {
+    /// configuration was applied. A write that fails is logged, and the record then holds for this
+    /// session: a set that leaves and returns takes it back.
+    pub fn store_outputs(&mut self) {
+        let Some(path) = self.output_management.store.path.clone() else {
             return;
         };
         let record = record_of(&self.heads());
-        let records = match records_to_keep(path) {
-            Ok(records) => records,
-            Err(reason) => {
-                tracing::warn!(?path, %reason, "the output configuration is not stored");
-                return;
-            }
-        };
-        let written = path
-            .parent()
-            .ok_or_else(|| std::io::Error::other("no directory"))
-            .and_then(std::fs::create_dir_all)
-            .and_then(|()| {
-                athanor_unit::atomic::write_atomically_mode(path, &kept(records, record), 0o600)
-            });
+        let records = records_to_keep(&path).map_err(|reason| reason.to_string());
+        let written = records.and_then(|records| {
+            path.parent()
+                .ok_or_else(|| std::io::Error::other("no directory"))
+                .and_then(std::fs::create_dir_all)
+                .and_then(|()| {
+                    let text = kept(records, record.clone());
+                    athanor_unit::atomic::write_atomically_mode(&path, &text, 0o600)
+                })
+                .map_err(|error| error.to_string())
+        });
+        let unwritten = &mut self.output_management.store.unwritten;
+        unwritten.retain(|seen| seen.key() != record.key());
         match written {
             Ok(()) => tracing::info!(?path, "the output configuration is stored"),
-            Err(error) => {
-                tracing::warn!(%error, ?path, "the output configuration could not be stored")
+            Err(reason) => {
+                tracing::warn!(
+                    ?path, %reason,
+                    "the output configuration is not stored and holds for this session"
+                );
+                unwritten.push(record);
             }
         }
     }
