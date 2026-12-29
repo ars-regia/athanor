@@ -109,8 +109,9 @@ pub fn restrict_with_read_dirs(
     read_dirs: &[Checked],
     write: &[Checked],
 ) -> Result<(), Box<dyn Error>> {
-    // ABI 1 leaves truncation by path open everywhere. `Refer` (ABI 2) is not taken: unhandled, it
-    // is denied, and beneath `write` it would allow moves between the granted directories.
+    // ABI 1 leaves truncation by path open everywhere: `Truncate` needs ABI 3 (Linux 6.2), and an
+    // older kernel fails the start. `Refer` (ABI 2) is not taken: it alone is denied when it is not
+    // handled, and beneath `write` it would allow moves between the granted directories.
     let all = AccessFs::from_all(ABI::V1) | AccessFs::Truncate;
     let mut ruleset = Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)

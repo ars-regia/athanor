@@ -5659,7 +5659,8 @@ def leaves_foreign_sockets(directives):
     restricted, architectures = False, set()
     for key, value in directives:
         if key == "RestrictAddressFamilies":
-            restricted = bool(value)
+            # `~` alone takes nothing away, and leaves an earlier list as it is.
+            restricted = bool(value) and (restricted or value != "~")
         elif key == "SystemCallArchitectures":
             architectures = architectures | set(unit_words(value)) if value else set()
     return restricted and architectures != {"native"}

@@ -249,6 +249,7 @@ class ServicesTest(unittest.TestCase):
             "RestrictAddressFamilies=AF_UNIX AF_INET\n",
             "RestrictAddressFamilies=~AF_PACKET\n",
             "RestrictAddressFamilies=none\n",
+            "RestrictAddressFamilies=AF_UNIX\nRestrictAddressFamilies=~\n",
             "RestrictAddressFamilies=\nRestrictAddressFamilies=AF_UNIX\n",
             "RestrictAddressFamilies=AF_UNIX\n" + native + "SystemCallArchitectures=\n",
             "RestrictAddressFamilies=AF_UNIX\nSystemCallArchitectures=native x86\n",
@@ -263,6 +264,7 @@ class ServicesTest(unittest.TestCase):
             "RestrictAddressFamilies=AF_UNIX\n" + native,
             native + "RestrictAddressFamilies=~AF_PACKET\n",
             "RestrictAddressFamilies=AF_UNIX\nRestrictAddressFamilies=\n",
+            "RestrictAddressFamilies=~\n",
         ):
             with self.subTest(lines=lines):
                 self.assertEqual(problems({PATH: hardened + lines}), [])
