@@ -250,7 +250,7 @@ impl Airplane {
         let mut answers = bluez.power_all(powered, false);
         while let Some((path, answer)) = answers.next().await {
             if let Err(error) = answer {
-                // One that did not answer may still go off, and stays listed.
+                // One that did not answer, or is busy, may still go off, and stays listed.
                 if refused(&error) {
                     self.adapters.remove(&path);
                     self.save().await;
@@ -414,10 +414,11 @@ impl Bluez {
     }
 }
 
-/// Whether `error` is an answer to the call, rather than the bus's word that none came.
+/// Whether `error` says that the write was not done, rather than that no answer came.
 fn refused(error: &zbus::Error) -> bool {
     match error {
-        zbus::Error::MethodError(..) => true,
+        // An earlier write is still under way, which may be one of ours that ran out of time.
+        zbus::Error::MethodError(name, ..) => name.as_str() != "org.bluez.Error.Busy",
         zbus::Error::FDO(error) => !matches!(
             **error,
             fdo::Error::NoReply(_)
@@ -508,6 +509,14 @@ mod tests {
         hold: Vec<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
         /// BlueZ never answers a write of `Powered`.
         mute: bool,
+        /// BlueZ is still carrying out an earlier write of `Powered`, and refuses another.
+        busy: bool,
+    }
+
+    #[derive(Debug, zbus::DBusError)]
+    #[zbus(prefix = "org.bluez.Error")]
+    enum BluezError {
+        Busy,
     }
 
     impl Radios {
@@ -520,6 +529,7 @@ mod tests {
                 refuse: None,
                 hold: Vec::new(),
                 mute: false,
+                busy: false,
             }
         }
 
@@ -635,6 +645,11 @@ mod tests {
                 return Err(zbus::fdo::Error::Failed("held".into()));
             }
             let mut radios = self.radios.lock().unwrap();
+            // `property_set_mode`, src/adapter.c.
+            if radios.busy {
+                let busy = zbus::Error::DBus(Arc::new(BluezError::Busy));
+                return Err(zbus::fdo::Error::ZBus(busy));
+            }
             radios.refused("Powered")?;
             if on && radios.blocked[BLUETOOTH] {
                 return Err(zbus::fdo::Error::Failed("blocked through rfkill".into()));
@@ -1249,6 +1264,21 @@ mod tests {
         let answer = timeout(WAIT, answered).await.expect("in time");
         assert!(answer.expect("answered").is_err());
         assert_eq!(rig.listed(), None, "it refused: there is nothing to undo");
+    }
+
+    /// BlueZ is still switching the adapter off for a request that ran out of time: it goes off
+    /// all the same, and has to be put back.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_adapter_that_is_busy_going_off_stays_listed() {
+        let rig = radios_on().await;
+        rig.radios.lock().unwrap().busy = true;
+        assert!(rig.switch(true).await.is_err());
+        assert_eq!(rig.listed(), list(ADAPTERS[0]));
+        rig.radios.lock().unwrap().busy = false;
+        rig.power([false; 2]);
+        assert_eq!(rig.switch(false).await, Ok(()));
+        assert_eq!(rig.working(), [true; 3]);
+        assert_eq!(rig.listed(), None);
     }
 
     /// A stop while another adapter is silent must not leave the one that refused in the list.
