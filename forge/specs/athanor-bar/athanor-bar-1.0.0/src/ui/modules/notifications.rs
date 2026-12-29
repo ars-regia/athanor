@@ -1327,6 +1327,8 @@ fn build_list(
     ui.set_fill(heading, true);
     let clear_name = tr("Clear all");
     let clear = ui.labelled_button(header, &clear_name, None, 0.0, &clear_name);
+    // Keyed: a notification that arrives leaves the click under way.
+    ui.set_key(clear, "clear");
     let mut acts = Acts::default();
     acts.buttons.push((clear, Act::ClearAll));
     // A transient notification never reaches the list (BR4).
@@ -2684,6 +2686,32 @@ mod tests {
                 let (x, y) = centre(&after, close(&new));
                 let released = after.pointer_release(x, y, athanor_sal::PointerButton::Primary);
                 assert_eq!(released, Some(Event::Clicked(close(&new))));
+            });
+        });
+    }
+
+    /// The list drawn again for a new notice keeps the click under way on "Clear all".
+    #[test]
+    fn a_notification_arriving_during_a_click_on_clear_all_leaves_it_under_way() {
+        live(|service, _| {
+            module(&service, |module, cx| {
+                let mut draw = |ids: &[u32]| {
+                    let held = ids.iter().map(|&id| notice(id, "")).collect();
+                    service.held.borrow_mut().replace_all(held);
+                    let mut ui = module.open(cx).expect("a list");
+                    ui.layout();
+                    let mut buttons = module.list.as_ref().expect("drawn").acts.buttons.iter();
+                    let clear = buttons.find(|(_, act)| *act == Act::ClearAll);
+                    let clear = clear.expect("a Clear all").0;
+                    let r = ui.widget(clear).rect;
+                    (ui, clear, (r.x + r.w / 2.0, r.y + r.h / 2.0))
+                };
+                let (mut before, _, (x, y)) = draw(&[1]);
+                before.pointer_press(x, y, athanor_sal::PointerButton::Primary);
+                let (mut after, clear, (x, y)) = draw(&[2, 1]);
+                after.carry(&before);
+                let released = after.pointer_release(x, y, athanor_sal::PointerButton::Primary);
+                assert_eq!(released, Some(Event::Clicked(clear)));
             });
         });
     }
