@@ -15,7 +15,7 @@ use athanor_sulphur_client::{theme, Accessibility, Client, Event as Compositor, 
 use gio::prelude::SettingsExt;
 
 use super::aids;
-use super::{Cx, Module, Reply, Start, ICON};
+use super::{Cx, Module, Reply, Start, Wake, Wakeup, ICON};
 use crate::ui::look;
 
 /// The filters a user can choose. `Unknown` is read, never offered.
@@ -94,6 +94,9 @@ pub fn new(start: &Start) -> Option<Box<dyn Module>> {
             screen_reader::KEY
         );
     }
+    if let Some(key) = &reader_key {
+        follow_reader(key, start.wake);
+    }
     Some(Box::new(AccessModule {
         client,
         aids,
@@ -107,6 +110,13 @@ pub fn new(start: &Start) -> Option<Box<dyn Module>> {
         unread: false,
         asked: None,
     }))
+}
+
+/// Wakes the bar when the screen reader's key changes, by the menu or elsewhere: the open menu
+/// shows it. High contrast needs no such call, since the bar draws all again as it changes.
+fn follow_reader(key: &gio::Settings, wake: &Wake) {
+    let wake = wake.clone();
+    key.connect_changed(Some(screen_reader::KEY), move |_, _| wake(Wakeup::Changed));
 }
 
 /// The inversion and the filter's keys (AX10): cosmic-comp's filter file is copied into them
@@ -482,14 +492,17 @@ impl Module for AccessModule {
     }
 
     fn refresh(&mut self, _cx: &mut Cx, ui: &mut Ui) -> Reply {
-        let state = self
-            .client
-            .as_ref()
-            .and_then(|client| client.accessibility());
-        if let (Some(widgets), Some(state)) = (&self.open, state) {
-            return widgets.show(ui, state);
+        let Some(widgets) = &self.open else {
+            return Reply::Stay;
+        };
+        if let (Some(reader), Some(key)) = (widgets.reader, &self.reader_key) {
+            ui.set_active(reader, key.boolean(screen_reader::KEY));
         }
-        Reply::Stay
+        let client = self.client.as_ref();
+        match client.and_then(|client| client.accessibility()) {
+            Some(state) => widgets.show(ui, state),
+            None => Reply::Stay,
+        }
     }
 
     fn closed(&mut self) {
@@ -509,6 +522,7 @@ mod tests {
     use athanor_apps::sal::Icons;
     use athanor_sal::Theme;
     use athanor_sulphur_client::KeyboardAid;
+    use std::cell::Cell;
     use std::path::PathBuf;
     use std::sync::OnceLock;
 
@@ -877,6 +891,59 @@ mod tests {
         assert!(after.announcement().is_some(), "read");
     }
 
+    /// The screen reader turned on elsewhere, by its shortcut or in Settings, with the menu open
+    /// and no compositor's state.
+    #[test]
+    fn the_open_menu_follows_the_screen_readers_key() {
+        let mut icons = Icons::new("Adwaita", Theme::default().text);
+        let theme = Theme::default();
+        let mut cx = Cx {
+            icons: &mut icons,
+            theme: &theme,
+            secondary: theme.text,
+            rtl: false,
+            top: true,
+            scale: 1,
+            connector: None,
+        };
+        let dir = compiled(
+            "a11y-reader",
+            r#"<schemalist>
+  <schema id="org.gnome.desktop.a11y.applications" path="/org/gnome/desktop/a11y/applications/">
+    <key name="screen-reader-enabled" type="b"><default>false</default></key>
+  </schema>
+</schemalist>"#,
+        );
+        let source = gio::SettingsSchemaSource::from_directory(&dir, None, false).expect("source");
+        std::fs::remove_dir_all(&dir).expect("the schema directory removed");
+        let context = glib::MainContext::new();
+        context
+            .with_thread_default(|| {
+                let backend = gio::memory_settings_backend_new();
+                let key = || screen_reader::settings(Some(&source), Some(&backend)).expect("key");
+                let mut module = access();
+                let woken = Rc::new(Cell::new(false));
+                let seen = woken.clone();
+                let wake: Wake = Rc::new(move |_| seen.set(true));
+                let followed = key();
+                follow_reader(&followed, &wake);
+                module.reader_key = Some(followed);
+                let mut ui = module.open(&mut cx).expect("a menu");
+                let reader = module.open.as_ref().and_then(|widgets| widgets.reader);
+                let reader = reader.expect("the switch");
+                assert!(!ui.is_active(reader));
+
+                key()
+                    .set_boolean(screen_reader::KEY, true)
+                    .expect("written");
+                while context.iteration(false) {}
+                assert!(woken.get(), "the bar is told");
+                assert_eq!(module.refresh(&mut cx, &mut ui), Reply::Stay);
+                assert!(ui.is_active(reader));
+            })
+            .expect("the context");
+    }
+
     /// The module with no compositor and no key.
     fn access() -> AccessModule {
         AccessModule {
@@ -894,27 +961,28 @@ mod tests {
         }
     }
 
+    /// The schema `xml`, compiled in a directory named by `name`.
+    fn compiled(name: &str, xml: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("athanor-bar-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("the schema directory");
+        std::fs::write(dir.join("test.gschema.xml"), xml).expect("the schema");
+        let status = std::process::Command::new("glib-compile-schemas")
+            .arg(&dir)
+            .status()
+            .expect("glib-compile-schemas");
+        assert!(status.success(), "glib-compile-schemas: {status}");
+        dir
+    }
+
     /// The shipped filter keys on a backend that takes no write. The schema is compiled once: the
     /// tests run side by side.
     fn unwritable_filter_keys() -> gio::Settings {
         static DIR: OnceLock<PathBuf> = OnceLock::new();
         let dir = DIR.get_or_init(|| {
-            let dir =
-                std::env::temp_dir().join(format!("athanor-bar-a11y-row-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).expect("the schema directory");
-            std::fs::write(
-                dir.join("org.athanor.desktop.a11y.gschema.xml"),
-                include_str!(
-                    "../../../../../athanor-system-config/SOURCES/usr/share/glib-2.0/schemas/org.athanor.desktop.a11y.gschema.xml"
-                ),
-            )
-            .expect("the schema");
-            let status = std::process::Command::new("glib-compile-schemas")
-                .arg(&dir)
-                .status()
-                .expect("glib-compile-schemas");
-            assert!(status.success(), "glib-compile-schemas: {status}");
-            dir
+            let xml = include_str!(
+                "../../../../../athanor-system-config/SOURCES/usr/share/glib-2.0/schemas/org.athanor.desktop.a11y.gschema.xml"
+            );
+            compiled("a11y-row", xml)
         });
         let source = gio::SettingsSchemaSource::from_directory(dir, None, false).expect("source");
         let backend = gio::null_settings_backend_new();
