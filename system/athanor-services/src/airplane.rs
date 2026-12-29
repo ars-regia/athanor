@@ -10,9 +10,10 @@ use std::future::Future;
 use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use athanor_unit::atomic;
+use athanor_unit::crash_loop::boottime;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -69,6 +70,8 @@ struct Airplane {
     /// Airplane mode was seen on: only then is a state without it its end, and not a state of
     /// before it.
     active: bool,
+    /// The list is of before the computer started, and BlueZ switches on what it finds then.
+    rebooted: bool,
 }
 
 impl Airplane {
@@ -85,6 +88,7 @@ impl Airplane {
             file,
             adapters: BTreeSet::new(),
             active: false,
+            rebooted: false,
         }
     }
 
@@ -121,7 +125,8 @@ impl Airplane {
         }
     }
 
-    /// Airplane mode that ended by another way leaves nothing to put back.
+    /// Airplane mode that ended by another way leaves nothing to put back. One that outlived a
+    /// restart of the computer switches its adapters off again.
     async fn observe(&mut self) {
         let airplane = self
             .states
@@ -129,7 +134,12 @@ impl Airplane {
             .as_ref()
             .map(|state| state.airplane);
         match airplane {
-            Some(true) => self.active = true,
+            Some(true) => {
+                self.active = true;
+                if std::mem::take(&mut self.rebooted) {
+                    self.off_again().await;
+                }
+            }
             Some(false) if self.active => self.clear().await,
             _ => {}
         }
@@ -142,6 +152,8 @@ impl Airplane {
         if !known {
             return Err("NetworkManager is not running".to_owned());
         }
+        // What the person asks for now takes the place of what was left to do.
+        self.rebooted = false;
         self.observe().await;
         if on {
             // Bluetooth after it: the list is only ever of an airplane mode that is on.
@@ -202,7 +214,29 @@ impl Airplane {
         let Some(bluez) = self.bluez().await? else {
             return Ok(());
         };
-        let powered = bluez.adapters(true);
+        self.switch_off(&bluez, bluez.adapters(true)).await
+    }
+
+    /// Switches off the listed adapters that BlueZ switched on as the computer started.
+    async fn off_again(&mut self) {
+        // The list's new date tells the next start of the program that this was done: from now on
+        // the person switches an adapter on.
+        self.save().await;
+        let outcome = match self.bluez().await {
+            Ok(Some(bluez)) => {
+                let mut powered = bluez.adapters(true);
+                powered.retain(|path| self.adapters.contains(path));
+                self.switch_off(&bluez, powered).await
+            }
+            Ok(None) => Ok(()),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = outcome {
+            tracing::warn!(%error, "Bluetooth is on in airplane mode after a restart of the computer");
+        }
+    }
+
+    async fn switch_off(&mut self, bluez: &Bluez, powered: Vec<String>) -> Result<(), String> {
         if powered.is_empty() {
             return Ok(());
         }
@@ -272,10 +306,11 @@ impl Airplane {
             return;
         };
         match blocking(move || read(&file)).await {
-            Ok(text) => {
+            Ok((text, written)) => {
                 let lines = text.lines().filter(|line| !line.is_empty());
                 self.adapters = lines.map(str::to_owned).collect();
                 self.active = true;
+                self.rebooted = before_boot(written);
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => {
@@ -397,15 +432,32 @@ async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(work).await?
 }
 
-/// The list's file: a regular file, no link, of [`MAX_BYTES`] at most. Opened without blocking
-/// and judged by its descriptor, so a FIFO in its place cannot hang the program.
-fn read(path: &Path) -> io::Result<String> {
+/// Whether a file `written` then is of before the computer started: older than it has been up.
+fn before_boot(written: SystemTime) -> bool {
+    match boottime() {
+        Ok(up) => {
+            let up = Duration::from_secs(up.unsigned_abs());
+            // A date in the future is a clock set back since.
+            written.elapsed().is_ok_and(|age| age > up)
+        }
+        Err(error) => {
+            tracing::warn!(%error, "cannot read CLOCK_BOOTTIME; airplane mode's list counts as of this start");
+            false
+        }
+    }
+}
+
+/// The list and when it was written, from a regular file, no link, of [`MAX_BYTES`] at most.
+/// Opened without blocking and judged by its descriptor, so a FIFO in its place cannot hang the
+/// program.
+fn read(path: &Path) -> io::Result<(String, SystemTime)> {
     let refused = |why| Err(io::Error::new(io::ErrorKind::InvalidData, why));
     let mut file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
         .open(path)?;
-    if !file.metadata()?.is_file() {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
         return refused("not a regular file");
     }
     let mut text = String::new();
@@ -415,7 +467,7 @@ fn read(path: &Path) -> io::Result<String> {
     if text.len() > MAX_BYTES {
         return refused("too long");
     }
-    Ok(text)
+    Ok((text, metadata.modified()?))
 }
 
 #[cfg(test)]
@@ -808,6 +860,27 @@ mod tests {
             fs::read_to_string(self.dir.file()).ok()
         }
 
+        /// The list is of before the computer started, and BlueZ switched every adapter on.
+        fn computer_restarts(&self) {
+            let list = fs::File::options().write(true).open(self.dir.file());
+            let dated = list.and_then(|list| list.set_modified(SystemTime::UNIX_EPOCH));
+            dated.expect("a list with an old date");
+            self.power([true; 2]);
+        }
+
+        /// The program has done what the states seen so far ask for: it answers the second of
+        /// two requests that waited too long, which switch nothing.
+        async fn idle(&self) {
+            let asked = Instant::now().checked_sub(LATEST).expect("a clock");
+            for _ in 0..2 {
+                let (answer, answered) = oneshot::channel();
+                let sent = self.requests.send(((asked, true), answer)).await;
+                sent.expect("airplane mode is running");
+                let answer = timeout(WAIT, answered).await.expect("in time");
+                assert!(answer.expect("answered").is_err());
+            }
+        }
+
         /// The list's file goes: airplane mode ended, whoever ended it.
         async fn forgotten(&self) {
             let gone = async {
@@ -869,6 +942,45 @@ mod tests {
         assert_eq!(rig.switch(true).await, Ok(()));
         assert_eq!(rig.switch(false).await, Ok(()));
         assert_eq!(rig.working(), [true, true, false]);
+    }
+
+    /// The computer starts again and BlueZ switches on every adapter it finds: the listed one
+    /// goes off again, once. After that an adapter that is on was switched on by the person.
+    #[tokio::test(flavor = "current_thread")]
+    async fn after_a_restart_of_the_computer_the_listed_adapters_go_off_again() {
+        let mut rig = radios_on().await;
+        assert_eq!(rig.switch(true).await, Ok(()));
+        rig.stop().await;
+        rig.computer_restarts();
+        rig.start();
+        let off = async {
+            while rig.powered() != [false, true] {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        timeout(WAIT, off).await.expect("only the listed one, off");
+        assert_eq!(rig.listed(), list(ADAPTERS[0]), "still to put back");
+
+        // The program alone starts again.
+        rig.stop().await;
+        rig.power([true; 2]);
+        rig.start();
+        rig.state(|state| state.airplane).await;
+        rig.idle().await;
+        assert_eq!(rig.powered(), [true; 2], "the person's choice stays");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn after_a_restart_of_the_computer_without_airplane_mode_nothing_goes_off() {
+        let mut rig = radios_on().await;
+        assert_eq!(rig.switch(true).await, Ok(()));
+        rig.stop().await;
+        rig.computer_restarts();
+        rig.radios.lock().unwrap().tell(WIFI, true);
+        rig.start();
+        rig.forgotten().await;
+        rig.idle().await;
+        assert_eq!(rig.powered(), [true; 2]);
     }
 
     /// Another program turns Wi-Fi on, which ends airplane mode, and then off: mobile broadband
