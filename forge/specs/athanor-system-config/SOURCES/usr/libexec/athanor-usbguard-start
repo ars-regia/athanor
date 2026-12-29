@@ -1,0 +1,50 @@
+#!/usr/bin/bash
+# athanor-usbguard-start prepare|decided
+# usbguard-daemon decides the devices present once in a boot (doc_lock_and_prompts.md LP4): the
+# first daemon that answers has applied the rules to them, and every later one keeps each device
+# as the kernel holds it.
+#   decided  after a start: waits until the daemon answers, which it does only once it has gone
+#            through the devices present. From then on a new USB controller authorises none of
+#            its devices, as the daemon has set those it found, and the unit's later starts run
+#            on their own configuration. Without an answer the next start applies the rules again.
+#   prepare  before a start: writes that configuration, the person's own file but for
+#            PresentDevicePolicy=keep. Before the first start of a boot it does nothing.
+# The paths come from the environment only for the tests; the unit sets none of these.
+set -euo pipefail
+umask 0077
+
+configuration=${ATHANOR_USBGUARD_PERSON_CONF:-/etc/usbguard/usbguard-daemon.conf}
+later_conf=${ATHANOR_USBGUARD_LATER_CONF:-/run/usbguard-later.conf}
+later_env=${ATHANOR_USBGUARD_LATER_ENV:-/run/usbguard-later.env}
+kernel_default=${ATHANOR_USBGUARD_KERNEL_DEFAULT:-/sys/module/usbcore/parameters/authorized_default}
+usbguard=${ATHANOR_USBGUARD_COMMAND:-/usr/bin/usbguard}
+bound=${ATHANOR_USBGUARD_WAIT:-30}
+
+case ${1-} in
+prepare)
+    if [[ ! -e $later_env ]]; then exit 0; fi
+    # Written in place: tmpfiles.d/athanor-usbguard.conf made it with the label the daemon needs.
+    {
+        sed -E '/^[[:space:]]*PresentDevicePolicy[[:space:]]*=/d' "$configuration"
+        printf '\nPresentDevicePolicy=keep\n'
+    } >"$later_conf"
+    ;;
+decided)
+    until said=$(timeout 5 "$usbguard" get-parameter InsertedDevicePolicy 2>&1); do
+        if ((SECONDS >= bound)); then
+            echo "usbguard-daemon does not answer after $bound s: $said" >&2
+            exit 1
+        fi
+        sleep 0.1
+    done
+    # First: without it a later start would keep what a controller that came meanwhile authorised.
+    echo 0 >"$kernel_default"
+    # Renamed into place: an empty file would start the daemon on the rules again.
+    printf 'ATHANOR_USBGUARD_CONF=%s\n' "$later_conf" >"$later_env.new"
+    mv -T "$later_env.new" "$later_env"
+    ;;
+*)
+    echo "usage: ${0##*/} prepare|decided" >&2
+    exit 2
+    ;;
+esac
