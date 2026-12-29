@@ -298,6 +298,8 @@ pub struct Core {
     /// The network model's count of refused commands when the airplane target was set: past a
     /// refusal the key acts on the model's state.
     network_refused: u32,
+    /// An airplane state to show once the overlay on screen has been announced.
+    airplane_waits: bool,
     /// The media model's last state.
     media: MediaState,
     /// The names of the seat's layouts, in group order.
@@ -553,6 +555,7 @@ impl Core {
         };
         self.airplane = Some((!seen, now));
         self.network_refused = network.refused;
+        self.airplane_waits = false;
         let notice = airplane_notice(network);
         let shown = self.notify(notice, now);
         // The outcome is announced as it comes; this state only when none has come by then.
@@ -610,6 +613,7 @@ impl Core {
         let before = std::mem::replace(&mut self.network, network.cloned());
         let Some(network) = network else {
             self.airplane = None;
+            self.airplane_waits = false;
             return Vec::new();
         };
         // Past its request's time a change is not the key's.
@@ -642,7 +646,11 @@ impl Core {
             }))
         );
         let notice = airplane_notice(network);
-        if switched || answered {
+        if (switched || answered) && !on_screen && self.announce_at.is_some() {
+            // In its place now, the other overlay would never be announced.
+            self.airplane_waits = true;
+            Vec::new()
+        } else if switched || answered {
             vec![self.notify(notice, now)]
         } else if on_screen {
             self.shown = Some(Showing::Notice(notice.clone()));
@@ -687,7 +695,9 @@ impl Core {
         }
         self.shown = None;
         self.hide_at = None;
-        self.announce_at = None;
+        if !self.airplane_waits {
+            self.announce_at = None;
+        }
         Some(Effect::View(View::Hide))
     }
 
@@ -925,6 +935,11 @@ impl Core {
             };
             if let Some(text) = text {
                 effects.push(Effect::View(View::Announce(text)));
+            }
+            let waited = std::mem::take(&mut self.airplane_waits);
+            if let Some(network) = self.network.as_ref().filter(|_| waited) {
+                let notice = airplane_notice(network);
+                effects.push(self.notify(notice, now));
             }
         }
         if self.hide_at.is_some_and(|at| at <= now) {
@@ -1962,6 +1977,36 @@ mod tests {
         core.observe_network(Some(&refused(true)), ms(200));
         let effects = core.key(Key::ToggleAirplane, &audio, ms(400));
         assert_eq!(airplanes(&effects), [false]);
+    }
+
+    /// The outcome of a slow radio leaves the volume its announcement, and follows it.
+    #[test]
+    fn the_airplane_outcome_waits_for_the_announcement_of_another_key() {
+        let audio = state(40.0, false);
+        let start = Instant::now();
+        let ms = |ms| start + Duration::from_millis(ms);
+        let mut core = Core::default();
+        core.observe(&audio, start);
+        core.observe_network(Some(&network(false, false)), start);
+        core.key(Key::ToggleAirplane, &audio, start);
+        core.key(Key::VolumeUp, &audio, ms(500));
+        let effects = core.observe_network(Some(&network(true, false)), ms(600));
+        assert!(notice(&effects).is_none(), "the volume is still to be said");
+        let said = announced(&mut core, ms(5000));
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert_eq!(said.last().map(String::as_str), Some("Airplane mode on"));
+
+        // Without another key in between it shows at once.
+        core.key(Key::ToggleAirplane, &audio, ms(6000));
+        let effects = core.observe_network(Some(&network(false, false)), ms(6100));
+        assert!(notice(&effects).is_some());
+
+        // The volume's device leaves while the outcome waits.
+        core.key(Key::ToggleAirplane, &audio, ms(12_000));
+        core.key(Key::VolumeUp, &audio, ms(12_500));
+        core.observe_network(Some(&network(true, false)), ms(12_600));
+        core.observe(&AudioState::default(), ms(12_700));
+        assert_eq!(announced(&mut core, ms(20_000)), ["Airplane mode on"]);
     }
 
     #[test]
