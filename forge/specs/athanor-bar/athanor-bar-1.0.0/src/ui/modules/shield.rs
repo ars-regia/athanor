@@ -68,8 +68,11 @@ struct Trust {
     /// The scheduled retry: a burst of unanswered questions waits for it, not for more, and
     /// an answer cancels it.
     retrying: RefCell<Option<glib::SourceId>>,
-    /// The last refusal of a request, shown in the sheet until the sheet closes.
+    /// The refusal of the last request, shown in the sheet until the sheet closes or the next
+    /// request is sent.
     refusal: Cell<Option<Refusal>>,
+    /// `refusal` is not yet read to a screen reader: it is read once, not at every drawing.
+    unread: Cell<bool>,
     /// A refusal came while the sheet was closed: the bar opens it (`Module::wants_open`).
     open_asked: Cell<bool>,
     _monitor: Option<gio::FileMonitor>,
@@ -131,6 +134,7 @@ impl Trust {
                 unanswered: Cell::new(0),
                 retrying: RefCell::new(None),
                 refusal: Cell::new(None),
+                unread: Cell::new(false),
                 open_asked: Cell::new(false),
                 _monitor: monitor,
             }
@@ -219,6 +223,7 @@ impl Trust {
     /// an open sheet.
     fn refused(&self, refusal: Refusal) {
         self.refusal.set(Some(refusal));
+        self.unread.set(true);
         self.open_asked.set(true);
         (self.wake)(Wakeup::Changed);
     }
@@ -227,6 +232,10 @@ impl Trust {
     /// was open (Review Focus 1); refuses it in the sheet otherwise.
     fn send(self: &Rc<Self>, request: Request) {
         if self.offered(request) {
+            // The refusal shown is not of this request.
+            if self.refusal.take().is_some() {
+                (self.wake)(Wakeup::Changed);
+            }
             send(self, request);
         } else {
             let withdrawn = shield::withdrawn(&self.read.borrow(), request);
@@ -539,8 +548,7 @@ fn question(request: Request) -> Option<(String, String)> {
     })
 }
 
-/// What the sheet shows: a change of the state draws it again only when this changes, since a
-/// new drawing announces the refusal again.
+/// What the sheet shows: a change of the state draws it again only when this changes.
 #[derive(Clone, Debug, PartialEq)]
 struct Shown {
     badge: Badge,
@@ -647,12 +655,13 @@ fn note(ui: &mut Ui, parent: WidgetId, text: &str, style: &Style) -> WidgetId {
 /// seal, the lines, a refusal, the switch, Postpone, then Restart to update and Go back. The
 /// confirmation page asks as the power menu does, Cancel first, which takes the focus, so a
 /// stray Enter backs out. `back_to`, the request whose question was cancelled, takes the focus
-/// back on the sheet.
+/// back on the sheet. A refusal is read to a screen reader while `unread`.
 fn build(
     cx: &Cx,
     shown: &Shown,
     page: Page,
     back_to: Option<Request>,
+    unread: bool,
     style: &Style,
     seal: Option<Image>,
 ) -> (Ui, Widgets) {
@@ -685,7 +694,9 @@ fn build(
                 let words = refusal_words(refusal);
                 let alert = ui.alert(frame, &words);
                 note(&mut ui, alert, &words, style);
-                ui.announce(&words, Priority::Assertive);
+                if unread {
+                    ui.announce(&words, Priority::Assertive);
+                }
             }
             if let Sheet::Read(rows) = &shown.sheet {
                 let on = rows.automatic_security_updates;
@@ -843,7 +854,8 @@ impl Module for Shield {
         let style = Style::of(&Appearance::read());
         let seal = self.seal(shown.badge, cx.scale, &style);
         let back_to = self.back_to.take();
-        let (ui, widgets) = build(cx, &shown, self.page, back_to, &style, seal);
+        let unread = self.page == Page::Sheet && self.trust.unread.take();
+        let (ui, widgets) = build(cx, &shown, self.page, back_to, unread, &style, seal);
         self.open = Some((widgets, shown));
         Some(ui)
     }
@@ -894,10 +906,14 @@ impl Module for Shield {
         }
     }
 
-    /// The sheet follows the state, unless a question is open.
+    /// The sheet follows the state, unless a question is open. A request refused as the last one
+    /// was shows the same, and is read again.
     fn refresh(&mut self, _cx: &mut Cx, _ui: &mut Ui) -> Reply {
         match &self.open {
-            Some((_, drawn)) if self.page == Page::Sheet && *drawn != self.trust.shown() => {
+            Some((_, drawn))
+                if self.page == Page::Sheet
+                    && (self.trust.unread.get() || *drawn != self.trust.shown()) =>
+            {
                 Reply::Reopen
             }
             _ => Reply::Stay,
@@ -945,7 +961,66 @@ mod tests {
             connector: None,
         };
         let style = Style::of(&Appearance::default());
-        build(&cx, shown, page, back_to, &style, None)
+        build(&cx, shown, page, back_to, true, &style, None)
+    }
+
+    /// Every request that is refused is read once, and its line goes with the next request.
+    #[test]
+    fn a_refusal_is_read_once_and_gone_at_the_next_request() {
+        let mut icons = Icons::new("Adwaita", Theme::default().text);
+        let theme = Theme::default();
+        let mut cx = Cx {
+            icons: &mut icons,
+            theme: &theme,
+            secondary: theme.text,
+            rtl: false,
+            top: true,
+            scale: 1,
+            connector: None,
+        };
+        let woken = Rc::new(Cell::new(0));
+        let count = woken.clone();
+        let trust = Rc::new(Trust {
+            wake: Rc::new(move |_| count.set(count.get() + 1)),
+            read: RefCell::new(Err(ReadError::Io(std::io::ErrorKind::NotConnected))),
+            asked: Cell::new(0),
+            unanswered: Cell::new(0),
+            retrying: RefCell::new(None),
+            refusal: Cell::new(None),
+            unread: Cell::new(false),
+            open_asked: Cell::new(false),
+            _monitor: None,
+        });
+        let mut sheet = Shield {
+            trust: trust.clone(),
+            seals: IconTheme::system(SEAL_THEME),
+            drawn: None,
+            page: Page::Sheet,
+            back_to: None,
+            open: None,
+        };
+        let refusal = shield::refusal(None);
+        for time in ["first", "again"] {
+            trust.refused(refusal);
+            let mut ui = sheet.open(&mut cx).expect("a sheet");
+            assert!(ui.announcement().is_some(), "read: {time}");
+            assert_eq!(sheet.refresh(&mut cx, &mut ui), Reply::Stay, "{time}");
+            let ui = sheet.open(&mut cx).expect("a sheet");
+            assert_eq!(ui.announcement(), None, "read once: {time}");
+            assert!(trust.shown().refusal.is_some(), "still on the sheet");
+        }
+        let mut ui = sheet.open(&mut cx).expect("a sheet");
+        trust.refused(refusal);
+        assert_eq!(sheet.refresh(&mut cx, &mut ui), Reply::Reopen, "the same");
+        sheet.open(&mut cx).expect("a sheet");
+
+        let before = woken.get();
+        // The request waits in a context that never runs: no bus is asked.
+        glib::MainContext::new()
+            .with_thread_default(|| trust.send(Request::SetAutomatic(true)))
+            .expect("the context");
+        assert_eq!(trust.shown().refusal, None);
+        assert_eq!(woken.get(), before + 1, "the open sheet is drawn again");
     }
 
     fn acts(widgets: &Widgets) -> Vec<Act> {
