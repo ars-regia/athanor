@@ -47,7 +47,7 @@ fn pattern(x: i32, y: i32) -> u8 {
 }
 
 /// A `width` by `height` buffer in `format` of `pixels`, four bytes each.
-fn shm_buffer(
+pub(super) fn shm_buffer(
     local: &mut Local,
     (width, height): (i32, i32),
     format: wl_shm::Format,
@@ -577,6 +577,7 @@ fn d35_a_capture_leaves_the_screens_blur_as_it_was() {
         &run.state.space,
         &marks,
         None,
+        |_| Ok(()),
     );
     assert!(captured.is_ok(), "the capture: {:?}", captured.err());
     assert_eq!(blurs(&first), blurred + 1, "the capture blurs for itself");

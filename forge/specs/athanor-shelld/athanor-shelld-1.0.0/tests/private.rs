@@ -484,14 +484,7 @@ async fn do_not_disturb_is_read_set_until_a_time_and_announced_once_per_change()
     assert_eq!(next_dnd(&mut heard).await.2, until);
     assert_eq!(next_dnd(&mut heard).await, off);
 
-    // By the schedule: a window of all but a minute some hours away, so that it holds now
-    // whatever the time is and at whatever second the test runs.
-    let away = jiff::ZonedDateTime::now()
-        .time()
-        .wrapping_add(jiff::Span::new().hours(6));
-    let clock = |time: jiff::civil::Time| format!("{:02}:{:02}", time.hour(), time.minute());
-    let (from, to) = (away.wrapping_add(jiff::Span::new().minutes(1)), away);
-    for (key, value) in [("dnd_from", clock(from)), ("dnd_to", clock(to))] {
+    for (key, value) in window_writes(jiff::ZonedDateTime::now().time()) {
         let set = settings
             .call::<_, _, ()>("SetSetting", &(key, value.as_str()))
             .await;
@@ -507,6 +500,36 @@ async fn do_not_disturb_is_read_set_until_a_time_and_announced_once_per_change()
         (true, "schedule".to_owned(), 0, unavailable)
     );
     silent(&mut heard).await;
+}
+
+/// The writes that set, at `now`, a window of all but a minute some hours away: it holds now
+/// whatever the time is and at whatever second the test runs.
+fn window_writes(now: jiff::civil::Time) -> [(&'static str, String); 2] {
+    let away = now.wrapping_add(jiff::Span::new().hours(6));
+    let clock = |time: jiff::civil::Time| format!("{:02}:{:02}", time.hour(), time.minute());
+    let from = away.wrapping_add(jiff::Span::new().minutes(1));
+    let mut writes = [("dnd_from", clock(from)), ("dnd_to", clock(away))];
+    // A new start equal to the default end would be refused: the new end goes first then.
+    if writes[0].1 == "07:00" {
+        writes.reverse();
+    }
+    writes
+}
+
+/// shelld refuses a window whose two ends are the same, also between the two writes, over the
+/// default window of 22:00 to 07:00.
+#[test]
+fn the_test_window_is_never_empty_between_its_writes() {
+    for (hour, minute) in [(0, 59), (15, 59), (16, 0), (12, 0)] {
+        let (mut from, mut to) = ("22:00".to_owned(), "07:00".to_owned());
+        for (key, value) in window_writes(jiff::civil::time(hour, minute, 30, 0)) {
+            match key {
+                "dnd_from" => from = value,
+                _ => to = value,
+            }
+            assert_ne!(from, to, "at {hour:02}:{minute:02}, after writing {key}");
+        }
+    }
 }
 
 #[tokio::test]

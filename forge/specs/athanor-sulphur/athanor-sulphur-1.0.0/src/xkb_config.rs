@@ -81,10 +81,10 @@ pub(crate) fn root() -> Option<PathBuf> {
 /// (`athanor_sulphur_client::keyboard`, ADR-0150 point 4): `rules`, `model`, `layout`,
 /// `variant` and `options`, strings, `options` empty for none, and `repeat_delay` and
 /// `repeat_rate`, integers from 0 to `i32::MAX`. An absent key takes its default, the empty
-/// string or cosmic-comp's repeat, 600 ms and 25 per second; a key of another type or out of
-/// range, and an unknown key, are skipped with their reason and the rest applies. Of more than
-/// four layouts the first four are kept, each with its variant. A file that is not TOML, or of
-/// another schema, is refused whole.
+/// string or cosmic-comp's repeat, 600 ms and 25 per second; a key of another type, out of
+/// range or with a NUL, and an unknown key, are skipped with their reason and the rest
+/// applies. Of more than four layouts the first four are kept, each with its variant.
+/// A file that is not TOML, or of another schema, is refused whole.
 pub fn parse(text: &str) -> Result<(Settings, Vec<String>), Refused> {
     let table = crate::input_settings::table(text).map_err(Refused::Malformed)?;
     let mut settings = Settings {
@@ -98,6 +98,11 @@ pub fn parse(text: &str) -> Result<(Settings, Vec<String>), Refused> {
     };
     let mut skipped = Vec::new();
     for (name, value) in table {
+        // xkbcommon panics on a NUL in a name, and truncates `options` at one.
+        if value.as_str().is_some_and(|text| text.contains('\0')) {
+            skipped.push(format!("{name}: a NUL"));
+            continue;
+        }
         let slot = match name.as_str() {
             "rules" => &mut settings.rules,
             "model" => &mut settings.model,
@@ -557,6 +562,50 @@ mod tests {
         assert_eq!(settings.model, "");
         assert_eq!(settings.options, None);
         assert_eq!((settings.repeat_delay, settings.repeat_rate), (600, 25));
+    }
+
+    /// Another control character is xkbcommon's to read: the key is kept, and compiles.
+    #[test]
+    fn xkb_config_a_tab_or_a_line_feed_is_kept() {
+        use smithay::input::keyboard::xkb;
+        let options = "compose:ralt,\n\tgrp:alt_shift_toggle";
+        let text = format!("schema = 1\nlayout = \"us,it\"\noptions = {options:?}\n");
+        let (settings, skipped) = parse(&text).expect("a file");
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(settings.options.as_deref(), Some(options));
+        let keymap = xkb::Keymap::new_from_names(
+            &xkb::Context::new(xkb::CONTEXT_NO_FLAGS),
+            &settings.rules,
+            &settings.model,
+            &settings.layout,
+            &settings.variant,
+            settings.options.clone(),
+            xkb::KEYMAP_COMPILE_NO_FLAGS,
+        );
+        assert!(keymap.is_some());
+    }
+
+    /// A name with a NUL, which xkbcommon cannot take, is skipped alone: what is kept still
+    /// compiles, and the rest applies.
+    #[test]
+    fn xkb_config_a_nul_is_skipped_alone() {
+        use smithay::input::keyboard::xkb;
+        for name in ["rules", "model", "layout", "variant", "options"] {
+            let text = format!("schema = 1\n{name} = \"us\\u0000\"\nrepeat_rate = 30\n");
+            let (settings, skipped) = parse(&text).expect("a file");
+            let keymap = xkb::Keymap::new_from_names(
+                &xkb::Context::new(xkb::CONTEXT_NO_FLAGS),
+                &settings.rules,
+                &settings.model,
+                &settings.layout,
+                &settings.variant,
+                settings.options.clone(),
+                xkb::KEYMAP_COMPILE_NO_FLAGS,
+            );
+            assert!(keymap.is_some(), "{name}");
+            assert_eq!(skipped.len(), 1, "{name}: {skipped:?}");
+            assert_eq!(settings.repeat_rate, 30, "{name}");
+        }
     }
 
     /// A file that is not TOML, has no schema or another one is refused whole.

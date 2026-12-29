@@ -34,10 +34,15 @@ pub use outputs::OutputPicture;
 /// A frame takes one repaint; a window that is not repainted in time is shown without
 /// its picture.
 const TIMEOUT: Duration = Duration::from_millis(500);
-/// The compositor reports the size, so it is bounded on both sides: a side, and the whole
-/// buffer (4096 × 4096 pixels of 4 bytes, and a 5K window fits).
+/// The longest side of a picture, the compositor's own bound (`MAX_SIDE` of athanor-sulphur's
+/// `capture.rs`): it offers no capture of a longer one.
 const MAX_SIDE: u32 = 8192;
-const MAX_BYTES: u32 = 4096 * 4096 * 4;
+/// The whole buffer of a window or a workspace, a preview in a client whose unit bounds its
+/// memory: 4096 × 4096 pixels of 4 bytes, and a 5K window fits.
+const PREVIEW_BYTES: u32 = 4096 * 4096 * 4;
+/// The whole buffer of an output, a screenshot at the size of its mode: any the compositor
+/// captures, an 8K screen's among them.
+const OUTPUT_BYTES: u32 = MAX_SIDE * MAX_SIDE * 4;
 
 /// The layout of a picture's pixels: four bytes each, named as wl_shm names them, the bytes of
 /// a little-endian 32-bit word, so that [`PixelFormat::Argb8888`] holds blue, green, red and
@@ -129,6 +134,14 @@ impl Pending {
         }
     }
 
+    fn max_bytes(&self) -> u32 {
+        if self.xdg_output.is_some() {
+            OUTPUT_BYTES
+        } else {
+            PREVIEW_BYTES
+        }
+    }
+
     pub(crate) fn finish(&mut self, result: Result<Picture, Error>) {
         self.result.get_or_insert(result);
         self.wake();
@@ -180,15 +193,15 @@ fn pixel_format(format: wl_shm::Format) -> Option<PixelFormat> {
     }
 }
 
-/// Stride and length of a buffer of 4-byte pixels, or `None` when it is empty or too big.
-/// Every value it returns is below `i32::MAX`.
-fn layout(width: u32, height: u32) -> Option<(u32, u32)> {
+/// Stride and length of a buffer of 4-byte pixels, or `None` when it is empty, longer than
+/// `max_bytes` or has a side over [`MAX_SIDE`], which keeps both below `i32::MAX`.
+fn layout(width: u32, height: u32, max_bytes: u32) -> Option<(u32, u32)> {
     if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
         return None;
     }
     let stride = width.checked_mul(4)?;
     let len = stride.checked_mul(height)?;
-    (len <= MAX_BYTES).then_some((stride, len))
+    (len <= max_bytes).then_some((stride, len))
 }
 
 /// An unlinked file in `dir` when the caller set one (`Client::set_capture_dir`), else in
@@ -407,7 +420,7 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, u64> for State {
                     )));
                     return;
                 };
-                let Some((stride, len)) = layout(width, height) else {
+                let Some((stride, len)) = layout(width, height, pending.max_bytes()) else {
                     pending.finish(Err(Error::Capture("the picture is too large")));
                     return;
                 };
@@ -663,11 +676,35 @@ mod tests {
 
     #[test]
     fn a_buffer_is_bounded() {
-        assert_eq!(layout(1920, 1080), Some((7680, 7680 * 1080)));
-        assert_eq!(layout(0, 1080), None);
-        assert_eq!(layout(MAX_SIDE + 1, 10), None);
-        assert_eq!(layout(MAX_SIDE, MAX_SIDE), None, "over the byte cap");
-        assert_eq!(layout(5120, 2880), Some((20480, 20480 * 2880)));
-        assert_eq!(layout(u32::MAX, u32::MAX), None);
+        for max in [PREVIEW_BYTES, OUTPUT_BYTES] {
+            assert_eq!(layout(1920, 1080, max), Some((7680, 7680 * 1080)));
+            assert_eq!(layout(5120, 2880, max), Some((20480, 20480 * 2880)));
+            assert_eq!(layout(0, 1080, max), None);
+            assert_eq!(layout(MAX_SIDE + 1, 10, max), None);
+            assert_eq!(layout(10, MAX_SIDE + 1, max), None);
+            assert_eq!(layout(u32::MAX, u32::MAX, max), None);
+        }
+        assert!(layout(4096, 4096, PREVIEW_BYTES).is_some());
+        assert_eq!(layout(4096, 4097, PREVIEW_BYTES), None, "over the byte cap");
+    }
+
+    /// A screenshot takes every screen the compositor captures: 6K, 8K and the largest, turned
+    /// or not, whose length still fits the `i32` of a pool.
+    #[test]
+    fn an_output_of_any_size_the_compositor_captures_fits() {
+        for (width, height) in [
+            (6016, 3384),
+            (7680, 4320),
+            (4320, 7680),
+            (MAX_SIDE, MAX_SIDE),
+        ] {
+            let len = width * 4 * height;
+            assert_eq!(
+                layout(width, height, OUTPUT_BYTES),
+                Some((width * 4, len)),
+                "{width} x {height}"
+            );
+            assert!(i32::try_from(len).is_ok());
+        }
     }
 }

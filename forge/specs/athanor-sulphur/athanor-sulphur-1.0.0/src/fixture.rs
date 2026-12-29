@@ -454,6 +454,9 @@ struct Client {
     entered_keys: Vec<u32>,
     /// The protocol id of the surface of each `wl_keyboard.enter`, in order.
     keyboard_entered: Vec<u32>,
+    /// The `wl_keyboard` enters and leaves and the `popup_done` events, in order, each with the
+    /// protocol id of its surface or its popup.
+    menu_log: Vec<(&'static str, u32)>,
     /// The keymaps the client was sent.
     keymaps: usize,
     /// The size of the last keymap the client was sent, which tells two keymaps apart.
@@ -704,7 +707,6 @@ delegate_noop!(Client: ignore wl_surface::WlSurface);
 delegate_noop!(Client: ignore wl_shm::WlShm);
 delegate_noop!(Client: ignore wl_buffer::WlBuffer);
 delegate_noop!(Client: xdg_positioner::XdgPositioner);
-delegate_noop!(Client: ignore xdg_popup::XdgPopup);
 delegate_noop!(Client: ignore wl_seat::WlSeat);
 delegate_noop!(Client: ignore wl_output::WlOutput);
 delegate_noop!(Client: zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1);
@@ -883,6 +885,21 @@ impl Dispatch<xdg_activation_token_v1::XdgActivationTokenV1, ()> for Client {
     }
 }
 
+impl Dispatch<xdg_popup::XdgPopup, ()> for Client {
+    fn event(
+        client: &mut Self,
+        popup: &xdg_popup::XdgPopup,
+        event: xdg_popup::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_popup::Event::PopupDone = event {
+            client.menu_log.push(("done", popup.id().protocol_id()));
+        }
+    }
+}
+
 impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
     fn event(
         client: &mut Self,
@@ -912,8 +929,12 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
             }
             wl_keyboard::Event::Enter { surface, keys, .. } => {
                 client.keyboard_entered.push(surface.id().protocol_id());
+                client.menu_log.push(("enter", surface.id().protocol_id()));
                 let (keys, _) = keys.as_chunks::<4>();
                 client.entered_keys = keys.iter().copied().map(u32::from_ne_bytes).collect();
+            }
+            wl_keyboard::Event::Leave { surface, .. } => {
+                client.menu_log.push(("leave", surface.id().protocol_id()));
             }
             wl_keyboard::Event::Keymap { size, .. } => {
                 client.keymaps += 1;
@@ -5230,6 +5251,7 @@ fn task5_bar_unit_and_executable_get_privileged_globals() {
 /// none of them, as its line is not one of the transient ones.
 #[test]
 fn task5_the_bar_s_line_waits_for_the_origin_check() {
+    use crate::origin::{start, Job, Refused, LIMITS};
     fn connect(run: &mut Running) -> Local {
         let (server_end, client_end) = UnixStream::pair().expect("socket pair");
         run.state.connect(server_end);
@@ -5238,18 +5260,62 @@ fn task5_the_bar_s_line_waits_for_the_origin_check() {
     let mut run = Running::start(None);
     assert!(!connect(&mut run).privileged(), "no origin check");
     let handle = run.event_loop.handle();
-    let refuse = |_: &crate::origin::Job| Err("refused".to_owned());
-    run.state.origin = Some(crate::origin::start(&handle, refuse, State::checked).expect("origin"));
+    let refuse = async |_: &Job| Err(Refused::Final("refused".to_owned()));
+    run.state.origin = Some(start(&handle, LIMITS, refuse, State::checked).expect("origin"));
     assert!(!connect(&mut run).privileged(), "refused");
-    let admit = |job: &crate::origin::Job| {
+    let admit = async |job: &Job| {
         assert_eq!(
             job.peer.identity.unit.as_deref(),
             Some("athanor-bar.service")
         );
         Ok(())
     };
-    run.state.origin = Some(crate::origin::start(&handle, admit, State::checked).expect("origin"));
+    run.state.origin = Some(start(&handle, LIMITS, admit, State::checked).expect("origin"));
     assert!(connect(&mut run).privileged(), "admitted");
+    run.stop();
+}
+
+/// A client whose check still has no answer at the limit is served, without the privileged
+/// globals (OS4): its connection is never closed, which would end the program.
+#[test]
+fn task5_a_check_without_an_answer_at_the_limit_grants_nothing() {
+    use crate::origin::{start, Job, Limits, Refused};
+    let mut run = Running::start(None);
+    let limits = Limits {
+        check: Duration::from_millis(50),
+        pause: Duration::from_millis(5),
+    };
+    let unanswered = async |_: &Job| Err(Refused::Unanswered("no answer".to_owned()));
+    let handle = run.event_loop.handle();
+    run.state.origin = Some(start(&handle, limits, unanswered, State::checked).expect("origin"));
+    let (server_end, client_end) = UnixStream::pair().expect("socket pair");
+    run.state.connect(server_end);
+    assert!(!Local::over(&mut run, client_end, None).privileged());
+    run.stop();
+}
+
+/// A client that finds no place for its check is served at once, without the privileged globals
+/// (OS4), while those before it still wait.
+#[test]
+fn task5_a_client_with_no_place_for_its_check_is_granted_nothing() {
+    use crate::origin::{start, Job, Limits};
+    let mut run = Running::start(None);
+    let limits = Limits {
+        check: Duration::from_secs(3600),
+        pause: Duration::from_millis(5),
+    };
+    let hang = async |_: &Job| std::future::pending().await;
+    let handle = run.event_loop.handle();
+    run.state.origin = Some(start(&handle, limits, hang, State::checked).expect("origin"));
+    // Twice the clients the check has places for.
+    let mut clients = Vec::new();
+    for _ in 0..64 {
+        let (server_end, client_end) = UnixStream::pair().expect("socket pair");
+        run.state.connect(server_end);
+        clients.push(client_end);
+    }
+    let last = clients.pop().expect("a client");
+    assert!(!Local::over(&mut run, last, None).privileged());
     run.stop();
 }
 
@@ -5285,8 +5351,7 @@ fn task5_another_file_at_the_bar_s_path_gets_standard_globals() {
 }
 
 /// Only a client that names an allow-listed executable and unit has its executable's file read:
-/// that read can block on the client's own file system, a stalled FUSE mount, and the
-/// compositor with it.
+/// that read reaches the client's own file system.
 #[test]
 fn task5_only_an_allow_listed_name_has_its_file_read() {
     let mut run = Running::start(None);
@@ -10364,6 +10429,52 @@ fn captured_output(
     contents(&file, usize::try_from(w * h * 4).expect("size"))
 }
 
+/// A capture goes where the client's buffer lies in its pool: rows farther apart than they are
+/// long, after an offset, hold the picture a buffer of nothing else holds, and every byte
+/// between them stays the client's.
+#[test]
+fn os9_a_capture_fills_only_its_rows() {
+    use ext_image_copy_capture_manager_v1::Options;
+    const OFFSET: i32 = 12;
+    const GAP: i32 = 20;
+    let mut run = Running::start(None);
+    let mut bar = Local::connect(&mut run, None);
+    let copy: ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1 = bar.bind(1);
+    let plain = captured_output(&mut bar, &mut run, &copy, 0, Options::empty());
+
+    let shm: wl_shm::WlShm = bar.bind(1);
+    let (_source, session) = output_session(&mut bar, &mut run, &copy, 0, Options::empty());
+    let qh = bar.queue.handle();
+    let (w, h) = (OUTPUTS[0].width, OUTPUTS[0].height);
+    let (stride, size) = (w * 4 + GAP, OFFSET + (w * 4 + GAP) * h);
+    let len = usize::try_from(size).expect("size");
+    let mut file = unlinked().expect("buffer file");
+    file.write_all(&vec![0x55; len]).expect("pixels");
+    let pool = shm.create_pool(file.as_fd(), size, &qh, ());
+    let format = wl_shm::Format::Argb8888;
+    let buffer = pool.create_buffer(OFFSET, w, h, stride, format, &qh, ());
+    bar.client.captured = None;
+    let frame = session.create_frame(&qh, ());
+    frame.attach_buffer(&buffer);
+    frame.damage_buffer(0, 0, w, h);
+    frame.capture();
+    bar.pump(&mut run, "the frame is captured", |client, _| {
+        client.captured.is_some()
+    });
+    assert_eq!(bar.client.captured, Some(Ok(())), "the frame is ready");
+
+    let mut expected = vec![0x55; usize::try_from(OFFSET).expect("offset")];
+    for row in plain.chunks_exact(usize::try_from(w * 4).expect("row")) {
+        expected.extend_from_slice(row);
+        expected.extend_from_slice(&[0x55; GAP as usize]);
+    }
+    assert!(
+        contents(&file, len) == expected,
+        "the rows and nothing between"
+    );
+    run.stop();
+}
+
 /// An output is captured with the pointer only when the session asks for cursors
 /// (`paint_cursors` of ext-image-copy-capture-v1, #744). With the pointer at 40,30 of output 0,
 /// a session with the option has the theme's fallback square there, 12 pixels a side at scale
@@ -14753,6 +14864,22 @@ mod null_arguments;
 #[cfg(test)]
 mod flood;
 
+// The limit on open files, the compositor's and its programs'.
+#[cfg(test)]
+mod open_files;
+
+// Files a client sends that no request takes (vendor/wayland-backend/PATCHES.md).
+#[cfg(test)]
+mod received_files;
+
+// Damage and regions past what the compositor can work with.
+#[cfg(test)]
+mod client_bounds;
+
+// Popups' positions and parents, and imported parents.
+#[cfg(test)]
+mod surface_links;
+
 // Decision 40: drag and drop between clients, and the drag icon.
 #[cfg(test)]
 mod dnd;
@@ -14777,6 +14904,8 @@ mod positions;
 // 2026-12-03).
 #[cfg(test)]
 mod active_output;
+#[cfg(test)]
+mod menu_after_grab;
 #[cfg(test)]
 mod popup_grab;
 

@@ -8,6 +8,7 @@ now", the submenu "More" with "About", and "Hidden", which is invisible. A secon
 /PassiveItem is Passive and registered by its path: the bar must not draw it. Both register
 with the watcher whenever it appears, so they survive athanor-shelld's restart. After that
 restart the active item refuses its first GetAll, as an application that is not ready yet.
+`SecondaryActivate <step> 0` gives the menu the words of WORDS[<step>] and says that it changed.
 
 Every call that acts is appended to /out/$RIG_TAG-tray.log: "Activate 0 0",
 "SecondaryActivate 0 0", "ContextMenu 0 0", "Scroll -120 vertical", "AboutToShow 0",
@@ -106,27 +107,38 @@ def node(id_, properties, children=()):
     return (id_, properties, [GLib.Variant("(ia{sv}av)", child) for child in children])
 
 
+# The entries, by their numbers, that say other words at each step.
+WORDS = [
+    {},
+    {1: "Delete all", 3: "Silence"},
+    {1: "Erase all", 3: "Quiet"},
+    {1: "Erase all", 3: "Hush", 10: "Reset"},
+]
+
+
 def layout():
     separator = {"type": s("separator")}
+    words = WORDS[state["step"]]
     return node(0, {"children-display": s("submenu")}, [
-        node(1, {"label": s("_Open window")}),
+        node(1, {"label": s(words.get(1, "_Open window"))}),
         node(2, separator),
-        node(3, {"label": s("Mute"), "toggle-type": s("checkmark"), "toggle-state": GLib.Variant("i", 1)}),
+        node(3, {"label": s(words.get(3, "Mute")), "toggle-type": s("checkmark"), "toggle-state": GLib.Variant("i", 1)}),
         node(4, separator),
         node(5, {"label": s("Low quality"), "toggle-type": s("radio"), "toggle-state": GLib.Variant("i", 0)}),
         node(6, {"label": s("High quality"), "toggle-type": s("radio"), "toggle-state": GLib.Variant("i", 1)}),
         node(7, separator),
         node(8, {"label": s("Sync now"), "enabled": GLib.Variant("b", False)}),
-        node(9, {"label": s("More"), "children-display": s("submenu")}, [node(10, {"label": s("About")})]),
+        node(9, {"label": s("More"), "children-display": s("submenu")}, [node(10, {"label": s(words.get(10, "About"))})]),
         node(11, {"label": s("Hidden"), "visible": GLib.Variant("b", False)}),
     ])
 
 
-# How many times the items registered, and whether the next GetAll of the active one is refused.
-state = {"registrations": 0, "refuse": False}
+# How many times the items registered, whether the next GetAll of the active one is refused, and
+# which of WORDS the menu says.
+state = {"registrations": 0, "refuse": False, "step": 0}
 
 
-def on_call(_connection, _sender, path, interface, method, parameters, invocation):
+def on_call(connection, _sender, path, interface, method, parameters, invocation):
     # With no get_property callback, GDBus hands the Properties calls to this function.
     if interface == PROPERTIES and method == "GetAll" and path == "/StatusNotifierItem" and state["refuse"]:
         state["refuse"] = False
@@ -144,6 +156,9 @@ def on_call(_connection, _sender, path, interface, method, parameters, invocatio
     elif interface == ITEM:
         log(" ".join([method] + [str(value) for value in parameters.unpack()]))
         invocation.return_value(None)
+        if method == "SecondaryActivate":
+            state["step"] = parameters.unpack()[0]
+            connection.emit_signal(None, "/MenuBar", MENU, "LayoutUpdated", GLib.Variant("(ui)", (1, 0)))
     elif method == "GetLayout":
         parent, depth, _ = parameters.unpack()
         log(f"GetLayout {parent} {depth}")

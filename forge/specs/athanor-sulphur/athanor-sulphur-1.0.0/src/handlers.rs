@@ -1,8 +1,10 @@
 //! Smithay's handler traits: what the compositor does when a client commits, maps a window,
 //! opens a popup, imports a dmabuf or asks for activation.
 
+use crate::background_effect::pieces_of;
 use crate::grabs::{kept_reachable, MoveGrab, ResizeGrab};
 use crate::layer::mapped;
+use crate::marks::FAR;
 use crate::state::{is_full_screen, unconfined, ClientState, State};
 use crate::workspace::WorkspaceId;
 use smithay::backend::allocator::dmabuf::Dmabuf;
@@ -12,26 +14,30 @@ use smithay::desktop::{
     PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window, WindowSurfaceType,
 };
 use smithay::input::dnd::GrabType;
-use smithay::input::keyboard::LedState;
+use smithay::input::keyboard::{KeyboardHandle, LedState};
 use smithay::input::pointer::{CursorImageStatus, Focus, GrabStartData, PointerHandle};
 use smithay::input::touch::{GrabStartData as TouchGrabStartData, TouchGrab, TouchHandle};
 use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::output::Output;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventSource, Interest, RegistrationToken};
-use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
+use smithay::reexports::wayland_protocols::xdg::shell::server::{
+    xdg_positioner, xdg_toplevel,
+    xdg_wm_base::{self, XdgWmBase},
+};
 use smithay::reexports::wayland_server::backend::protocol::ProtocolError;
 use smithay::reexports::wayland_server::backend::{ClientId, ObjectId};
 use smithay::reexports::wayland_server::protocol::{
-    wl_buffer, wl_output::WlOutput, wl_seat, wl_surface::WlSurface,
+    wl_buffer, wl_output::WlOutput, wl_region, wl_seat, wl_surface::WlSurface,
 };
 use smithay::reexports::wayland_server::{Client, DisplayHandle, Resource};
 use smithay::utils::{IsAlive, Logical, Point, Rectangle, Serial, Size, SERIAL_COUNTER};
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
-    add_blocker, add_destruction_hook, add_pre_commit_hook, get_parent, is_sync_subsurface,
-    with_states, Barrier, Blocker, BlockerState, BufferAssignment, CompositorClientState,
-    CompositorHandler, CompositorState, SurfaceAttributes,
+    add_blocker, add_destruction_hook, add_pre_commit_hook, get_parent, get_role,
+    is_sync_subsurface, with_states, Barrier, Blocker, BlockerState, BufferAssignment,
+    CompositorClientState, CompositorHandler, CompositorState, Damage, RectangleKind,
+    RegionAttributes, SurfaceAttributes,
 };
 use smithay::wayland::dmabuf::{
     get_dmabuf, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
@@ -49,15 +55,18 @@ use smithay::wayland::selection::data_device::{
 };
 use smithay::wayland::selection::primary_selection::set_primary_focus;
 use smithay::wayland::selection::SelectionHandler;
+use smithay::wayland::shell::wlr_layer::LAYER_SURFACE_ROLE;
 use smithay::wayland::shell::xdg::dialog::{ToplevelDialogHint, XdgDialogHandler};
 use smithay::wayland::shell::xdg::{
-    Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XdgShellHandler,
-    XdgShellState, XdgToplevelSurfaceData,
+    Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface,
+    XdgPopupSurfaceData, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData, XDG_POPUP_ROLE,
+    XDG_TOPLEVEL_ROLE,
 };
 use smithay::wayland::shm::{ShmHandler, ShmState};
 use smithay::wayland::xdg_activation::{
     XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
 };
+use std::any::Any;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -86,6 +95,12 @@ pub const MAX_HELD_COMMITS: usize = 64;
 /// `MAX_HELD_COMMITS` at once, or several hundred keep a frame or two each, while it holds the
 /// copies a flooding client makes to about a thousand, a few megabytes at most.
 pub const MAX_RETAINED_COMMITS: usize = 1024;
+
+/// How many rectangles one `wl_region` may be sent, added or subtracted, the empty ones aside:
+/// Smithay keeps them all, and copies them to each surface the region is set on. A shaped window
+/// has about one for each row of the screen, so this is several for each row of the tallest, at
+/// some 320 KB a region.
+pub const REGION_RECTS: usize = 16384;
 
 /// `wl_display.error.no_memory`, the reason recorded for a client closed for holding too many
 /// commits. wayland-server sends no `wl_display.error` on `Client::kill`, and `post_error` reads
@@ -245,6 +260,34 @@ fn limits_changed(window: &Window) -> bool {
     kept.0.replace(limits) != limits
 }
 
+/// Keeps what `surface` is about to commit within what Smithay works out without overflow, and
+/// in a time that does not grow with the square of its opaque region.
+fn bound_pending(surface: &WlSurface) {
+    with_states(surface, |states| {
+        let mut attributes = states.cached_state.get::<SurfaceAttributes>();
+        let pending = attributes.pending();
+        // Past any output; a buffer under 65536 pixels a side loses none of it to overflow.
+        let usual = Rectangle::from_size((32768, 32768).into());
+        for damage in &mut pending.damage {
+            if matches!(damage, Damage::Surface(rect) if !usual.contains_rect(*rect)) {
+                *damage = Damage::Buffer(Rectangle::from_size((i32::MAX, i32::MAX).into()));
+            }
+        }
+        // Only a hint, so none when in too many pieces; Smithay moves one that starts outside in.
+        pending.opaque_region = pending
+            .opaque_region
+            .take()
+            .and_then(|region| pieces_of(&region))
+            .map(|pieces| RegionAttributes {
+                rects: pieces
+                    .into_iter()
+                    .filter_map(|piece| piece.intersection(usual))
+                    .map(|piece| (RectangleKind::Add, piece))
+                    .collect(),
+            });
+    });
+}
+
 impl CompositorHandler for State {
     fn compositor_state(&mut self) -> &mut CompositorState {
         &mut self.compositor_state
@@ -263,6 +306,7 @@ impl CompositorHandler for State {
 
     fn new_surface(&mut self, surface: &WlSurface) {
         add_pre_commit_hook::<Self, _>(surface, |state, dh, surface| {
+            bound_pending(surface);
             if state.queue_commit(surface) {
                 state.wait_for_fence(dh, surface);
                 state.pace(surface);
@@ -964,7 +1008,11 @@ impl State {
         });
         let grabbed = match (pointer, touch) {
             (Some(pointer), _) => {
-                let start = pointer.grab_start_data()?;
+                let mut start = pointer.grab_start_data()?;
+                // A menu's grab does not hold where its press was: Smithay starts it at (0, 0).
+                if pointer.with_grab(|_, grab| grab.is::<PopupPointerGrab<Self>>()) == Some(true) {
+                    start.location = pointer.current_location();
+                }
                 Grabbed::Pointer(pointer, start)
             }
             (None, Some(touch)) => {
@@ -1153,6 +1201,31 @@ impl State {
         }
     }
 
+    /// Closes the popups of the last popup grab and forgets them, whatever their client does.
+    /// `unset_grab` and `set_grab` do neither: a popup left open would stay the seat's topmost
+    /// one, and Smithay ends with a protocol error the client whose popup then asks for a grab.
+    /// The focus is the caller's to move.
+    pub(crate) fn close_grabbed_popups(&mut self) {
+        if let Some(grab) = self.popup_grab.as_mut() {
+            grab.ungrab(PopupUngrabStrategy::All);
+        }
+    }
+
+    /// Ends the keyboard's grab, closing the popups it is of. Popups that hold the pointer alone
+    /// stay open. The keyboard leaves a popup before it closes: a client told of the close first
+    /// takes the keyboard to be back at the popup's parent, and shows the focus there.
+    pub(crate) fn end_keyboard_grab(&mut self, keyboard: &KeyboardHandle<Self>) {
+        let popups =
+            keyboard.with_grab(|_, grab| grab.is::<PopupKeyboardGrab<State>>()) == Some(true);
+        if keyboard.is_grabbed() {
+            keyboard.unset_grab(self);
+        }
+        if popups {
+            self.set_keyboard_focus(None);
+            self.close_grabbed_popups();
+        }
+    }
+
     /// Keeps a popup inside the output its root, a window or a layer surface, is shown on.
     pub fn unconstrain_popup(&self, popup: &PopupSurface) {
         let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(popup.clone())) else {
@@ -1165,6 +1238,8 @@ impl State {
         let mut target = output;
         target.loc -= get_popup_toplevel_coords(&PopupKind::Xdg(popup.clone()));
         target.loc -= origin;
+        // A layer surface's margins and the popups in between reach as far as an `i32` does.
+        target.loc = Point::from((target.loc.x.clamp(-FAR, FAR), target.loc.y.clamp(-FAR, FAR)));
         popup.with_pending_state(|state| {
             state.geometry = state.positioner.get_unconstrained_geometry(target);
         });
@@ -1279,6 +1354,7 @@ impl XdgShellHandler for State {
         match grabbed {
             Grabbed::Pointer(pointer, start) => {
                 let grab = MoveGrab::new(start, at, window, from);
+                self.close_grabbed_popups();
                 pointer.set_grab(self, grab, serial, Focus::Clear);
             }
             Grabbed::Touch(touch, start) => {
@@ -1312,6 +1388,7 @@ impl XdgShellHandler for State {
         match grabbed {
             Grabbed::Pointer(pointer, start) => {
                 let grab = ResizeGrab::new(start, at, window, edges, from);
+                self.close_grabbed_popups();
                 pointer.set_grab(self, grab, serial, Focus::Clear);
             }
             Grabbed::Touch(touch, start) => {
@@ -1389,6 +1466,10 @@ impl XdgShellHandler for State {
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
+        if !has_a_popup_parent(&surface) {
+            self.refuse_popup_parent(&surface);
+            return;
+        }
         self.unconstrain_popup(&surface);
         if let Err(error) = self.popups.track_popup(PopupKind::Xdg(surface)) {
             tracing::warn!(%error, "a popup could not be tracked");
@@ -1544,8 +1625,8 @@ impl XdgShellHandler for State {
             self.eis_focusing(grab.current_grab().as_ref());
             keyboard.set_focus(self, grab.current_grab(), serial);
             keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
-            self.popup_grab = Some(grab.clone());
         }
+        self.popup_grab = Some(grab.clone());
         if let Some(pointer) = pointer {
             let previous = grab.previous_serial().unwrap_or_else(|| grab.serial());
             if pointer.is_grabbed() && !(pointer.has_grab(serial) || pointer.has_grab(previous)) {
@@ -1649,7 +1730,7 @@ enum Grabbed {
 }
 
 impl Grabbed {
-    /// Where the press or the touch was.
+    /// Where the press or the touch was, or the pointer at the request, for a menu's press.
     fn location(&self) -> Point<f64, Logical> {
         match self {
             Self::Pointer(_, start) => start.location,
@@ -1866,7 +1947,66 @@ fn names(toplevel: &ToplevelSurface) -> (String, String) {
     })
 }
 
+/// The parent a popup's surface has in its role's data, or `None` for any other surface.
+fn popup_parent(surface: &WlSurface) -> Option<WlSurface> {
+    with_states(surface, |states| {
+        let data = states.data_map.get::<XdgPopupSurfaceData>()?;
+        let role = data.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        role.parent.clone()
+    })
+}
+
+/// Whether the parent of `popup`, if it has one yet (a layer surface takes a popup after it is
+/// made), is a window, a layer surface or another popup, and not one opened on `popup` itself, at
+/// any depth: the surface of a popup that closed can be made a popup again while its own popups
+/// remain. Smithay follows the parents up to a surface that is no popup, so they never make a loop.
+fn has_a_popup_parent(popup: &PopupSurface) -> bool {
+    let mut parent = popup_parent(popup.wl_surface());
+    while let Some(surface) = parent {
+        match get_role(&surface) {
+            Some(XDG_POPUP_ROLE) if surface != *popup.wl_surface() => {
+                parent = popup_parent(&surface);
+            }
+            role => return matches!(role, Some(XDG_TOPLEVEL_ROLE | LAYER_SURFACE_ROLE)),
+        }
+    }
+    true
+}
+
 impl State {
+    /// Ends the client of `popup`, made with a parent it cannot have, with xdg-shell's error for
+    /// it, and leaves the popup without a parent.
+    fn refuse_popup_parent(&self, popup: &PopupSurface) {
+        with_states(popup.wl_surface(), |states| {
+            if let Some(data) = states.data_map.get::<XdgPopupSurfaceData>() {
+                let mut role = data.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                role.parent = None;
+            }
+        });
+        // The error is the shell's, which Smithay does not give here. A client that destroys its
+        // shell before its popups is already ended.
+        let mut shell = None;
+        if let Some(client) = popup.wl_surface().client() {
+            let objects = self.display_handle.backend_handle();
+            let found = objects.with_all_objects_for(client.id(), |id| {
+                if id.interface().name == XdgWmBase::interface().name {
+                    shell = Some(id);
+                }
+            });
+            if let Err(error) = found {
+                tracing::debug!(%error, "the client of a refused popup is gone");
+            }
+        }
+        let shell = shell.and_then(|id| XdgWmBase::from_id(&self.display_handle, id).ok());
+        match shell {
+            Some(shell) => shell.post_error(
+                xdg_wm_base::Error::InvalidPopupParent,
+                "a popup's parent is a window, a layer surface or a popup, and not one opened on it",
+            ),
+            None => tracing::warn!("a popup's parent is refused, and its client has no shell"),
+        }
+    }
+
     /// Sends the foreign toplevel list `toplevel`'s new title and app id.
     fn rename(&mut self, toplevel: &ToplevelSurface) {
         let Some(window) = self.window_or_minimised(toplevel.wl_surface()) else {
@@ -1896,9 +2036,78 @@ fn serial_since_focus(serial: Serial, enter: Serial, last_input: Option<Serial>)
 /// need this handler.
 impl smithay::wayland::xdg_toplevel_icon::XdgToplevelIconHandler for State {}
 
+/// Whether `request` takes `region` past `REGION_RECTS`: it is ignored, so the region stays as it
+/// was at the bound, and its window may take or miss clicks in the wrong places. The client is
+/// not closed for it: every X11 program is on the one connection of xwayland-satellite.
+fn region_refused<I: Resource>(state: &mut State, region: &I, request: &dyn Any) -> bool {
+    use wl_region::Request::{Add, Subtract};
+    let Some(Add { width, height, .. } | Subtract { width, height, .. }) = request.downcast_ref()
+    else {
+        return false;
+    };
+    // Smithay keeps no empty one.
+    if *width <= 0 || *height <= 0 {
+        return false;
+    }
+    let sent = state.region_rects.entry(region.id()).or_default();
+    if *sent < REGION_RECTS {
+        *sent = sent.saturating_add(1);
+        return false;
+    }
+    // One past the bound is a region already said to be there.
+    if *sent == REGION_RECTS {
+        *sent = sent.saturating_add(1);
+        tracing::warn!(
+            region = ?region.id(),
+            "a region has too many rectangles: the rest are ignored"
+        );
+    }
+    true
+}
+
+/// Keeps the numbers of a popup's positioner within `FAR`, which Smithay places the popup with, in
+/// plain `i32` sums. The anchor point is then within 2 `FAR`, the popup's corners within 5, and the
+/// distances to an output's edges, whose place `unconstrain_popup` bounds too, and the sums made
+/// with them within 16: 2^28. A number is bounded, not refused: ignoring the request would place
+/// the popup with the numbers before it, or with none, and closing the client would close every X11
+/// program, all on the one connection of xwayland-satellite. A size below the least stays below it,
+/// for Smithay to refuse.
+fn bound_positioner(request: &mut dyn Any) {
+    use xdg_positioner::Request::{SetAnchorRect, SetOffset, SetParentSize, SetSize};
+    let bound = |numbers: [&mut i32; 2]| {
+        for number in numbers {
+            *number = (*number).clamp(-FAR, FAR);
+        }
+    };
+    match request.downcast_mut() {
+        Some(
+            SetSize {
+                width: a,
+                height: b,
+            }
+            | SetOffset { x: a, y: b }
+            | SetParentSize {
+                parent_width: a,
+                parent_height: b,
+            },
+        ) => bound([a, b]),
+        Some(SetAnchorRect {
+            x,
+            y,
+            width,
+            height,
+        }) => {
+            bound([x, y]);
+            bound([width, height]);
+        }
+        _ => {}
+    }
+}
+
 /// What `smithay::delegate_dispatch2!(State)` writes, with one step before Smithay's handler: a
 /// request `crate::layer::refused` or `crate::toplevel_drag::refused_selection` refuses ends its
-/// client and never reaches that handler.
+/// client and never reaches that handler, and neither does one `region_refused` ignores; a
+/// positioner's reaches it as `bound_positioner` leaves it.
 impl<I, U> smithay::reexports::wayland_server::Dispatch<I, U> for State
 where
     I: Resource,
@@ -1909,20 +2118,23 @@ where
         state: &mut Self,
         client: &Client,
         resource: &I,
-        request: I::Request,
+        mut request: I::Request,
         data: &U,
         dhandle: &DisplayHandle,
         data_init: &mut smithay::reexports::wayland_server::DataInit<'_, Self>,
     ) {
         if crate::layer::refused(resource, &request)
             || crate::toplevel_drag::refused_selection(state, &request)
+            || region_refused(state, resource, &request)
         {
             return;
         }
+        bound_positioner(&mut request);
         data.request(state, client, resource, request, dhandle, data_init);
     }
 
     fn destroyed(state: &mut Self, client: ClientId, resource: &I, data: &U) {
+        state.region_rects.remove(&resource.id());
         data.destroyed(state, client, resource);
     }
 }

@@ -6,7 +6,7 @@ use super::*;
 
 /// The lines logged at debug and above on the test's thread while the guard lives, which the
 /// compositor shares with it.
-fn debug_capture(log: &Errors) -> tracing::subscriber::DefaultGuard {
+pub(super) fn debug_capture(log: &Errors) -> tracing::subscriber::DefaultGuard {
     let writer = log.clone();
     tracing::subscriber::set_default(
         tracing_subscriber::fmt()

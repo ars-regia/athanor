@@ -577,7 +577,7 @@ pub fn start(
         state.session_calls = crate::session_calls::start(state.lock_epoch.clone());
     }
     if plan.contains(&crate::Part::KeyboardMonitor) {
-        state.keyboard_monitor.events = crate::keyboard_monitor::start(&event_loop.handle());
+        crate::keyboard_monitor::start(&event_loop.handle());
     }
     if plan.contains(&crate::Part::Eis) {
         crate::eis::start(&event_loop.handle());
@@ -671,20 +671,23 @@ impl Drm {
         Ok(())
     }
 
-    /// Draws what a capture source names off screen and reads it back (`capture::read_back`).
-    pub fn read_back(
+    /// Draws what a capture source names off screen and gives `take` its pixels
+    /// (`capture::read_back`).
+    pub fn read_back<O>(
         &mut self,
         what: &Target,
         space: &smithay::desktop::Space<Window>,
         marks: &Marks,
         pointer: Option<Pointer<'_>>,
-    ) -> Result<Vec<u8>, Error> {
-        crate::capture::read_back::<_, GlesTexture>(
+        take: impl FnOnce(&[u8]) -> Result<O, Error>,
+    ) -> Result<O, Error> {
+        crate::capture::read_back::<_, GlesTexture, _>(
             gles(&mut self.gpus, &self.render_node)?,
             what,
             space,
             marks,
             pointer,
+            take,
         )
     }
 }

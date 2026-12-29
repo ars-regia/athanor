@@ -4,9 +4,11 @@
 //! `popover.athanor-bar-popover`), which the GTK bar read.
 
 use athanor_layout::preset::Preset;
-use athanor_sal::{Rgba, TextStyle, Theme, Ui, WidgetId};
+use athanor_sal::{ControlNames, Rgba, TextStyle, Theme, Ui, WidgetId};
 use athanor_style::appearance::Appearance;
 use athanor_style::sal;
+
+use athanor_bar::i18n::tr;
 
 /// The bar's buttons, as `button.bar-button`: at least 32 px square, 8 px of padding across,
 /// rounded by 8 px, 2 px apart in a group.
@@ -107,6 +109,20 @@ pub fn look(appearance: &Appearance, preset: Preset) -> Look {
 pub fn popover(name: &str, theme: Theme, rtl: bool, top: bool) -> (Ui, WidgetId) {
     let arrow = theme.island_arrow;
     let mut ui = Ui::new(name, theme, rtl);
+    // Sal reads these names to a screen reader; its own are in English.
+    ui.set_control_names(ControlNames {
+        minimize: tr("Minimize"),
+        minimize_description: tr("Minimize the window"),
+        close: tr("Close"),
+        close_description: tr("Close the window"),
+        cut: tr("Cut"),
+        copy: tr("Copy"),
+        paste: tr("Paste"),
+        delete: tr("Delete"),
+        select_all: tr("Select All"),
+    });
+    // The popover drawn again is the same view: the focus stays where it was.
+    ui.set_key(Ui::ROOT, name);
     let margin = if top {
         [arrow, 0.0, 0.0, 0.0]
     } else {
@@ -185,6 +201,49 @@ mod tests {
                 athanor_sal::Kind::Island { vertical: true, margin: m, .. } if m == margin
             ));
         }
+    }
+
+    /// The names a screen reader reads of Sal's own controls are in the bar's Italian catalogue.
+    #[test]
+    fn the_names_of_sals_controls_are_translated() {
+        let catalog = include_str!("../../po/it.po");
+        for name in [
+            "Minimize",
+            "Minimize the window",
+            "Close",
+            "Close the window",
+            "Cut",
+            "Copy",
+            "Paste",
+            "Delete",
+            "Select All",
+        ] {
+            let entry = format!("msgid \"{name}\"\nmsgstr \"");
+            let after = catalog.split(&entry).nth(1);
+            let italian = after.and_then(|rest| rest.split('"').next());
+            assert!(
+                italian.is_some_and(|italian| !italian.is_empty() && italian != name),
+                "{name}"
+            );
+        }
+    }
+
+    /// A popover opened again keeps the focus: the shell takes it for the same view by the
+    /// root's key, and `Ui::carry` passes nothing unless the new one has it.
+    #[test]
+    fn a_popover_drawn_again_is_the_same_view() {
+        let build = || {
+            let theme = look(&Appearance::default(), Preset::Bar).popover;
+            let (mut ui, frame) = popover("Bluetooth", theme, false, true);
+            let button = ui.add(frame, athanor_sal::Kind::Button("Connect".into()));
+            (ui, button)
+        };
+        let (mut before, old) = build();
+        before.set_key(Ui::ROOT, "Bluetooth");
+        before.set_focus(Some(old));
+        let (mut after, new) = build();
+        after.carry(&before);
+        assert_eq!(after.focus(), Some(new));
     }
 
     #[test]

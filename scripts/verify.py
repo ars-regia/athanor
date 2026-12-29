@@ -5533,6 +5533,12 @@ def check_decisions():
 # names a unit that does not meet the rule and why; an entry that no longer matches a failing
 # unit fails the check, so the list cannot outlive its reasons.
 SERVICE_EXEMPT = {}
+# Units that restrict their socket families and run 32-bit code of others, so they cannot take
+# SystemCallArchitectures=native, each with its reason; an entry that no longer matches fails.
+SERVICE_FOREIGN_CALLS = {
+    "forge/specs/athanor-nix-support/SOURCES/usr/lib/systemd/system/nix-daemon.service.d":
+        "its builders inherit the filter, and i686 builds run 32-bit code",
+}
 
 TRUE_VALUES = {"1", "yes", "true", "on"}
 # Settings that make a drop-in run a command of ours in the unit it extends.
@@ -5646,6 +5652,20 @@ def is_hardened(directives):
     return no_new_privileges or (allow is True and not caps & ROOT_CAPS)
 
 
+def leaves_foreign_sockets(directives):
+    """True if the merged directives restrict the socket families and not the calls to the native
+    architecture alone: a 32-bit socketcall then opens a socket of any family, measured in #1558
+    (SEPARATED_FILTER). Both are lists that an empty assignment resets (systemd.exec(5))."""
+    restricted, architectures = False, set()
+    for key, value in directives:
+        if key == "RestrictAddressFamilies":
+            # `~` alone takes nothing away, and leaves an earlier list as it is.
+            restricted = bool(value) and (restricted or value != "~")
+        elif key == "SystemCallArchitectures":
+            architectures = architectures | set(unit_words(value)) if value else set()
+    return restricted and architectures != {"native"}
+
+
 def dropin_dirs(unit):
     """The drop-in directories that apply to a service, least specific first (systemd.unit(5)):
     `service.d`, each dash prefix (`foo-.service.d` for `foo-bar.service`), the template's
@@ -5704,6 +5724,10 @@ def service_problems(files):
     ours. The upstream unit's own settings are not visible, so the drop-in alone must meet the
     rule.
 
+    One that restricts its socket families and not its calls to the native architecture fails
+    too, unless SERVICE_FOREIGN_CALLS names it (leaves_foreign_sockets); a drop-in directory of
+    an upstream unit counts here when it sets RestrictAddressFamilies=.
+
     A `ConfigurationDirectory=` that names `athanor` itself fails too, in a unit or a drop-in: it
     makes every store beneath it writable, the notification rules among them (TM3, #2081). The
     Landlock half is Rust, which the confined test of athanor-settings covers."""
@@ -5724,22 +5748,26 @@ def service_problems(files):
 
     units = service_units(files)
     own = {f"{unit}.d" for unit, _ in units.values()}
+    sockets_only = set()
     for d, paths in dropins.items():
-        if d not in own and any(
-            key in EXEC_KEYS | PRIVILEGE_KEYS
-            for p in paths
-            for key, _ in unit_directives(files[p])
-        ):
+        keys = {key for p in paths for key, _ in unit_directives(files[p])}
+        ours = keys & (EXEC_KEYS | PRIVILEGE_KEYS)
+        if d not in own and (ours or "RestrictAddressFamilies" in keys):
             unit = d[:-2] if d != "service.d" else ".service"
-            units[str(Path(sorted(paths)[0]).parent)] = (unit, "")
+            ident = str(Path(sorted(paths)[0]).parent)
+            units[ident] = (unit, "")
+            if not ours:
+                sockets_only.add(ident)
 
-    failing = set()
+    failing, foreign = set(), set()
     for ident, (unit, text) in units.items():
         directives = unit_directives(text)
         for p in merged(unit):
             directives += unit_directives(files[p])
-        if not is_hardened(directives):
+        if ident not in sockets_only and not is_hardened(directives):
             failing.add(ident)
+        if leaves_foreign_sockets(directives):
+            foreign.add(ident)
 
     problems = [
         f"{ident}: sets neither NoNewPrivileges=yes nor an allow-list "
@@ -5750,6 +5778,16 @@ def service_problems(files):
         f"{ident}: exempt in SERVICE_EXEMPT but meets the rule or no longer exists; "
         f"remove the entry"
         for ident in sorted(SERVICE_EXEMPT.keys() - failing)
+    ]
+    problems += [
+        f"{ident}: sets RestrictAddressFamilies= without SystemCallArchitectures=native alone, so "
+        f"a 32-bit socketcall opens a socket of any family (doc_threat_model.md, TM8)"
+        for ident in sorted(foreign - SERVICE_FOREIGN_CALLS.keys())
+    ]
+    problems += [
+        f"{ident}: named in SERVICE_FOREIGN_CALLS but meets the rule or no longer exists; "
+        f"remove the entry"
+        for ident in sorted(SERVICE_FOREIGN_CALLS.keys() - foreign)
     ]
     texts = {ident: text for ident, (_, text) in units.items()}
     texts |= {p: files[p] for paths in dropins.values() for p in paths}
@@ -5769,7 +5807,7 @@ def service_problems(files):
     return problems
 
 
-@check("services", "Every shipped service sets NoNewPrivileges or a capability allow-list")
+@check("services", "Every shipped service sets NoNewPrivileges or a capability allow-list, and restricts socket families for the native architecture alone")
 def check_services():
     r = Result()
     listed = subprocess.run(
@@ -5790,6 +5828,8 @@ def check_services():
         r.fail(problem)
     for ident, why in SERVICE_EXEMPT.items():
         r.note(f"exempt: {ident}: {why}")
+    for ident, why in SERVICE_FOREIGN_CALLS.items():
+        r.note(f"runs 32-bit code: {ident}: {why}")
     return r
 
 
