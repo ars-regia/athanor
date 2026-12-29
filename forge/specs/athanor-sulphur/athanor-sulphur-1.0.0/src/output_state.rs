@@ -13,8 +13,9 @@
 //! when it names a mode a monitor does not list (a custom mode of refresh 0 at the size of the
 //! current mode aside, as OS14 takes it), a position beyond 2^24 pixels of the origin, or no
 //! enabled head; the whole file is when it is larger than 64 KiB or does not parse. The next
-//! configuration stored sets a refused file aside, as `outputs.refused`; one of a newer version,
-//! or one that cannot be read now, is never written over.
+//! configuration stored sets a refused file aside, as `outputs.refused`, or with a number after it
+//! when there is one already; one of a newer version, or one that cannot be read now, is never
+//! written over.
 //!
 //! When no plugged-in output is left shown, the one shown unplugged and the others turned off,
 //! the first that takes it is shown, and nothing of that is written: the record of the set that
@@ -517,7 +518,13 @@ fn records_to_keep(path: &Path) -> Result<Vec<Record>, Refusal> {
         }
         Err(Refusal::Version(version)) => Err(Refusal::Version(version)),
         Err(reason) => {
-            let aside = path.with_extension("refused");
+            // The first name free: a file set aside earlier is kept too.
+            let numbered = (2..).map(|number: u64| format!("refused-{number}"));
+            let aside = std::iter::once("refused".to_owned())
+                .chain(numbered)
+                .map(|extension| path.with_extension(extension))
+                .find(|aside| !aside.exists())
+                .unwrap_or_else(|| path.with_extension("refused"));
             std::fs::rename(path, &aside).map_err(|error| Refusal::Read(Refused::Read(error)))?;
             tracing::warn!(?path, %reason, ?aside, "the refused output records are set aside");
             Ok(Vec::new())
@@ -558,13 +565,26 @@ impl State {
     }
 
     /// Shows the first plugged-in output that takes it, in a record's order, with the mode, scale
-    /// and turn it has; the file keeps what it says of the set.
+    /// and turn it has, or else its preferred mode; the file keeps what it says of the set.
     fn show_an_output(&mut self) {
         let outputs = heads_of(&self.heads());
-        for (index, (output, ..)) in outputs.iter().enumerate() {
+        let tries = outputs
+            .iter()
+            .enumerate()
+            .flat_map(|(index, (output, now, _))| {
+                let preferred = output
+                    .preferred_mode()
+                    .filter(|mode| now.mode != Some(*mode));
+                [now.mode, preferred]
+                    .into_iter()
+                    .flatten()
+                    .map(move |mode| (index, output, mode))
+            });
+        for (index, output, mode) in tries {
             let mut record = record_of(&self.heads());
             if let Some(head) = record.heads.get_mut(index) {
                 head.enabled = true;
+                head.mode = mode;
             }
             let applied = plans(&record, &outputs)
                 .and_then(|plans| self.apply_recorded(&plans).map_err(Refusal::Refused));
@@ -575,7 +595,9 @@ impl State {
                     return;
                 }
                 Err(reason) => {
-                    tracing::warn!(%output, %reason, "no output is shown, and this one stays off")
+                    tracing::warn!(
+                        %output, ?mode, %reason, "no output is shown, and this one stays off"
+                    )
                 }
             }
         }
@@ -601,8 +623,8 @@ impl State {
         let records = match load(&path) {
             Ok(records) => records,
             Err(reason) => {
-                tracing::warn!(?path, %reason, "the output records are refused: nothing changes");
-                return;
+                tracing::warn!(?path, %reason, "the output records are refused");
+                Vec::new()
             }
         };
         let of_set = |record: &&Record| record.key().into_iter().eq(key.iter());

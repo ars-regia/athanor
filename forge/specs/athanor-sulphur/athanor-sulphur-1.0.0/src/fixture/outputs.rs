@@ -96,8 +96,23 @@ fn a_corrupt_file_changes_nothing() {
     assert_eq!(scaled, "succeeded");
     let text = std::fs::read_to_string(&file).expect("written");
     assert_eq!(parse(&text).expect("written anew").len(), 1);
-    let aside = std::fs::read_to_string(file.with_extension("refused"));
-    assert_eq!(aside.expect("the refused file is kept"), CORRUPT);
+    let aside = |name: &str| {
+        std::fs::read_to_string(file.with_extension(name)).expect("the refused file is kept")
+    };
+    assert_eq!(aside("refused"), CORRUPT);
+
+    // Another file refused later leaves the first where it is.
+    let another = format!("{CORRUPT}# another\n");
+    std::fs::write(&file, &another).expect("seed");
+    control_center.pump(&mut run, "a new serial", |client, _| {
+        client.output_serial != Some(serial)
+    });
+    let serial = control_center.client.output_serial.expect("a serial");
+    let scaled = control_center.configure(&mut run, &manager, serial, "headless-1", |head| {
+        head.set_scale(2.0)
+    });
+    assert_eq!(scaled, "succeeded");
+    assert_eq!([aside("refused"), aside("refused-2")], [CORRUPT, &another]);
     run.stop();
 }
 
@@ -258,6 +273,26 @@ fn the_last_output_shown_unplugged_shows_one_turned_off() {
     run.state.map_output(&output);
     run.state.restore_outputs();
     assert_eq!(shown(&run), ["headless-1"], "the person's choice is back");
+    run.stop();
+}
+
+/// A monitor that no longer offers the mode it had is shown in the one it prefers.
+#[test]
+fn an_output_turned_off_whose_mode_is_gone_is_shown_in_its_preferred_mode() {
+    let mut run = Running::start(None);
+    let mut control_center = Local::control_center(&mut run);
+    turn_off(&mut run, &mut control_center, "headless-0");
+    let off = run.state.output_management.disabled[0].clone();
+    let had = off.current_mode().expect("a mode");
+    let offered = smithay::output::Mode {
+        size: (800, 600).into(),
+        refresh: had.refresh,
+    };
+    off.delete_mode(had);
+    off.set_preferred(offered);
+    unplug(&mut run, "headless-1");
+    assert_eq!(shown(&run), ["headless-0"]);
+    assert_eq!(off.current_mode(), Some(offered));
     run.stop();
 }
 

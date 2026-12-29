@@ -15,12 +15,14 @@
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
+use std::time::{Duration, Instant};
 
 use athanor_bus_api::osd1;
 use athanor_controls::sal::Turn;
 use athanor_sal::{ArrangementText, Event, Kind, OutputRect, Ui, WidgetId};
 use athanor_settings_core::revert::{Answer, Decision, Pending, FILE};
 use athanor_sulphur_client::outputs::{Configuration, Head, Outcome, Outputs, Transform};
+use athanor_sulphur_client::Error;
 
 use super::{Ctx, Page};
 use crate::i18n::tr;
@@ -42,6 +44,9 @@ const ROTATIONS: [Transform; 4] = [
 // shortcut: a fixed viewport, until Settings' window takes its height from the compositor
 // (SL3); a taller window still scrolls the page in 440 px.
 const VIEW_HEIGHT: f32 = 440.0;
+/// How long after a connection that failed the next is tried: each can hold the page for the two
+/// seconds a silent compositor is given.
+const AGAIN: Duration = Duration::from_secs(5);
 
 /// What the page needs of the compositor: the heads, a configuration's apply, and the events.
 pub trait Link {
@@ -68,30 +73,66 @@ impl Link for Outputs {
     }
 }
 
+/// Connects a [`Model`] to the compositor, and has its events read from then on.
+type Open = Box<dyn Fn(&Rc<Model>) -> Result<Box<dyn Link>, Error>>;
+
 /// The outputs as Settings holds them, shared by the Displays and Wallpaper pages (D4).
 pub struct Model {
     link: RefCell<Option<Box<dyn Link>>>,
+    open: Open,
     /// Bumped at each change of the heads, so a page knows to draw again.
     generation: Cell<u64>,
-    /// No connection was tried yet: the first reader makes it.
+    /// There is no connection: the next reader makes it, once `again` has passed.
     lazy: Cell<bool>,
+    /// When the next connection may be tried, after one that failed.
+    again: Cell<Option<Instant>>,
+    /// The timer that reads the events runs.
+    followed: Cell<bool>,
 }
 
 thread_local! {
-    static SHARED: Rc<Model> = Rc::new(Model {
-        link: RefCell::new(None),
-        generation: Cell::new(0),
-        lazy: Cell::new(true),
-    });
+    static SHARED: Rc<Model> = Model::on(None, true, Box::new(connect));
+}
+
+/// The connection to the compositor `WAYLAND_DISPLAY` names, read from GLib's main context.
+fn connect(model: &Rc<Model>) -> Result<Box<dyn Link>, Error> {
+    let outputs = Outputs::connect()?;
+    if !model.followed.replace(true) {
+        let model: Weak<Model> = Rc::downgrade(model);
+        // shortcut: glib 0.22 has no unix fd source without the glib-unix crate, so the events
+        // are read twice a second; watch `Outputs::fd` once a page needs them sooner.
+        glib::timeout_add_local(Duration::from_millis(500), move || {
+            let Some(model) = model.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if model.poll() {
+                return glib::ControlFlow::Continue;
+            }
+            model.followed.set(false);
+            glib::ControlFlow::Break
+        });
+    }
+    Ok(Box::new(outputs))
 }
 
 impl Model {
-    /// A model on `link`, or with no outputs.
+    /// A model on `link`, or with no outputs; it never connects by itself.
     pub fn new(link: Option<Box<dyn Link>>) -> Rc<Self> {
+        Self::on(
+            link,
+            false,
+            Box::new(|_| Err(Error::Unavailable("outputs"))),
+        )
+    }
+
+    fn on(link: Option<Box<dyn Link>>, lazy: bool, open: Open) -> Rc<Self> {
         Rc::new(Self {
             link: RefCell::new(link),
+            open,
             generation: Cell::new(0),
-            lazy: Cell::new(false),
+            lazy: Cell::new(lazy),
+            again: Cell::new(None),
+            followed: Cell::new(false),
         })
     }
 
@@ -101,28 +142,40 @@ impl Model {
         SHARED.with(Rc::clone)
     }
 
+    /// Connects when there is no connection, [`AGAIN`] after one that failed at the soonest.
     fn connect(self: &Rc<Self>) {
-        if !self.lazy.replace(false) {
+        if !self.lazy.get() || self.again.get().is_some_and(|again| Instant::now() < again) {
             return;
         }
-        let outputs = match Outputs::connect() {
-            Ok(outputs) => outputs,
+        match (self.open)(self) {
+            Ok(link) => {
+                *self.link.borrow_mut() = Some(link);
+                self.lazy.set(false);
+                self.again.set(None);
+                self.changed();
+            }
             Err(error) => {
-                tracing::warn!(%error, "no outputs: the Displays page lists none");
-                self.lazy.set(true);
-                return;
+                // Said once for each connection missed, not at each attempt.
+                if self
+                    .again
+                    .replace(Instant::now().checked_add(AGAIN))
+                    .is_none()
+                {
+                    tracing::warn!(%error, "no outputs: the Displays page lists none");
+                }
             }
-        };
-        let model: Weak<Self> = Rc::downgrade(self);
-        // shortcut: glib 0.22 has no unix fd source without the glib-unix crate, so the events
-        // are read twice a second; watch `Outputs::fd` once a page needs them sooner.
-        glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
-            match model.upgrade() {
-                Some(model) if model.poll() => glib::ControlFlow::Continue,
-                _ => glib::ControlFlow::Break,
-            }
-        });
-        *self.link.borrow_mut() = Some(Box::new(outputs));
+        }
+    }
+
+    /// Ends the connection: the next reader makes another.
+    fn disconnect(&self) {
+        *self.link.borrow_mut() = None;
+        self.lazy.set(true);
+        self.changed();
+    }
+
+    fn changed(&self) {
+        self.generation.set(self.generation.get().wrapping_add(1));
     }
 
     /// Reads the compositor's events; whether they can still be read. A connection that fails
@@ -132,14 +185,12 @@ impl Model {
         match read {
             Some(Ok(false)) => true,
             Some(Ok(true)) => {
-                self.generation.set(self.generation.get().wrapping_add(1));
+                self.changed();
                 true
             }
             Some(Err(error)) => {
                 tracing::warn!(%error, "the outputs are no longer followed: connecting again");
-                *self.link.borrow_mut() = None;
-                self.lazy.set(true);
-                self.generation.set(self.generation.get().wrapping_add(1));
+                self.disconnect();
                 false
             }
             None => false,
@@ -156,19 +207,26 @@ impl Model {
             .unwrap_or_default()
     }
 
-    /// A count that changes whenever the heads do.
-    pub fn generation(&self) -> u64 {
+    /// A count that changes whenever the heads do, connecting first as [`Model::heads`] does: who
+    /// follows it finds the heads of a compositor that answers again.
+    pub fn generation(self: &Rc<Self>) -> u64 {
+        self.connect();
         self.generation.get()
     }
 
-    /// Applies `configuration`; the heads it leaves are read at once.
+    /// Applies `configuration`; the heads it leaves are read at once. One that was sent and not
+    /// answered ends the connection.
     pub fn apply(self: &Rc<Self>, configuration: &Configuration) -> Result<Outcome, String> {
         self.connect();
         let applied = match self.link.borrow_mut().as_mut() {
             Some(link) => link.apply(configuration),
             None => Err(tr("no connection to the compositor")),
         };
-        self.generation.set(self.generation.get().wrapping_add(1));
+        if applied == Ok(Outcome::Unanswered) {
+            self.disconnect();
+        } else {
+            self.changed();
+        }
         applied
     }
 }
@@ -263,6 +321,14 @@ fn revert_file() -> Option<PathBuf> {
         .map(|dir| dir.join("athanor-settings").join(FILE))
 }
 
+/// A revert still to be made.
+struct Owed {
+    /// The generation of the heads at the last attempt: a new one is worth another.
+    tried: u64,
+    /// What the page says of it, for as long as it is owed.
+    why: String,
+}
+
 /// The keep-or-revert state (SE12), shared by the page and the timer that reverts it at its
 /// deadline while the page is not shown.
 pub struct Keeper {
@@ -271,14 +337,14 @@ pub struct Keeper {
     clock: Rc<dyn Fn() -> u64>,
     pending: Option<Pending>,
     /// While the revert of `pending` is owed, its answer given but its displays not there or not
-    /// taking it: the generation of the heads at the last attempt. The compositor keeps the trial
-    /// as the configuration of those displays, so only the revert ends it.
-    owed: Option<u64>,
+    /// answering. The compositor keeps the trial as the configuration of those displays, so only
+    /// the revert ends it.
+    owed: Option<Owed>,
     /// How many trials began: the page focuses Revert once for each.
     trials: u64,
     /// What the page says of the last revert, if it did not go as asked.
     said: Option<String>,
-    /// `said` until it is spoken.
+    /// What the page says of the revert, until it is spoken.
     unsaid: Option<String>,
 }
 
@@ -328,7 +394,8 @@ impl Keeper {
     /// Applies `next` over `previous`, the file written first, and waits for the answer.
     /// A trial already pending keeps the configuration from before it: the page's alert is not
     /// modal, and Revert goes back there, never to a trial that was not kept. A second trial
-    /// restarts the countdown.
+    /// restarts the countdown. One that was sent and not answered may still show, so it is a
+    /// trial as well.
     // shortcut: one trial is kept, so one made while other displays are plugged in than those of
     // a trial not yet reverted leaves that one as it is; keep one for each set of displays if
     // such a trial is ever seen to return.
@@ -345,9 +412,9 @@ impl Keeper {
             return Err(error.to_string());
         }
         let outcome = self.model.apply(next);
-        if outcome == Ok(Outcome::Applied) {
+        if matches!(outcome, Ok(Outcome::Applied | Outcome::Unanswered)) {
+            self.settle();
             self.pending = Some(pending);
-            self.owed = None;
             self.trials = self.trials.wrapping_add(1);
         } else {
             self.keep_file();
@@ -386,13 +453,13 @@ impl Keeper {
     }
 
     /// The person's answer, or the countdown's: what the page does next. A revert that is owed is
-    /// tried again once the displays have changed. Whether anything changed.
+    /// tried again once the displays have changed, or answer again. Whether anything changed.
     pub fn tick(&mut self, answer: Option<Answer>) -> bool {
         let Some(pending) = &self.pending else {
             return false;
         };
-        if let Some(tried) = self.owed {
-            return tried != self.model.generation() && self.revert();
+        if let Some(owed) = &self.owed {
+            return owed.tried != self.model.generation() && self.revert();
         }
         match pending.decide((self.clock)(), answer) {
             Decision::Wait(_) => false,
@@ -404,26 +471,44 @@ impl Keeper {
         }
     }
 
-    fn end(&mut self) {
+    /// Forgets the trial and what was said of its revert.
+    fn settle(&mut self) {
         self.pending = None;
         self.owed = None;
+        self.said = None;
+        self.unsaid = None;
+    }
+
+    fn end(&mut self) {
+        self.settle();
         if let Some(file) = &self.file {
             remove(file);
         }
     }
 
+    /// Ends the trial with a revert that did not go as asked.
+    fn end_with(&mut self, said: String) {
+        self.end();
+        self.unsaid = Some(said.clone());
+        self.said = Some(said);
+    }
+
+    /// What the page says of the last revert, if it did not go as asked.
+    fn says(&self) -> Option<&str> {
+        let owed = self.owed.as_ref().map(|owed| owed.why.as_str());
+        owed.or(self.said.as_deref())
+    }
+
     /// Applies the configuration from before the trial; when the compositor refuses it, the
     /// preferred mode of every head once, and says so. While its displays are not those plugged
-    /// in, or it cannot be sent, it stays owed, said once. Whether anything changed.
+    /// in, or do not answer, it stays owed, said once. Whether anything changed.
     fn revert(&mut self) -> bool {
         let Some(pending) = self.pending.clone() else {
             return false;
         };
         let Some(previous) = Configuration::parse(&pending.previous) else {
             tracing::warn!("the previous display configuration does not parse");
-            self.end();
-            self.said = Some(tr("The previous settings could not be restored"));
-            self.unsaid.clone_from(&self.said);
+            self.end_with(tr("The previous settings could not be restored"));
             return true;
         };
         let mut applied = self.apply_to(&pending.displays, &previous);
@@ -432,49 +517,67 @@ impl Keeper {
             self.model.poll();
             applied = self.apply_to(&pending.displays, &previous);
         }
-        if matches!(applied, Ok(Outcome::Cancelled) | Err(_)) {
-            if self.owed.replace(self.model.generation()).is_some() {
-                return false;
-            }
-        } else {
-            self.end();
+        // Only a refusal by the compositor falls back: a reset to the preferred modes is applied,
+        // and persisted, for nothing less.
+        let refused = applied == Ok(Outcome::Failed);
+        if refused {
+            tracing::warn!("the previous display configuration was refused");
+            applied = self.preferred();
         }
-        self.said = match applied {
-            Ok(Outcome::Applied) => None,
-            // Only a refusal by the compositor falls back: a reset to the preferred modes is
-            // applied, and persisted, for nothing less.
-            Ok(Outcome::Failed) => {
-                tracing::warn!("the previous display configuration was refused");
-                Some(self.preferred())
-            }
-            Ok(Outcome::Cancelled) => Some(tr(
-                "The displays changed meanwhile: the previous settings return once they are connected as before",
+        match applied {
+            Ok(Outcome::Applied) if refused => self.end_with(tr(
+                "The previous settings could not be restored: each display is at its preferred mode",
             )),
-            // Such as a head of the previous configuration unplugged: nothing is changed.
-            Err(error) => {
-                tracing::warn!(%error, "the previous display configuration could not be applied");
-                Some(
-                    tr("The previous settings could not be restored: {error}")
-                        .replace("{error}", &error),
-                )
+            Ok(Outcome::Applied) => self.end(),
+            Ok(Outcome::Failed) => {
+                self.end_with(tr("The previous settings could not be restored"));
             }
-        };
-        self.unsaid.clone_from(&self.said);
+            Ok(Outcome::Cancelled) => {
+                return self.owe(tr(
+                    "The displays changed meanwhile: the previous settings return once they are connected as before",
+                ));
+            }
+            Ok(Outcome::Unanswered) => return self.owe(unanswered()),
+            Err(error) => {
+                tracing::warn!(%error, "the previous display configuration could not be sent");
+                return self.owe(unanswered());
+            }
+        }
         true
+    }
+
+    /// Keeps the revert for the next change of the heads, because of `why`, spoken when it is not
+    /// what was said last. Whether that changed.
+    fn owe(&mut self, why: String) -> bool {
+        // Without connecting: a connection made now is the change that is waited for.
+        let tried = self.model.generation.get();
+        let news = self.owed.as_ref().is_none_or(|owed| owed.why != why);
+        if news {
+            self.unsaid = Some(why.clone());
+        }
+        self.owed = Some(Owed { tried, why });
+        news
     }
 
     /// Applies `previous` while the displays plugged in are `wanted`; `Cancelled` otherwise, as
     /// the compositor answers when they change.
     fn apply_to(&self, wanted: &str, previous: &Configuration) -> Result<Outcome, String> {
-        if displays(&self.model.heads()) != wanted {
+        let heads = self.model.heads();
+        if self.model.link.borrow().is_none() {
+            return Err(tr("no connection to the compositor"));
+        }
+        if displays(&heads) != wanted {
             return Ok(Outcome::Cancelled);
+        }
+        // An attempt that was not answered may have been made all the same.
+        if self.owed.is_some() && Configuration::of(&heads) == *previous {
+            return Ok(Outcome::Applied);
         }
         self.model.apply(previous)
     }
 
-    /// Each head at its preferred mode, scale 1 and no rotation, applied once: what the page
-    /// says of it.
-    fn preferred(&mut self) -> String {
+    /// Applies each head at its preferred mode, scale 1 and no rotation, once.
+    fn preferred(&self) -> Result<Outcome, String> {
         let heads = self.model.heads();
         let mut preferred = Configuration::of(&heads);
         for (config, head) in preferred.heads.iter_mut().zip(&heads) {
@@ -490,13 +593,12 @@ impl Keeper {
                 config.transform = Transform::Normal;
             }
         }
-        match self.model.apply(&preferred) {
-            Ok(Outcome::Applied) => tr(
-                "The previous settings could not be restored: each display is at its preferred mode",
-            ),
-            _ => tr("The previous settings could not be restored"),
-        }
+        self.model.apply(&preferred)
     }
+}
+
+fn unanswered() -> String {
+    tr("The displays do not answer: the previous settings return once they do")
 }
 
 /// Which displays `heads` are, on one line: a configuration names connectors only, and another
@@ -616,7 +718,8 @@ impl Displays {
             return;
         }
         let previous = Configuration::of(&self.drawn);
-        let outcome = if asks_to_keep(&previous, &next) {
+        let asks = asks_to_keep(&previous, &next);
+        let outcome = if asks {
             let counting = self.keeper.borrow().unsettled();
             let outcome = self.keeper.borrow_mut().begin(&previous, &next);
             if !counting && self.keeper.borrow().unsettled() {
@@ -628,6 +731,12 @@ impl Displays {
         };
         match outcome {
             Ok(Outcome::Applied) => self.note = None,
+            // The question of a trial is what the page says of it.
+            Ok(Outcome::Unanswered) if asks => self.note = None,
+            Ok(Outcome::Unanswered) => self.refuse(
+                name,
+                tr("The display did not answer: the change may still take effect"),
+            ),
             Ok(Outcome::Failed) => self.refuse(name, tr("Not applied: the display refused it")),
             Ok(Outcome::Cancelled) => {
                 self.refuse(name, tr("Not applied: the displays changed meanwhile"));
@@ -957,8 +1066,8 @@ impl Page for Displays {
                 ui.set_focus(Some(revert));
             }
         }
-        if let Some(said) = self.keeper.borrow().said.clone() {
-            let note = ui.add(body, Kind::Label(said));
+        if let Some(said) = self.keeper.borrow().says() {
+            let note = ui.add(body, Kind::Label(said.to_owned()));
             ctx.look.note(ui, note);
         }
         if self.drawn.is_empty() {
@@ -1160,7 +1269,8 @@ impl Page for Displays {
     }
 
     fn leave(&mut self) {
-        // What was said goes with the page; an error still to be spoken is kept.
+        // What was said goes with the page; an error still to be spoken is kept, and so is why a
+        // revert is still owed.
         if self.unsaid.is_none() {
             self.note = None;
         }
@@ -1240,7 +1350,7 @@ mod tests {
     }
 
     /// The compositor as the tests play it: its heads, the configurations sent, and the
-    /// answers it gives in turn (applied when none is queued).
+    /// answers it gives in turn (applied when none is queued). What it does not answer it applies.
     #[derive(Default)]
     struct Fake {
         heads: Vec<Head>,
@@ -1251,6 +1361,8 @@ mod tests {
         refusals: usize,
         /// The connection's next read fails so.
         broken: Option<String>,
+        /// The compositor answers no connection.
+        silent: bool,
         /// The heads changed since the last read.
         changed: bool,
         /// A file that must exist when a configuration is sent, and whether it did each time.
@@ -1283,7 +1395,7 @@ mod tests {
             }
             fake.sent.push(configuration.clone());
             let answer = fake.answers.pop_front().unwrap_or(Outcome::Applied);
-            if answer == Outcome::Applied {
+            if matches!(answer, Outcome::Applied | Outcome::Unanswered) {
                 for head in &mut fake.heads {
                     let Some(wanted) = configuration.heads.iter().find(|h| h.name == head.name)
                     else {
@@ -1311,6 +1423,18 @@ mod tests {
                 None => Ok(std::mem::take(&mut fake.changed)),
             }
         }
+    }
+
+    /// A model that connects to `fake`, as the process's own does to the compositor.
+    fn connecting(fake: &Rc<RefCell<Fake>>) -> Rc<Model> {
+        let fake = fake.clone();
+        let open = move |_: &Rc<Model>| -> Result<Box<dyn Link>, Error> {
+            if fake.borrow().silent {
+                return Err(Error::Connection("no answer".into()));
+            }
+            Ok(Box::new(FakeLink(fake.clone())))
+        };
+        Model::on(None, true, Box::new(open))
     }
 
     #[derive(Default)]
@@ -1370,7 +1494,7 @@ mod tests {
             heads,
             ..Fake::default()
         }));
-        let model = Model::new(Some(Box::new(FakeLink(fake.clone()))));
+        let model = connecting(&fake);
         let clock = Rc::new(Cell::new(1_000_000));
         let file = scratch(name).join("athanor-settings").join(FILE);
         let at = clock.clone();
@@ -1414,6 +1538,17 @@ mod tests {
             (fake.heads, fake.changed) = (heads, true);
             drop(fake);
             assert!(self.page.model.poll());
+        }
+
+        /// The compositor answers from now on, or no longer does; the time to connect again has
+        /// come.
+        fn answering(&mut self, answers: bool) {
+            self.fake.borrow_mut().silent = !answers;
+            self.page.model.again.set(None);
+        }
+
+        fn announced(&self) -> Option<&str> {
+            self.harness.ui.announcement().map(|(text, _)| text)
         }
 
         fn sent(&self) -> usize {
@@ -1828,7 +1963,7 @@ mod tests {
             1.5,
             "the trial stays, unchanged"
         );
-        let said = "The previous settings could not be restored: eDP-1 is not a head";
+        let said = "The displays do not answer: the previous settings return once they do";
         assert!(rig.harness.labels().contains(&said.to_owned()));
         assert_eq!(
             rig.harness.ui.announcement().map(|(text, _)| text),
@@ -1947,6 +2082,106 @@ mod tests {
         assert!(!model.poll(), "the timer stops");
         assert!(model.lazy.get(), "the next reader connects again");
         assert!(!model.poll(), "nothing left to read");
+    }
+
+    /// A trial that was sent and not answered may show: it is asked about, and goes back at its
+    /// deadline on the next connection.
+    #[test]
+    fn a_trial_that_is_not_answered_goes_back() {
+        let mut rig = rig("not-answered", vec![head("eDP-1", 0)], false);
+        let before = Configuration::of(&rig.fake.borrow().heads);
+        rig.fake.borrow_mut().answers.push_back(Outcome::Unanswered);
+        rig.harness.choose(&mut rig.page, "Scale", 2);
+        assert!(rig.has_button("Keep") && rig.file.exists());
+        rig.clock.set(rig.clock.get() + 15_000);
+        rig.harness.turn(&mut rig.page);
+        assert_eq!((rig.sent(), rig.last_sent()), (2, before));
+        assert!(!rig.file.exists());
+        assert_eq!(rig.page.keeper.borrow().says(), None);
+    }
+
+    /// A change that asks nothing says that it may still take effect; one refused before it was
+    /// sent begins no trial.
+    #[test]
+    fn a_change_that_is_not_answered_is_said() {
+        let mut rig = rig("not-answered-plain", vec![head("eDP-1", 0)], false);
+        rig.fake.borrow_mut().answers.push_back(Outcome::Unanswered);
+        let vrr = "Variable refresh rate";
+        rig.harness.toggle(&mut rig.page, vrr, true);
+        let said = "The display did not answer: the change may still take effect";
+        assert_eq!(rig.announced(), Some(said));
+        rig.fake.borrow_mut().refusals = 1;
+        rig.harness.choose(&mut rig.page, "Scale", 2);
+        assert!(!rig.has_button("Keep") && !rig.file.exists());
+        assert_eq!(rig.sent(), 1);
+    }
+
+    /// A revert that is not answered is owed until a connection shows it made or takes it: said
+    /// once, also after the page was left, and gone with the trial.
+    #[test]
+    fn a_revert_that_is_not_answered_stays_owed() {
+        let owed = "The displays do not answer: the previous settings return once they do";
+        for made in [true, false] {
+            let mut rig = rig("owed-answer", vec![head("eDP-1", 0)], false);
+            let before = Configuration::of(&rig.fake.borrow().heads);
+            rig.harness.choose(&mut rig.page, "Scale", 2);
+            let trial = rig.fake.borrow().heads.clone();
+            rig.fake.borrow_mut().answers.push_back(Outcome::Unanswered);
+            rig.answering(false);
+            rig.click("Revert");
+            assert_eq!(rig.announced(), Some(owed));
+            assert!(rig.file.exists(), "kept for a Settings started again");
+            rig.harness.turn(&mut rig.page);
+            rig.page.leave();
+            rig.harness.draw(&mut rig.page);
+            assert!(rig.harness.labels().contains(&owed.to_owned()));
+            assert_eq!(rig.sent(), 2, "nothing sent without a connection");
+            if !made {
+                rig.fake.borrow_mut().heads = trial;
+            }
+            rig.answering(true);
+            rig.harness.turn(&mut rig.page);
+            assert_eq!(Configuration::of(&rig.fake.borrow().heads), before);
+            assert_eq!(rig.sent(), if made { 2 } else { 3 });
+            rig.harness.draw(&mut rig.page);
+            assert!(!rig.harness.labels().contains(&owed.to_owned()));
+            assert!(!rig.file.exists());
+        }
+    }
+
+    /// The deadline passes while no connection is made: the revert follows the first one.
+    #[test]
+    fn a_revert_with_no_connection_follows_the_next() {
+        let mut rig = rig("owed-connection", vec![head("eDP-1", 0)], false);
+        let before = Configuration::of(&rig.fake.borrow().heads);
+        rig.harness.choose(&mut rig.page, "Scale", 2);
+        rig.answering(false);
+        rig.fake.borrow_mut().broken = Some("closed".into());
+        assert!(!rig.page.model.poll());
+        rig.clock.set(rig.clock.get() + 15_000);
+        for _second in 0..3 {
+            rig.page.keeper.borrow_mut().tick(None);
+        }
+        assert!(rig.file.exists());
+        rig.answering(true);
+        assert!(rig.page.keeper.borrow_mut().tick(None), "reverted");
+        assert_eq!((rig.sent(), rig.last_sent()), (2, before));
+        assert!(!rig.file.exists());
+    }
+
+    /// A trial kept, or another made, ends what was owed.
+    #[test]
+    fn another_trial_ends_what_was_owed() {
+        let mut rig = rig("owed-ends", vec![head("eDP-1", 0)], false);
+        rig.harness.choose(&mut rig.page, "Scale", 2);
+        rig.fake.borrow_mut().refusals = 1;
+        rig.click("Revert");
+        assert!(rig.page.keeper.borrow().says().is_some());
+        rig.harness.choose(&mut rig.page, "Scale", 3);
+        assert_eq!(rig.page.keeper.borrow().says(), None);
+        rig.click("Keep");
+        assert_eq!(rig.page.keeper.borrow().says(), None);
+        assert!(!rig.file.exists());
     }
 
     #[test]
@@ -2098,15 +2333,21 @@ mod tests {
         assert_eq!(rig.page.section("mode"), revert);
     }
 
-    /// A connection that failed is tried again by the next reader.
+    /// A connection that failed is tried again by who follows the heads, not at once.
     #[test]
     fn a_failed_connection_is_tried_again() {
-        let model = Rc::new(Model {
-            link: RefCell::new(None),
-            generation: Cell::new(0),
-            lazy: Cell::new(true),
-        });
-        assert!(model.heads().is_empty(), "no compositor in the test");
-        assert!(model.lazy.get());
+        let fake = Rc::new(RefCell::new(Fake {
+            heads: vec![head("eDP-1", 0)],
+            silent: true,
+            ..Fake::default()
+        }));
+        let model = connecting(&fake);
+        assert!(model.heads().is_empty(), "no compositor answers");
+        let seen = model.generation();
+        fake.borrow_mut().silent = false;
+        assert_eq!(model.generation(), seen, "not before its time");
+        model.again.set(Some(Instant::now()));
+        assert_ne!(model.generation(), seen, "a page draws again");
+        assert_eq!(model.heads().len(), 1);
     }
 }
