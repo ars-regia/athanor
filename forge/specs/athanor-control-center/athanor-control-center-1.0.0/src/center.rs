@@ -464,7 +464,7 @@ mod tests {
             let edges = [PanelEdge::Top, PanelEdge::Bottom];
             let cases = each(false).chain(each(true));
             for ((page, appearance, crowded), edge) in
-                cases.flat_map(|case| edges.map(|edge| (case.clone(), edge)))
+                cases.flat_map(|case| edges.map(|edge| (case, edge)))
             {
                 if crowded {
                     tests::crowd(&rig, context);
