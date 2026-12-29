@@ -109,7 +109,7 @@ finger or pen press and no keyboard focus change; no client gets one while the s
 when a token restores, raises and focuses nothing. A token lasts ten seconds, and ends before them
 when a key other than a modifier, a button, finger or pen press goes to another program (an application instance with all its connections, or one connection outside a named instance), or when the user moves the focus: to another workspace, toward another window,
 to a layer surface with Ctrl+Alt+Tab, or by activating, minimising or restoring a window from the shell; a focus
-that moves on its own, as when a launcher closes, ends none, nor does a press that goes to no program, and the activation of a window ends only those of the program that loses the keyboard to it, unless that program made the token. Leaving a workspace or minimising a window dismisses its popups, and a popup of a
+that moves on its own, as when a launcher closes, ends none, nor does a press that goes to no program, and the activation of a window ends only those of the program that loses the keyboard to it, unless that program made the token; a dialog that takes the keyboard of its parent, another program's window, ends that program's. Leaving a workspace or minimising a window dismisses its popups, and a popup of a
 window on an inactive workspace, minimised or drawing nothing grabs nothing. A window
 a move drops with its centre on another output joins that output's active workspace, and a
 window its output no longer shows after the outputs change is centred on that output, on the

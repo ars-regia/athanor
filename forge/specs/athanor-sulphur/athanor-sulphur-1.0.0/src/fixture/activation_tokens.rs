@@ -273,6 +273,25 @@ fn restoring_a_window_ends_the_tokens_of_the_client_that_loses_the_keyboard() {
     run.stop();
 }
 
+/// A dialog that takes the keyboard of its parent, another client's window, as a portal's file
+/// chooser does, leaves that client no token to take it back with from under the dialog.
+#[test]
+fn a_dialog_of_another_client_ends_the_tokens_of_its_parent() {
+    let mut run = Running::start(None);
+    let (mut app, token) = holder(&mut run);
+    let (surface, _) = app.window.clone().expect("a window");
+    let handle = app.export(&mut run, &surface);
+    let mut portal = Local::connect(&mut run, None);
+    let created = portal.create(&mut run);
+    let _imported = portal.import_parent(&mut run, handle, &created.surface);
+    portal.map(&mut run, &created);
+    assert_eq!(keyboard_client(&run), portal.id, "the dialog");
+    assert!(!granted(&run, &token), "the parent's client");
+    activate(&mut run, &mut app, token);
+    assert_eq!(keyboard_client(&run), portal.id, "the dialog keeps it");
+    run.stop();
+}
+
 /// The connections of one application instance are one program: a press in one leaves the tokens
 /// of the other, and an application does not keep, through a second connection, a token to take
 /// the keyboard back with.

@@ -834,7 +834,9 @@ impl State {
             return;
         }
         if grant && held.as_ref() == parent.toplevel().map(|t| t.wl_surface()) {
+            let before = self.focused_program();
             self.focus(window);
+            self.drop_tokens_of_loser(before.as_ref());
             return;
         }
         // Just above the parent and its dialogs, under what is above them now; the window's
@@ -1175,6 +1177,16 @@ impl State {
     pub(crate) fn keep_tokens_of(&mut self, program: Option<&Program>) {
         self.xdg_activation_state
             .retain_tokens(|_, token| program.is_some() && maker(token) == program);
+    }
+
+    /// Drops the activation tokens `before` made, when it had the keyboard and another program
+    /// took it by its own act, with a token or a dialog: it keeps none to take the keyboard back
+    /// with, unasked. The other tokens hold: a program still starting is the user's choice too.
+    fn drop_tokens_of_loser(&mut self, before: Option<&Program>) {
+        if before.is_some() && before != self.focused_program().as_ref() {
+            self.xdg_activation_state
+                .retain_tokens(|_, token| maker(token) != before);
+        }
     }
 
     /// `keep_tokens_of` for the press of a key, `syms` its symbols, sent to the client with the
@@ -1942,15 +1954,8 @@ impl XdgActivationHandler for State {
                 if let Some(window) = self.window_for(&surface) {
                     self.focus(&window);
                 }
-                // The program that loses the keyboard to another's token keeps none to take it
-                // back with, unasked. The other tokens hold: a program still starting is the
-                // user's choice too.
-                if before.is_some()
-                    && before.as_ref() != maker(&data)
-                    && before != self.focused_program()
-                {
-                    self.xdg_activation_state
-                        .retain_tokens(|_, token| maker(token) != before.as_ref());
+                if before.as_ref() != maker(&data) {
+                    self.drop_tokens_of_loser(before.as_ref());
                 }
             }
         }

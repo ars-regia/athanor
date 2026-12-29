@@ -432,7 +432,8 @@ activating, minimising or restoring a window from the shell. A focus that moves 
 token, nor does a press that goes to no program. The activation of a window ends only those of the
 program that loses the keyboard to it, and none when that program made the token: of two programs
 started together, the last one ready has the keyboard, and the program in use before does not take it
-back. A program is the application instance that its security context names, with all its connections,
+back. A dialog that takes the keyboard of its parent, another program's window, ends that program's
+too. A program is the application instance that its security context names, with all its connections,
 or one connection when there is no such name. The X11 applications, which reach the compositor through
 one connection (OS4), are one program here.
 
