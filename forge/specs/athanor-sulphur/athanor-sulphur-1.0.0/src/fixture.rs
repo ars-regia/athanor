@@ -14811,6 +14811,10 @@ mod popup_grab;
 #[cfg(test)]
 mod escaped_prompt;
 
+// Decision 31: a confined client's margins and its name plate follow its frame.
+#[cfg(test)]
+mod confined_frames;
+
 /// Switching the layout group is a right of its own (doc_osd.md OD12, as amended at OD17 step
 /// 3): a client granted the manager without `keyboard-group-set`, as athanor-osd's line is,
 /// follows the group and its `set_group` is ignored; the bar, which holds the right, switches it.

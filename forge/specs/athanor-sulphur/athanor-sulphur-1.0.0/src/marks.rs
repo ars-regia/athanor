@@ -20,6 +20,7 @@ use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::surface::{
     render_elements_from_surface_tree, KindEvaluation, WaylandSurfaceRenderElement,
 };
+use smithay::backend::renderer::element::utils::CropRenderElement;
 use smithay::backend::renderer::element::{Element, Id, Kind, RenderElement, UnderlyingStorage};
 use smithay::backend::renderer::utils::{
     CommitCounter, DamageSet, OpaqueRegions, RendererSurfaceStateUserData,
@@ -43,6 +44,10 @@ const WINDOW_RADIUS: i32 = 15;
 /// How far a surface tree reaches past its geometry and is still taken for a shadow. An estimate
 /// (decision 31): beyond it, or beyond a quarter of the geometry, the border goes around the tree.
 const SHADOW_MARGIN: i32 = 64;
+/// How many popups of one confined window keep their margins; with more, each is cut to its frame.
+/// `under_margins` compares every margin with every border, and a client opens as many as it
+/// likes. An estimate: more than a menu with its submenus and a tooltip opens.
+const MARGINED_POPUPS: usize = 8;
 /// Past every output: a client's tree can reach as far as an `i32` does, and a ring's sums must not.
 const FAR: i32 = 1 << 24;
 /// The border's lines, outside first, each 1 px and each in its ring of a surface's `Rings`: the
@@ -63,6 +68,8 @@ smithay::backend::renderer::element::render_elements! {
     Line=SolidColorRenderElement,
     Corner=MemoryRenderBufferRenderElement<R>,
     Pixels=Pixels<R>,
+    CutSurface=CropRenderElement<SurfaceElement<R>>,
+    CutCorner=CropRenderElement<MemoryRenderBufferRenderElement<R>>,
 }
 
 /// A bitmap drawn pixel for pixel on the output's pixels at `geometry`. Smithay's own element
@@ -330,6 +337,17 @@ fn framed(
     } else {
         geometry
     }
+}
+
+/// What the border of `window` surrounds and its name plate starts in, with the window's
+/// geometry at `located`.
+fn window_frame(window: &Window, located: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
+    let bbox = window.bbox();
+    let drawn_at = less(located.loc, window.geometry().loc);
+    framed(
+        located,
+        Rectangle::new(moved(bbox.loc, drawn_at), bbox.size),
+    )
 }
 
 /// `rectangle` grown by `by` on every side, saturating at the coordinate bounds as Smithay's
@@ -938,6 +956,11 @@ impl Place {
         ((f64::from(logical) * self.scale).round() as i32).max(1)
     }
 
+    /// `frame` with the border around it.
+    fn bordered(&self, frame: Rectangle<i32, Logical>) -> Rectangle<i32, Physical> {
+        grown(self.physical(frame), BORDER_WIDTH * self.pixels(1))
+    }
+
     /// The ring cosmic-comp draws over `rectangle`, and the output's pixel of its top left corner.
     fn indicator(
         &self,
@@ -971,7 +994,7 @@ fn border<R>(
     R::TextureId: Send + Clone + Texture + 'static,
 {
     let line = place.pixels(1);
-    let around = grown(place.physical(frame), BORDER_WIDTH * line);
+    let around = place.bordered(frame);
     let Some(shown) = around.intersection(place.physical(cut)) else {
         return;
     };
@@ -996,6 +1019,123 @@ fn border<R>(
                 .into(),
         );
         radius -= 1;
+    }
+}
+
+/// What a confined popup already stacked draws over, in the output's pixels: `bordered`, its
+/// frame with its border, and `painted`, all of its tree. What it paints past `bordered` is its
+/// margin, a shadow, which covers no border.
+struct Cover {
+    bordered: Rectangle<i32, Physical>,
+    painted: Rectangle<i32, Physical>,
+}
+
+/// The parts of `border` that lie under a margin of `covers` and under no `bordered`, each once.
+fn under_margins(
+    covers: &[Cover],
+    border: Rectangle<i32, Physical>,
+) -> Vec<Rectangle<i32, Physical>> {
+    let mut done: Vec<_> = covers.iter().map(|cover| cover.bordered).collect();
+    let mut parts = Vec::new();
+    for cover in covers {
+        if let Some(under) = cover.painted.intersection(border) {
+            parts.extend(under.subtract_rects(done.iter().copied()));
+            done.push(under);
+        }
+    }
+    parts
+}
+
+/// The part of `element` inside `cut`, in the output's pixels, if any. A mark drawn pixel for
+/// pixel (`Pixels`) belongs to no confined window's border and is left whole.
+fn cut_to<R>(
+    element: Stacked<R>,
+    cut: Rectangle<i32, Physical>,
+    place: &Place,
+) -> Option<Stacked<R>>
+where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Send + Clone + Texture + 'static,
+{
+    let scale = Scale::from(place.scale);
+    match element {
+        Stacked::Line(line) => {
+            let shown = line.geometry(scale).intersection(cut)?;
+            Some(Stacked::Line(SolidColorRenderElement::new(
+                line.id().clone(),
+                shown,
+                line.current_commit(),
+                line.color(),
+                line.kind(),
+            )))
+        }
+        Stacked::Surface(surface) => {
+            CropRenderElement::from_element(surface, scale, cut).map(Stacked::CutSurface)
+        }
+        Stacked::Corner(corner) => {
+            CropRenderElement::from_element(corner, scale, cut).map(Stacked::CutCorner)
+        }
+        other => Some(other),
+    }
+}
+
+/// The parts of `elements` inside `cut`.
+fn cut_all<R>(
+    elements: Vec<Stacked<R>>,
+    cut: Rectangle<i32, Physical>,
+    place: &Place,
+) -> Vec<Stacked<R>>
+where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Send + Clone + Texture + 'static,
+{
+    elements
+        .into_iter()
+        .filter_map(|element| cut_to(element, cut, place))
+        .collect()
+}
+
+/// `border` around `frame`, behind the popups of `covers`, and in `over`, which goes above them,
+/// the parts of it that lie under their margins.
+#[allow(clippy::too_many_arguments)]
+fn border_over_margins<R>(
+    renderer: &mut R,
+    elements: &mut Vec<Stacked<R>>,
+    over: &mut Vec<Stacked<R>>,
+    covers: &[Cover],
+    surface: &WlSurface,
+    frame: Rectangle<i32, Logical>,
+    cut: Rectangle<i32, Logical>,
+    place: &Place,
+) where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Send + Clone + Texture + 'static,
+{
+    border(renderer, elements, surface, frame, cut, place);
+    for part in under_margins(covers, place.bordered(frame)) {
+        let mut again = Vec::new();
+        border(renderer, &mut again, surface, frame, cut, place);
+        over.extend(cut_all(again, part, place));
+    }
+}
+
+/// A confined surface's `tree` as drawn: whole when some of `frame` shows in `cut`, else cut to
+/// `frame`, since a margin shows only where its frame does.
+fn with_its_frame<R>(
+    tree: Vec<Stacked<R>>,
+    frame: Rectangle<i32, Logical>,
+    cut: Rectangle<i32, Logical>,
+    place: &Place,
+) -> Vec<Stacked<R>>
+where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Send + Clone + Texture + 'static,
+{
+    let frame = place.physical(frame);
+    if frame.overlaps(place.physical(cut)) {
+        tree
+    } else {
+        cut_all(tree, frame, place)
     }
 }
 
@@ -1221,11 +1361,15 @@ fn window_elements<R>(
         place.area
     };
     let is_confined = confined(surface);
+    let front = elements.len();
+    let (mut covers, mut over) = (Vec::new(), Vec::new());
+    let margins = PopupManager::popups_for_surface(surface).count() <= MARGINED_POPUPS;
     for (popup, at) in PopupManager::popups_for_surface(surface) {
         let geometry = popup.geometry();
         let popup_surface = popup.wl_surface();
         let corner = moved(located.loc, at);
         let tree_at = less(corner, geometry.loc);
+        let mut drawn = surface_tree(renderer, popup_surface, tree_at, place);
         if is_confined || confined(popup_surface) {
             let tree = bbox_from_surface_tree(popup_surface, tree_at);
             // A popup with nothing mapped shows nothing to border.
@@ -1234,27 +1378,42 @@ fn window_elements<R>(
                 let declared = Rectangle::new(corner, geometry.size);
                 let frame = framed(declared.intersection(tree).unwrap_or(tree), tree);
                 // Past the window area too, where a client can place a popup.
-                border(
+                border_over_margins(
                     renderer,
                     elements,
+                    &mut over,
+                    &covers,
                     popup_surface,
                     frame,
                     place.output,
                     place,
                 );
+                // Its frame may show in the bar's zone alone, under the bar: `cut`, not the output.
+                if margins {
+                    drawn = with_its_frame(drawn, frame, cut, place);
+                    covers.push(Cover {
+                        bordered: place.bordered(frame),
+                        // A pixel more, as each surface of the tree is rounded on its own.
+                        painted: grown(place.physical(tree), 1),
+                    });
+                } else {
+                    drawn = cut_all(drawn, place.physical(frame), place);
+                }
             }
         }
-        elements.extend(surface_tree(renderer, popup_surface, tree_at, place));
+        elements.extend(drawn);
     }
-    let tree = Rectangle::new(moved(window.bbox().loc, drawn_at), window.bbox().size);
     let frame = if is_confined {
-        framed(located, tree)
+        window_frame(window, located)
     } else {
         located
     };
     if is_confined {
-        border(renderer, elements, surface, frame, cut, place);
+        border_over_margins(
+            renderer, elements, &mut over, &covers, surface, frame, cut, place,
+        );
     }
+    elements.splice(front..front, over);
     let focused = marks.focused.as_ref() == Some(window);
     let marked = !full_screen && !maximised;
     if let Some(outline) = marks.outline.filter(|_| focused && marked) {
@@ -1311,7 +1470,12 @@ fn window_elements<R>(
             marks.edge.divider,
         );
     }
-    elements.extend(surface_tree(renderer, surface, drawn_at, place));
+    let drawn = surface_tree(renderer, surface, drawn_at, place);
+    elements.extend(if is_confined {
+        with_its_frame(drawn, frame, cut, place)
+    } else {
+        drawn
+    });
     if full_screen && full_screen_area(window) == Some(place.output) {
         // A client smaller than its output: nothing of the session shows below it.
         let id = with_states(surface, |states| {
