@@ -1957,9 +1957,9 @@ fn popup_parent(surface: &WlSurface) -> Option<WlSurface> {
 }
 
 /// Whether the parent of `popup`, if it has one yet (a layer surface takes a popup after it is
-/// made), is a window or another popup, and not one opened on `popup` itself, at any depth: the
-/// surface of a popup that closed can be made a popup again while its own popups remain. Smithay
-/// follows the parents up to a surface that is no popup, so they never make a loop.
+/// made), is a window, a layer surface or another popup, and not one opened on `popup` itself, at
+/// any depth: the surface of a popup that closed can be made a popup again while its own popups
+/// remain. Smithay follows the parents up to a surface that is no popup, so they never make a loop.
 fn has_a_popup_parent(popup: &PopupSurface) -> bool {
     let mut parent = popup_parent(popup.wl_surface());
     while let Some(surface) = parent {
@@ -2001,7 +2001,7 @@ impl State {
         match shell {
             Some(shell) => shell.post_error(
                 xdg_wm_base::Error::InvalidPopupParent,
-                "a popup's parent is a window or a popup, and not one opened on it",
+                "a popup's parent is a window, a layer surface or a popup, and not one opened on it",
             ),
             None => tracing::warn!("a popup's parent is refused, and its client has no shell"),
         }

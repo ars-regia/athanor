@@ -305,7 +305,7 @@ fn a_reused_surface_is_not_a_child_of_its_own_popup() {
     });
 }
 
-/// A popup's parent is a window or a popup, not a surface that is nothing yet.
+/// A popup's parent is a window, a layer surface or a popup, not a surface that is nothing yet.
 #[test]
 fn a_popups_parent_has_a_role() {
     refuses_the_parent(|_, _, maker| {
