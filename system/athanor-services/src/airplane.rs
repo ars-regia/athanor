@@ -299,6 +299,7 @@ impl Airplane {
     async fn clear(&mut self) {
         self.adapters.clear();
         self.active = false;
+        self.rebooted = false;
         self.save().await;
     }
 
@@ -971,17 +972,23 @@ mod tests {
         assert_eq!(rig.powered(), [true; 2], "the person's choice stays");
     }
 
+    /// Another person ended it while this one was logged out, with a restart of the computer in
+    /// between or without.
     #[tokio::test(flavor = "current_thread")]
-    async fn after_a_restart_of_the_computer_without_airplane_mode_nothing_goes_off() {
-        let mut rig = radios_on().await;
-        assert_eq!(rig.switch(true).await, Ok(()));
-        rig.stop().await;
-        rig.computer_restarts();
-        rig.radios.lock().unwrap().tell(WIFI, true);
-        rig.start();
-        rig.forgotten().await;
-        rig.idle().await;
-        assert_eq!(rig.powered(), [true; 2]);
+    async fn airplane_mode_that_ended_before_the_start_touches_no_adapter() {
+        for restart in [false, true] {
+            let mut rig = radios_on().await;
+            assert_eq!(rig.switch(true).await, Ok(()));
+            rig.stop().await;
+            if restart {
+                rig.computer_restarts();
+            }
+            rig.radios.lock().unwrap().tell(WIFI, true);
+            rig.start();
+            rig.forgotten().await;
+            rig.idle().await;
+            assert_eq!(rig.powered(), [restart; 2]);
+        }
     }
 
     /// Another program turns Wi-Fi on, which ends airplane mode, and then off: mobile broadband
