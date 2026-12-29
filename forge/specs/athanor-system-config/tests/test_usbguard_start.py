@@ -16,6 +16,8 @@ PACKAGE = Path(__file__).resolve().parents[1]
 SCRIPT = PACKAGE / "SOURCES/usr/libexec/athanor-usbguard-start"
 DROP_IN_PATH = "/usr/lib/systemd/system/usbguard.service.d/50-athanor-start.conf"
 DROP_IN = PACKAGE / "SOURCES" / DROP_IN_PATH.lstrip("/")
+TMPFILES_PATH = "/usr/lib/tmpfiles.d/athanor-usbguard.conf"
+TMPFILES = PACKAGE / "SOURCES" / TMPFILES_PATH.lstrip("/")
 SHIPPED = PACKAGE / "SOURCES/etc/usbguard/usbguard-daemon.conf"
 SPEC = PACKAGE / "athanor-system-config.spec"
 
@@ -28,6 +30,7 @@ class Script(unittest.TestCase):
         self.configuration = self.work / "usbguard-daemon.conf"
         self.configuration.write_text(SHIPPED.read_text())
         self.later = self.work / "usbguard-later.conf"
+        self.later.touch(mode=0o600)  # by tmpfiles.d
         self.environment = self.work / "usbguard-later.env"
         self.kernel = self.work / "authorized_default"
         self.kernel.write_text("1\n")
@@ -79,7 +82,7 @@ class Script(unittest.TestCase):
 
     def test_the_first_start_of_a_boot_changes_nothing(self):
         self.run_script("prepare")
-        self.assertFalse(self.later.exists())
+        self.assertEqual(self.later.read_text(), "")
         self.assertFalse(self.environment.exists())
         self.assertEqual(self.kernel.read_text(), "1\n")
 
@@ -116,6 +119,13 @@ class Script(unittest.TestCase):
         self.run_script("prepare")
         self.assertEqual(self.policies(), ["PresentDevicePolicy=keep"])
         self.assertIn("AuditBackend=LinuxAudit", self.later.read_text().splitlines())
+
+    def test_a_later_start_keeps_the_file_and_so_its_selinux_label(self):
+        # The unit's read-only root hides SELinux from its commands: none of them can label a file.
+        made = self.later.stat().st_ino
+        self.run_script("decided")
+        self.run_script("prepare")
+        self.assertEqual(self.later.stat().st_ino, made)
 
     def test_a_configuration_that_cannot_be_read_stops_a_later_start(self):
         self.run_script("decided")
@@ -162,14 +172,21 @@ class DropIn(unittest.TestCase):
         )
 
     def test_the_script_and_the_unit_name_the_same_files(self):
-        # /run, which a boot empties: a later boot must decide the devices again. SELinux lets the
-        # daemon read there only files named /run/usbguard*.
+        # /run, which a boot empties: a later boot must decide the devices again.
         text = SCRIPT.read_text()
         self.assertIn(":-/run/usbguard-later.env}", text)
         self.assertIn(":-/run/usbguard-later.conf}", text)
         self.assertIn(":-/sys/module/usbcore/parameters/authorized_default}", text)
 
-    def test_both_are_packaged(self):
+    def test_a_boot_makes_the_file_the_daemon_reads(self):
+        lines = [
+            line
+            for line in TMPFILES.read_text().splitlines()
+            if line and not line.startswith("#")
+        ]
+        self.assertEqual(lines, ["f /run/usbguard-later.conf 0600 root root -"])
+
+    def test_all_are_packaged(self):
         files = (
             SPEC.read_text()
             .partition("\n%files\n")[2]
@@ -180,6 +197,7 @@ class DropIn(unittest.TestCase):
             "%attr(0755,root,root) /usr/libexec/athanor-usbguard-start", files
         )
         self.assertIn(DROP_IN_PATH, files)
+        self.assertIn(TMPFILES_PATH, files)
         self.assertIn(f"%dir {DROP_IN_PATH.rsplit('/', 1)[0]}", files)
 
 

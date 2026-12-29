@@ -23,11 +23,11 @@ bound=${ATHANOR_USBGUARD_WAIT:-30}
 case ${1-} in
 prepare)
     if [[ ! -e $later_env ]]; then exit 0; fi
-    # -Z: SELinux lets the daemon read in /run only what carries its own label.
+    # Written in place: tmpfiles.d/athanor-usbguard.conf made it with the label the daemon needs.
     {
         sed -E '/^[[:space:]]*PresentDevicePolicy[[:space:]]*=/d' "$configuration"
         printf '\nPresentDevicePolicy=keep\n'
-    } | install -Z -m 0600 /dev/stdin "$later_conf"
+    } >"$later_conf"
     ;;
 decided)
     until said=$(timeout 5 "$usbguard" get-parameter InsertedDevicePolicy 2>&1); do

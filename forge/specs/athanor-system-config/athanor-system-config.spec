@@ -79,6 +79,7 @@ mv %{buildroot}/etc/greenboot/greenboot.conf %{buildroot}/usr/share/athanor-syst
 %dir /usr/share/athanor-system-config/flatpak-no-triggers
 /usr/lib/systemd/system/athanor-flatpak-triggers.service
 /usr/lib/tmpfiles.d/athanor-flatpak.conf
+/usr/lib/tmpfiles.d/athanor-usbguard.conf
 /usr/lib/systemd/system/athanor-flatpak-update.service
 /usr/lib/systemd/system/athanor-flatpak-update.timer
 /usr/lib/systemd/user/athanor-flatpak-update-user.service
