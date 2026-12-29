@@ -2019,7 +2019,11 @@ mod tests {
                 panic!("not a label");
             };
             assert!(!text.is_empty());
-            assert_eq!(ui.widget(id).rect, card.widget(beside).rect);
+            // The minute may change between the two, and with it the width of the text.
+            let (here, there) = (ui.widget(id).rect, card.widget(beside).rect);
+            assert_eq!((here.y, here.h), (there.y, there.h));
+            let apart = (here.x + here.w / 2.0) - (there.x + there.w / 2.0);
+            assert!(apart.abs() < 0.01, "{here:?} is not centred on {there:?}");
         }
         assert_eq!(ui.focus(), None);
     }

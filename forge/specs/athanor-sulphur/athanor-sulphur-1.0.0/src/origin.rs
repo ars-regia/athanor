@@ -33,7 +33,7 @@ use zbus::{OwnedObjectPath, OwnedVariant};
 
 /// The clients checked at once, and as many again that wait in the queue for a place: the
 /// shell's clients connect together when the session starts.
-const JOBS: usize = 16;
+pub const JOBS: usize = 16;
 
 /// How long a client waits for its verdict, from its connection on, every attempt included
 /// (#1714). An attempt asks eleven questions, each within `ASK`: the handshakes of its two
