@@ -43,6 +43,7 @@ RestrictRealtime=yes
 RestrictSUIDSGID=yes
 # passt, the user-mode network of the guest, reads the host routes over netlink.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
 
 # The desktop keeps priority: a kernel build yields CPU and I/O to interactive work.
 CPUWeight=20

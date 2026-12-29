@@ -545,7 +545,7 @@ stage_hostile() {
 # (the live units are compared with them below).
 decoder_args() { # decoder_args image|pdf: the -p arguments of systemd-run
     local common=(ProtectHome=yes "InaccessiblePaths=-/var/home -/var/roothome" ProtectSystem=strict NoNewPrivileges=yes PrivateNetwork=yes PrivateIPC=yes
-        TemporaryFileSystem=/tmp TemporaryFileSystem=/run RuntimeMaxSec=5 MemoryMax=512M MemorySwapMax=0 TimeoutStopSec=1)
+        TemporaryFileSystem=/tmp TemporaryFileSystem=/run RuntimeMaxSec=5 MemoryMax=512M MemorySwapMax=0 TimeoutStopSec=1 SystemCallArchitectures=native)
     local props
     case $1 in
     image) props=("${common[@]}" "RestrictAddressFamilies=AF_UNIX AF_NETLINK" "SystemCallFilter=@system-service @mount @privileged"

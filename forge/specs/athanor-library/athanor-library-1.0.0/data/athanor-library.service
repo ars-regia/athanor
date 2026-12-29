@@ -55,6 +55,7 @@ LockPersonality=yes
 # Wayland, D-Bus and journald over Unix sockets; the library never reaches the network (LA9),
 # and Landlock says so again.
 RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=athanor-session.target

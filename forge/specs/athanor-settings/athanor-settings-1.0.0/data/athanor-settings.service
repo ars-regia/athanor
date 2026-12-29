@@ -67,3 +67,4 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 # Wayland, both D-Buses and journald, all over Unix sockets (SE6).
 RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
