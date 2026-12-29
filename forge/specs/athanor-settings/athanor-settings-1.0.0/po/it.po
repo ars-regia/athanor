@@ -1395,8 +1395,8 @@ msgid "The previous settings could not be restored"
 msgstr "Non è stato possibile ripristinare le impostazioni precedenti"
 
 #: src/pages/displays.rs:414
-msgid "The previous settings could not be restored: the displays changed meanwhile"
-msgstr "Non è stato possibile ripristinare le impostazioni precedenti: nel frattempo gli schermi sono cambiati"
+msgid "The displays changed meanwhile: the previous settings return once they are connected as before"
+msgstr "Nel frattempo gli schermi sono cambiati: le impostazioni precedenti torneranno quando saranno collegati come prima"
 
 #: src/pages/displays.rs:420
 #, rust-format

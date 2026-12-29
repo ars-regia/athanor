@@ -270,6 +270,10 @@ pub struct Keeper {
     file: Option<PathBuf>,
     clock: Rc<dyn Fn() -> u64>,
     pending: Option<Pending>,
+    /// While the revert of `pending` is owed, its answer given but its displays not there or not
+    /// taking it: the generation of the heads at the last attempt. The compositor keeps the trial
+    /// as the configuration of those displays, so only the revert ends it.
+    owed: Option<u64>,
     /// How many trials began: the page focuses Revert once for each.
     trials: u64,
     /// What the page says of the last revert, if it did not go as asked.
@@ -297,6 +301,7 @@ impl Keeper {
             file,
             clock,
             pending,
+            owed: None,
             trials: 0,
             said: None,
             unsaid: None,
@@ -305,12 +310,17 @@ impl Keeper {
 
     /// Whether an apply waits for its answer.
     pub fn waiting(&self) -> bool {
+        self.pending.is_some() && self.owed.is_none()
+    }
+
+    /// Whether an apply waits for its answer or for its revert.
+    fn unsettled(&self) -> bool {
         self.pending.is_some()
     }
 
-    /// The seconds left, while an apply waits.
+    /// The seconds left, while an apply waits for its answer.
     fn seconds_left(&self) -> Option<u64> {
-        let pending = self.pending.as_ref()?;
+        let pending = self.pending.as_ref().filter(|_| self.waiting())?;
         let left = pending.deadline_ms.saturating_sub((self.clock)());
         Some(left.div_ceil(1000))
     }
@@ -319,12 +329,17 @@ impl Keeper {
     /// A trial already pending keeps the configuration from before it: the page's alert is not
     /// modal, and Revert goes back there, never to a trial that was not kept. A second trial
     /// restarts the countdown.
+    // shortcut: one trial is kept, so one made while other displays are plugged in than those of
+    // a trial not yet reverted leaves that one as it is; keep one for each set of displays if
+    // such a trial is ever seen to return.
     fn begin(&mut self, previous: &Configuration, next: &Configuration) -> Result<Outcome, String> {
+        let displays = displays(&self.model.heads());
         let before = self
             .pending
             .as_ref()
+            .filter(|pending| pending.displays == displays)
             .map_or_else(|| previous.text(), |pending| pending.previous.clone());
-        let pending = Pending::begin(before, (self.clock)());
+        let pending = Pending::begin(before, displays, (self.clock)());
         if let Err(error) = self.write(&pending) {
             // Without the file a crash would leave the trial: nothing is applied.
             return Err(error.to_string());
@@ -332,6 +347,7 @@ impl Keeper {
         let outcome = self.model.apply(next);
         if outcome == Ok(Outcome::Applied) {
             self.pending = Some(pending);
+            self.owed = None;
             self.trials = self.trials.wrapping_add(1);
         } else {
             self.keep_file();
@@ -369,46 +385,59 @@ impl Keeper {
         }
     }
 
-    /// The person's answer, or the countdown's: what the page does next. Whether anything
-    /// changed.
+    /// The person's answer, or the countdown's: what the page does next. A revert that is owed is
+    /// tried again once the displays have changed. Whether anything changed.
     pub fn tick(&mut self, answer: Option<Answer>) -> bool {
         let Some(pending) = &self.pending else {
             return false;
         };
+        if let Some(tried) = self.owed {
+            return tried != self.model.generation() && self.revert();
+        }
         match pending.decide((self.clock)(), answer) {
             Decision::Wait(_) => false,
             Decision::Keep => {
                 self.end();
                 true
             }
-            Decision::Revert(previous) => {
-                self.end();
-                self.revert(&previous);
-                true
-            }
+            Decision::Revert(_) => self.revert(),
         }
     }
 
     fn end(&mut self) {
         self.pending = None;
+        self.owed = None;
         if let Some(file) = &self.file {
             remove(file);
         }
     }
 
-    /// Applies `previous`; when that fails, the preferred mode of every head once, and says so.
-    fn revert(&mut self, previous: &str) {
-        let Some(previous) = Configuration::parse(previous) else {
+    /// Applies the configuration from before the trial; when the compositor refuses it, the
+    /// preferred mode of every head once, and says so. While its displays are not those plugged
+    /// in, or it cannot be sent, it stays owed, said once. Whether anything changed.
+    fn revert(&mut self) -> bool {
+        let Some(pending) = self.pending.clone() else {
+            return false;
+        };
+        let Some(previous) = Configuration::parse(&pending.previous) else {
             tracing::warn!("the previous display configuration does not parse");
+            self.end();
             self.said = Some(tr("The previous settings could not be restored"));
             self.unsaid.clone_from(&self.said);
-            return;
+            return true;
         };
-        let mut applied = self.model.apply(&previous);
+        let mut applied = self.apply_to(&pending.displays, &previous);
         if applied == Ok(Outcome::Cancelled) {
             // The outputs changed under the serial it was made on: once more, on the new one.
             self.model.poll();
-            applied = self.model.apply(&previous);
+            applied = self.apply_to(&pending.displays, &previous);
+        }
+        if matches!(applied, Ok(Outcome::Cancelled) | Err(_)) {
+            if self.owed.replace(self.model.generation()).is_some() {
+                return false;
+            }
+        } else {
+            self.end();
         }
         self.said = match applied {
             Ok(Outcome::Applied) => None,
@@ -419,7 +448,7 @@ impl Keeper {
                 Some(self.preferred())
             }
             Ok(Outcome::Cancelled) => Some(tr(
-                "The previous settings could not be restored: the displays changed meanwhile",
+                "The displays changed meanwhile: the previous settings return once they are connected as before",
             )),
             // Such as a head of the previous configuration unplugged: nothing is changed.
             Err(error) => {
@@ -431,6 +460,16 @@ impl Keeper {
             }
         };
         self.unsaid.clone_from(&self.said);
+        true
+    }
+
+    /// Applies `previous` while the displays plugged in are `wanted`; `Cancelled` otherwise, as
+    /// the compositor answers when they change.
+    fn apply_to(&self, wanted: &str, previous: &Configuration) -> Result<Outcome, String> {
+        if displays(&self.model.heads()) != wanted {
+            return Ok(Outcome::Cancelled);
+        }
+        self.model.apply(previous)
     }
 
     /// Each head at its preferred mode, scale 1 and no rotation, applied once: what the page
@@ -458,6 +497,17 @@ impl Keeper {
             _ => tr("The previous settings could not be restored"),
         }
     }
+}
+
+/// Which displays `heads` are, on one line: a configuration names connectors only, and another
+/// display on the same one is not to take it.
+fn displays(heads: &[Head]) -> String {
+    let mut displays: Vec<_> = heads
+        .iter()
+        .map(|head| (&head.name, &head.make, &head.model, &head.serial))
+        .collect();
+    displays.sort();
+    format!("{displays:?}")
 }
 
 fn remove(file: &Path) {
@@ -567,9 +617,9 @@ impl Displays {
         }
         let previous = Configuration::of(&self.drawn);
         let outcome = if asks_to_keep(&previous, &next) {
-            let counting = self.keeper.borrow().waiting();
+            let counting = self.keeper.borrow().unsettled();
             let outcome = self.keeper.borrow_mut().begin(&previous, &next);
-            if !counting && self.keeper.borrow().waiting() {
+            if !counting && self.keeper.borrow().unsettled() {
                 (self.arm)(&self.keeper);
             }
             outcome
@@ -1129,15 +1179,15 @@ impl Page for Displays {
     }
 }
 
-/// Ticks `keeper` each second until its apply is answered. The timer holds it, so the deadline
-/// reverts with the page not shown or the window closed; each tick also wakes the loop, whose
-/// turn updates the countdown shown.
+/// Ticks `keeper` each second until its apply is kept or reverted. The timer holds it, so the
+/// deadline reverts with the page not shown or the window closed; each tick also wakes the loop,
+/// whose turn updates the countdown shown.
 fn count_down(keeper: &Rc<RefCell<Keeper>>) {
     let keeper = Rc::clone(keeper);
     glib::timeout_add_seconds_local(1, move || {
         let mut held = keeper.borrow_mut();
         held.tick(None);
-        if held.waiting() {
+        if held.unsettled() {
             glib::ControlFlow::Continue
         } else {
             glib::ControlFlow::Break
@@ -1201,6 +1251,8 @@ mod tests {
         refusals: usize,
         /// The connection's next read fails so.
         broken: Option<String>,
+        /// The heads changed since the last read.
+        changed: bool,
         /// A file that must exist when a configuration is sent, and whether it did each time.
         watched: Option<(PathBuf, Vec<bool>)>,
     }
@@ -1217,6 +1269,13 @@ mod tests {
             if fake.refusals > 0 {
                 fake.refusals -= 1;
                 return Err("eDP-1 is not a head".into());
+            }
+            let mut named: Vec<_> = configuration.heads.iter().map(|h| &h.name).collect();
+            let mut plugged: Vec<_> = fake.heads.iter().map(|h| &h.name).collect();
+            named.sort();
+            plugged.sort();
+            if named != plugged {
+                return Err("a configuration names every current head once".into());
             }
             if let Some((file, seen)) = &mut fake.watched {
                 let exists = file.exists();
@@ -1246,9 +1305,10 @@ mod tests {
         }
 
         fn dispatch(&mut self) -> Result<bool, String> {
-            match self.0.borrow_mut().broken.take() {
+            let mut fake = self.0.borrow_mut();
+            match fake.broken.take() {
                 Some(error) => Err(error),
-                None => Ok(false),
+                None => Ok(std::mem::take(&mut fake.changed)),
             }
         }
     }
@@ -1346,6 +1406,18 @@ mod tests {
             if self.harness.dirty.take() {
                 self.harness.draw(&mut self.page);
             }
+        }
+
+        /// The displays plugged in are now `heads`, as the compositor's events tell the model.
+        fn plugged(&mut self, heads: Vec<Head>) {
+            let mut fake = self.fake.borrow_mut();
+            (fake.heads, fake.changed) = (heads, true);
+            drop(fake);
+            assert!(self.page.model.poll());
+        }
+
+        fn sent(&self) -> usize {
+            self.fake.borrow().sent.len()
         }
 
         fn has_button(&self, label: &str) -> bool {
@@ -1616,14 +1688,15 @@ mod tests {
         let seen = rig.fake.borrow_mut().watched.take().expect("watched").1;
         assert_eq!(
             seen,
-            [true, false],
-            "there at the trial, gone at the revert"
+            [true, true],
+            "there at the trial, and until its revert holds"
         );
 
         // A Settings restarted before the deadline reverts at it; one after, at once.
         let model = Model::new(Some(Box::new(FakeLink(rig.fake.clone()))));
         for (late, waits) in [(4_000u64, true), (20_000, false)] {
-            let pending = Pending::begin(Configuration::of(&[head("eDP-1", 0)]).text(), 1_000);
+            let heads = [head("eDP-1", 0)];
+            let pending = Pending::begin(Configuration::of(&heads).text(), displays(&heads), 1_000);
             std::fs::create_dir_all(rig.file.parent().expect("dir")).expect("dir");
             std::fs::write(&rig.file, pending.encode()).expect("left by a crash");
             let now = Rc::new(Cell::new(1_000 + late));
@@ -1761,6 +1834,79 @@ mod tests {
             rig.harness.ui.announcement().map(|(text, _)| text),
             Some(said)
         );
+        assert!(rig.file.exists(), "the revert is still owed");
+        rig.harness.turn(&mut rig.page);
+        assert_eq!(rig.sent(), 4, "not tried again while nothing changed");
+        let heads = rig.fake.borrow().heads.clone();
+        rig.plugged(heads);
+        rig.harness.turn(&mut rig.page);
+        assert_eq!(rig.last_sent(), before, "reverted at the next change");
+        assert!(!rig.file.exists());
+    }
+
+    /// The compositor keeps a trial as the configuration of its displays, so one that cannot be
+    /// reverted, a display unplugged, is reverted once the same displays are back: also by a
+    /// Settings started again meanwhile, and never on another display at the same connector.
+    #[test]
+    fn a_revert_waits_for_the_displays_of_its_trial() {
+        let displays = vec![head("eDP-1", 0), head("HDMI-A-1", 1920)];
+        let mut rig = rig("revert-owed", displays.clone(), false);
+        let before = Configuration::of(&displays);
+        rig.harness.choose(&mut rig.page, "Resolution", 1);
+        let trial = rig.fake.borrow().heads.clone();
+        rig.plugged(trial[..1].to_vec());
+        rig.harness.draw(&mut rig.page);
+        rig.click("Revert");
+        assert_eq!(rig.sent(), 1, "nothing to send without the display");
+        assert!(rig.file.exists(), "the revert is still owed");
+        let said = "The displays changed meanwhile: the previous settings return once they are connected as before";
+        assert_eq!(
+            rig.harness.ui.announcement().map(|(text, _)| text),
+            Some(said)
+        );
+        assert!(!rig.has_button("Keep"), "no question that has its answer");
+
+        let mut other = trial.clone();
+        other[1].serial = "another".into();
+        rig.plugged(other);
+        rig.harness.turn(&mut rig.page);
+        assert_eq!(rig.sent(), 1, "another display keeps its configuration");
+        rig.plugged(trial[..1].to_vec());
+        rig.harness.turn(&mut rig.page);
+
+        let at = rig.clock.clone();
+        let restarted = Keeper::new(
+            rig.page.model.clone(),
+            Some(rig.file.clone()),
+            Rc::new(move || at.get()),
+        );
+        *rig.page.keeper.borrow_mut() = restarted;
+        rig.clock.set(rig.clock.get() + 60_000);
+        rig.harness.turn(&mut rig.page);
+        assert_eq!(rig.sent(), 1);
+        assert!(rig.file.exists(), "owed by the Settings started again");
+
+        rig.plugged(trial);
+        rig.harness.turn(&mut rig.page);
+        assert_eq!(rig.last_sent(), before);
+        assert!(!rig.file.exists());
+        rig.harness.draw(&mut rig.page);
+        assert!(!rig.harness.labels().contains(&said.to_owned()));
+    }
+
+    /// A trial made while other displays than an earlier trial's are plugged in goes back to the
+    /// configuration of these.
+    #[test]
+    fn a_trial_on_other_displays_reverts_to_theirs() {
+        let displays = vec![head("eDP-1", 0), head("HDMI-A-1", 1920)];
+        let mut rig = rig("other-displays", displays, false);
+        rig.harness.choose(&mut rig.page, "Resolution", 1);
+        rig.plugged(vec![head("eDP-1", 0)]);
+        rig.harness.draw(&mut rig.page);
+        rig.harness.choose(&mut rig.page, "Scale", 2);
+        rig.click("Revert");
+        assert_eq!(rig.last_sent(), Configuration::of(&[head("eDP-1", 0)]));
+        assert!(!rig.file.exists());
     }
 
     /// A head enabled from off is placed right of the enabled ones, not at the origin they

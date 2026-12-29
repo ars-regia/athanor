@@ -1403,7 +1403,7 @@ msgid "The previous settings could not be restored"
 msgstr ""
 
 #: src/pages/displays.rs:414
-msgid "The previous settings could not be restored: the displays changed meanwhile"
+msgid "The displays changed meanwhile: the previous settings return once they are connected as before"
 msgstr ""
 
 #: src/pages/displays.rs:420
