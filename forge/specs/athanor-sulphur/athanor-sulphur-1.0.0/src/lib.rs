@@ -332,7 +332,8 @@ pub fn run() -> Result<(), Error> {
     }
     // The origin check of the allow-list, before the first client (OS4, #1560).
     if plan.contains(&Part::Origin) {
-        state.origin = Some(origin::start(&handle, origin::ask, State::checked)?);
+        let queue = origin::start(&handle, origin::LIMITS, origin::ask, State::checked)?;
+        state.origin = Some(queue);
     }
     let socket = state::listen(&handle)?;
     // Under the user manager, as `athanor-sulphur.service` runs it, the satellite gets a

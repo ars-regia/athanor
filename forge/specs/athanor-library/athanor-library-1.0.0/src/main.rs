@@ -149,8 +149,8 @@ fn main() -> glib::ExitCode {
     let client = match client {
         Ok(client) => Some(client),
         Err(err) => {
-            tracing::error!(error = %err, "the library cannot connect to the compositor");
-            return glib::ExitCode::FAILURE;
+            tracing::error!(error = %err, "no compositor client; applications cannot start");
+            None
         }
     };
     let (groups_file, favorites_file): (Option<PathBuf>, Option<PathBuf>) = if given_up {

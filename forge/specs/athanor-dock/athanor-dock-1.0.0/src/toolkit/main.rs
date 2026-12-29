@@ -64,8 +64,9 @@ fn main() -> ExitCode {
             Some(client)
         }
         Err(err) => {
-            tracing::error!(error = %err, "the dock cannot connect to the compositor");
-            return ExitCode::FAILURE;
+            // No windows to list and no secure launch (SH1, BR2): no dock surface at all.
+            tracing::error!(error = %err, "no compositor client; the dock shows no surface");
+            None
         }
     };
     // The thread's appearance watch, made before any surface calls `appearance::watch`.

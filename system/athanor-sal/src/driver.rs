@@ -1983,10 +1983,9 @@ fn dispatch<D>(
 /// client's unit fails at the end of it. Two limits, each for a case no session reaches in its
 /// ordinary course. A guard whose compositor goes before it is ready, which only a session's end
 /// brings, is ended first by its unit's shorter start timeout: athanor-lock's is 15 s, a failure
-/// as before. A compositor that stays and closes a client's socket without a protocol error
-/// restarts that client only at the end of the grace: the lock's screen stays dark and locked for
-/// that time. Sulphur closes one so only before it serves it, when the origin check has no answer:
-/// the client then fails at its first read of the globals, without the grace.
+/// as before. A compositor that stays and closes a client's socket without a protocol error, which
+/// no code of Sulphur's does, restarts that client only at the end of the grace: the lock's screen
+/// stays dark and locked for that time.
 const SESSION_STOP_GRACE: Duration = Duration::from_secs(30);
 
 /// How long the loop waits for an event: not at all while a surface is queued `pending` for the

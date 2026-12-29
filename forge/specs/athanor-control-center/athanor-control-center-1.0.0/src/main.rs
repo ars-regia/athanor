@@ -167,8 +167,8 @@ fn main() -> ExitCode {
     let client = match client {
         Ok(client) => Some(client),
         Err(error) => {
-            tracing::error!(%error, "the control center cannot connect to the compositor");
-            return ExitCode::FAILURE;
+            tracing::error!(%error, "no compositor client; the panel opens on the first output");
+            None
         }
     };
     // Night light is the own compositor's colour transform: under another there is no tile.
