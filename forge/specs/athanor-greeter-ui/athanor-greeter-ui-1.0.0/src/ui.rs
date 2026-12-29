@@ -2019,7 +2019,9 @@ mod tests {
         };
         let mut seen = both();
         // The minute changed between the two: it does not again.
-        if shown(&seen.0, seen.1 .0) != shown(&seen.2, seen.3 .0) {
+        if shown(&seen.0, seen.1 .0) != shown(&seen.2, seen.3 .0)
+            || shown(&seen.0, seen.1 .1) != shown(&seen.2, seen.3 .1)
+        {
             seen = both();
         }
         let (card, (time, day), ui, (clock, date)) = seen;
