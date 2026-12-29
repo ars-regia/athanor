@@ -952,6 +952,21 @@ fn a_command_whose_model_ended_is_said_and_put_back() {
     });
 }
 
+/// The first drawing of a page that scrolls describes what the model already knows: Orca reads
+/// the description as the page opens, and it is not written again.
+#[test]
+fn the_first_drawing_of_a_page_describes_what_it_scrolls() {
+    on_context(|context| {
+        let (_rig, mut panel) = full(context);
+        panel.set_height(300.0);
+        panel.show(Some(Page::Battery));
+        let ui = view(&mut panel, &mut Icons::new(Theme::default().text));
+        let content = ui.widget(Ui::ROOT).children[0];
+        let said = ui.description(content).unwrap_or_default();
+        assert!(said.contains("2 h 0 min left"), "{said:?}");
+    });
+}
+
 /// A panel with every tile, its sliders, a player and a battery.
 pub(crate) fn full(context: &glib::MainContext) -> (Rig, Panel) {
     let rig = rig();
