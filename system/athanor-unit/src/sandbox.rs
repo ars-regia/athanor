@@ -109,6 +109,27 @@ pub fn restrict_with_read_dirs(
     read_dirs: &[Checked],
     write: &[Checked],
 ) -> Result<(), Box<dyn Error>> {
+    restrict_all(read, read_dirs, write, &[])
+}
+
+/// `restrict`, and reading and writing each of `nodes`, a device the program commands
+/// (`/dev/rfkill`), and nothing else: it is not truncated or executed. A grant is a
+/// `dirs::CheckedNode` (`dirs::owned_node`), as for `restrict_writes`, so a node that is missing
+/// has none.
+pub fn restrict_with_nodes(
+    read: &[&Path],
+    write: &[Checked],
+    nodes: &[CheckedNode],
+) -> Result<(), Box<dyn Error>> {
+    restrict_all(read, &[], write, nodes)
+}
+
+fn restrict_all(
+    read: &[&Path],
+    read_dirs: &[Checked],
+    write: &[Checked],
+    nodes: &[CheckedNode],
+) -> Result<(), Box<dyn Error>> {
     // ABI 1 leaves truncation by path open everywhere: `Truncate` needs ABI 3 (Linux 6.2), and an
     // older kernel fails the start. `Refer` (ABI 2) is not taken: it alone is denied when it is not
     // handled, and beneath `write` it would allow moves between the granted directories.
@@ -131,6 +152,12 @@ pub fn restrict_with_read_dirs(
     }
     for dir in write {
         ruleset = ruleset.add_rule(PathBeneath::new(dir.as_fd(), all))?;
+    }
+    for node in nodes {
+        ruleset = ruleset.add_rule(PathBeneath::new(
+            node.as_fd(),
+            AccessFs::ReadFile | AccessFs::WriteFile,
+        ))?;
     }
     ruleset.restrict_self()?;
     Ok(())
@@ -320,6 +347,40 @@ mod tests {
         .join()
         .expect("sandboxed thread");
         std::fs::remove_dir_all(base).expect("cleanup");
+    }
+
+    #[test]
+    fn a_node_is_read_and_written_and_nothing_beside_it_is() {
+        use std::io::{Read, Write};
+
+        let base = std::env::temp_dir().join(format!("athanor-unit-node-{}", std::process::id()));
+        std::fs::create_dir_all(&base).expect("mkdir");
+        let (node, beside) = (base.join("node"), base.join("beside"));
+        for file in [&node, &beside] {
+            std::fs::write(file, b"kept").expect("write");
+        }
+        std::thread::spawn(move || {
+            let nodes = [&*node, &base.join("missing")];
+            let nodes = crate::dirs::existing(&nodes, crate::dirs::owned_node);
+            assert_eq!(nodes.len(), 1, "the missing one has no grant");
+            restrict_with_nodes(&[], &[], &nodes).expect("Landlock must be enforced, not skipped");
+            let open = |path: &Path| std::fs::File::options().read(true).write(true).open(path);
+            let mut opened = open(&node).expect("opened for both");
+            opened.write_all(b"made").expect("written");
+            let mut rest = String::new();
+            opened.read_to_string(&mut rest).expect("read");
+            let denied = |error: std::io::Error| {
+                assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+            };
+            denied(std::fs::write(&node, b"").expect_err("truncated"));
+            denied(open(&beside).expect_err("beside it"));
+            denied(std::fs::read(&beside).expect_err("beside it"));
+            base
+        })
+        .join()
+        .map(std::fs::remove_dir_all)
+        .expect("sandboxed thread")
+        .expect("cleanup");
     }
 
     /// #2151: a regular file, or a link to one, where a read tree goes gets no rule and a warning,
