@@ -2,7 +2,6 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use athanor_search::engine::{Engine, DEADLINE, DEBOUNCE};
 use athanor_search::item::Group;
@@ -10,13 +9,13 @@ use athanor_search::item::Group;
 mod common;
 use common::{live_qalc, wait_until};
 
-/// Puts a `qalc` ahead on PATH that outlives `DEADLINE` on `1+1` unless it is killed,
-/// and runs the real one for everything else.
+/// Puts a `qalc` ahead on PATH that outlives `DEADLINE` on `1+1` unless it is killed, and
+/// answers everything else at once with the line the real one prints for `2+2`: a loaded machine
+/// can take longer than `DEADLINE` to start the real one, which `sources.rs` tests.
 struct SlowFirstQalc(std::ffi::OsString, std::path::PathBuf);
 
 impl SlowFirstQalc {
     fn install() -> Self {
-        let real = gio::glib::find_program_in_path("qalc").expect("qalc is on PATH");
         let dir = std::env::temp_dir().join(format!("athanor-slow-qalc-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("stub dir");
         let stub = dir.join("qalc");
@@ -26,9 +25,8 @@ impl SlowFirstQalc {
         let sleep = gio::glib::find_program_in_path("sleep").expect("sleep is on PATH");
         std::os::unix::fs::symlink(sleep, &sleeper).expect("sleeper");
         let script = format!(
-            "#!/bin/sh\ncase \"$*\" in *1+1*) exec {} 30;; esac\nexec {} \"$@\"\n",
-            sleeper.display(),
-            real.display()
+            "#!/bin/sh\ncase \"$*\" in *1+1*) exec {} 30;; esac\necho '2 + 2 = 4'\n",
+            sleeper.display()
         );
         std::fs::write(&stub, script).expect("stub");
         std::fs::set_permissions(&stub, std::os::unix::fs::PermissionsExt::from_mode(0o755))
@@ -65,10 +63,8 @@ fn a_dropped_engine_kills_its_running_calculator() {
                 ));
                 let engine = Engine::new(state, None, Vec::new(), |_| {});
                 engine.query("1+1");
-                gio::glib::timeout_future(DEBOUNCE + Duration::from_millis(15)).await;
-                assert_eq!(
-                    live_qalc().len(),
-                    1,
+                assert!(
+                    wait_until(DEBOUNCE + DEADLINE / 4, || live_qalc().len() == 1).await,
                     "the stub qalc is running before the drop"
                 );
                 drop(engine);
@@ -101,8 +97,9 @@ fn typing_cancels_the_previous_generation() {
                     }
                 });
                 engine.query("1+1");
-                gio::glib::timeout_future(DEBOUNCE + Duration::from_millis(15)).await;
+                let started = wait_until(DEBOUNCE + DEADLINE / 4, || !live_qalc().is_empty()).await;
                 let first = live_qalc();
+                assert!(started, "a qalc runs for the first query");
                 assert_eq!(first.len(), 1, "one qalc for the first query: {first:?}");
                 engine.query("2+2");
                 let killed = wait_until(DEADLINE / 2, || {
