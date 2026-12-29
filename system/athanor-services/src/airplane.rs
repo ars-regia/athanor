@@ -215,8 +215,11 @@ impl Airplane {
         let Some(bluez) = self.bluez().await? else {
             return Ok(());
         };
-        let (_, others) = bluez.on();
-        self.switch_off(&bluez, others).await
+        let (mut spared, others) = bluez.on();
+        let off = self.switch_off(&bluez, others).await;
+        // A listed one that stays on is not ours to put back any more.
+        spared.retain(|path| self.adapters.contains(path));
+        off.and(self.put_back(&bluez, spared).await)
     }
 
     /// Switches off the listed adapters that BlueZ switched on as the computer started. One that
@@ -243,6 +246,7 @@ impl Airplane {
         if powered.is_empty() {
             return Ok(());
         }
+        let before = self.adapters.clone();
         self.adapters.extend(powered.iter().cloned());
         // Before the first adapter goes off: a stop in between must not lose it.
         self.save().await;
@@ -250,8 +254,9 @@ impl Airplane {
         let mut answers = bluez.power_all(powered, false);
         while let Some((path, answer)) = answers.next().await {
             if let Err(error) = answer {
-                // One that did not answer may still go off, and stays listed.
-                if refused(&error) {
+                // A refusal leaves the list as it was. One that did not answer may still go off,
+                // and stays listed.
+                if refused(&error) && !before.contains(&path) {
                     self.adapters.remove(&path);
                     self.save().await;
                 }
@@ -1395,6 +1400,37 @@ mod tests {
         assert_eq!(rig.listed(), list(ADAPTERS[0]));
         assert_eq!(rig.switch(false).await, Ok(()));
         assert_eq!(rig.powered(), [true, false]);
+    }
+
+    /// The person switched a listed adapter on and connected a keyboard. Asked for again, airplane
+    /// mode leaves it on, so it is not ours to put back any more.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_listed_adapter_left_on_at_the_request_leaves_the_list() {
+        let rig = radios_on().await;
+        assert_eq!(rig.switch(true).await, Ok(()));
+        assert_eq!(rig.listed(), list(ADAPTERS[0]));
+        rig.power([true, false]);
+        rig.connect(FakeDevice(true, "input-keyboard", "")).await;
+        assert_eq!(rig.switch(true).await, Ok(()));
+        assert_eq!(rig.powered(), [true, false]);
+        assert_eq!(rig.listed(), None);
+    }
+
+    /// It is on in airplane mode then, and goes off after the next restart of the computer.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_adapter_that_refuses_after_a_restart_of_the_computer_stays_listed() {
+        let mut rig = radios_on().await;
+        assert_eq!(rig.switch(true).await, Ok(()));
+        for (refuse, powered) in [(Some("Powered"), [true; 2]), (None, [false, true])] {
+            rig.stop().await;
+            rig.computer_restarts();
+            rig.refuse(refuse);
+            rig.start();
+            rig.state(|state| state.airplane).await;
+            rig.idle().await;
+            assert_eq!(rig.powered(), powered, "{refuse:?}");
+            assert_eq!(rig.listed(), list(ADAPTERS[0]), "{refuse:?}");
+        }
     }
 
     /// A stop while another adapter is silent must not leave the one that refused in the list.
