@@ -158,6 +158,32 @@ fn device(path: &str, props: &Props) -> Option<Device> {
     })
 }
 
+/// Whether a keyboard or a mouse is connected through `adapter`, by its icon. BlueZ has none for
+/// one device that is both, which only its input service tells.
+#[cfg(feature = "network")]
+pub(crate) fn has_input(objects: &Objects, adapter: &str) -> bool {
+    // The Human Interface Device service, and the one over GATT.
+    const INPUT: [&str; 2] = [
+        "00001124-0000-1000-8000-00805f9b34fb",
+        "00001812-0000-1000-8000-00805f9b34fb",
+    ];
+    objects
+        .values()
+        .filter_map(|interfaces| interfaces.get(DEVICE))
+        .filter(|props| {
+            props::get_path(props, "Adapter").as_deref() == Some(adapter)
+                && props::get_bool(props, "Connected") == Some(true)
+        })
+        .any(
+            |props| match icon(props::get_str(props, "Icon").unwrap_or_default()) {
+                "input-keyboard-symbolic" | "input-mouse-symbolic" => true,
+                "bluetooth-symbolic" => props::get_strs(props, "UUIDs")
+                    .is_some_and(|uuids| uuids.iter().any(|uuid| INPUT.contains(&uuid.as_str()))),
+                _ => false,
+            },
+        )
+}
+
 /// The module's state; `None` without an adapter, and then the module hides. With several
 /// adapters the first by path is shown.
 pub fn state(objects: &Objects) -> Option<BluetoothState> {

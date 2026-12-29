@@ -22,13 +22,11 @@ use zbus::fdo::{self, DBusProxy};
 use zbus::names::BusName;
 use zbus::{Connection, Variant};
 
+use crate::bluetooth::{has_input, ADAPTER, BLUEZ};
 use crate::mirror::TIMEOUT;
 use crate::network::{failure, no_answer, NetworkCommand, NetworkState};
 use crate::props::{self, Objects, OBJECT_MANAGER, PROPERTIES};
 use crate::runtime::{Bus, Buses};
-
-const BLUEZ: &str = "org.bluez";
-const ADAPTER: &str = "org.bluez.Adapter1";
 
 /// How long a request may take before its caller hears an error.
 const DEADLINE: Duration = Duration::from_secs(15);
@@ -218,7 +216,9 @@ impl Airplane {
         self.switch_off(&bluez, bluez.adapters(true)).await
     }
 
-    /// Switches off the listed adapters that BlueZ switched on as the computer started.
+    /// Switches off the listed adapters that BlueZ switched on as the computer started, but one
+    /// that a keyboard or a mouse is connected through. That one stays listed, for the next start
+    /// of the computer.
     async fn off_again(&mut self) {
         // The list's new date tells the next start of the program that this was done: from now on
         // the person switches an adapter on.
@@ -227,6 +227,8 @@ impl Airplane {
             Ok(Some(bluez)) => {
                 let mut powered = bluez.adapters(true);
                 powered.retain(|path| self.adapters.contains(path));
+                // The person may have no other to leave airplane mode with.
+                powered.retain(|path| !has_input(&bluez.objects, path));
                 self.switch_off(&bluez, powered).await
             }
             Ok(None) => Err("BlueZ is not running".to_owned()),
@@ -642,6 +644,29 @@ mod tests {
         }
     }
 
+    /// A device of the first adapter: whether it is connected, its `Icon` and its one service.
+    struct FakeDevice(bool, &'static str, &'static str);
+
+    #[zbus::interface(name = "org.bluez.Device1")]
+    impl FakeDevice {
+        #[zbus(property)]
+        fn adapter(&self) -> zbus::ObjectPath<'static> {
+            zbus::ObjectPath::from_static_str_unchecked(ADAPTERS[0])
+        }
+        #[zbus(property)]
+        fn connected(&self) -> bool {
+            self.0
+        }
+        #[zbus(property)]
+        fn icon(&self) -> &str {
+            self.1
+        }
+        #[zbus(property, name = "UUIDs")]
+        fn uuids(&self) -> Vec<String> {
+            vec![self.2.to_owned()]
+        }
+    }
+
     async fn network_manager(bus: &TestBus, radios: &Shared) -> Connection {
         bus.builder()
             .serve_at(NM_ROOT, zbus::fdo::ObjectManager)
@@ -970,6 +995,49 @@ mod tests {
         rig.state(|state| state.airplane).await;
         rig.idle().await;
         assert_eq!(rig.powered(), [true; 2], "the person's choice stays");
+    }
+
+    /// The person may have no other keyboard or mouse to leave airplane mode with.
+    #[tokio::test(flavor = "current_thread")]
+    async fn after_a_restart_of_the_computer_a_connected_keyboard_or_mouse_keeps_its_adapter_on() {
+        const HID: &str = "00001124-0000-1000-8000-00805f9b34fb";
+        const HID_LOW_ENERGY: &str = "00001812-0000-1000-8000-00805f9b34fb";
+        const HEADSET: &str = "0000111e-0000-1000-8000-00805f9b34fb";
+        for (device, stays) in [
+            (FakeDevice(true, "input-keyboard", HID), true),
+            (FakeDevice(true, "input-mouse", HID_LOW_ENERGY), true),
+            // BlueZ has no icon for a keyboard with a touchpad.
+            (FakeDevice(true, "", HID), true),
+            (FakeDevice(true, "unknown", HID_LOW_ENERGY), true),
+            (FakeDevice(false, "input-keyboard", HID), false),
+            (FakeDevice(true, "input-gaming", HID), false),
+            (FakeDevice(true, "audio-headset", HEADSET), false),
+            (FakeDevice(true, "", HEADSET), false),
+        ] {
+            let case = format!("{} {} {}", device.0, device.1, device.2);
+            let mut rig = radios_on().await;
+            rig.power([true; 2]);
+            assert_eq!(rig.switch(true).await, Ok(()));
+            let bluez = rig.bluez.as_ref().expect("BlueZ").object_server();
+            let path = "/org/bluez/hci0/dev_00";
+            bluez.at(path, device).await.expect("a device");
+            // Twice, and each time the program alone starts again too.
+            for _ in 0..2 {
+                rig.stop().await;
+                rig.computer_restarts();
+                for _ in 0..2 {
+                    rig.start();
+                    rig.state(|state| state.airplane).await;
+                    rig.idle().await;
+                    assert_eq!(rig.powered(), [stays, false], "{case}");
+                    rig.stop().await;
+                }
+                rig.start();
+            }
+            assert_eq!(rig.switch(false).await, Ok(()), "{case}");
+            assert_eq!(rig.powered(), [true; 2], "{case}");
+            assert_eq!(rig.listed(), None, "{case}");
+        }
     }
 
     /// Another person ended it while this one was logged out, with a restart of the computer in
