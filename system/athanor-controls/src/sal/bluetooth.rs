@@ -641,6 +641,10 @@ impl Page {
         self.service.answer(confirmed);
         self.close = digits && confirmed;
         self.show(ui);
+        // The question went with its buttons: the keyboard goes back to the page's first control.
+        if ui.focus().is_none() {
+            ui.set_focus(self.ids.as_ref().map(|ids| ids.power));
+        }
     }
 
     /// The page is off screen: a confirmation it showed is declined, a code it showed is let
@@ -1421,6 +1425,16 @@ mod tests {
         assert!(clicked.is_some_and(|event| page.event(&mut ui, &event)));
         assert_eq!(answer.try_recv(), Ok(false));
         assert!(!page.wants_close());
+        let power = page.ids.as_ref().map(|ids| ids.power);
+        assert_eq!(ui.focus(), power, "the keyboard is back in the page");
+
+        // One withdrawn takes the keyboard with it: a key meant for it acts on nothing.
+        let _answer = ask(&service, 9, agents::Kind::ConfirmPasskey, "Phone", "123456");
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        assert_eq!(ui.focus(), Some(buttons(&page).0));
+        service.request(Request::Withdraw(9, Reason::Cancelled));
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        assert_eq!(ui.focus(), None);
 
         let mut answer = confirm(&service, "Headphones");
         page.dropped();
