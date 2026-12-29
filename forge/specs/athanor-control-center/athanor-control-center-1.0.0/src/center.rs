@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use athanor_control_center::{anchor, Page, Side, GAP};
+use athanor_controls::sal::widgets::failure_note;
 use athanor_layout::loader::Source;
 use athanor_layout::preset::PanelEdge;
 use athanor_sal::driver::{Anchor, KeyboardInteractivity, Layer, OutputInfo};
@@ -347,8 +348,10 @@ fn compose(panel: &mut Panel, icons: &mut Icons, appearance: &Appearance, edge: 
     ui.set_align(island, [side(place.horizontal), side(place.vertical)]);
     ui.set_min_width(island, WIDTH);
     let content = ui.add(island, Kind::Group(tr("Control center")));
+    // At the bottom the island grows upwards: what is added above the controls moves none.
+    let above = (edge == PanelEdge::Bottom).then(|| failure_note(&mut ui, content));
     let secondary = Rgba(sal::palette(appearance).ink2);
-    panel.build(&mut ui, content, icons, secondary);
+    panel.build(&mut ui, content, icons, secondary, above);
     ui
 }
 
@@ -458,22 +461,27 @@ mod tests {
             let each = |crowded| {
                 views().flat_map(move |page| sizes.map(|appearance| (page, appearance, crowded)))
             };
-            for (page, appearance, crowded) in each(false).chain(each(true)) {
+            let edges = [PanelEdge::Top, PanelEdge::Bottom];
+            let cases = each(false).chain(each(true));
+            for ((page, appearance, crowded), edge) in
+                cases.flat_map(|case| edges.map(|edge| (case.clone(), edge)))
+            {
                 if crowded {
                     tests::crowd(&rig, context);
                 }
                 panel.show(page);
-                compose(&mut panel, &mut icons, &appearance, PanelEdge::Top);
+                compose(&mut panel, &mut icons, &appearance, edge);
                 // A page's models answer once it has asked for them.
                 tests::settle(context);
-                let mut ui = compose(&mut panel, &mut icons, &appearance, PanelEdge::Top);
+                let mut ui = compose(&mut panel, &mut icons, &appearance, edge);
                 let (_, quiet) = ui.layout();
                 tests::show_failure(&mut ui);
                 let (width, height) = ui.layout();
                 let size = appearance.font_size;
                 eprintln!("{page:?} at {size}: {width} by {height}, {quiet} without the note");
                 if width > 1280.0 || height > 592.0 {
-                    failures.push(format!("{page:?} at {size}: {width} by {height}"));
+                    let place = format!("{edge:?} {page:?} at {size}");
+                    failures.push(format!("{place}: {width} by {height}"));
                 }
                 let island = ui.widget(ui.widget(Ui::ROOT).children[0]).rect;
                 let shown = tests::shown(&ui);
@@ -521,6 +529,57 @@ mod tests {
             let said = ui.description(view).unwrap_or_default();
             assert!(said.contains("2 h 0 min left"), "{said:?}");
             assert!(failures.is_empty(), "{failures:#?}");
+        });
+    }
+
+    /// The note of a failure moves no control under the pointer: the panel hangs from a bar at the
+    /// top and grows down, and stands on a bar at the bottom and grows up.
+    #[test]
+    fn the_note_of_a_failure_moves_no_control() {
+        use crate::panel::tests;
+
+        let large = Appearance {
+            font_size: 22.0,
+            ..Appearance::default()
+        };
+        tests::on_context(|context| {
+            let (_rig, mut panel) = tests::full(context);
+            panel.set_height(592.0);
+            let mut icons = Icons::new(theme(&large).text);
+            let mut moved = Vec::new();
+            for edge in [PanelEdge::Top, PanelEdge::Bottom] {
+                // How far each control is from the side of the panel that stays in place.
+                let places = |ui: &mut Ui| -> Vec<f32> {
+                    ui.layout();
+                    let island = ui.widget(ui.widget(Ui::ROOT).children[0]).rect;
+                    let controls = tests::shown(ui).into_iter();
+                    let controls = controls.filter(|&id| ui.widget(id).is_focusable());
+                    let from = |y: f32| match edge {
+                        PanelEdge::Top => y - island.y,
+                        PanelEdge::Bottom => island.y + island.h - y,
+                    };
+                    controls.map(|id| from(ui.widget(id).rect.y)).collect()
+                };
+                for page in std::iter::once(None).chain(Page::ALL.map(Some)) {
+                    for appearance in [Appearance::default(), large] {
+                        panel.show(page);
+                        compose(&mut panel, &mut icons, &appearance, edge);
+                        // A page's models answer once it has asked for them.
+                        tests::settle(context);
+                        let mut ui = compose(&mut panel, &mut icons, &appearance, edge);
+                        let before = places(&mut ui);
+                        tests::show_failure(&mut ui);
+                        let after = places(&mut ui);
+                        assert_eq!(before.len(), after.len());
+                        let mut pairs = before.iter().zip(&after);
+                        if let Some((was, is)) = pairs.find(|(was, is)| (*was - *is).abs() > 0.5) {
+                            let size = appearance.font_size;
+                            moved.push(format!("{edge:?} {page:?} at {size}: {was} to {is}"));
+                        }
+                    }
+                }
+            }
+            assert!(moved.is_empty(), "{moved:#?}");
         });
     }
 

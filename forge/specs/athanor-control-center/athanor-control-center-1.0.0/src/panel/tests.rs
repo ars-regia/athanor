@@ -89,7 +89,7 @@ pub(crate) fn settle(context: &glib::MainContext) {
 fn view(panel: &mut Panel, icons: &mut Icons) -> Ui {
     let mut ui = Ui::new("Control center", Theme::default(), false);
     let content = ui.add(Ui::ROOT, Kind::Group("Control center".into()));
-    panel.build(&mut ui, content, icons, Rgba([0, 0, 0, 255]));
+    panel.build(&mut ui, content, icons, Rgba([0, 0, 0, 255]), None);
     ui
 }
 

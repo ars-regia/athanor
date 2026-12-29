@@ -263,13 +263,15 @@ pub(crate) const RADIO_GAP: f32 = 0.25;
 
 /// What a page is drawn with: the theme's icons at a button's size, secondary lines in the
 /// caption's size and `secondary`'s ink, as calmo's `bar-popover-note`, and GTK's radio rows.
-fn look(icons: &mut Icons, secondary: Rgba) -> Look<'_> {
+/// `above` is the note of a failure where the surface has it above the view.
+fn look(icons: &mut Icons, secondary: Rgba, above: Option<WidgetId>) -> Look<'_> {
     Look {
         icon: Box::new(|name| icons.get(name, Icons::BUTTON)),
         icon_size: Icons::BUTTON,
         caption: style(sal::size::CAPTION),
         secondary,
         radio_gap: Some(RADIO_GAP),
+        above,
     }
 }
 
@@ -437,14 +439,22 @@ impl Panel {
 
     /// Adds the view's widgets under `parent`, drawn from the models' states, secondary lines in
     /// `secondary`'s ink, with the keyboard on the first control: the same view drawn again keeps
-    /// what the person began in it instead (`Shell::replace_ui`).
-    pub fn build(&mut self, ui: &mut Ui, parent: WidgetId, icons: &mut Icons, secondary: Rgba) {
+    /// what the person began in it instead (`Shell::replace_ui`). `above` is the view's
+    /// `failure_note` when it is above the view, and not under it.
+    pub fn build(
+        &mut self,
+        ui: &mut Ui,
+        parent: WidgetId,
+        icons: &mut Icons,
+        secondary: Rgba,
+        above: Option<WidgetId>,
+    ) {
         self.ids = None;
         self.back = None;
         ui.set_key(Ui::ROOT, self.view);
         match self.view {
-            View::Panel => self.build_panel(ui, parent, icons, secondary),
-            View::Page(page) => self.build_page(ui, parent, page, icons, secondary),
+            View::Panel => self.build_panel(ui, parent, icons, secondary, above),
+            View::Page(page) => self.build_page(ui, parent, page, icons, secondary, above),
         }
         self.changed.set(false);
         self.draw(ui, icons);
@@ -452,7 +462,14 @@ impl Panel {
         ui.set_focus(self.first());
     }
 
-    fn build_panel(&mut self, ui: &mut Ui, parent: WidgetId, icons: &mut Icons, secondary: Rgba) {
+    fn build_panel(
+        &mut self,
+        ui: &mut Ui,
+        parent: WidgetId,
+        icons: &mut Icons,
+        secondary: Rgba,
+        above: Option<WidgetId>,
+    ) {
         let here = self.present();
         self.built = self.shown_tiles(&here);
         let fits = match ui.theme.font_size {
@@ -543,7 +560,7 @@ impl Panel {
             None => ui.add(footer, Kind::Button(settings_name.clone())),
         };
         ui.set_tooltip(settings, Some(&settings_name));
-        let failure = Failure::new(ui, parent, &look(icons, secondary));
+        let failure = Failure::new(ui, parent, &look(icons, secondary, above));
         if self.failed {
             failure.restore(ui);
         }
@@ -612,6 +629,7 @@ impl Panel {
         page: Page,
         icons: &mut Icons,
         secondary: Rgba,
+        above: Option<WidgetId>,
     ) {
         let header = ui.inline(parent, [0.0; 2]);
         ui.set_key(header, "header");
@@ -644,26 +662,26 @@ impl Panel {
                 let page = pages
                     .network
                     .get_or_insert_with(|| network::Page::without_airplane(services));
-                page.build(ui, parent, &mut look(icons, secondary));
+                page.build(ui, parent, &mut look(icons, secondary, above));
             }
             Page::Bluetooth => {
                 let page = pages
                     .bluetooth
                     .get_or_insert_with(|| bluetooth::Page::new(services));
-                page.build(ui, parent, &mut look(icons, secondary));
+                page.build(ui, parent, &mut look(icons, secondary, above));
             }
             Page::Audio => {
                 let media = media_icons(icons);
                 let page = pages
                     .audio
                     .get_or_insert_with(|| audio::Page::new(services));
-                page.build(ui, parent, media, &look(icons, secondary));
+                page.build(ui, parent, media, &look(icons, secondary, above));
             }
             Page::Battery => {
                 let page = pages
                     .battery
                     .get_or_insert_with(|| battery::Page::new(services));
-                page.build(ui, parent, &look(icons, secondary));
+                page.build(ui, parent, &look(icons, secondary, above));
                 page.opened(ui);
             }
         }

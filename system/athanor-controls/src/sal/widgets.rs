@@ -51,6 +51,9 @@ pub struct Look<'a> {
     pub secondary: Rgba,
     /// The room between a page's radio rows, `None` for the theme's section gap.
     pub radio_gap: Option<f32>,
+    /// The page's [`failure_note`] when the surface already has it above the page: a surface at
+    /// the bottom of the screen grows upwards, and a note under the page would move its controls.
+    pub above: Option<WidgetId>,
 }
 
 impl Look<'_> {
@@ -72,6 +75,7 @@ impl Look<'_> {
             },
             secondary: Rgba([0, 0, 0, 255]),
             radio_gap: None,
+            above: None,
         }
     }
 }
@@ -92,18 +96,32 @@ pub fn column(ui: &mut Ui, parent: WidgetId) -> WidgetId {
     column
 }
 
-/// The note under a page that says an action the person took did not complete. It shows until
-/// the page is hidden, and assistive technologies announce it.
+/// The note of a [`Failure`], hidden, as the last child of `parent`.
+pub fn failure_note(ui: &mut Ui, parent: WidgetId) -> WidgetId {
+    let note = ui.add(
+        parent,
+        athanor_sal::Kind::Label(tr("The action did not complete.")),
+    );
+    ui.set_visible(note, false);
+    note
+}
+
+/// The note under or above a page that says an action the person took did not complete. It shows
+/// until the page is hidden, and assistive technologies announce it.
 pub struct Failure {
     page: WidgetId,
     pub(crate) note: WidgetId,
 }
 
 impl Failure {
-    /// Adds the note, hidden, a secondary line of `look`: the last child of `page`, the page's
-    /// column, or, when its surface scrolls it, under the scroll, where a long page cannot push
-    /// the note out of view.
+    /// Draws the note as a secondary line of `look`: [`Look::above`], or a new one, hidden, the
+    /// last child of `page`, the page's column, or, when its surface scrolls it, under the scroll,
+    /// where a long page cannot push the note out of view.
     pub fn new(ui: &mut Ui, page: WidgetId, look: &Look) -> Failure {
+        if let Some(note) = look.above {
+            look.note(ui, note);
+            return Failure { page, note };
+        }
         let mut under = page;
         let mut at = Some(page);
         while let Some(id) = at {
@@ -113,12 +131,8 @@ impl Failure {
                 under = at.unwrap_or(under);
             }
         }
-        let note = ui.add(
-            under,
-            athanor_sal::Kind::Label(tr("The action did not complete.")),
-        );
+        let note = failure_note(ui, under);
         look.note(ui, note);
-        ui.set_visible(note, false);
         Failure { page, note }
     }
 
@@ -168,6 +182,25 @@ mod tests {
         assert!(ui.is_visible(failure.note));
         failure.hide(&mut ui);
         assert!(!ui.is_visible(failure.note));
+    }
+
+    #[test]
+    fn a_surface_that_grows_upwards_has_the_note_above_its_page() {
+        let mut ui = Ui::new("Test", Theme::default(), false);
+        let above = failure_note(&mut ui, Ui::ROOT);
+        let page = ui.add(Ui::ROOT, athanor_sal::Kind::Column);
+        let look = Look {
+            above: Some(above),
+            ..Look::plain()
+        };
+        let failure = Failure::new(&mut ui, page, &look);
+        assert_eq!(ui.widget(Ui::ROOT).children, [above, page]);
+        assert!(ui.widget(page).children.is_empty(), "one note, not two");
+        assert!(!ui.is_visible(above));
+        assert!(failure.show(&mut ui));
+        assert!(ui.is_visible(above));
+        failure.hide(&mut ui);
+        assert!(!ui.is_visible(above));
     }
 
     #[test]

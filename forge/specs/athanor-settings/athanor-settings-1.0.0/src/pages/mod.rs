@@ -73,6 +73,7 @@ impl<'a> Ctx<'a> {
             caption: self.look.caption(),
             secondary: self.look.secondary(),
             radio_gap: None,
+            above: None,
         }
     }
 }
