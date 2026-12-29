@@ -157,7 +157,7 @@ class DropIn(unittest.TestCase):
                 "ExecStartPre=/usr/libexec/athanor-usbguard-start prepare",
                 "ExecStart=",
                 "ExecStart=/usr/bin/usbguard-daemon -f -s -c ${ATHANOR_USBGUARD_CONF}",
-                "ExecStartPost=/usr/libexec/athanor-usbguard-start decided",
+                "ExecStartPost=-/usr/libexec/athanor-usbguard-start decided",
             ],
         )
 

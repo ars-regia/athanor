@@ -986,6 +986,8 @@ stage_other() {
 # Each step runs; a failed one is reported and makes the run fail.
 cleanup() {
     local rc=0 id name
+    # A stage that failed half-way may have left the daemon stopped, and the rules are read from it.
+    guest_ssh sudo systemctl start usbguard.service usbguard-dbus.service || rc=1
     if [[ -n ${SESSION:-} && -z $WAS_LOCKED ]] && ! unlocked; then
         if ! guest_ssh loginctl unlock-session "$SESSION" || ! wait_until 15 unlocked; then
             echo "FAIL  cleanup: the session is not unlocked" >&2

@@ -6,7 +6,7 @@
 #   decided  after a start: waits until the daemon answers, which it does only once it has gone
 #            through the devices present. From then on a new USB controller authorises none of
 #            its devices, as the daemon has set those it found, and the unit's later starts run
-#            on their own configuration. No answer fails the start: the next applies the rules.
+#            on their own configuration. Without an answer the next start applies the rules again.
 #   prepare  before a start: writes that configuration, the person's own file but for
 #            PresentDevicePolicy=keep. Before the first start of a boot it does nothing.
 # The paths come from the environment only for the tests; the unit sets none of these.
