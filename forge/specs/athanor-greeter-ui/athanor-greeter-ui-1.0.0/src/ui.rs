@@ -1019,9 +1019,11 @@ impl Greeter {
         text
     }
 
-    /// Takes from the password field a text whose time is over, before any key or button acts on
-    /// it (doc_lock_and_prompts.md, LP8); a clock that cannot be read keeps no text. The focus,
-    /// the lines on the card and PAM's open question stay as they are, and nothing is announced.
+    /// Takes from the password field a text whose time is over, before a key of the card or its
+    /// button acts on it (doc_lock_and_prompts.md, LP8); a clock that cannot be read keeps no
+    /// text. The field's own "Show Text" is Sal's and does not come here: it shows the text until
+    /// the timer's next second. The focus, the lines on the card and PAM's open question stay as
+    /// they are, and nothing is announced.
     fn expire(&mut self, ui: &mut Ui) {
         let kept = self.widgets.as_ref().and_then(|w| w.fields.kept.as_ref());
         if kept.is_some_and(|kept| (self.clock)().map_or(true, |now| kept.until <= now)) {
