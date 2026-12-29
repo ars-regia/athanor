@@ -252,6 +252,8 @@ impl Page {
         // Its text changes on its own, and the controls beside it stay the same.
         ui.set_key(wired, "wired");
         let wifi = switch_row(ui, list, &tr("Wi-Fi"), false);
+        // Blocked in a page built again, it keeps the focus from the control the view starts on.
+        ui.set_key(wifi, "wifi");
         let blocked = ui.add(list, Kind::Label(tr("Turned off by the hardware switch")));
         look.note(ui, blocked);
         ui.set_visible(blocked, false);
@@ -846,6 +848,23 @@ mod tests {
         page.service.changed();
         assert_eq!(page.turn(&mut ui), Turn::Updated);
         assert_eq!(ui.focus(), None);
+
+        // Nor on the control a view starts on, when the networks leave and it is built again.
+        let mut on = with(false);
+        if let Some(wifi) = &mut on.wifi {
+            wifi.networks = vec![network("Athanor Lab", Security::Open)];
+        }
+        let (mut page, _received, mut ui) = self::page(on);
+        ui.set_focus(Some(ids(&page).wifi));
+        page.service.state.replace(Some(with(true)));
+        page.service.changed();
+        assert_eq!(page.turn(&mut ui), Turn::Rebuild);
+        let mut again = Ui::new("t", Theme::default(), false);
+        let back = again.add(Ui::ROOT, Kind::Button("Back".to_owned()));
+        page.build(&mut again, Ui::ROOT, &mut Look::plain());
+        again.set_focus(Some(back));
+        again.carry(&ui);
+        assert_eq!(again.focus(), None);
     }
 
     #[test]
