@@ -134,11 +134,11 @@ impl Airplane {
         }
         self.observe().await;
         if on {
+            // Bluetooth after it: the list is only ever of an airplane mode that is on.
             let network = self.ask_network(on);
-            let bluetooth = self.power_off().await;
             self.network_outcome(on, network).await?;
             self.active = true;
-            return bluetooth;
+            return self.power_off().await;
         }
         let bluetooth = self.power_on().await;
         let network = self.ask_network(on);
@@ -220,7 +220,7 @@ impl Airplane {
             return Ok(());
         }
         let Some(bluez) = self.bluez().await? else {
-            return Ok(());
+            return Err("BlueZ is not running".to_owned());
         };
         let mut outcome = Ok(());
         // The list only chooses among BlueZ's own objects: no path of the file is called.
@@ -605,7 +605,7 @@ mod tests {
     /// and BlueZ unless one is absent.
     struct Rig {
         nm: Option<Connection>,
-        _bluez: Option<Connection>,
+        bluez: Option<Connection>,
         buses: Buses,
         radios: Shared,
         dir: StateDir,
@@ -654,7 +654,7 @@ mod tests {
         let (states, commands, requests, task) = start(&buses, file.clone());
         Rig {
             nm,
-            _bluez: adapters,
+            bluez: adapters,
             buses,
             radios,
             dir,
@@ -881,24 +881,57 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn a_radio_that_refuses_is_an_error_and_leaves_no_other_on() {
-        for (property, left, kept) in [
-            ("WirelessEnabled", [true, false, false], true),
-            ("WwanEnabled", [false, true, false], true),
-            ("Powered", [false, false, true], false),
+    async fn a_radio_that_refuses_is_an_error() {
+        for (property, left) in [
+            ("WirelessEnabled", [true, false, true]),
+            ("WwanEnabled", [false, true, true]),
+            ("Powered", [false, false, true]),
         ] {
             let rig = radios_on().await;
             rig.refuse(Some(property));
             assert!(rig.switch(true).await.is_err(), "{property} refused");
             assert_eq!(rig.working(), left, "{property} refused");
-            assert_eq!(rig.listed().is_some(), kept, "{property} refused");
-            // The person asks again: the same airplane mode.
+            assert_eq!(rig.listed(), None, "{property} refused");
+            // The person asks again.
             rig.refuse(None);
             assert_eq!(rig.switch(true).await, Ok(()));
             assert_eq!(rig.working(), [false; 3]);
             assert_eq!(rig.switch(false).await, Ok(()));
             assert_eq!(rig.powered(), [true, false], "{property} refused");
         }
+    }
+
+    /// There is no airplane mode then, so nothing to put back: Bluetooth stays as it is, and what
+    /// the person does with it afterwards stands.
+    #[tokio::test(flavor = "current_thread")]
+    async fn airplane_mode_that_network_manager_refuses_leaves_bluetooth_alone() {
+        for restarted in [false, true] {
+            let mut rig = radios_on().await;
+            rig.refuse(Some("WirelessEnabled"));
+            assert!(rig.switch(true).await.is_err());
+            rig.refuse(None);
+            if restarted {
+                rig.stop().await;
+                rig.start();
+                rig.state(|_| true).await;
+            }
+            assert_eq!(rig.powered(), [true, false], "restarted: {restarted}");
+            rig.power([false; 2]);
+            assert_eq!(rig.switch(false).await, Ok(()));
+            assert_eq!(rig.powered(), [false; 2], "restarted: {restarted}");
+        }
+    }
+
+    /// BlueZ stopped meanwhile: what it had switched off cannot be put back, and that is said.
+    #[tokio::test(flavor = "current_thread")]
+    async fn leaving_airplane_mode_without_bluez_is_an_error_when_an_adapter_waits() {
+        let rig = radios_on().await;
+        assert_eq!(rig.switch(true).await, Ok(()));
+        let bluez = rig.bluez.as_ref().expect("BlueZ");
+        assert!(bluez.release_name(BLUEZ).await.expect("asked"));
+        assert!(rig.switch(false).await.is_err());
+        assert_eq!(rig.working(), [true, true, false], "and no other stays off");
+        assert_eq!(rig.listed(), None);
     }
 
     /// The refusal is said, and keeps no other radio off.
@@ -1181,6 +1214,8 @@ mod tests {
         }));
         let early = timeout(Duration::from_millis(300), &mut answered).await;
         assert!(early.is_err(), "airplane mode is not on yet: {early:?}");
+        assert_eq!(played.powered(), [true, false], "nor is Bluetooth off");
+        assert!(!played.dir.file().exists());
         played.states.send_replace(Some(network(true)));
         let answer = timeout(WAIT, answered).await.expect("in time");
         assert_eq!(answer, Ok(Ok(())));
@@ -1207,7 +1242,7 @@ mod tests {
         let _never = played.taken(true).await;
         let answer = timeout(DEADLINE + WAIT, answered).await.expect("in time");
         assert!(answer.expect("answered").is_err());
-        assert_eq!(played.powered(), [false; 2]);
+        assert_eq!(played.powered(), [true, false], "no airplane mode");
 
         let answered = played.ask(false).await;
         let end = played.taken(false).await;
