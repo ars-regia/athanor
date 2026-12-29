@@ -57,6 +57,20 @@ struct States {
     media: MediaState,
 }
 
+impl States {
+    /// How many commands each model took and then did not carry out, `None` for a model whose
+    /// service is absent.
+    fn refusals(&self) -> [Option<u32>; 5] {
+        [
+            self.network.as_ref().map(|s| s.refused),
+            self.bluetooth.as_ref().map(|s| s.refused),
+            Some(self.audio.refused),
+            Some(self.battery.refused),
+            Some(self.media.refused),
+        ]
+    }
+}
+
 /// The tiles, in the order they are drawn (CC4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum TileKind {
@@ -174,6 +188,8 @@ pub struct Panel {
     built: Vec<TileKind>,
     /// The panel's view says that an action did not complete, until it leaves the screen.
     failed: bool,
+    /// [`States::refusals`] as the panel's view last knew them: a new one is its own.
+    refusals: [Option<u32>; 5],
     media: Media,
     pages: Pages,
     back: Option<WidgetId>,
@@ -331,6 +347,7 @@ impl Panel {
         let night_light = own_compositor
             .then(|| night_light::Tile::open(changed.clone()))
             .flatten();
+        let refusals = states.borrow().refusals();
         Panel {
             services,
             states,
@@ -343,6 +360,7 @@ impl Panel {
             ids: None,
             built: Vec::new(),
             failed: false,
+            refusals,
             media: Media::default(),
             pages: Pages::default(),
             back: None,
@@ -364,6 +382,7 @@ impl Panel {
     /// Shows the panel, or the page `page` names, from the next build on.
     pub fn show(&mut self, page: Option<Page>) {
         self.view = page.map_or(View::Panel, View::Page);
+        self.refusals = self.states.borrow().refusals();
     }
 
     /// The theme says whether the dark tile is on.
@@ -704,6 +723,16 @@ impl Panel {
             return Action::Rebuild;
         }
         if self.changed.replace(false) && self.view == View::Panel {
+            let now = self.states.borrow().refusals();
+            let before = std::mem::replace(&mut self.refusals, now);
+            // A service that came or went refused nothing.
+            if before
+                .iter()
+                .zip(&now)
+                .any(|(before, now)| before.is_some() && now.is_some() && before != now)
+            {
+                self.fail(ui);
+            }
             let here = self.present();
             if self.shown_tiles(&here) != self.built {
                 return Action::Rebuild;

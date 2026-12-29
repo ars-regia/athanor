@@ -952,6 +952,66 @@ fn a_command_whose_model_ended_is_said_and_put_back() {
     });
 }
 
+/// A model takes a command, and its service refuses it later: the panel says so while it is on
+/// screen, and nothing of what was refused behind a page or with no view at all.
+#[test]
+fn a_command_refused_after_its_model_took_it_is_said() {
+    on_context(|context| {
+        let (rig, mut panel) = full(context);
+        let mut icons = Icons::new(Theme::default().text);
+        let refusals: [(&str, &dyn Fn()); 5] = [
+            ("network", &|| {
+                let refuse = |s: &mut Option<NetworkState>| s.as_mut().unwrap().refused += 1;
+                rig.network.send_modify(refuse);
+            }),
+            ("bluetooth", &|| {
+                let refuse = |s: &mut Option<BluetoothState>| s.as_mut().unwrap().refused += 1;
+                rig.bluetooth.send_modify(refuse);
+            }),
+            ("audio", &|| rig.audio.send_modify(|s| s.refused += 1)),
+            ("battery", &|| rig.battery.send_modify(|s| s.refused += 1)),
+            ("media", &|| rig.media.send_modify(|s| s.refused += 1)),
+        ];
+        let mut wrong = Vec::new();
+        for (model, refuse) in refusals {
+            panel.show(None);
+            let mut ui = view(&mut panel, &mut icons);
+            assert!(!says(&ui, FAILED), "{model}");
+            refuse();
+            settle(context);
+            panel.turn(&mut ui, &mut icons);
+            if !says(&ui, FAILED) {
+                wrong.push(format!("{model}: the panel is silent"));
+            }
+            panel.closed(&mut ui);
+            refuse();
+            settle(context);
+            panel.show(None);
+            let mut ui = view(&mut panel, &mut icons);
+            panel.turn(&mut ui, &mut icons);
+            if says(&ui, FAILED) {
+                wrong.push(format!("{model}: said at the next opening"));
+            }
+            panel.closed(&mut ui);
+
+            panel.show(Some(Page::Battery));
+            let mut ui = view(&mut panel, &mut icons);
+            refuse();
+            settle(context);
+            panel.turn(&mut ui, &mut icons);
+            panel.closed(&mut ui);
+            panel.show(None);
+            let mut ui = view(&mut panel, &mut icons);
+            panel.turn(&mut ui, &mut icons);
+            if says(&ui, FAILED) {
+                wrong.push(format!("{model}: said after a page"));
+            }
+            panel.closed(&mut ui);
+        }
+        assert_eq!(wrong, Vec::<String>::new());
+    });
+}
+
 /// The first drawing of a page that scrolls describes what the model already knows: Orca reads
 /// the description as the page opens, and it is not written again.
 #[test]
