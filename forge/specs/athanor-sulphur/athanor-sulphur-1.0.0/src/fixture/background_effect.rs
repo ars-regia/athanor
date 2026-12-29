@@ -188,20 +188,18 @@ fn blurs_drawn(run: &Running) -> Vec<(Rectangle<i32, smithay::utils::Physical>, 
 
 /// The geometry of the blur elements the first output's frame is drawn with, as Pixman draws
 /// it.
-fn blur_elements(run: &Running) -> Vec<Rectangle<i32, smithay::utils::Physical>> {
+pub(super) fn blur_elements(run: &Running) -> Vec<Rectangle<i32, smithay::utils::Physical>> {
     blurs_drawn(run).into_iter().map(|(at, _)| at).collect()
 }
 
 /// Puts the first output on M2 with Pixman drawing it, and returns it.
-fn on_pixman_m2(run: &mut Running, scene: &mut Scene) -> smithay::output::Output {
+pub(super) fn on_pixman_m2(run: &mut Running, local: &mut Local) -> smithay::output::Output {
     on_gpu(run, "/dev/dri/renderD-m2", Tier::M2);
     let first = output(run, 0);
     let on = first.clone();
-    scene
-        .local
-        .pump(run, "Pixman taken for M2", move |_, state| {
-            state.materials.tier_of(Some(&on)) == Tier::M2 && !state.materials.probing()
-        });
+    local.pump(run, "Pixman taken for M2", move |_, state| {
+        state.materials.tier_of(Some(&on)) == Tier::M2 && !state.materials.probing()
+    });
     first
 }
 
@@ -647,7 +645,7 @@ fn d35_an_output_blurs_at_most_most_blurs_regions_in_a_frame() {
     let mut scene = Scene::new(&mut run);
     let region = scene.region();
     scene.set(&mut run, Some(&region));
-    let first = on_pixman_m2(&mut run, &mut scene);
+    let first = on_pixman_m2(&mut run, &mut scene.local);
     let lowest = Rectangle::new((AT.0 + CHILD_AT.0, AT.1 + CHILD_AT.1).into(), CHILD.into());
     assert_eq!(blur_elements(&run), [lowest], "one region, blurred");
 
@@ -698,7 +696,7 @@ fn d35_a_region_sent_again_as_it_was_is_no_change() {
     let mut scene = Scene::new(&mut run);
     let region = scene.region();
     scene.set(&mut run, Some(&region));
-    on_pixman_m2(&mut run, &mut scene);
+    on_pixman_m2(&mut run, &mut scene.local);
     let commit = |run: &Running| match blurs_drawn(run)[..] {
         [(_, commit)] => commit,
         ref drawn => panic!("one blur element: {drawn:?}"),

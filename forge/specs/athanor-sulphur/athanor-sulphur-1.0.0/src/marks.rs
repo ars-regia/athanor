@@ -10,6 +10,7 @@
 //! window at a fractional offset, they land a pixel apart (#918). The divider lies inside the
 //! window's geometry, where decision 31 places no mark, as the maintainer chose on 2026-11-04.
 
+use crate::background_effect::Origin;
 use crate::dnd::moved;
 use crate::focus_theme::{Edge, Outline};
 use crate::state::{context_name, full_screen_area, inset, laid_out, unconfined};
@@ -65,7 +66,20 @@ smithay::backend::renderer::element::render_elements! {
     Line=SolidColorRenderElement,
     Corner=MemoryRenderBufferRenderElement<R>,
     Pixels=Pixels<R>,
-    CutSurface=CropRenderElement<SurfaceElement<R>>,
+    CutSurface=CutSurface<R>,
+}
+
+impl<R> Origin for Stacked<R>
+where
+    R: Renderer + ImportAll + ImportMem,
+    Self: Element,
+{
+    fn origin(&self, scale: Scale<f64>) -> Point<i32, Physical> {
+        match self {
+            Stacked::CutSurface(cut) => cut.origin,
+            _ => self.geometry(scale).loc,
+        }
+    }
 }
 
 /// A bitmap drawn pixel for pixel on the output's pixels at `geometry`. Smithay's own element
@@ -206,6 +220,88 @@ where
 
     fn underlying_storage(&self, renderer: &mut R) -> Option<UnderlyingStorage<'_>> {
         self.inner.underlying_storage(renderer)
+    }
+}
+
+/// The part of a surface that shows in a frame, and where the whole surface is: Smithay's crop
+/// does not give back what it cut.
+pub struct CutSurface<R: Renderer> {
+    shown: CropRenderElement<SurfaceElement<R>>,
+    /// The whole surface's top left.
+    origin: Point<i32, Physical>,
+}
+
+impl<R: Renderer + ImportAll> CutSurface<R> {
+    /// `whole` cut to `frame`, or `None` when nothing of it is there.
+    fn new(whole: SurfaceElement<R>, scale: f64, frame: Rectangle<i32, Physical>) -> Option<Self> {
+        let origin = whole.geometry(scale.into()).loc;
+        let shown = CropRenderElement::from_element(whole, scale, frame)?;
+        Some(Self { shown, origin })
+    }
+}
+
+impl<R: Renderer + ImportAll> Element for CutSurface<R> {
+    fn id(&self) -> &Id {
+        self.shown.id()
+    }
+
+    fn current_commit(&self) -> CommitCounter {
+        self.shown.current_commit()
+    }
+
+    fn src(&self) -> Rectangle<f64, Buffer> {
+        self.shown.src()
+    }
+
+    fn transform(&self) -> Transform {
+        self.shown.transform()
+    }
+
+    fn geometry(&self, scale: Scale<f64>) -> Rectangle<i32, Physical> {
+        self.shown.geometry(scale)
+    }
+
+    fn damage_since(
+        &self,
+        scale: Scale<f64>,
+        commit: Option<CommitCounter>,
+    ) -> DamageSet<i32, Physical> {
+        self.shown.damage_since(scale, commit)
+    }
+
+    fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
+        self.shown.opaque_regions(scale)
+    }
+
+    fn alpha(&self) -> f32 {
+        self.shown.alpha()
+    }
+
+    fn kind(&self) -> Kind {
+        self.shown.kind()
+    }
+}
+
+impl<R> RenderElement<R> for CutSurface<R>
+where
+    R: Renderer + ImportAll,
+    R::TextureId: Texture + 'static,
+{
+    fn draw(
+        &self,
+        frame: &mut R::Frame<'_, '_>,
+        src: Rectangle<f64, Buffer>,
+        dst: Rectangle<i32, Physical>,
+        damage: &[Rectangle<i32, Physical>],
+        opaque_regions: &[Rectangle<i32, Physical>],
+        cache: Option<&UserDataMap>,
+    ) -> Result<(), R::Error> {
+        self.shown
+            .draw(frame, src, dst, damage, opaque_regions, cache)
+    }
+
+    fn underlying_storage(&self, renderer: &mut R) -> Option<UnderlyingStorage<'_>> {
+        self.shown.underlying_storage(renderer)
     }
 }
 
@@ -1167,9 +1263,7 @@ where
     )
     .into_iter()
     .filter_map(|element| match frame {
-        Some(frame) => {
-            CropRenderElement::from_element(element, place.scale, frame).map(Stacked::CutSurface)
-        }
+        Some(frame) => CutSurface::new(element, place.scale, frame).map(Stacked::CutSurface),
         None => Some(Stacked::Surface(element)),
     })
     .collect()

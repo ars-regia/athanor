@@ -1,13 +1,17 @@
 //! Decision 31, "Where the border lies" (`marks.rs`): what a confined client's popup or window
 //! paints around its frame does not show, and so covers no mark; and a name plate starts at the
-//! corner of the rectangle the border surrounds.
+//! corner of the rectangle the border surrounds. The blur such a client asks for (decision 35)
+//! stays in its frame too, where it asks for it.
 
-use super::background_effect::shm_buffer;
+use super::background_effect::{blur_elements, on_pixman_m2, shm_buffer};
 use super::full_screen::enter;
 use super::marks::{at, clear_the_fixture, confined, frame, paint, ACCENT, WHITE};
 use super::reveal::{context, hold, plate_of, shows_plate, INSET};
 use super::*;
 use crate::workspace::slide::{advance, DURATION};
+use smithay::utils::{Physical, Rectangle};
+use wayland_client::protocol::wl_subcompositor;
+use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_manager_v1;
 
 /// Where `confined` puts its window.
 const AT: (i32, i32) = (400, 300);
@@ -22,7 +26,13 @@ const PAST: i32 = 4;
 
 /// Maps a red popup of `local`'s window whose frame, `side` by `side`, is at `offset` from the
 /// window's corner, and which paints `margin` more on every side.
-fn menu(run: &mut Running, local: &mut Local, offset: (i32, i32), side: i32, margin: i32) {
+fn menu(
+    run: &mut Running,
+    local: &mut Local,
+    offset: (i32, i32),
+    side: i32,
+    margin: i32,
+) -> wl_surface::WlSurface {
     let (_, parent) = local.window.clone().expect("a window");
     let compositor: wl_compositor::WlCompositor = local.bind(4);
     let wm_base: xdg_wm_base::XdgWmBase = local.bind(1);
@@ -49,6 +59,7 @@ fn menu(run: &mut Running, local: &mut Local, offset: (i32, i32), side: i32, mar
     surface.attach(Some(&buffer), 0, 0);
     surface.commit();
     local.roundtrip(run);
+    surface
 }
 
 /// Puts `local`'s window at `(x, y)` of the space, on top.
@@ -453,4 +464,116 @@ fn only_an_unconfined_client_shows_a_shadow() {
         }
         run.stop();
     }
+}
+
+/// A confined window at `AT`, alone on an output that blurs, with a margin around its frame.
+fn on_a_blurring_output(run: &mut Running) -> Local {
+    clear_the_fixture(run);
+    let (mut local, _toplevel) = confined(run);
+    let (_, xdg) = local.window.clone().expect("a window");
+    xdg.set_window_geometry(MARGIN, MARGIN, SIDE, SIDE);
+    let painted = SIDE + 2 * MARGIN;
+    paint(run, &mut local, painted, painted, [255, 0, 0, 255]);
+    put(run, &local, AT);
+    on_pixman_m2(run, &mut local);
+    local
+}
+
+/// A subsurface of `local`'s window, `side` by `side`, at `at` of the window's surface.
+fn part(run: &mut Running, local: &mut Local, at: (i32, i32), side: i32) -> wl_surface::WlSurface {
+    let (parent, _) = local.window.clone().expect("a window");
+    let compositor: wl_compositor::WlCompositor = local.bind(4);
+    let subcompositor: wl_subcompositor::WlSubcompositor = local.bind(1);
+    let shm: wl_shm::WlShm = local.bind(1);
+    let qh = local.queue.handle();
+    let surface = compositor.create_surface(&qh, ());
+    let subsurface = subcompositor.get_subsurface(&surface, &parent, &qh, ());
+    subsurface.set_position(at.0, at.1);
+    let (buffer, _) = local.buffer(&shm, side, side, [0, 0, 255, 255]);
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    parent.commit();
+    local.roundtrip(run);
+    surface
+}
+
+/// The blurs drawn when `surface`, of `local`'s tree, asks for each of `regions` in turn.
+fn blurs_of<const N: usize>(
+    run: &mut Running,
+    local: &mut Local,
+    surface: &wl_surface::WlSurface,
+    regions: [(i32, i32, i32, i32); N],
+) -> [Vec<Rectangle<i32, Physical>>; N] {
+    let (parent, _) = local.window.clone().expect("a window");
+    let compositor: wl_compositor::WlCompositor = local.bind(4);
+    let manager: ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1 = local.bind(1);
+    let qh = local.queue.handle();
+    let effect = manager.get_background_effect(surface, &qh, ());
+    regions.map(|(x, y, w, h)| {
+        let region = compositor.create_region(&qh, ());
+        region.add(x, y, w, h);
+        effect.set_blur_region(Some(&region));
+        surface.commit();
+        parent.commit();
+        local.roundtrip(run);
+        blur_elements(run)
+    })
+}
+
+/// `(x, y, w, h)` of the output, the only blur drawn.
+fn alone((x, y, w, h): (i32, i32, i32, i32)) -> Vec<Rectangle<i32, Physical>> {
+    vec![Rectangle::new((x, y).into(), (w, h).into())]
+}
+
+/// A window cut to its frame is blurred where its client asks, from the corner of the whole
+/// surface, and nowhere past the frame.
+#[test]
+fn a_window_s_blur_stays_in_its_frame() {
+    let mut run = Running::start(None);
+    let mut local = on_a_blurring_output(&mut run);
+    let (surface, _) = local.window.clone().expect("a window");
+    let painted = SIDE + 2 * MARGIN;
+    let regions = [
+        (MARGIN + 10, MARGIN + 20, 50, 40),
+        (0, 0, MARGIN + 30, painted),
+        (0, 0, MARGIN, painted),
+    ];
+    let [inside, across, outside] = blurs_of(&mut run, &mut local, &surface, regions);
+    assert_eq!(inside, alone((AT.0 + 10, AT.1 + 20, 50, 40)), "inside");
+    assert_eq!(across, alone((AT.0, AT.1, 30, SIDE)), "across the edge");
+    assert_eq!(outside, [], "in the margin");
+    run.stop();
+}
+
+/// So is a popup.
+#[test]
+fn a_popup_s_blur_stays_in_its_frame() {
+    let mut run = Running::start(None);
+    let mut local = on_a_blurring_output(&mut run);
+    let surface = menu(&mut run, &mut local, (80, 80), 100, 25);
+    let regions = [(35, 45, 50, 40), (0, 0, 55, 150), (0, 0, 25, 150)];
+    let [inside, across, outside] = blurs_of(&mut run, &mut local, &surface, regions);
+    let (x, y) = (AT.0 + 80, AT.1 + 80);
+    assert_eq!(inside, alone((x + 10, y + 20, 50, 40)), "inside");
+    assert_eq!(across, alone((x, y, 30, 100)), "across the edge");
+    assert_eq!(outside, [], "in the margin");
+    run.stop();
+}
+
+/// So is a subsurface that the frame cuts at its top and its left; one all in the margin has no
+/// blur.
+#[test]
+fn a_subsurface_s_blur_stays_in_its_window_s_frame() {
+    let mut run = Running::start(None);
+    let mut local = on_a_blurring_output(&mut run);
+    let hidden = part(&mut run, &mut local, (0, 0), 40);
+    let [none] = blurs_of(&mut run, &mut local, &hidden, [(0, 0, 40, 40)]);
+    assert_eq!(run.state.blurred.len(), 1, "it has a region");
+    assert_eq!(none, [], "all in the margin");
+    let cut = part(&mut run, &mut local, (MARGIN - 30, MARGIN - 20), 100);
+    let regions = [(40, 50, 10, 10), (0, 0, 100, 100)];
+    let [inside, whole] = blurs_of(&mut run, &mut local, &cut, regions);
+    assert_eq!(inside, alone((AT.0 + 10, AT.1 + 30, 10, 10)), "inside");
+    assert_eq!(whole, alone((AT.0, AT.1, 70, 80)), "all of it");
+    run.stop();
 }
