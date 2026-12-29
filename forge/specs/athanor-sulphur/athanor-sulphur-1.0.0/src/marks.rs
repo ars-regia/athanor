@@ -27,8 +27,10 @@ use smithay::backend::renderer::utils::{
     CommitCounter, DamageSet, OpaqueRegions, RendererSurfaceStateUserData,
 };
 use smithay::backend::renderer::{Color32F, ImportAll, ImportMem, Renderer, Texture};
-use smithay::desktop::utils::bbox_from_surface_tree;
-use smithay::desktop::{layer_map_for_output, LayerSurface, PopupManager, Space, Window};
+use smithay::desktop::utils::{bbox_from_surface_tree, under_from_surface_tree};
+use smithay::desktop::{
+    layer_map_for_output, LayerSurface, PopupKind, PopupManager, Space, Window, WindowSurfaceType,
+};
 use smithay::output::Output;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -56,6 +58,10 @@ const BORDER: [(RingSlot, [f32; 4]); 3] = [
     (RingSlot::Inner, [0.0, 0.0, 0.0, 1.0]),
 ];
 const BORDER_WIDTH: i32 = BORDER.len() as i32;
+/// How far past its frame a confined window still takes input: the compositor has no grip of its
+/// own, and toolkits put theirs in the margin. GTK 4's `RESIZE_HANDLE_SIZE`; GTK 3, Qt's Adwaita
+/// decoration and Chromium take 10.
+const GRIP: i32 = 12;
 /// An unconfined window's outline and every window's divider, in a surface's `Indicators`.
 const OUTLINE: usize = 0;
 const DIVIDER: usize = 1;
@@ -440,6 +446,55 @@ fn window_frame(window: &Window, located: Rectangle<i32, Logical>) -> Rectangle<
         located,
         Rectangle::new(moved(bbox.loc, drawn_at), bbox.size),
     )
+}
+
+/// What the border of `popup` surrounds, with its tree's origin at `tree_at`; `None` for one with
+/// nothing mapped. As for a window, a client's geometry reaches no further than what it paints.
+fn popup_frame(popup: &PopupKind, tree_at: Point<i32, Logical>) -> Option<Rectangle<i32, Logical>> {
+    let tree = bbox_from_surface_tree(popup.wl_surface(), tree_at);
+    if tree.is_empty() {
+        return None;
+    }
+    let geometry = popup.geometry();
+    let declared = Rectangle::new(moved(tree_at, geometry.loc), geometry.size);
+    Some(framed(declared.intersection(tree).unwrap_or(tree), tree))
+}
+
+/// Where a confined `window`'s own tree takes input, in its surface's coordinates: the frame it
+/// is drawn in and, unless it is full screen or maximised and so not resized, its grips. `None`
+/// for an unconfined one, which takes input wherever its regions say.
+pub fn input_reach(window: &Window) -> Option<Rectangle<i32, Logical>> {
+    let toplevel = window.toplevel()?;
+    let grip = if marked(toplevel) { GRIP } else { 0 };
+    confined(toplevel.wl_surface()).then(|| grown(window_frame(window, window.geometry()), grip))
+}
+
+/// `Window::surface_under` for `at` in the window's coordinates, with a confined client's trees
+/// cut as they are drawn, so that a click goes to what is seen there: a popup to its frame, the
+/// window to its `input_reach`.
+pub fn surface_under(
+    window: &Window,
+    at: Point<f64, Logical>,
+) -> Option<(WlSurface, Point<i32, Logical>)> {
+    let surface = window.toplevel()?.wl_surface();
+    let inside = |frame: Rectangle<i32, Logical>| frame.to_f64().contains(at);
+    let all = WindowSurfaceType::ALL;
+    let origin = window.geometry().loc;
+    PopupManager::popups_for_surface(surface)
+        .find_map(|(popup, offset)| {
+            let tree_at = less(moved(origin, offset), popup.geometry().loc);
+            let cut = confined(surface) || confined(popup.wl_surface());
+            if cut && !popup_frame(&popup, tree_at).is_some_and(inside) {
+                return None;
+            }
+            under_from_surface_tree(popup.wl_surface(), at, tree_at, all)
+        })
+        .or_else(|| {
+            if !input_reach(window).is_none_or(inside) {
+                return None;
+            }
+            under_from_surface_tree(surface, at, (0, 0), all)
+        })
 }
 
 /// `rectangle` grown by `by` on every side, saturating at the coordinate bounds as Smithay's
@@ -1343,29 +1398,21 @@ fn window_elements<R>(
     };
     let is_confined = confined(surface);
     for (popup, at) in PopupManager::popups_for_surface(surface) {
-        let geometry = popup.geometry();
         let popup_surface = popup.wl_surface();
-        let corner = moved(located.loc, at);
-        let tree_at = less(corner, geometry.loc);
-        let mut within = None;
-        if is_confined || confined(popup_surface) {
-            let tree = bbox_from_surface_tree(popup_surface, tree_at);
-            // A popup with nothing mapped shows nothing to border.
-            if !tree.is_empty() {
-                // As for a window: a client's geometry reaches no further than what it paints.
-                let declared = Rectangle::new(corner, geometry.size);
-                let frame = framed(declared.intersection(tree).unwrap_or(tree), tree);
-                // Past the window area too, where a client can place a popup.
-                border(
-                    renderer,
-                    elements,
-                    popup_surface,
-                    frame,
-                    place.output,
-                    place,
-                );
-                within = Some(frame);
-            }
+        let tree_at = less(moved(located.loc, at), popup.geometry().loc);
+        let within = (is_confined || confined(popup_surface))
+            .then(|| popup_frame(&popup, tree_at))
+            .flatten();
+        if let Some(frame) = within {
+            // Past the window area too, where a client can place a popup.
+            border(
+                renderer,
+                elements,
+                popup_surface,
+                frame,
+                place.output,
+                place,
+            );
         }
         elements.extend(surface_tree(
             renderer,

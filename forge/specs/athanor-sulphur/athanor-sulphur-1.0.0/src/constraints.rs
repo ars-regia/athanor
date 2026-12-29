@@ -495,8 +495,8 @@ impl State {
             return Some(to);
         }
         // The area in the surface's coordinates, as rectangles: the surface's size, as smithay
-        // hit-tests it, cut to its input region and to `region`. A root's view has no offset,
-        // which is a subsurface's location.
+        // hit-tests it, cut to its input region, to `region` and to where a confined window
+        // takes input. A root's view has no offset, which is a subsurface's location.
         let size = with_renderer_surface_state(root, |state| state.view())
             .flatten()?
             .dst;
@@ -509,6 +509,13 @@ impl State {
                 .clone()
         });
         let areas = area_of(size, [input.as_ref(), region].into_iter().flatten());
+        let reach = self
+            .window_for(root)
+            .and_then(|window| crate::marks::input_reach(&window));
+        let areas = areas.into_iter().filter_map(|area| match reach {
+            Some(reach) => area.intersection(reach),
+            None => Some(area),
+        });
         // ponytail: the nearest point of the area, so a motion past the middle of a hole
         // narrower than its step lands across the hole; clip the motion's segment to the area,
         // as Weston does, if that matters.
@@ -517,7 +524,6 @@ impl State {
             off.x * off.x + off.y * off.y
         };
         let mut stops: Vec<_> = areas
-            .into_iter()
             .map(|area| origin + crate::input::clamp_into(area, to - origin))
             .collect();
         stops.sort_by(|a, b| distance(a).total_cmp(&distance(b)));

@@ -30,7 +30,6 @@ use smithay::backend::renderer::element::{
 };
 use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
 use smithay::backend::renderer::{ImportDma, Texture};
-use smithay::desktop::space::SpaceElement;
 use smithay::desktop::utils::{
     send_frames_surface_tree, surface_presentation_feedback_flags_from_states,
     surface_primary_scanout_output, update_surface_primary_scanout_output,
@@ -1697,7 +1696,7 @@ impl State {
             .filter(|window| !carried.contains(window));
         let above_top = lifted.and_then(|window| {
             let location = self.space.element_location(window)? - window.geometry().loc;
-            window.surface_under(pos - location.to_f64(), WindowSurfaceType::ALL)?;
+            crate::marks::surface_under(window, pos - location.to_f64())?;
             Some((Under::Window(window.clone()), location))
         });
         // The top surface of `layer` with input at `pos`: one whose input region leaves `pos`
@@ -1731,7 +1730,8 @@ impl State {
                     Point::from((at.x.checked_sub(offset.x)?, at.y.checked_sub(offset.y)?));
                 let relative =
                     Point::from((pos.x - f64::from(location.x), pos.y - f64::from(location.y)));
-                let inside = bbox.to_f64().contains(pos) && window.is_in_input_region(&relative);
+                let inside = bbox.to_f64().contains(pos)
+                    && crate::marks::surface_under(window, relative).is_some();
                 inside.then_some((window, location))
             });
         let black = self
@@ -1767,7 +1767,7 @@ impl State {
         let local = pos - origin.to_f64();
         let found = match &under {
             Under::Layer(layer) => layer.surface_under(local, WindowSurfaceType::ALL),
-            Under::Window(window) => window.surface_under(local, WindowSurfaceType::ALL),
+            Under::Window(window) => crate::marks::surface_under(window, local),
         };
         found.map(|(surface, at)| (surface, (at + origin).to_f64()))
     }

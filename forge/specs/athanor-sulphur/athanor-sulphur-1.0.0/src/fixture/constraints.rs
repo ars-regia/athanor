@@ -135,7 +135,12 @@ struct Game {
 
 impl Game {
     fn start(run: &mut Running) -> Self {
-        let mut local = Local::connect(run, None);
+        Self::start_in(run, None)
+    }
+
+    /// As `start`, of a client in `context`.
+    fn start_in(run: &mut Running, context: Option<SecurityContext>) -> Self {
+        let mut local = Local::connect(run, context);
         // A keyboard of its own, to read the keys the window is sent.
         let seat: wl_seat::WlSeat = local.bind(1);
         let _keyboard = seat.get_keyboard(&local.queue.handle(), ());
@@ -1002,6 +1007,31 @@ fn a_confined_pointer_stops_at_its_input_region_edge() {
         edge,
         "it stops at the input region's edge"
     );
+    assert_eq!(events(&log), ["confined"], "still confined");
+    run.stop();
+}
+
+/// Nor does it leave what a client in a security context takes input on, its frame and the grips
+/// around it (decision 31): a motion into the margin past them stops at their edge.
+#[test]
+fn a_confined_pointer_stops_where_a_sandboxed_window_s_input_ends() {
+    let mut run = Running::start(None);
+    let context = sandbox(&run);
+    let mut game = Game::start_in(&mut run, Some(context));
+    let (_, xdg) = game.local.window.clone().expect("a window");
+    let (across, down) = (20, 15);
+    xdg.set_window_geometry(across, down, WIDTH - 2 * across, HEIGHT - 2 * down);
+    game.surface.commit();
+    game.settle(&mut run);
+    let origin = game.origin(&run);
+    game.at = origin + Point::from((WIDTH / 2, HEIGHT / 2)).to_f64();
+    run.state.pointer_to(game.at, InputTime::now());
+    let (_confined, log) = game.confine(None, Lifetime::Persistent);
+    game.wait(&mut run, &log, &["confined"], "confined");
+    Game::nudge(&mut run, (150.0, 3.0));
+    let end = f64::from(WIDTH - across + 12 - 1);
+    let edge = Point::from((origin.x + end, game.at.y + 3.0));
+    assert_eq!(Game::location(&run), edge, "it stops where the input ends");
     assert_eq!(events(&log), ["confined"], "still confined");
     run.stop();
 }

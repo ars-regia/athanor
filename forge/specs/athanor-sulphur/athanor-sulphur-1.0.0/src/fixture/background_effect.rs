@@ -176,13 +176,14 @@ fn applied(run: &Running) -> Option<Vec<Rectangle<i32, smithay::utils::Logical>>
 /// geometry and their commit.
 fn blurs_drawn(run: &Running) -> Vec<(Rectangle<i32, smithay::utils::Physical>, CommitCounter)> {
     let first = output(run, 0);
+    let scale = Scale::from(first.current_scale().fractional_scale());
     let mut renderer = PixmanRenderer::new().expect("a renderer");
     let marks = run.state.marks();
     let elements = crate::marks::stack(&mut renderer, &run.state.space, &first, &marks);
     crate::background_effect::behind(&first, Some(&*marks.blurred), elements)
         .iter()
         .filter(|element| matches!(element, Blurred::Blur(_)))
-        .map(|element| (element.geometry(Scale::from(1.0)), element.current_commit()))
+        .map(|element| (element.geometry(scale), element.current_commit()))
         .collect()
 }
 

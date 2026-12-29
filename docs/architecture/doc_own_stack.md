@@ -1365,7 +1365,11 @@ compositor and that the own compositor did not yet offer:
       records it):* a confined window or popup is drawn in its frame alone, the rectangle its
       border surrounds, so that nothing it paints past its frame covers the border or the outline
       of another. It has no shadow until the compositor draws one: what its client paints in the
-      margin left for a shadow is not shown. An unconfined window keeps the shadow it paints.
+      margin left for a shadow is not shown. Its input ends where its drawing ends, so a press in
+      that margin goes to what is seen there, except that a confined window neither full screen
+      nor maximised keeps the 12 px around its frame: the compositor has no resize grip of its
+      own (OS12), and toolkits put theirs there, GTK 4's being 12 px wide. An unconfined window
+      keeps the shadow it paints and the input it asks for.
       This replaces what this decision says above of a frame that a client paints out to that
       margin, and the entry of its list of what is not taken that names the cut of a confined
       window's tree to the frame.

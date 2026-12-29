@@ -1,7 +1,7 @@
 //! Decision 31, "Where the border lies" (`marks.rs`): what a confined client's popup or window
 //! paints around its frame does not show, and so covers no mark; and a name plate starts at the
 //! corner of the rectangle the border surrounds. The blur such a client asks for (decision 35)
-//! stays in its frame too, where it asks for it.
+//! stays in its frame too, where it asks for it, and so does its input, but for a window's grips.
 
 use super::background_effect::{blur_elements, on_pixman_m2, shm_buffer};
 use super::full_screen::enter;
@@ -9,6 +9,7 @@ use super::marks::{at, clear_the_fixture, confined, frame, paint, ACCENT, WHITE}
 use super::reveal::{context, hold, plate_of, shows_plate, INSET};
 use super::*;
 use crate::workspace::slide::{advance, DURATION};
+use smithay::backend::input::TabletToolTipState;
 use smithay::utils::{Physical, Rectangle};
 use wayland_client::protocol::wl_subcompositor;
 use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_manager_v1;
@@ -466,15 +467,20 @@ fn only_an_unconfined_client_shows_a_shadow() {
     }
 }
 
+/// Gives `local`'s window, at `AT`, a frame with a margin painted around it.
+fn with_a_margin(run: &mut Running, local: &mut Local) {
+    let (_, xdg) = local.window.clone().expect("a window");
+    xdg.set_window_geometry(MARGIN, MARGIN, SIDE, SIDE);
+    let painted = SIDE + 2 * MARGIN;
+    paint(run, local, painted, painted, [255, 0, 0, 255]);
+    put(run, local, AT);
+}
+
 /// A confined window at `AT`, alone on an output that blurs, with a margin around its frame.
 fn on_a_blurring_output(run: &mut Running) -> Local {
     clear_the_fixture(run);
     let (mut local, _toplevel) = confined(run);
-    let (_, xdg) = local.window.clone().expect("a window");
-    xdg.set_window_geometry(MARGIN, MARGIN, SIDE, SIDE);
-    let painted = SIDE + 2 * MARGIN;
-    paint(run, &mut local, painted, painted, [255, 0, 0, 255]);
-    put(run, &local, AT);
+    with_a_margin(run, &mut local);
     on_pixman_m2(run, &mut local);
     local
 }
@@ -575,5 +581,200 @@ fn a_subsurface_s_blur_stays_in_its_window_s_frame() {
     let [inside, whole] = blurs_of(&mut run, &mut local, &cut, regions);
     assert_eq!(inside, alone((AT.0 + 10, AT.1 + 30, 10, 10)), "inside");
     assert_eq!(whole, alone((AT.0, AT.1, 70, 80)), "all of it");
+    run.stop();
+}
+
+/// At scale 1.5 too, with the frame's corner in the middle of a pixel: the blur is cut to the
+/// pixels the frame is, and starts from those of the whole surface.
+#[test]
+fn a_blur_stays_in_its_frame_at_a_fractional_scale() {
+    let mut run = Running::start(None);
+    let first = output_at(&run, 0);
+    let scale = smithay::output::Scale::Fractional(1.5);
+    first.change_current_state(None, None, Some(scale), None);
+    layer_map_for_output(&first).arrange();
+    run.state.arrange_outputs();
+    let mut local = on_a_blurring_output(&mut run);
+    put(&mut run, &local, (201, 101));
+    let (surface, _) = local.window.clone().expect("a window");
+    let painted = SIDE + 2 * MARGIN;
+    let regions = [
+        (MARGIN + 10, MARGIN + 20, 50, 40),
+        (0, 0, MARGIN + 30, painted),
+        (0, 0, MARGIN, painted),
+    ];
+    let [inside, across, outside] = blurs_of(&mut run, &mut local, &surface, regions);
+    // The surface starts at pixel (206, 56), the frame at (302, 152).
+    assert_eq!(inside, alone((317, 182, 75, 60)), "inside");
+    assert_eq!(across, alone((302, 152, 45, 390)), "across the edge");
+    assert_eq!(outside, [], "in the margin");
+    run.stop();
+}
+
+/// How far past its frame a confined window takes input: the grips its toolkit puts there.
+const GRIP: i32 = 12;
+
+/// A window at `AT` that takes input on all it paints, its margin included, over one of another
+/// client, not confined, that reaches further on every side.
+fn over_another(run: &mut Running, sandboxed: bool) -> (Local, Local) {
+    clear_the_fixture(run);
+    let mut below = Local::connect(run, None);
+    below.toplevel(run);
+    let side = SIDE + 4 * MARGIN;
+    paint(run, &mut below, side, side, [0, 255, 0, 255]);
+    put(run, &below, (AT.0 - 2 * MARGIN, AT.1 - 2 * MARGIN));
+    let context = sandboxed.then(|| sandbox(run));
+    let mut above = Local::connect(run, context);
+    above.toplevel(run);
+    with_a_margin(run, &mut above);
+    (above, below)
+}
+
+fn client_of(surface: Option<WlSurface>) -> Option<ClientId> {
+    surface?.client().map(|client| client.id())
+}
+
+fn under(run: &Running, (x, y): (i32, i32)) -> Option<WlSurface> {
+    let at = Point::<i32, Logical>::from((x, y)).to_f64();
+    run.state.surface_under(at).map(|(surface, _)| surface)
+}
+
+/// The client a click at `(x, y)` goes to, and the keyboard with it.
+fn clicked(run: &mut Running, (x, y): (i32, i32)) -> Option<ClientId> {
+    press(run, Point::<i32, Logical>::from((x, y)).to_f64());
+    let pointer = run.state.seat.get_pointer().expect("a pointer");
+    let to = client_of(pointer.current_focus());
+    release(run);
+    assert_eq!(client_of(keyboard_focus(run)), to, "the keyboard follows");
+    to
+}
+
+/// A click in the margin that a confined window does not show goes to the window seen there, but
+/// for the grips along the frame, by which its client resizes it; an unconfined window, whose
+/// margin shows, takes it all.
+#[test]
+fn a_click_past_a_confined_window_s_grips_goes_to_what_is_seen_there() {
+    for sandboxed in [true, false] {
+        let mut run = Running::start(None);
+        let (above, below) = over_another(&mut run, sandboxed);
+        for past in [1, GRIP, GRIP + 1, MARGIN] {
+            let (x, y) = (AT.0 + SIDE / 2, AT.1 + SIDE / 2);
+            let far = SIDE + past - 1;
+            for at in [
+                (AT.0 - past, y),
+                (AT.0 + far, y),
+                (x, AT.1 - past),
+                (x, AT.1 + far),
+            ] {
+                put(&mut run, &above, AT);
+                let through = sandboxed && past > GRIP;
+                let to = if through { &below.id } else { &above.id };
+                assert_eq!(
+                    &clicked(&mut run, at),
+                    to,
+                    "{at:?}, {past} past the frame, sandboxed: {sandboxed}"
+                );
+            }
+        }
+        run.stop();
+    }
+}
+
+/// A popup has no grips: what is past its frame is its window, or what is below.
+#[test]
+fn a_confined_popup_takes_input_in_its_frame_alone() {
+    for sandboxed in [true, false] {
+        let mut run = Running::start(None);
+        let (mut above, below) = over_another(&mut run, sandboxed);
+        let id = above.id.clone().expect("an id");
+        let window = surface_of(&window_of(&run, &id));
+        let y = AT.1 + 130;
+        menu(&mut run, &mut above, (80, 80), 100, 25);
+        let edge = AT.0 + 80;
+        let popup = under(&run, (edge, y));
+        assert_ne!(popup, Some(window.clone()), "the popup");
+        assert_eq!(client_of(popup.clone()), above.id, "its client");
+        let past = if sandboxed { Some(window) } else { popup };
+        assert_eq!(under(&run, (edge - 1, y)), past, "past it");
+        // Its margin is past the window's grips, and lies over the window's own margin.
+        menu(&mut run, &mut above, (SIDE + 40, 80), 100, 25);
+        let edge = AT.0 + SIDE + 40;
+        assert_eq!(client_of(under(&run, (edge, y))), above.id, "the other");
+        let past = if sandboxed { below.id } else { above.id };
+        assert_eq!(client_of(under(&run, (edge - 1, y))), past, "past it");
+        run.stop();
+    }
+}
+
+/// A subsurface that reaches past its window's frame takes input as the window does there.
+#[test]
+fn a_confined_subsurface_takes_input_where_its_window_does() {
+    for sandboxed in [true, false] {
+        let mut run = Running::start(None);
+        let (mut above, below) = over_another(&mut run, sandboxed);
+        let id = above.id.clone().expect("an id");
+        let window = surface_of(&window_of(&run, &id));
+        part(&mut run, &mut above, (MARGIN - 30, MARGIN + 50), 60);
+        let y = AT.1 + 70;
+        let within = under(&run, (AT.0 - GRIP, y));
+        assert_ne!(within, Some(window), "the subsurface");
+        assert_eq!(client_of(within), above.id, "its client");
+        let past = if sandboxed { below.id } else { above.id };
+        let to = client_of(under(&run, (AT.0 - GRIP - 1, y)));
+        assert_eq!(to, past, "past the grips");
+        run.stop();
+    }
+}
+
+/// A press inside the frame keeps the pointer for its client until the release, wherever it is
+/// moved meanwhile.
+#[test]
+fn a_drag_out_of_a_confined_window_s_frame_stays_its_own() {
+    let mut run = Running::start(None);
+    let (above, below) = over_another(&mut run, true);
+    let inside = Point::<i32, Logical>::from((AT.0 + 50, AT.1 + 50));
+    let margin = Point::<i32, Logical>::from((AT.0 - MARGIN / 2, AT.1 + 50));
+    press(&mut run, inside.to_f64());
+    let pointer = run.state.seat.get_pointer().expect("a pointer");
+    run.state.pointer_to(margin.to_f64(), InputTime::now());
+    assert_eq!(client_of(pointer.current_focus()), above.id, "held");
+    release(&mut run);
+    run.state.pointer_to(margin.to_f64(), InputTime::now());
+    assert_eq!(client_of(pointer.current_focus()), below.id, "let go");
+    run.stop();
+}
+
+/// A finger and a pen land where a click does.
+#[test]
+fn a_finger_and_a_pen_land_past_a_confined_window_s_grips_on_what_is_seen_there() {
+    let mut run = Running::start(None);
+    let (above, mut below) = over_another(&mut run, true);
+    let margin = Point::<i32, Logical>::from((AT.0 - MARGIN / 2, AT.1 + 50)).to_f64();
+    super::touch::down(&mut run, 0, margin);
+    assert_eq!(client_of(keyboard_focus(&run)), below.id, "the finger");
+    super::touch::up(&mut run, 0);
+    put(&mut run, &above, AT);
+    let (_, tool, _) = super::devices::pen_at(&mut run, &mut below, margin);
+    run.state
+        .tool_tip(&tool, TabletToolTipState::Down, InputTime::now());
+    assert_eq!(client_of(keyboard_focus(&run)), below.id, "the pen");
+    run.stop();
+}
+
+/// A full-screen window has no grips, so none on the output beside its own.
+#[test]
+fn a_confined_full_screen_window_takes_no_input_on_another_output() {
+    let mut run = Running::start(None);
+    clear_the_fixture(&mut run);
+    let (mut full, toplevel) = confined(&mut run);
+    enter(&mut run, &mut full, &toplevel, None);
+    let (width, height) = (OUTPUTS[0].width, OUTPUTS[0].height);
+    let (_, xdg) = full.window.clone().expect("a window");
+    xdg.set_window_geometry(MARGIN, MARGIN, width, height);
+    let (across, down) = (width + 2 * MARGIN, height + 2 * MARGIN);
+    paint(&mut run, &mut full, across, down, [0, 0, 255, 255]);
+    let seam = seam(&run);
+    assert_eq!(client_of(under(&run, (seam - 1, 100))), full.id, "its own");
+    assert_eq!(under(&run, (seam, 100)), None, "the output beside");
     run.stop();
 }
