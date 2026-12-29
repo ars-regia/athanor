@@ -1237,7 +1237,8 @@ fn name_plate<R>(
     }
 }
 
-/// `window`'s plate, at its place in the space moved by `shift`, cut as its border is.
+/// `window`'s plate, at its place in the space moved by `shift`, in the rectangle its border
+/// surrounds and cut as the border is.
 fn window_plate<R>(
     renderer: &mut R,
     elements: &mut Vec<Stacked<R>>,
@@ -1263,7 +1264,7 @@ fn window_plate<R>(
         renderer,
         elements,
         toplevel.wl_surface(),
-        located,
+        window_frame(window, located),
         cut,
         place,
     );

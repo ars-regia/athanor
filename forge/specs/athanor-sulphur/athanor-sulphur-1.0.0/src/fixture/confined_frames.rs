@@ -3,6 +3,7 @@
 //! plate starts at the corner of the rectangle the border surrounds.
 
 use super::marks::{at, clear_the_fixture, confined, frame, paint, WHITE};
+use super::reveal::{context, hold, plate_of, shows_plate, INSET};
 use super::*;
 
 /// Where `confined` puts its window.
@@ -71,6 +72,42 @@ fn white_line((x, y): (i32, i32), (w, h): (i32, i32)) -> Vec<(i32, i32)> {
     let across = (x + 20..x + w - 20).flat_map(|at| [(at, y - 2), (at, y + h + 1)]);
     let down = (y + 20..y + h - 20).flat_map(|at| [(x - 2, at), (x + w + 1, at)]);
     across.chain(down).collect()
+}
+
+/// The plate starts at the corner of the rectangle the border surrounds, whatever small geometry
+/// the client declares, and has that rectangle's room.
+#[test]
+fn a_plate_starts_at_the_corner_the_border_surrounds() {
+    let mut run = Running::start(None);
+    clear_the_fixture(&mut run);
+    let context = context(&run, "org.example.App");
+    let mut local = Local::connect(&mut run, Some(context));
+    local.toplevel(&mut run);
+    let (surface, xdg) = local.window.clone().expect("a window");
+    let plate = plate_of("org.example.App");
+    hold(&mut run);
+    for (left, top) in [(WIDTH / 2, HEIGHT / 2), (WIDTH - 1, HEIGHT - 1), (0, 0)] {
+        xdg.set_window_geometry(left, top, 1, 1);
+        surface.commit();
+        local.roundtrip(&mut run);
+        put(&mut run, &local, AT);
+        let corner = (AT.0 - left, AT.1 - top);
+        let shown = frame(&mut run);
+        assert_eq!(
+            not_white(
+                &shown,
+                OUTPUTS[0].width,
+                white_line(corner, (WIDTH, HEIGHT))
+            ),
+            None,
+            "the border surrounds the window"
+        );
+        assert!(
+            shows_plate(&shown, (corner.0 + INSET, corner.1 + INSET), &plate),
+            "the plate, with the geometry at {left},{top}"
+        );
+    }
+    run.stop();
 }
 
 /// A popup whose frame is off the output paints nothing on it, on any of its sides.
