@@ -457,7 +457,12 @@ impl Page {
     fn show(&mut self, ui: &mut Ui) {
         self.seen = (self.service.states.get(), self.service.failures.get());
         if let Some(ids) = &mut self.ids {
-            if let Some(state) = self.service.state.borrow().as_ref() {
+            let state = self.service.state.borrow();
+            if let Some(airplane) = ids.airplane {
+                // Without NetworkManager too: a press then is refused, and the switch goes back.
+                ui.set_active(airplane, state.as_ref().is_some_and(|s| s.airplane));
+            }
+            if let Some(state) = state.as_ref() {
                 match state.wired {
                     Some(true) => ui.set_text(ids.wired, &tr("Wired: connected")),
                     Some(false) => ui.set_text(ids.wired, &tr("Wired: not connected")),
@@ -466,9 +471,6 @@ impl Page {
                 ui.set_visible(ids.wired, state.wired.is_some());
                 ui.set_visible(ids.wifi, state.wifi.is_some());
                 ui.set_active(ids.wifi, state.wifi.as_ref().is_some_and(|w| w.enabled));
-                if let Some(airplane) = ids.airplane {
-                    ui.set_active(airplane, state.airplane);
-                }
                 ui.set_visible(ids.scroll, !ids.rows.is_empty());
                 ui.set_visible(ids.vpns, !ids.vpn_rows.is_empty());
                 // The rows are those of the state's VPNs, in its order: `turn` asks for a
@@ -895,6 +897,22 @@ mod tests {
             );
             assert_eq!(ui.is_active(airplane), !noted, "{answer:?}: the switch");
         }
+    }
+
+    /// There is no state to go back to then: the switch shows no airplane mode.
+    #[test]
+    fn airplane_mode_refused_without_network_manager_puts_the_switch_back() {
+        let (mut page, _received, _) = page(state(vec![], vec![]));
+        page.service.state.replace(None);
+        page.service.changed();
+        let mut ui = Ui::new("t", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, &mut Look::plain());
+        let airplane = ids(&page).airplane.expect("the page has the switch");
+        ui.set_active(airplane, true);
+        page.service.heard(None);
+        page.turn(&mut ui);
+        assert!(ui.is_visible(ids(&page).failure.note));
+        assert!(!ui.is_active(airplane));
     }
 
     /// A network whose strength, link or saved connection changes keeps its row, which keeps
