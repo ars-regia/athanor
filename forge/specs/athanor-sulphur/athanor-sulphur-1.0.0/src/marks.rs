@@ -48,8 +48,9 @@ const SHADOW_MARGIN: i32 = 64;
 /// `under_margins` compares every margin with every border, and a client opens as many as it
 /// likes. An estimate: more than a workspace in use holds.
 const MARGINED: usize = 32;
-/// Past every output: a client's tree can reach as far as an `i32` does, and a ring's sums must not.
-const FAR: i32 = 1 << 24;
+/// Past every output: a client's tree can reach as far as an `i32` does, and a ring's sums must not,
+/// nor a popup's (`handlers::bound_positioner`).
+pub const FAR: i32 = 1 << 24;
 /// The border's lines, outside first, each 1 px and each in its ring of a surface's `Rings`: the
 /// white one touches neither what lies around the window nor what the client paints.
 const BORDER: [(RingSlot, [f32; 4]); 3] = [

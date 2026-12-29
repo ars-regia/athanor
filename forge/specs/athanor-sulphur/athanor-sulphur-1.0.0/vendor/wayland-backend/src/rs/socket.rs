@@ -22,6 +22,8 @@ use super::wire::{parse_message, write_to_buffers, MessageParseError, MessageWri
 pub const MAX_FDS_OUT: usize = 28;
 /// Maximum number of bytes that can be sent in a single socket message
 pub const MAX_BYTES_OUT: usize = 4096;
+/// Maximum number of received FD that wait for the message that takes them, as in libwayland
+const MAX_FDS_IN: usize = 1024;
 
 /*
  * Socket
@@ -270,6 +272,11 @@ impl BufferedSocket {
         }
         // advance the storage
         self.in_data.advance(in_bytes);
+        if self.in_fds.len() > MAX_FDS_IN {
+            // the other end sends FDs that no message takes
+            crate::log_warn!("more than {MAX_FDS_IN} received FDs wait: the connection ends");
+            return Err(rustix::io::Errno::OVERFLOW.into());
+        }
         Ok(())
     }
 

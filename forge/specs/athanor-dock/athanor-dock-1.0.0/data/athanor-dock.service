@@ -68,6 +68,7 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 # Wayland, D-Bus and journald, all over Unix sockets.
 RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=athanor-session.target

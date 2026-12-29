@@ -46,6 +46,7 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 # Both D-Buses and journald, all over Unix sockets.
 RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=athanor-session.target

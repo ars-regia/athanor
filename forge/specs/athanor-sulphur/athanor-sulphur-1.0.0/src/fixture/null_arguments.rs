@@ -10,7 +10,8 @@ pub(super) struct Wire {
     /// The events it got: their object, their opcode and their arguments.
     pub(super) events: Vec<(u32, u16, Vec<u8>)>,
     unread: Vec<u8>,
-    closed: bool,
+    /// The compositor has closed the connection.
+    pub(super) closed: bool,
 }
 
 /// The ids the client gives its registry and the callback of its first sync.

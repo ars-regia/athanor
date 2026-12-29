@@ -43,7 +43,7 @@ pub enum RenderError {
 
 /// The properties every decode has: nothing of the user's, nothing of /run (the system bus
 /// and every daemon socket live there; `$XDG_RUNTIME_DIR` too), no network, no swap.
-const COMMON: [&str; 13] = [
+const COMMON: [&str; 14] = [
     "ProtectHome=yes",
     // ProtectHome covers /home, /root and /run/user; on ostree /home and /root are symlinks
     // to /var/home and /var/roothome. systemd 258 hides those through the symlinks too
@@ -62,6 +62,8 @@ const COMMON: [&str; 13] = [
     // `systemctl stop` waits this long before it kills what ignores SIGTERM.
     "TimeoutStopSec=1",
     "RestrictAddressFamilies=AF_UNIX",
+    // Without it a 32-bit socketcall opens a socket of any family (doc_threat_model.md TM8).
+    "SystemCallArchitectures=native",
 ];
 
 /// The properties of the unit for one decode (doc_launcher.md, LA9).
@@ -443,6 +445,11 @@ mod tests {
         assert!(pdf.iter().any(|a| a == "SystemCallFilter=~@network-io"));
         assert!(pdf.iter().any(|a| a == "SystemCallErrorNumber=EPERM"));
         assert!(pdf.iter().any(|a| a == "RestrictAddressFamilies=AF_UNIX"));
+        for decoder in [&pdf, &argv(Kind::Image, 64, "u")] {
+            assert!(decoder
+                .iter()
+                .any(|a| a == "SystemCallArchitectures=native"));
+        }
         assert!(pdf.iter().all(|a| !a.contains("@mount")
             && !a.contains("@privileged")
             && !a.contains("AF_NETLINK")));

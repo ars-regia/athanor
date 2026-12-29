@@ -19,13 +19,23 @@ mod shield;
 mod tiling;
 mod tray;
 
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::fmt::Display;
+use std::future::Future;
 use std::rc::Rc;
+use std::time::Duration;
 
 use athanor_apps::sal::Icons;
+use athanor_bar::i18n::tr;
 use athanor_bar::order;
 use athanor_sal::driver::{Shell, SurfaceId};
 use athanor_sal::{Event, Rgba, Theme, Ui, WidgetId};
 use athanor_sulphur_client::{Client, Event as Compositor};
+use gio::{glib, prelude::*};
+
+/// How long the notification daemon has to take a failed action's notice.
+const NOTIFY_TIMEOUT_MS: i32 = 5000;
 
 /// The size of a module's icon in the bar.
 pub const ICON: u16 = 16;
@@ -130,6 +140,11 @@ pub trait Module {
     fn kept_focus(&mut self) -> Option<WidgetId> {
         None
     }
+
+    /// Before `new`, which [`Module::open`] just built, takes the place of `old`, the module's
+    /// own popover: what the module knows of its controls beyond what their keys say, told to
+    /// `old`, which the shell then carries from.
+    fn follow(&mut self, _old: &mut Ui, _new: &Ui) {}
 
     /// An event of the open popover.
     fn event(&mut self, cx: &mut Cx, ui: &mut Ui, event: Event) -> Reply;
@@ -270,5 +285,164 @@ pub fn new(module: order::Module, start: &Start) -> Option<Box<dyn Module>> {
         M::Power => power::new(start),
         M::Shield => shield::new(start),
         M::Launcher | M::AppLibrary | M::Workspaces | M::RunningApps | M::ControlCenter => None,
+    }
+}
+
+/// The waits between the questions to a service that has not answered: 2 seconds, doubling up
+/// to 60, one journal line at the first miss and one at the answer.
+#[derive(Default)]
+pub struct Asking(Cell<u32>);
+
+impl Asking {
+    /// `what` did not answer: how long to wait before asking it again.
+    pub fn missed(&self, what: &str, error: &dyn Display) -> Duration {
+        let last = self.0.get();
+        if last == 0 {
+            tracing::warn!(%error, "no answer from {what}; asking again until it answers");
+        }
+        let wait = last.saturating_mul(2).clamp(2, 60);
+        self.0.set(wait);
+        Duration::from_secs(wait.into())
+    }
+
+    pub fn answered(&self, what: &str) {
+        if self.0.replace(0) != 0 {
+            tracing::info!("{what} answered");
+        }
+    }
+
+    /// The next question starts a new series.
+    pub fn reset(&self) {
+        self.0.set(0);
+    }
+}
+
+/// Asks until there is an answer, or nobody is `wanted` to get it any more. A refusal is asked
+/// again too: a service refuses also when what it checks the caller against is slow.
+pub async fn ask_until<T, E, A, P>(
+    what: &str,
+    mut ask: impl FnMut() -> A,
+    wanted: impl Fn() -> bool,
+    mut pause: impl FnMut(Duration) -> P,
+) -> Option<T>
+where
+    E: Display,
+    A: Future<Output = Result<T, E>>,
+    P: Future<Output = ()>,
+{
+    let asking = Asking::default();
+    loop {
+        match ask().await {
+            Ok(answer) => {
+                asking.answered(what);
+                return Some(answer);
+            }
+            Err(err) => {
+                // A question nobody waits for any more has nothing to warn of.
+                if !wanted() {
+                    return None;
+                }
+                pause(asking.missed(what, &err)).await;
+            }
+        }
+        if !wanted() {
+            return None;
+        }
+    }
+}
+
+/// Tells the person, under `summary`, of an action they asked for that failed.
+pub fn reported<T, E: Display>(result: Result<T, E>, summary: String, notify: impl FnOnce(String)) {
+    if let Err(err) = result {
+        tracing::error!(error = %err, summary, "an action asked for failed");
+        notify(summary);
+    }
+}
+
+/// Raises the notification of a failed action, as that of a failed start.
+pub fn notify_failed(summary: String) {
+    glib::spawn_future_local(async move {
+        let args = (
+            "athanor-bar",
+            0u32,
+            "dialog-error-symbolic",
+            summary,
+            tr("The reason is in the system journal."),
+            Vec::<String>::new(),
+            HashMap::<String, glib::Variant>::new(),
+            -1i32,
+        )
+            .to_variant();
+        let sent = async {
+            let bus = gio::bus_get_future(gio::BusType::Session).await?;
+            bus.call_future(
+                Some("org.freedesktop.Notifications"),
+                "/org/freedesktop/Notifications",
+                "org.freedesktop.Notifications",
+                "Notify",
+                Some(&args),
+                None,
+                gio::DBusCallFlags::NONE,
+                NOTIFY_TIMEOUT_MS,
+            )
+            .await
+        };
+        if let Err(err) = sent.await {
+            tracing::error!(error = %err, "cannot send the notification of the failed action");
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// How long `ask_until` waited between the questions of a service that fails `failures`
+    /// times, and what it got.
+    fn asked(failures: u32, wanted: impl Fn() -> bool) -> (Option<u32>, Vec<u64>) {
+        let calls = Cell::new(0);
+        let waits = RefCell::new(Vec::new());
+        let answer = glib::MainContext::new().block_on(ask_until(
+            "the test",
+            || {
+                calls.set(calls.get() + 1);
+                let ok = calls.get() > failures;
+                std::future::ready(ok.then_some(calls.get()).ok_or("no answer"))
+            },
+            wanted,
+            |wait| {
+                waits.borrow_mut().push(wait.as_secs());
+                std::future::ready(())
+            },
+        ));
+        (answer, waits.into_inner())
+    }
+
+    /// Seven failures, as a tray watcher silent for about a minute: the answer still comes, the
+    /// wait doubling from 2 to 60 seconds, and nothing is asked after it.
+    #[test]
+    fn a_silent_service_is_asked_until_it_answers() {
+        assert_eq!(asked(7, || true), (Some(8), vec![2, 4, 8, 16, 32, 60, 60]));
+        assert_eq!(asked(0, || true), (Some(1), vec![]));
+    }
+
+    #[test]
+    fn a_question_nobody_waits_for_is_not_asked_again() {
+        // Already unwanted when it fails: no warning and no wait.
+        assert_eq!(asked(7, || false), (None, vec![]));
+        // Unwanted during the wait: not asked again.
+        let looked = Cell::new(false);
+        assert_eq!(asked(7, || !looked.replace(true)), (None, vec![2]));
+    }
+
+    #[test]
+    fn a_failed_action_is_told_under_its_name() {
+        let told = RefCell::new(Vec::new());
+        let tell = |summary| told.borrow_mut().push(summary);
+        reported::<(), glib::Error>(Ok(()), "Restart".to_owned(), tell);
+        let refused = glib::Error::new(gio::DBusError::AccessDenied, "refused");
+        reported::<(), _>(Err(refused), "Restart".to_owned(), tell);
+        assert_eq!(told.into_inner(), ["Restart"]);
     }
 }

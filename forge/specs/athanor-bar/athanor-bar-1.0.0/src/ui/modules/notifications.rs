@@ -11,7 +11,7 @@
 //! kept its windows mapped.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::num::NonZeroU32;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
@@ -24,7 +24,7 @@ use athanor_bar::order;
 use athanor_bar::popups::{place, target_output, Popups};
 use athanor_sal::driver::{Anchor, KeyboardInteractivity, Layer, LayerOptions, Shell, SurfaceId};
 use athanor_sal::{
-    Align, Event, IconTheme, Image, Kind, Rgba, TextStyle, Theme, Ui, WidgetId, Wrap,
+    Align, Event, IconTheme, Image, Key, Kind, Rgba, TextStyle, Theme, Ui, WidgetId, Wrap,
 };
 use athanor_style::appearance::Appearance;
 use athanor_style::sal;
@@ -32,15 +32,12 @@ use athanor_sulphur_client::{Client, WindowState};
 use gio::{glib, prelude::*};
 use gio_unix::DesktopAppInfo;
 
-use super::{Around, Cx, Module, Reply, Start, Wake, Wakeup, ICON};
+use super::{notify_failed, Around, Asking, Cx, Module, Reply, Start, Wake, Wakeup, ICON};
 use crate::ui::look;
 
 const NAME: &str = "org.freedesktop.Notifications";
 use athanor_bus_api::notifications1::{INTERFACE, PATH};
 const TIMEOUT_MS: i32 = 5000;
-/// A `List` that failed for another reason than a refusal (a slow daemon at session start)
-/// is asked once more after this.
-const LIST_RETRY: Duration = Duration::from_secs(2);
 /// A `ReportFullscreen` that failed is sent again after `REPORT_RETRY`, and from the
 /// `REPORT_TRIES`th failure in a row after `REPORT_SLOW_RETRY`: never to stop, since the daemon
 /// may still hold the silence of a window that has closed.
@@ -79,8 +76,6 @@ enum State {
     Absent,
     /// `List` is in flight; signals are queued.
     Listing,
-    /// The daemon refused the bar: not in `athanor-bar.service` (BR1).
-    Refused,
     Live,
 }
 
@@ -142,14 +137,31 @@ struct Service {
     subscription: RefCell<Option<gio::SignalSubscription>>,
     /// Bumped on every owner change: a `List` reply from a previous owner is dropped.
     generation: Cell<u64>,
-    /// The one `List` retry for this owner is spent.
-    retried: Cell<bool>,
+    /// The waits between the calls of `List` while the daemon does not answer.
+    asking: Asking,
+    /// The last change the daemon refused, in words, until the list closes.
+    failed: RefCell<Option<String>>,
+    /// `failed` is not yet read to a screen reader: it is read once, not at every rebuild.
+    unread: Cell<bool>,
+    /// The list popover is open: it says what failed. Closed, a failure is a notification.
+    list_open: Cell<bool>,
+    /// The new text of the popups replaced on screen, to announce: the card keeps its node, so
+    /// a screen reader would not read it again.
+    replaced: RefCell<Vec<(u32, String)>>,
+    /// The popups that have a card, which a screen reader read as it appeared.
+    drawn: RefCell<HashSet<u32>>,
+    /// The `Close` calls under way, and whether the daemon has said `Closed` since.
+    closing: RefCell<Vec<(u32, Rc<Cell<bool>>)>>,
     early: RefCell<VecDeque<(String, glib::Variant)>>,
     held: RefCell<Held>,
     /// Bumped whenever `held` changes: the cards drawn from it are drawn again.
     revision: Cell<u64>,
     popups: RefCell<Popups>,
     dnd: Cell<bool>,
+    /// What the last press of the switch asks for, until the daemon answers it.
+    asked: Cell<Option<bool>>,
+    /// The number of that press.
+    presses: Cell<u32>,
     /// The fullscreen reports to this owner.
     report: RefCell<Report>,
     ticking: Cell<bool>,
@@ -214,12 +226,20 @@ impl Service {
                 peer: RefCell::new(None),
                 subscription: RefCell::new(None),
                 generation: Cell::new(0),
-                retried: Cell::new(false),
+                asking: Asking::default(),
+                failed: RefCell::default(),
+                unread: Cell::default(),
+                list_open: Cell::default(),
+                replaced: RefCell::default(),
+                drawn: RefCell::default(),
+                closing: RefCell::default(),
                 early: RefCell::new(VecDeque::new()),
                 held: RefCell::new(Held::default()),
                 revision: Cell::new(0),
                 popups: RefCell::new(Popups::default()),
                 dnd: Cell::new(false),
+                asked: Cell::default(),
+                presses: Cell::default(),
                 report: RefCell::new(Report::default()),
                 ticking: Cell::new(false),
                 last_tick: Cell::new(None),
@@ -356,23 +376,12 @@ impl Service {
     fn listed(&self, reply: Result<glib::Variant, glib::Error>) {
         let reply = match reply {
             Ok(reply) => reply,
-            Err(err) if err.matches(gio::DBusError::AccessDenied) => {
-                tracing::error!(
-                    "athanor-shelld refused the bar's List; notifications stay hidden (is the bar running in athanor-bar.service?)"
-                );
-                self.stop(State::Refused);
-                return;
-            }
             Err(err) => {
-                if self.retried.replace(true) {
-                    tracing::warn!(error = %err, "athanor-shelld did not list its notifications twice; they stay hidden");
-                    self.stop(State::Absent);
-                    return;
-                }
-                // Still Listing: the signals that arrive meanwhile queue as before.
-                tracing::info!(error = %err, "athanor-shelld did not list its notifications; asking once more");
+                // Still Listing: the signals that arrive meanwhile queue as before. A refusal is
+                // asked again too, as the daemon refuses also when systemd is slow to say who asks.
+                let delay = self.asking.missed("athanor-shelld's List", &err);
                 let (me, generation) = (self.me.clone(), self.generation.get());
-                glib::timeout_add_local_once(LIST_RETRY, move || {
+                glib::timeout_add_local_once(delay, move || {
                     if let Some(service) = me.upgrade() {
                         if service.generation.get() == generation {
                             service.list();
@@ -382,6 +391,7 @@ impl Service {
                 return;
             }
         };
+        self.asking.answered("athanor-shelld's List");
         let Some((dnd, list)) = decode_list(&reply) else {
             tracing::error!(
                 reply_type = reply.type_().as_str(),
@@ -429,7 +439,7 @@ impl Service {
                 self.ensure_ticking();
                 self.changed();
             }
-            State::Absent | State::Refused => {}
+            State::Absent => {}
         }
     }
 
@@ -446,7 +456,14 @@ impl Service {
                 ),
             },
             "Closed" => match parameters.get::<(u32, u32)>() {
-                Some((id, _reason)) => self.closed(id),
+                Some((id, _reason)) => {
+                    for (of, withdrawn) in self.closing.borrow().iter() {
+                        if *of == id {
+                            withdrawn.set(true);
+                        }
+                    }
+                    self.closed(id);
+                }
                 None => tracing::warn!("athanor-shelld sent Closed with an unexpected type"),
             },
             "DoNotDisturbChanged" => match parameters.get::<DndChanged>() {
@@ -460,6 +477,27 @@ impl Service {
     }
 
     fn arrived(&self, notice: Notice) {
+        let id = notice.id;
+        let visible = self.popups.borrow().visible();
+        self.drawn.borrow_mut().retain(|id| visible.contains(id));
+        // shortcut: a text that differs only in its digits is a progress, not read at each step;
+        // read the `value` hint instead once athanor-shelld passes it on.
+        let words = |of: &Notice| {
+            let text = format!("{}\n{}", title(of), of.body);
+            text.replace(|c: char| c.is_ascii_digit(), "")
+        };
+        let changed = self.drawn.borrow().contains(&id)
+            && self
+                .held
+                .borrow()
+                .get(id)
+                .is_some_and(|old| words(old) != words(&notice));
+        if changed {
+            let text = format!("{}\n{}", title(&notice), notice.body);
+            let mut replaced = self.replaced.borrow_mut();
+            replaced.retain(|(of, _)| *of != id);
+            replaced.push((id, text.trim_end().to_owned()));
+        }
         self.place(&notice);
         let evicted = self.held.borrow_mut().arrived(notice);
         self.bump();
@@ -492,6 +530,75 @@ impl Service {
         for id in transient {
             self.close(id, EXPIRED);
         }
+    }
+
+    /// The daemon refused `method`: a notification closed here already, `closing`, with whether
+    /// its popup showed, comes back unless a newer one has its id. The open list says what did
+    /// not happen; with the list closed the words are returned, to be told as a notification.
+    fn refused(&self, method: &'static str, closing: Option<(Notice, bool)>) -> Option<String> {
+        let closing = closing.filter(|(notice, _)| self.held.borrow().get(notice.id).is_none());
+        if let Some((notice, popup)) = closing {
+            // shortcut: it returns as the newest; keep its place if that ever matters. Its popup
+            // starts again with all the time the daemon gave it, not what was left when it
+            // closed, which is fine: the person has yet to act on it.
+            if popup {
+                let critical = notice.critical();
+                self.popups
+                    .borrow_mut()
+                    .show(notice.id, notice.popup_ms_left, critical);
+            }
+            for id in self.held.borrow_mut().arrived(notice) {
+                self.popups.borrow_mut().remove(id);
+            }
+            self.bump();
+        }
+        let message = match method {
+            "Close" => Some(tr("The notification could not be closed.")),
+            "InvokeAction" => Some(tr("The action did not run.")),
+            "SetDoNotDisturb" => Some(tr("Do not disturb could not be changed.")),
+            _ => None,
+        };
+        let mut told = None;
+        if let Some(message) = message {
+            if self.list_open.get() {
+                self.failed.replace(Some(message));
+                self.unread.set(true);
+                self.bump();
+            } else {
+                told = Some(message);
+            }
+        }
+        self.changed();
+        told
+    }
+
+    /// A failed `Close`: nothing to do for one the person did not ask for, as that of an expired
+    /// popup, or for a notification the daemon no longer holds; else as `refused`.
+    fn close_failed(
+        &self,
+        reason: u32,
+        closing: Option<(Notice, bool)>,
+        err: &glib::Error,
+        said: &Cell<bool>,
+    ) -> Option<String> {
+        tracing::warn!(error = %err, "athanor-shelld did not close the notification");
+        // InvalidArgs: the daemon does not hold it any more.
+        if reason != DISMISSED || err.matches(gio::DBusError::InvalidArgs) {
+            return None;
+        }
+        // A failure to close one of the bar's own notifications, its failure notices among
+        // them, makes no further notification: the card coming back says it.
+        let own = closing
+            .as_ref()
+            .is_some_and(|(notice, _)| notice.app_name == "athanor-bar");
+        // One message for one "Clear all"; every card comes back all the same.
+        let method = if said.get() { "" } else { "Close" };
+        let told = self.refused(method, closing).filter(|_| !own);
+        if told.is_some() || self.list_open.get() {
+            said.set(true);
+        }
+        self.ensure_ticking();
+        told
     }
 
     fn closed(&self, id: u32) {
@@ -555,7 +662,9 @@ impl Service {
             Ok(reply) => done(service, &reply),
             Err(err) => {
                 tracing::warn!(error = %err, method, "athanor-shelld did not accept the call");
-                service.changed();
+                if let Some(summary) = service.refused(method, None) {
+                    notify_failed(summary);
+                }
             }
         });
     }
@@ -602,7 +711,31 @@ impl Service {
     /// Closes `id` here at once and asks the daemon to close it; its `Closed` then finds
     /// nothing to remove. The caller redraws.
     fn close(&self, id: u32, reason: u32) {
-        self.call("Close", (id, reason).to_variant());
+        self.close_one_of(id, reason, Rc::default());
+    }
+
+    /// `close`, as one of the closes that share `said`: the first one refused says it.
+    fn close_one_of(&self, id: u32, reason: u32, said: Rc<Cell<bool>>) {
+        let popup = self.popups.borrow().visible().contains(&id);
+        let closing = self.held.borrow().get(id).cloned();
+        let closing = closing.map(|notice| (notice, popup));
+        let withdrawn = Rc::new(Cell::new(false));
+        self.closing.borrow_mut().push((id, withdrawn.clone()));
+        self.call_ended("Close", (id, reason).to_variant(), move |service, reply| {
+            service
+                .closing
+                .borrow_mut()
+                .retain(|(_, call)| !Rc::ptr_eq(call, &withdrawn));
+            if let Err(err) = reply {
+                // The daemon withdrew it meanwhile: it holds it no more, no card comes back.
+                if withdrawn.get() {
+                    return;
+                }
+                if let Some(summary) = service.close_failed(reason, closing, &err, &said) {
+                    notify_failed(summary);
+                }
+            }
+        });
         self.closed(id);
     }
 
@@ -631,10 +764,37 @@ impl Service {
     /// The bar takes the new state only once the daemon accepted it; a refused call leaves the
     /// switch as the daemon has it.
     fn set_dnd(&self, on: bool) {
-        self.call_then("SetDoNotDisturb", (on,).to_variant(), move |service, _| {
-            service.dnd_is(on);
-            service.changed();
+        let press = self.presses.get().wrapping_add(1);
+        self.presses.set(press);
+        self.asked.set(Some(on));
+        let args = (on,).to_variant();
+        self.call_ended("SetDoNotDisturb", args, move |service, reply| {
+            if let Err(err) = &reply {
+                tracing::warn!(error = %err, "athanor-shelld did not change do not disturb");
+            }
+            if let Some(summary) = service.dnd_answered(press, on, reply.is_ok()) {
+                notify_failed(summary);
+            }
         });
+    }
+
+    /// The daemon's answer to the switch's `press` for `on`; the text to say, as `refused`.
+    fn dnd_answered(&self, press: u32, on: bool, accepted: bool) -> Option<String> {
+        // A later press still waits for its own answer.
+        if press == self.presses.get() {
+            self.asked.take();
+        }
+        if !accepted {
+            return self.refused("SetDoNotDisturb", None);
+        }
+        self.dnd_is(on);
+        self.changed();
+        None
+    }
+
+    /// Do not disturb as the switch shows it.
+    fn shown_dnd(&self) -> bool {
+        self.asked.get().unwrap_or(self.dnd.get())
     }
 
     /// Do not disturb is now `on` in the daemon, whoever changed it: the bar, Settings or a
@@ -723,8 +883,9 @@ impl Service {
             .iter()
             .map(|notice| notice.id)
             .collect();
+        let said = Rc::default();
         for id in ids {
-            self.close(id, DISMISSED);
+            self.close_one_of(id, DISMISSED, Rc::clone(&said));
         }
         self.changed();
     }
@@ -738,11 +899,16 @@ impl Service {
 
     fn reset(&self) {
         self.generation.set(self.generation.get().wrapping_add(1));
-        self.retried.set(false);
+        self.asking.reset();
+        self.failed.take();
+        self.asked.take();
         self.report.take();
         self.subscription.take();
         self.peer.take();
         self.early.borrow_mut().clear();
+        // The next daemon counts its ids from the start again.
+        self.replaced.borrow_mut().clear();
+        self.closing.borrow_mut().clear();
         self.held.borrow_mut().replace_all(Vec::new());
         self.bump();
         self.popups.borrow_mut().clear();
@@ -787,6 +953,10 @@ impl Service {
     }
 
     fn run(&self, act: &Act) {
+        if self.failed.take().is_some() {
+            self.bump();
+            self.changed();
+        }
         match act {
             Act::Close(id) => self.dismiss(*id),
             Act::Invoke(id, key) => self.invoke(*id, key),
@@ -855,6 +1025,8 @@ struct Acts {
     buttons: Vec<(WidgetId, Act)>,
     /// The text of each card whose application offers "default": a click on it invokes it.
     texts: Vec<(WidgetId, u32)>,
+    /// The title and the body of each card.
+    said: Vec<(u32, [String; 2])>,
 }
 
 impl Acts {
@@ -863,6 +1035,34 @@ impl Acts {
             .iter()
             .find(|(id, _)| *id == widget)
             .map(|(_, act)| act.clone())
+    }
+
+    /// Ends the press or the held Space of `old`, drawn with these, on a button whose words, or
+    /// whose card's title, changed in `new`, drawn with `now`: the person pressed the old ones,
+    /// and an application may give another message the same id. So does another body, but for the
+    /// card's Close, as a progress changes it. The button keeps the focus.
+    fn follow(&self, old: &mut Ui, now: &Acts, new: &Ui) {
+        let words = |ui: &Ui, button: WidgetId| match &ui.widget(button).kind {
+            Kind::LabelledButton { label, .. } => Some(label.clone()),
+            _ => None,
+        };
+        let Some(focus) = old.focus() else { return };
+        let Some(act) = self.act(focus) else { return };
+        let (Act::Invoke(id, _) | Act::Close(id)) = act else {
+            return;
+        };
+        let said = |acts: &Acts| {
+            let [title, body] = &acts.said.iter().find(|(of, _)| *of == id)?.1;
+            let body = matches!(act, Act::Invoke(..)).then(|| body.clone());
+            Some((title.clone(), body))
+        };
+        let was = words(old, focus);
+        let same = |(button, of): &(WidgetId, Act)| *of == act && words(new, *button) == was;
+        if said(self) != said(now) || !now.buttons.iter().any(same) {
+            // Both end here, on a surface that is leaving: the click goes nowhere.
+            old.pointer_leave();
+            let _ = old.release_key(Key::Text(" ".into()));
+        }
     }
 
     /// The notification whose text is under `at`, beside every focusable widget, inside
@@ -1056,6 +1256,8 @@ fn card(
     if notice.has_default {
         acts.texts.push((text, notice.id));
     }
+    acts.said
+        .push((notice.id, [title.clone(), notice.body.clone()]));
     let end = ui.add(top, Kind::Column);
     let close_name = tr_with("Close {title}", "title", &title);
     let close = match paint.close {
@@ -1070,8 +1272,15 @@ fn card(
     if !notice.actions.is_empty() {
         let actions = row(ui, content, 6.0);
         ui.set_align(actions, [Align::End, Align::Start]);
-        for action in &notice.actions {
-            let button = ui.labelled_button(actions, &action.label, None, 0.0, &action.label);
+        for (at, action) in notice.actions.iter().enumerate() {
+            // Each in its own column: an action that goes has none beside it to take its focus.
+            let holder = ui.add(actions, Kind::Column);
+            let button = ui.labelled_button(holder, &action.label, None, 0.0, &action.label);
+            // Its label may change, as "Pause" to "Play". Two actions may have one key, and an
+            // action's may be "close", as the button above.
+            let before = notice.actions.iter().take(at);
+            let same = before.filter(|other| other.key == action.key).count();
+            ui.set_key(button, (same, &action.key));
             acts.buttons
                 .push((button, Act::Invoke(notice.id, action.key.clone())));
         }
@@ -1081,13 +1290,18 @@ fn card(
 /// The open list and what it was drawn from.
 struct List {
     acts: Acts,
+    /// Those of the list this one replaced.
+    before: Acts,
     scroll: Option<WidgetId>,
     switch: WidgetId,
+    /// The line of the change the daemon refused.
+    failed: Option<WidgetId>,
     revision: u64,
 }
 
 /// The list popover: the header with "Clear all", the cards by application, newest first,
-/// and do not disturb. The cards scroll once they are taller than `LIST_HEIGHT`.
+/// and do not disturb. The cards scroll once they are taller than `LIST_HEIGHT`. The line of a
+/// failure is on the side the list grows to, where it moves no card.
 fn build_list(
     cx: &mut Cx,
     service: &Service,
@@ -1100,12 +1314,27 @@ fn build_list(
     ui.set_key(Ui::ROOT, "notifications");
     let ink = cx.theme.text;
     let content = column(&mut ui, frame, 10.0);
+    let line = |ui: &mut Ui| {
+        let message = service.failed.borrow();
+        let message = message.as_deref()?;
+        let label = ui.add(content, Kind::Label(message.into()));
+        // Keyed: the line comes and goes beside the switch, which keeps the focus.
+        ui.set_key(label, "failed");
+        ui.set_text_style(label, style.note.clone());
+        if service.unread.replace(false) {
+            ui.announce(message, athanor_sal::Priority::Polite);
+        }
+        Some(label)
+    };
+    let above = if cx.top { None } else { line(&mut ui) };
     let header = row(&mut ui, content, 8.0);
     let heading = ui.add(header, Kind::Label(name));
     ui.set_text_style(heading, style.title.clone());
     ui.set_fill(heading, true);
     let clear_name = tr("Clear all");
     let clear = ui.labelled_button(header, &clear_name, None, 0.0, &clear_name);
+    // Keyed: a notification that arrives leaves the click under way.
+    ui.set_key(clear, "clear");
     let mut acts = Acts::default();
     acts.buttons.push((clear, Act::ClearAll));
     // A transient notification never reaches the list (BR4).
@@ -1154,11 +1383,14 @@ fn build_list(
     }
     let separator = ui.add(content, Kind::Separator);
     ui.set_fill(separator, true);
-    let switch = ui.switch(content, &tr("Do not disturb"), service.dnd.get());
+    let switch = ui.switch(content, &tr("Do not disturb"), service.shown_dnd());
+    let failed = if cx.top { line(&mut ui) } else { above };
     let list = List {
         acts,
+        before: Acts::default(),
         scroll: viewport,
         switch,
+        failed,
         revision: service.revision.get(),
     };
     (ui, list)
@@ -1182,6 +1414,21 @@ struct Shown {
     theme: Theme,
     top: bool,
     rtl: bool,
+    /// The output's: the icons are drawn for it.
+    scale: u16,
+}
+
+impl Shown {
+    fn new(ids: Vec<u32>, revision: u64, theme: Theme, top: bool, rtl: bool, scale: u16) -> Shown {
+        Shown {
+            scale,
+            ids,
+            revision,
+            theme,
+            top,
+            rtl,
+        }
+    }
 }
 
 /// The popups surface on the panel's edge, at its end corner: shown, it takes the pointer,
@@ -1291,6 +1538,18 @@ impl Notifications {
             };
             card(&mut ui, Ui::ROOT, notice, Place::Popup, paint, &mut acts);
         }
+        self.service.drawn.borrow_mut().extend(ids);
+        let mut read = Vec::new();
+        self.service.replaced.borrow_mut().retain(|(id, text)| {
+            let here = ids.contains(id);
+            if here {
+                read.push(text.clone());
+            }
+            !here
+        });
+        if !read.is_empty() {
+            ui.announce(&read.join("\n"), athanor_sal::Priority::Polite);
+        }
         (ui, acts)
     }
 
@@ -1344,15 +1603,35 @@ impl Module for Notifications {
             return None;
         }
         let style = Style::of(&Appearance::read());
-        let (ui, list) = build_list(cx, &self.service, &mut self.pictures, &style);
+        self.service.list_open.set(true);
+        let (ui, mut list) = build_list(cx, &self.service, &mut self.pictures, &style);
+        list.before = self.list.take().map(|old| old.acts).unwrap_or_default();
         self.list = Some(list);
         Some(ui)
     }
 
-    fn event(&mut self, _cx: &mut Cx, ui: &mut Ui, event: Event) -> Reply {
+    fn follow(&mut self, old: &mut Ui, new: &Ui) {
+        if let Some(list) = &self.list {
+            list.before.follow(old, &list.acts, new);
+        }
+    }
+
+    fn event(&mut self, cx: &mut Cx, ui: &mut Ui, event: Event) -> Reply {
         let Some(list) = &self.list else {
             return Reply::Stay;
         };
+        let mut done = Reply::Stay;
+        // The person moved on: the last failure is not what the list says now.
+        if matches!(event, Event::Toggled(_) | Event::Clicked(_))
+            && self.service.failed.take().is_some()
+        {
+            if !cx.top {
+                // The list stands on the bar: without the line above it, it is placed again.
+                done = Reply::Reopen;
+            } else if let Some(line) = list.failed {
+                ui.set_visible(line, false);
+            }
+        }
         match event {
             Event::Toggled(widget) if widget == list.switch => {
                 self.service.set_dnd(ui.is_active(widget));
@@ -1364,7 +1643,7 @@ impl Module for Notifications {
             }
             _ => {}
         }
-        Reply::Stay
+        done
     }
 
     /// The list follows the notifications; the switch follows do not disturb in place.
@@ -1378,7 +1657,7 @@ impl Module for Notifications {
         if list.revision != self.service.revision.get() {
             return Reply::Reopen;
         }
-        let dnd = self.service.dnd.get();
+        let dnd = self.service.shown_dnd();
         if ui.is_active(list.switch) != dnd {
             ui.set_active(list.switch, dnd);
         }
@@ -1387,6 +1666,8 @@ impl Module for Notifications {
 
     fn closed(&mut self) {
         self.list = None;
+        self.service.list_open.set(false);
+        self.service.failed.take();
     }
 
     fn activation_token(&mut self, token: Option<String>) {
@@ -1417,12 +1698,10 @@ impl Module for Notifications {
         let target = self.target(&names);
         let plan = place(&mut self.placed, &visible, &names, target, covered.as_ref());
         for ((output, scale), ids) in outputs.into_iter().zip(plan) {
-            let shown = (!ids.is_empty()).then(|| Shown {
-                ids,
-                revision: self.service.revision.get(),
-                theme: around.theme.clone(),
-                top: around.top,
-                rtl: around.rtl,
+            let shown = (!ids.is_empty()).then(|| {
+                let revision = self.service.revision.get();
+                let theme = around.theme.clone();
+                Shown::new(ids, revision, theme, around.top, around.rtl, scale)
             });
             let open = self.windows.get(&output).map(|window| window.id);
             if open.is_none() && shown.is_none()
@@ -1440,8 +1719,13 @@ impl Module for Notifications {
             let layer = options(around.top, around.rtl, shown.is_some());
             let id = match open {
                 Some(id) => {
-                    if let Some(drawn) = shell.ui_mut(id) {
-                        *drawn = ui;
+                    if let (Some(window), Some(old)) = (self.windows.get(&output), shell.ui_mut(id))
+                    {
+                        window.acts.follow(old, &acts, &ui);
+                    }
+                    if shell.replace_ui(id, ui).is_none() {
+                        tracing::error!(output, "the notification popups' surface is gone");
+                        continue;
                     }
                     if let Err(err) = shell.set_layer(id, &layer) {
                         tracing::error!(error = %err, output, "cannot place the notification popups");
@@ -1475,6 +1759,7 @@ impl Module for Notifications {
                 },
             );
         }
+        self.service.replaced.borrow_mut().clear();
     }
 
     fn surface_event(&mut self, surface: SurfaceId, event: &Event) {
@@ -1514,7 +1799,7 @@ impl Module for Notifications {
                 .and_then(|window| window.acts.text_at(ui, None, at)),
         };
         if let Some(id) = id {
-            self.service.invoke(id, "default");
+            self.service.run(&Act::Invoke(id, "default".to_owned()));
         }
     }
 }
@@ -1693,7 +1978,7 @@ mod tests {
         followed.expect("the thread's context");
     }
 
-    /// SH1: a daemon that refuses the bar's `List` leaves no button, and is not asked again.
+    /// SH1: a daemon that refuses the bar's `List` shows no button.
     #[test]
     fn a_refused_list_hides_the_button() {
         let context = glib::MainContext::new();
@@ -1703,11 +1988,747 @@ mod tests {
             assert!(service.face().is_some());
             service.state.set(State::Listing);
             service.listed(Err(glib::Error::new(gio::DBusError::AccessDenied, "")));
-            assert_eq!(service.state.get(), State::Refused);
             assert!(service.face().is_none());
-            assert!(!service.retried.get());
+            assert!(service.state.get() == State::Listing, "to be asked again");
         });
         refused.expect("the thread's context");
+    }
+
+    /// A daemon that fails, is slow or refuses when the bar starts is asked until it answers.
+    #[test]
+    fn a_list_that_failed_is_asked_again_until_it_answers() {
+        live(|service, _| {
+            service.state.set(State::Listing);
+            for error in [
+                gio::DBusError::NoReply,
+                gio::DBusError::NoReply,
+                gio::DBusError::AccessDenied,
+            ] {
+                service.listed(Err(glib::Error::new(error, "")));
+                assert!(service.state.get() == State::Listing, "{error:?}");
+                assert!(service.face().is_none());
+            }
+            let list = "(false, @a(usssa(ss)ybbsssuuayuu) [])";
+            service.listed(Ok(glib::Variant::parse(None, list).expect("a list")));
+            assert!(service.face().is_some());
+        });
+    }
+
+    fn denied() -> glib::Error {
+        glib::Error::new(gio::DBusError::AccessDenied, "denied")
+    }
+
+    /// The bar's module over `service`, and what a popover or a popup is drawn with.
+    fn module(service: &Rc<Service>, test: impl FnOnce(&mut Notifications, &mut Cx)) {
+        let theme = Theme::default();
+        let mut icons = athanor_apps::sal::Icons::new("Adwaita", theme.text);
+        let mut cx = Cx {
+            icons: &mut icons,
+            theme: &theme,
+            secondary: theme.text,
+            rtl: false,
+            top: true,
+            scale: 1,
+            connector: None,
+        };
+        let mut module = Notifications {
+            service: service.clone(),
+            pictures: Pictures {
+                theme: IconTheme::system("Adwaita"),
+                cache: HashMap::new(),
+            },
+            drawn: None,
+            list: None,
+            windows: HashMap::new(),
+            placed: HashMap::new(),
+        };
+        test(&mut module, &mut cx);
+    }
+
+    #[test]
+    fn a_refused_close_brings_back_only_what_the_person_dismissed() {
+        live(|service, _| {
+            let mut shown = notice(1, "");
+            shown.popup_ms_left = 5000;
+            service.arrived(shown.clone());
+            service.close(1, DISMISSED);
+            assert!(service.held.borrow().get(1).is_none(), "gone at once");
+            let gone = glib::Error::new(gio::DBusError::InvalidArgs, "no such notification");
+            for (reason, err) in [(EXPIRED, denied()), (DISMISSED, gone)] {
+                let closing = Some((shown.clone(), true));
+                let told = service.close_failed(reason, closing, &err, &Cell::default());
+                assert_eq!(told, None, "nothing to say");
+                assert!(service.held.borrow().get(1).is_none(), "nothing to restore");
+            }
+            let closing = Some((shown, true));
+            let told = service.close_failed(DISMISSED, closing, &denied(), &Cell::default());
+            assert_eq!(
+                told.as_deref(),
+                Some("The notification could not be closed.")
+            );
+            assert!(service.held.borrow().get(1).is_some(), "back");
+            assert_eq!(service.popups.borrow().visible(), [1]);
+        });
+    }
+
+    /// The content that arrived while `Close` was in flight stays.
+    #[test]
+    fn a_refused_close_does_not_put_an_old_copy_over_a_new_one() {
+        live(|service, _| {
+            service.arrived(notice(1, "new"));
+            let closing = Some((notice(1, "old"), false));
+            service.close_failed(DISMISSED, closing, &denied(), &Cell::default());
+            let held = service.held.borrow();
+            assert_eq!(held.get(1).map(|held| held.body.as_str()), Some("new"));
+        });
+    }
+
+    /// With the list closed a failure is a notification of its own, but for the failure to close
+    /// one of the bar's notifications; with the list open it is the list's line.
+    #[test]
+    fn a_failure_from_a_popup_is_told_at_once() {
+        live(|service, _| {
+            let told = service.refused("InvokeAction", None);
+            assert_eq!(told.as_deref(), Some("The action did not run."));
+            assert_eq!(*service.failed.borrow(), None, "not kept for later");
+            let mut own = notice(2, "");
+            own.app_name = "athanor-bar".into();
+            let closing = Some((own, false));
+            let told = service.close_failed(DISMISSED, closing, &denied(), &Cell::default());
+            assert_eq!(told, None, "a failure notice never makes another");
+            module(&service, |module, cx| {
+                module.open(cx).expect("a list");
+                assert_eq!(service.refused("InvokeAction", None), None);
+                assert!(service.failed.borrow().is_some());
+                service.run(&Act::ClearAll);
+                assert_eq!(
+                    *service.failed.borrow(),
+                    None,
+                    "gone at a popup's action too"
+                );
+            });
+        });
+    }
+
+    /// Every `Close` of one "Clear all" refused: each card comes back, and one message says so,
+    /// read once; the refusal of a later action is told again.
+    #[test]
+    fn a_clear_all_refused_is_told_once() {
+        live_unanswered(|service, bus| {
+            service.list_open.set(true);
+            for id in 1..=3 {
+                service.arrived(notice(id, ""));
+            }
+            service.clear_all();
+            let cleared = service.revision.get();
+            until(bus, || service.held.borrow().all().len() == 3);
+            // One step of the list for each card that comes back, and one for the message.
+            assert_eq!(service.revision.get().wrapping_sub(cleared), 4);
+            module(&service, |module, cx| {
+                let mut read = |module: &mut Notifications| {
+                    let ui = module.open(cx).expect("a list");
+                    ui.announcement().is_some()
+                };
+                assert!(read(module), "read in the open list");
+                assert!(!read(module), "once");
+                assert_eq!(service.refused("InvokeAction", None), None);
+                assert!(read(module), "a later failure is read");
+            });
+        });
+    }
+
+    /// The line of a failure moves nothing under the pointer: the list hangs from a bar at the
+    /// top and grows down, and stands on a bar at the bottom and grows up.
+    #[test]
+    fn the_line_of_a_failure_moves_no_card() {
+        live(|service, _| {
+            service.list_open.set(true);
+            service.arrived(notice(1, ""));
+            module(&service, |module, cx| {
+                for top in [true, false] {
+                    cx.top = top;
+                    // How far each control is from the side of the list that stays in place.
+                    let mut places = || {
+                        let mut ui = module.open(cx).expect("a list");
+                        let (_, height) = ui.layout();
+                        let list = module.list.as_ref().expect("the list");
+                        let mut controls = vec![list.switch];
+                        controls.extend(list.acts.buttons.iter().map(|(button, _)| *button));
+                        let at = controls.into_iter().map(|id| ui.widget(id).rect.y);
+                        at.map(|y| if top { y } else { height - y })
+                            .collect::<Vec<f32>>()
+                    };
+                    let before = places();
+                    assert!(
+                        before.len() > 2,
+                        "the switch, \"Clear all\" and a card's own"
+                    );
+                    assert_eq!(service.refused("InvokeAction", None), None);
+                    assert_eq!(places(), before, "with the bar at the top: {top}");
+                    service.failed.take();
+                }
+            });
+        });
+    }
+
+    /// The line above the cards is taken away with the list drawn again, which keeps them in
+    /// place on the bar; below them it is hidden where it is.
+    #[test]
+    fn the_line_of_a_failure_goes_without_moving_a_card() {
+        live(|service, _| {
+            service.list_open.set(true);
+            service.arrived(notice(1, ""));
+            module(&service, |module, cx| {
+                for (top, reply) in [(true, Reply::Stay), (false, Reply::Reopen)] {
+                    cx.top = top;
+                    assert_eq!(service.refused("InvokeAction", None), None);
+                    let mut ui = module.open(cx).expect("a list");
+                    let event = Event::Clicked(Ui::ROOT);
+                    assert_eq!(module.event(cx, &mut ui, event), reply, "top: {top}");
+                    let mut ui = module.open(cx).expect("a list");
+                    let event = Event::Clicked(Ui::ROOT);
+                    assert_eq!(module.event(cx, &mut ui, event), Reply::Stay, "no line");
+                }
+            });
+        });
+    }
+
+    /// Until the daemon answers nothing puts the switch back, neither the list drawn again nor
+    /// the news of something else; a refusal does.
+    #[test]
+    fn the_switch_stays_as_pressed_in_the_list_drawn_again() {
+        live(|service, _| {
+            service.list_open.set(true);
+            module(&service, |module, cx| {
+                cx.top = false;
+                assert_eq!(service.refused("InvokeAction", None), None);
+                let mut ui = module.open(cx).expect("a list");
+                let switch = module.list.as_ref().expect("the list").switch;
+                ui.set_active(switch, true);
+                let event = Event::Toggled(switch);
+                assert_eq!(module.event(cx, &mut ui, event), Reply::Reopen);
+                let mut on = || {
+                    let mut ui = module.open(cx).expect("a list");
+                    let drawn = ui.is_active(module.list.as_ref().expect("the list").switch);
+                    assert_eq!(module.refresh(cx, &mut ui), Reply::Stay);
+                    let list = module.list.as_ref().expect("the list");
+                    (drawn, ui.is_active(list.switch))
+                };
+                assert_eq!(on(), (true, true), "as pressed");
+                service.arrived(notice(1, ""));
+                assert_eq!(on(), (true, true), "no answer yet");
+                assert_eq!(service.dnd_answered(1, true, false), None);
+                assert_eq!(on(), (false, false), "as the daemon has it");
+            });
+        });
+    }
+
+    /// The answer to a press is not the answer to the press after it.
+    #[test]
+    fn an_answer_ends_only_its_own_press() {
+        live(|service, _| {
+            for on in [true, false, true] {
+                service.set_dnd(on);
+            }
+            service.dnd_answered(1, true, true);
+            service.dnd_answered(2, false, true);
+            assert!(service.shown_dnd(), "the third press waits");
+            service.dnd_answered(3, true, true);
+            assert_eq!(service.asked.get(), None);
+
+            service.set_dnd(false);
+            service.set_dnd(true);
+            service.set_dnd(false);
+            service.dnd_answered(4, false, false);
+            assert_eq!(service.asked.get(), Some(false), "the first alone refused");
+            service.stop(State::Absent);
+            assert_eq!(service.asked.get(), None, "a daemon gone answers nothing");
+        });
+    }
+
+    /// A popup on screen whose text is replaced keeps its node, so the new text is announced,
+    /// once, and not again while it stays the same.
+    #[test]
+    fn a_replaced_popup_with_new_text_is_read() {
+        live(|service, _| {
+            module(&service, |module, cx| {
+                let around = Around {
+                    theme: cx.theme,
+                    rtl: false,
+                    top: true,
+                    covered: None,
+                    popover: false,
+                };
+                let shown = |body: &str| {
+                    let mut shown = notice(1, body);
+                    shown.popup_ms_left = 5000;
+                    shown
+                };
+                let mut read = |body: &str| {
+                    service.arrived(shown(body));
+                    let (ui, _) = module.popups(&around, &[1], 1);
+                    ui.announcement().map(|(text, _)| text.to_owned())
+                };
+                assert_eq!(read("40%"), None, "a new popup is read as it appears");
+                assert_eq!(read("40%"), None, "the same text");
+                assert_eq!(read("41%"), None, "a progress would be read at each step");
+                assert_eq!(read("Copied").as_deref(), Some("A message\nCopied"));
+                assert_eq!(read("Copied"), None, "once");
+
+                // Replaced before its popup was drawn, it is read as the popup appears.
+                service.popups.borrow_mut().clear();
+                service.arrived(shown("One"));
+                assert_eq!(read("Two"), None, "a popup not drawn yet");
+                assert_eq!(read("Three").as_deref(), Some("A message\nThree"));
+            });
+        });
+    }
+
+    /// An action is its key: with another label it keeps the focus.
+    #[test]
+    fn a_renamed_action_keeps_the_focus() {
+        live(|service, _| {
+            module(&service, |module, cx| {
+                let around = Around {
+                    theme: cx.theme,
+                    rtl: false,
+                    top: true,
+                    covered: None,
+                    popover: false,
+                };
+                let mut draw = |label: &str| {
+                    let action = |key: &str, label: &str| notices::Action {
+                        key: key.into(),
+                        label: label.into(),
+                    };
+                    let mut shown = notice(1, "A song");
+                    shown.popup_ms_left = 5000;
+                    shown.actions = vec![action("toggle", label), action("next", "Next")];
+                    service.arrived(shown);
+                    let (ui, acts) = module.popups(&around, &[1], 1);
+                    let toggle = |(_, act): &&(WidgetId, Act)| matches!(act, Act::Invoke(_, key) if key == "toggle");
+                    let button = acts.buttons.iter().find(toggle).expect("its button").0;
+                    (ui, button)
+                };
+                let (mut old, button) = draw("Pause");
+                old.layout();
+                old.set_focus(Some(button));
+                let (mut new, button) = draw("Play");
+                new.carry(&old);
+                assert_eq!(new.focus(), Some(button));
+            });
+        });
+    }
+
+    /// An action that goes, with the person on it, does not give its focus to the one beside it,
+    /// which does another thing.
+    #[test]
+    fn an_action_that_goes_gives_its_focus_to_no_other() {
+        live(|service, _| {
+            module(&service, |module, cx| {
+                let around = Around {
+                    theme: cx.theme,
+                    rtl: false,
+                    top: true,
+                    covered: None,
+                    popover: false,
+                };
+                let mut draw = |first: &str| {
+                    let mut shown = notice(1, "A mail");
+                    shown.popup_ms_left = 5000;
+                    shown.actions = [first, "Delete"]
+                        .map(|name| notices::Action {
+                            key: name.into(),
+                            label: name.into(),
+                        })
+                        .into();
+                    service.arrived(shown);
+                    let (mut ui, acts) = module.popups(&around, &[1], 1);
+                    ui.layout();
+                    (ui, acts.buttons[1].0)
+                };
+                let (mut old, archive) = draw("Archive");
+                old.set_focus(Some(archive));
+                assert_eq!(old.focus(), Some(archive));
+                let (mut new, _) = draw("Undo");
+                new.carry(&old);
+                assert_eq!(new.focus(), None);
+            });
+        });
+    }
+
+    /// A press or a held Space on an action ends when its words change, as on an entry of the
+    /// tray's menu: the person pressed the old ones.
+    #[test]
+    fn a_press_on_an_action_ends_with_its_words() {
+        live(|service, _| {
+            module(&service, |module, cx| {
+                let mut draw = |old: Option<&mut Ui>, title: &str, body: &str, label: &str| {
+                    let mut shown = notice(1, body);
+                    shown.summary = title.into();
+                    shown.actions = vec![notices::Action {
+                        key: "toggle".into(),
+                        label: label.into(),
+                    }];
+                    service.held.borrow_mut().replace_all(vec![shown]);
+                    let mut ui = match old {
+                        Some(old) => {
+                            let ui = crate::ui::bar::open_page(module, cx, Some(&mut *old));
+                            let mut ui = ui.expect("the list");
+                            ui.carry(old);
+                            ui
+                        }
+                        None => crate::ui::bar::open_page(module, cx, None).expect("the list"),
+                    };
+                    ui.layout();
+                    let buttons = &module.list.as_ref().expect("drawn").acts.buttons;
+                    let of = |close: bool| {
+                        let is = |(_, act): &&(WidgetId, Act)| match act {
+                            Act::Invoke(..) => !close,
+                            Act::Close(_) => close,
+                            Act::ClearAll => false,
+                        };
+                        buttons.iter().find(is).expect("its button").0
+                    };
+                    (ui, [of(false), of(true)])
+                };
+                let centre = |ui: &Ui, id| {
+                    let r = ui.widget(id).rect;
+                    (r.x + r.w / 2.0, r.y + r.h / 2.0)
+                };
+                // An application may give another message the same id: its title or its text says
+                // so. The card's Close is of any text, which a progress changes.
+                for (title, body, label, on, clicked) in [
+                    ("Alice", "A song", "Pause", 0, true),
+                    ("Alice", "A song", "Play", 0, false),
+                    ("Bob", "A song", "Pause", 0, false),
+                    ("Alice", "A film", "Pause", 0, false),
+                    ("Alice", "A film", "Play", 1, true),
+                    ("Bob", "A song", "Pause", 1, false),
+                ] {
+                    let space = || athanor_sal::Key::Text(" ".into());
+                    for held in [false, true] {
+                        let (mut ui, buttons) = draw(None, "Alice", "A song", "Pause");
+                        let button = buttons[on];
+                        ui.set_focus(Some(button));
+                        if held {
+                            ui.key(space());
+                        } else {
+                            let (x, y) = centre(&ui, button);
+                            ui.pointer_press(x, y, athanor_sal::PointerButton::Primary);
+                        }
+                        let (mut new, buttons) = draw(Some(&mut ui), title, body, label);
+                        let button = buttons[on];
+                        assert_eq!(new.focus(), Some(button), "{title}, {body}, {label}");
+                        let released = if held {
+                            new.release_key(space())
+                        } else {
+                            let (x, y) = centre(&new, button);
+                            new.pointer_release(x, y, athanor_sal::PointerButton::Primary)
+                        };
+                        let expected = clicked.then_some(Event::Clicked(button));
+                        assert_eq!(
+                            released, expected,
+                            "{title}, {body}, {label}, {on}, a Space: {held}"
+                        );
+                    }
+                }
+            });
+        });
+    }
+
+    /// An application may name an action "close", as the card's own button is known, or name two
+    /// alike: a card drawn again never gives one button's focus to another.
+    #[test]
+    fn an_action_named_as_another_button_keeps_its_own_focus() {
+        live(|service, _| {
+            module(&service, |module, cx| {
+                let around = Around {
+                    theme: cx.theme,
+                    rtl: false,
+                    top: true,
+                    covered: None,
+                    popover: false,
+                };
+                let mut shown = notice(1, "A file");
+                shown.popup_ms_left = 5000;
+                shown.actions = [("close", "Ignore"), ("delete", "Delete"), ("delete", "All")]
+                    .map(|(key, label)| notices::Action {
+                        key: key.into(),
+                        label: label.into(),
+                    })
+                    .into();
+                service.arrived(shown);
+                for button in 0..4 {
+                    let (mut old, acts) = module.popups(&around, &[1], 1);
+                    old.layout();
+                    old.set_focus(Some(acts.buttons[button].0));
+                    let (mut new, acts) = module.popups(&around, &[1], 1);
+                    new.carry(&old);
+                    let same = acts.buttons[button].0;
+                    assert_eq!(new.focus(), Some(same), "button {button}");
+                }
+            });
+        });
+    }
+
+    /// A list drawn again for another reason does not read the failure again, and the next thing
+    /// the person does takes it away.
+    #[test]
+    fn a_failure_is_read_once_and_gone_at_the_next_action() {
+        live(|service, _| {
+            let theme = Theme::default();
+            let mut icons = athanor_apps::sal::Icons::new("Adwaita", theme.text);
+            let mut cx = Cx {
+                icons: &mut icons,
+                theme: &theme,
+                secondary: theme.text,
+                rtl: false,
+                top: true,
+                scale: 1,
+                connector: None,
+            };
+            let mut module = Notifications {
+                service: service.clone(),
+                pictures: Pictures {
+                    theme: IconTheme::system("Adwaita"),
+                    cache: HashMap::new(),
+                },
+                drawn: None,
+                list: None,
+                windows: HashMap::new(),
+                placed: HashMap::new(),
+            };
+            module.open(&mut cx).expect("a list");
+            service.refused("InvokeAction", None);
+            let first = module.open(&mut cx).expect("a list");
+            assert!(first.announcement().is_some(), "read as it appears");
+            let mut again = module.open(&mut cx).expect("a list");
+            assert_eq!(again.announcement(), None, "read once");
+            module.event(&mut cx, &mut again, Event::Clicked(Ui::ROOT));
+            assert_eq!(*service.failed.borrow(), None);
+        });
+    }
+
+    /// A click on a notification's text is an action too: the failure of the one before goes.
+    #[test]
+    fn a_click_on_the_text_takes_the_failure_away() {
+        live(|service, _| {
+            module(&service, |module, cx| {
+                let mut clickable = notice(1, "Hello");
+                clickable.has_default = true;
+                service.arrived(clickable);
+                module.open(cx).expect("a list");
+                service.refused("InvokeAction", None);
+                assert!(service.failed.borrow().is_some(), "said in the list");
+                let mut ui = module.open(cx).expect("a list");
+                ui.layout();
+                let text = module.list.as_ref().expect("the list").acts.texts[0].0;
+                let r = ui.widget(text).rect;
+                module.pressed(&ui, None, (r.x + r.w / 2.0, r.y + r.h / 2.0));
+                assert_eq!(
+                    *service.invoking.borrow(),
+                    [(1, "default".to_owned())],
+                    "the click is on the text"
+                );
+                assert_eq!(*service.failed.borrow(), None);
+            });
+        });
+    }
+
+    /// [`live`] with a bus of its own, with no daemon on the name the service calls: each call
+    /// fails. The test runs in a context of its own, apart from the watches of
+    /// [`Service::start`], which in a rig with no session bus end in a panic of gio when run.
+    fn live_unanswered(test: impl FnOnce(Rc<Service>, std::process::Child)) {
+        live(|service, _| {
+            let ran = glib::MainContext::new().with_thread_default(|| {
+                let bus = unanswered(&service);
+                test(service, bus);
+            });
+            ran.expect("the thread's context");
+        });
+    }
+
+    fn unanswered(service: &Service) -> std::process::Child {
+        let mut bus = std::process::Command::new("dbus-daemon")
+            .args(["--session", "--nofork", "--nopidfile", "--print-address"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("dbus-daemon");
+        let mut address = String::new();
+        std::io::BufRead::read_line(
+            &mut std::io::BufReader::new(bus.stdout.take().expect("stdout")),
+            &mut address,
+        )
+        .expect("its address");
+        let connection = gio::DBusConnection::for_address_sync(
+            address.trim(),
+            gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
+                | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
+            None,
+            gio::Cancellable::NONE,
+        )
+        .expect("a connection");
+        connection.set_exit_on_close(false);
+        service
+            .peer
+            .replace(Some((connection, ":1.999".to_owned())));
+        bus
+    }
+
+    /// Runs the calls in flight until `answered`, for ten seconds at most, then ends the bus.
+    fn until(mut bus: std::process::Child, answered: impl Fn() -> bool) {
+        let context = glib::MainContext::ref_thread_default();
+        let end = Instant::now() + Duration::from_secs(10);
+        while !answered() && Instant::now() < end {
+            if !context.iteration(false) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        bus.kill().expect("the bus ends");
+        bus.wait().expect("the bus ended");
+        assert!(answered(), "no answer in ten seconds");
+    }
+
+    /// The daemon withdrew it and then answered the person's `Close` with a failure, as when it
+    /// could not tell who asks: it holds it no more, so no card comes back.
+    #[test]
+    fn a_notification_withdrawn_while_closing_does_not_come_back() {
+        live_unanswered(|service, bus| {
+            service.list_open.set(true);
+            for id in [1, 2] {
+                service.arrived(notice(id, ""));
+                service.close(id, DISMISSED);
+            }
+            service.signal("Closed", &(1u32, 3u32).to_variant());
+            // Replies come in the order of the calls: the second's says the first's came.
+            until(bus, || service.held.borrow().get(2).is_some());
+            assert!(service.held.borrow().get(1).is_none());
+        });
+    }
+
+    /// The list drawn again with the line of a refused change keeps the focus on the switch.
+    #[test]
+    fn the_failure_line_leaves_the_focus_on_the_switch() {
+        live(|service, _| {
+            module(&service, |module, cx| {
+                service.list_open.set(true);
+                let drawn = |module: &mut Notifications, cx: &mut Cx| {
+                    let ui = module.open(cx).expect("a list");
+                    (ui, module.list.as_ref().expect("the list").switch)
+                };
+                let (mut before, switch) = drawn(module, cx);
+                before.set_focus(Some(switch));
+                service.refused("SetDoNotDisturb", None);
+                let (mut after, switch) = drawn(module, cx);
+                after.carry(&before);
+                assert_eq!(after.focus(), Some(switch), "the line appears");
+                service.failed.take();
+                let (mut gone, switch) = drawn(module, cx);
+                gone.carry(&after);
+                assert_eq!(gone.focus(), Some(switch), "the line goes");
+            });
+        });
+    }
+
+    /// A daemon that returns gives its ids again: the text waiting to be read was the old one's.
+    #[test]
+    fn a_new_daemon_does_not_inherit_the_text_to_read() {
+        live(|service, _| {
+            module(&service, |module, cx| {
+                let around = Around {
+                    theme: cx.theme,
+                    rtl: false,
+                    top: true,
+                    covered: None,
+                    popover: false,
+                };
+                let shown = |body: &str| {
+                    let mut shown = notice(1, body);
+                    shown.popup_ms_left = 5000;
+                    shown
+                };
+                service.arrived(shown("40%"));
+                service.arrived(shown("41%"));
+                service.reset();
+                service.arrived(shown("another"));
+                let (ui, _) = module.popups(&around, &[1], 1);
+                assert_eq!(ui.announcement(), None);
+            });
+        });
+    }
+
+    /// The popups drawn again for a new notice keep the click under way on a card's Close.
+    #[test]
+    fn a_notification_arriving_during_a_click_leaves_it_under_way() {
+        live(|service, _| {
+            module(&service, |module, cx| {
+                let around = Around {
+                    theme: cx.theme,
+                    rtl: false,
+                    top: true,
+                    covered: None,
+                    popover: false,
+                };
+                let close = |acts: &Acts| {
+                    let mut buttons = acts.buttons.iter();
+                    let found = buttons.find(|(_, act)| matches!(act, Act::Close(1)));
+                    found.map(|(button, _)| *button).expect("a Close")
+                };
+                let centre = |ui: &Ui, id| {
+                    let r = ui.widget(id).rect;
+                    (r.x + r.w / 2.0, r.y + r.h / 2.0)
+                };
+                let mut draw = |ids: &[u32]| {
+                    let held = ids.iter().map(|&id| notice(id, "")).collect();
+                    service.held.borrow_mut().replace_all(held);
+                    let (mut ui, acts) = module.popups(&around, ids, 1);
+                    ui.layout();
+                    (ui, acts)
+                };
+                let (mut before, old) = draw(&[1]);
+                let (x, y) = centre(&before, close(&old));
+                before.pointer_press(x, y, athanor_sal::PointerButton::Primary);
+                let (mut after, new) = draw(&[2, 1]);
+                after.carry(&before);
+                let (x, y) = centre(&after, close(&new));
+                let released = after.pointer_release(x, y, athanor_sal::PointerButton::Primary);
+                assert_eq!(released, Some(Event::Clicked(close(&new))));
+            });
+        });
+    }
+
+    /// The list drawn again for a new notice keeps the click under way on "Clear all".
+    #[test]
+    fn a_notification_arriving_during_a_click_on_clear_all_leaves_it_under_way() {
+        live(|service, _| {
+            module(&service, |module, cx| {
+                let mut draw = |ids: &[u32]| {
+                    let held = ids.iter().map(|&id| notice(id, "")).collect();
+                    service.held.borrow_mut().replace_all(held);
+                    let mut ui = module.open(cx).expect("a list");
+                    ui.layout();
+                    let mut buttons = module.list.as_ref().expect("drawn").acts.buttons.iter();
+                    let clear = buttons.find(|(_, act)| *act == Act::ClearAll);
+                    let clear = clear.expect("a Clear all").0;
+                    let r = ui.widget(clear).rect;
+                    (ui, clear, (r.x + r.w / 2.0, r.y + r.h / 2.0))
+                };
+                let (mut before, _, (x, y)) = draw(&[1]);
+                before.pointer_press(x, y, athanor_sal::PointerButton::Primary);
+                let (mut after, clear, (x, y)) = draw(&[2, 1]);
+                after.carry(&before);
+                let released = after.pointer_release(x, y, athanor_sal::PointerButton::Primary);
+                assert_eq!(released, Some(Event::Clicked(clear)));
+            });
+        });
+    }
+
+    #[test]
+    fn a_popup_is_drawn_again_at_another_scale() {
+        let at = |scale| Shown::new(vec![1], 0, Theme::default(), true, false, scale);
+        assert!(at(1) == at(1));
+        assert!(at(1) != at(2));
     }
 
     /// NC6's trigger: one window both fullscreen and activated, never of a compositor whose
