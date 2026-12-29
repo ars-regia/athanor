@@ -67,6 +67,9 @@ const QUEUE: usize = 256;
 const JOBS: usize = 4;
 /// How long a warning that repeats is held back.
 const HUSH: Duration = Duration::from_secs(60);
+/// The first and the longest pause before a service that stopped is started again.
+const PAUSE_MIN: Duration = Duration::from_millis(100);
+const PAUSE_MAX: Duration = Duration::from_secs(5);
 /// xkb's Lock modifier, which Caps Lock sets among the modifiers held while it is down.
 const LOCK: u32 = 1 << 1;
 
@@ -216,7 +219,7 @@ pub(crate) struct Monitor {
     /// The protected keys held, by xkb keycode: their release is sent to no client either.
     withheld: BTreeSet<u32>,
     full: Hush,
-    /// Where the signals go; none headless, a test's queue in the fixture.
+    /// Where the signals go, on the connection now served; none until the first is, nor headless.
     pub events: Option<SyncSender<KeyEvent>>,
 }
 
@@ -621,45 +624,95 @@ impl Interface {
     ) -> zbus::Result<()>;
 }
 
-/// Starts the monitor: the queue the event loop sends its signals to, or `None`, logged, when
-/// it cannot start. The bus is reached on the monitor's thread; when it cannot be, or the name
-/// is taken, the journal says so and Orca's own commands do not reach Orca.
-pub(crate) fn start(handle: &LoopHandle<'static, State>) -> Option<SyncSender<KeyEvent>> {
-    let (updates, received) = channel::channel();
-    let inserted = handle.insert_source(received, |event, _, state| {
-        if let channel::Event::Msg(update) = event {
-            state.keyboard_monitor.apply(update);
+/// Runs `round`, a service on the bus, until it returns no error: the session bus can end and
+/// start again while the session lives. The first pause is short, for a bus that is starting,
+/// and each longer than the last, up to `PAUSE_MAX`; a round that outlasted that served.
+pub(crate) fn again(stopped: &str, mut round: impl FnMut() -> Option<Error>) {
+    let mut failed = Hush::default();
+    let mut pause = PAUSE_MIN;
+    loop {
+        let started = Instant::now();
+        let Some(error) = round() else {
+            return;
+        };
+        if started.elapsed() > PAUSE_MAX {
+            pause = PAUSE_MIN;
         }
+        if let Some(held) = failed.now() {
+            tracing::error!(%error, held, "{stopped} until it starts again");
+        }
+        std::thread::sleep(pause);
+        pause = pause.saturating_mul(2).min(PAUSE_MAX);
+    }
+}
+
+/// Ends the connection a round asked the bus on. Its reader of names holds it open, and would
+/// outlive a round that ended for another reason, as a name another process owns.
+pub(crate) fn hang_up(asking: Connection) {
+    if let Err(error) = zbus::block_on(asking.close()) {
+        tracing::debug!(%error, "a connection to the bus was closed already");
+    }
+}
+
+/// What the monitor's thread hands the event loop.
+enum Told {
+    /// The queue of the signals of the connection now served.
+    Queue(SyncSender<KeyEvent>),
+    Update(Update),
+}
+
+/// Starts the monitor on the session bus, which its thread reaches; while it cannot, or the name
+/// is taken, the journal says so, Orca's own commands do not reach Orca, and the thread tries
+/// again.
+pub(crate) fn start(handle: &LoopHandle<'static, State>) {
+    start_on(handle, Builder::session, identity::Proc);
+}
+
+/// [`start`], on the bus `bus` builds a connection to.
+pub(crate) fn start_on(
+    handle: &LoopHandle<'static, State>,
+    bus: impl Fn() -> Builder<'static> + Send + 'static,
+    process: impl Process + Send + 'static,
+) {
+    let (told, received) = channel::channel();
+    let inserted = handle.insert_source(received, |event, _, state| match event {
+        channel::Event::Msg(Told::Queue(events)) => state.keyboard_monitor.events = Some(events),
+        channel::Event::Msg(Told::Update(update)) => state.keyboard_monitor.apply(update),
+        channel::Event::Closed => {}
     });
     if let Err(error) = inserted {
         tracing::error!(%error, "the keyboard monitor's channel was not added to the loop");
-        return None;
+        return;
     }
-    let (events, queued) = sync_channel(QUEUE);
+    let round = move || {
+        // A queue of its own for each connection: a key queued for a client of the last one is
+        // never sent on the next, whose bus may have given the client's name to another.
+        let (events, queued) = sync_channel(QUEUE);
+        // An event loop that has ended needs no monitor.
+        told.send(Told::Queue(events)).ok()?;
+        let send = |update: Update| {
+            told.send(Told::Update(update))
+                .map_err(|_| Error::from("the event loop has ended"))
+        };
+        match zbus::block_on(bus().build()) {
+            Ok(asking) => {
+                let ended = serve(bus(), &asking, &process, &send, queued).err();
+                hang_up(asking);
+                ended
+            }
+            Err(error) => Some(error.into()),
+        }
+    };
     let spawned = std::thread::Builder::new()
         .name("keyboard-monitor".into())
         .spawn(move || {
-            let send = |update: Update| {
-                updates
-                    .send(update)
-                    .map_err(|_| Error::from("the event loop has ended"))
-            };
-            let served = zbus::block_on(Connection::session())
-                .map(|asking| (Builder::session(), asking));
-            let ended = match served {
-                Ok((served, asking)) => serve(served, &asking, &identity::Proc, &send, queued),
-                Err(error) => Err(error.into()),
-            };
-            if let Err(error) = ended {
-                tracing::error!(%error, "the keyboard monitor has stopped; Orca's own commands do not reach Orca");
-            }
+            again(
+                "the keyboard monitor has stopped; Orca's own commands do not reach Orca",
+                round,
+            );
         });
-    match spawned {
-        Ok(_) => Some(events),
-        Err(error) => {
-            tracing::error!(%error, "the keyboard monitor did not start");
-            None
-        }
+    if let Err(error) = spawned {
+        tracing::error!(%error, "the keyboard monitor did not start");
     }
 }
 

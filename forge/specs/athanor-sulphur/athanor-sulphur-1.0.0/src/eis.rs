@@ -30,7 +30,7 @@
 
 use crate::bindings;
 use crate::input::{BUTTONS, KEYS};
-use crate::keyboard_monitor::{answer, Answer, Hush, Names};
+use crate::keyboard_monitor::{again, answer, hang_up, Answer, Hush, Names};
 use crate::state::State;
 use crate::xkb_config::Settings;
 use crate::Error;
@@ -238,9 +238,19 @@ impl Interface {
     }
 }
 
-/// Starts the service. The bus is reached on the `eis` thread; when it cannot be, or the name
-/// is taken, the journal says so once and the compositor runs without EIS.
+/// Starts the service on the session bus, which the `eis` thread reaches; while it cannot, or
+/// the name is taken, the journal says so, the compositor runs without EIS and the thread tries
+/// again.
 pub(crate) fn start(handle: &LoopHandle<'static, State>) {
+    start_on(handle, Builder::session, bus_caller::system_bus);
+}
+
+/// [`start`], on the buses `session` and `system` build a connection to.
+pub(crate) fn start_on(
+    handle: &LoopHandle<'static, State>,
+    session: impl Fn() -> Builder<'static> + Send + 'static,
+    system: impl Fn() -> Builder<'static> + Send + 'static,
+) {
     let (updates, received) = channel::channel();
     let inserted = handle.insert_source(received, |event, _, state| {
         if let channel::Event::Msg(update) = event {
@@ -251,38 +261,46 @@ pub(crate) fn start(handle: &LoopHandle<'static, State>) {
         tracing::error!(%error, "the EIS service's channel was not added to the loop");
         return;
     }
+    let round = move || {
+        // No context of an earlier connection outlives it, and an event loop that has ended
+        // needs no service.
+        updates.send(Update::CloseAll).ok()?;
+        let send = |update: Update| {
+            updates
+                .send(update)
+                .map_err(|_| Error::from("the event loop has ended"))
+        };
+        // The admission asks on connections that serve nothing and subscribe to nothing
+        // (`bus_caller::OnBus`), and the owner of the backend's name on `asking`: each
+        // question within `ASK`.
+        let connected = zbus::block_on(async {
+            let asking = within_ask(session()).build().await?;
+            let query = within_ask(session()).build().await?;
+            let system = within_ask(system()).build().await?;
+            let bus = DBusProxy::new(&query).await?;
+            Ok::<_, zbus::Error>((asking, query, system, bus))
+        });
+        match connected {
+            Ok((asking, query, system, bus)) => {
+                let questions = OnBus {
+                    bus: &bus,
+                    session: &query,
+                    system: &system,
+                };
+                let ended = serve(session(), &asking, &questions, &send).err();
+                hang_up(asking);
+                ended
+            }
+            Err(error) => Some(error.into()),
+        }
+    };
     let spawned = std::thread::Builder::new()
         .name("eis".into())
         .spawn(move || {
-            let send = |update: Update| {
-                updates
-                    .send(update)
-                    .map_err(|_| Error::from("the event loop has ended"))
-            };
-            // The admission asks on connections that serve nothing and subscribe to nothing
-            // (`bus_caller::OnBus`), and the owner of the backend's name on `asking`: each
-            // question within `ASK`.
-            let connected = zbus::block_on(async {
-                let asking = within_ask(Builder::session()).build().await?;
-                let query = within_ask(Builder::session()).build().await?;
-                let system = within_ask(bus_caller::system_bus()).build().await?;
-                let bus = DBusProxy::new(&query).await?;
-                Ok::<_, zbus::Error>((asking, query, system, bus))
-            });
-            let ended = match connected {
-                Ok((asking, query, system, bus)) => {
-                    let questions = OnBus {
-                        bus: &bus,
-                        session: &query,
-                        system: &system,
-                    };
-                    serve(Builder::session(), &asking, &questions, &send)
-                }
-                Err(error) => Err(error.into()),
-            };
-            if let Err(error) = ended {
-                tracing::error!(%error, "the EIS service has stopped; remote desktop sessions get no input");
-            }
+            again(
+                "the EIS service has stopped; remote desktop sessions get no input",
+                round,
+            );
         });
     if let Err(error) = spawned {
         tracing::error!(%error, "the EIS service did not start");

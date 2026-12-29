@@ -577,7 +577,7 @@ pub fn start(
         state.session_calls = crate::session_calls::start(state.lock_epoch.clone());
     }
     if plan.contains(&crate::Part::KeyboardMonitor) {
-        state.keyboard_monitor.events = crate::keyboard_monitor::start(&event_loop.handle());
+        crate::keyboard_monitor::start(&event_loop.handle());
     }
     if plan.contains(&crate::Part::Eis) {
         crate::eis::start(&event_loop.handle());

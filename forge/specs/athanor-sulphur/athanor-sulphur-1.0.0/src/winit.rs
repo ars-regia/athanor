@@ -53,7 +53,7 @@ pub fn start(
         state.no_filter_pass();
     }
     state.session_calls = crate::session_calls::start(state.lock_epoch.clone());
-    state.keyboard_monitor.events = crate::keyboard_monitor::start(&event_loop.handle());
+    crate::keyboard_monitor::start(&event_loop.handle());
     crate::eis::start(&event_loop.handle());
     state.map_output(&output);
     state.dmabuf_state.create_global::<State>(&dh, formats);
