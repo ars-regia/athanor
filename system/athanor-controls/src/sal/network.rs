@@ -222,8 +222,8 @@ impl Page {
     }
 
     /// The page of a surface that has its own airplane control, as the control center: this
-    /// switch asks athanor-osd, which turns the radios off through their services, where a
-    /// panel's tile has the kernel block every radio.
+    /// switch asks athanor-osd, which leaves the Bluetooth of a connected keyboard on, where
+    /// a panel's tile has the kernel block every radio.
     pub fn without_airplane(services: &Services) -> Page {
         Page::with(Service::get(services), false)
     }

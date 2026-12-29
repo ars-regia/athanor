@@ -17,12 +17,13 @@
 //!   missing at start is not granted, so the overlay warns and has no sound server until its
 //!   next start;
 //! - write beneath the cache, `$XDG_CACHE_HOME`, which the unit sets to its `CacheDirectory`
-//!   (fontconfig's cache), beneath `$XDG_RUNTIME_DIR/dconf`, whose shared-memory flag
-//!   dconf's client opens for writing to learn of a change, and beneath
-//!   `$XDG_STATE_HOME/athanor/osd`, the unit's `StateDirectory`, for the list of the Bluetooth
-//!   adapters that airplane mode switched off. Each is granted only when it passes
+//!   (fontconfig's cache), and beneath `$XDG_RUNTIME_DIR/dconf`, whose shared-memory flag
+//!   dconf's client opens for writing to learn of a change. Each is granted only when it passes
 //!   `dirs::private_dir` (not a link, a directory of the user, mode 0700), by the descriptor
-//!   that check opened, so a link swapped in for any of the paths afterwards widens nothing.
+//!   that check opened, so a link swapped in for either path afterwards widens nothing;
+//! - read and write `/dev/rfkill`, the kernel's block of the radios, for airplane mode (OD6). A
+//!   node missing at start is not granted, so a radio driver that brings it later is commanded
+//!   from the next start.
 //!
 //! Nothing beneath `/proc` (maintainer decision, 2026-11-07): Landlock cannot narrow it to one
 //! process, and it would expose the environment of every process of the user.
@@ -35,7 +36,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use athanor_services::battery::{self, Backlight};
-use athanor_unit::dirs::{self, Checked, Dirs};
+use athanor_unit::dirs::{self, Checked, CheckedNode, Dirs};
 use athanor_unit::sandbox;
 
 /// What the overlay reads and the directories it writes, held open.
@@ -43,15 +44,15 @@ use athanor_unit::sandbox;
 pub struct Grants {
     pub read: Vec<PathBuf>,
     pub write: Vec<Checked>,
-    /// The state directory, when it is granted.
-    pub state: Option<PathBuf>,
+    /// The kernel's radios, when there is a device of them.
+    pub nodes: Vec<CheckedNode>,
 }
 
-/// The overlay's grants: the cache, dconf's runtime directory and the state directory, each when
-/// it passes `dirs::private_dir`, which creates it if missing. One that fails is not granted, and
-/// says so; the cache is granted only as a directory named `athanor-osd`, never the shared
-/// `~/.cache`.
-pub fn overlay(dirs: &Dirs, var: impl Fn(&str) -> Option<OsString>) -> Grants {
+/// The overlay's grants: the cache and dconf's runtime directory, each when it passes
+/// `dirs::private_dir`, which creates it if missing. One that fails is not granted, and says so;
+/// the cache is granted only as a directory named `athanor-osd`, never the shared `~/.cache`.
+/// `rfkill` is the device of the kernel's radios.
+pub fn overlay(dirs: &Dirs, rfkill: &Path, var: impl Fn(&str) -> Option<OsString>) -> Grants {
     let mut write = Vec::new();
     // The unit sets `XDG_CACHE_HOME` to its own `athanor-osd` directory. Anywhere else the
     // cache is the user's `~/.cache`, which is not granted whole.
@@ -72,32 +73,13 @@ pub fn overlay(dirs: &Dirs, var: impl Fn(&str) -> Option<OsString>) -> Grants {
         Ok(dconf) => write.push(dconf),
         Err(error) => tracing::warn!(%error, "dconf's runtime directory is not granted"),
     }
-    let absolute = |name| var(name).map(PathBuf::from).filter(|dir| dir.is_absolute());
-    let home = absolute("XDG_STATE_HOME")
-        .or_else(|| absolute("HOME").map(|home| home.join(".local/state")));
-    let state = home
-        .ok_or_else(|| std::io::Error::other("no absolute XDG_STATE_HOME or HOME"))
-        .and_then(|home| {
-            let parent = home.join("athanor");
-            Ok((dirs::private_dir(&parent, "osd")?, parent.join("osd")))
-        });
-    let state = match state {
-        Ok((state, path)) => {
-            write.push(state);
-            Some(path)
-        }
-        Err(error) => {
-            tracing::warn!(%error, "the state directory is not granted; airplane mode's list stays in memory");
-            None
-        }
-    };
     let pulse = dirs.runtime.join("pulse");
     if !pulse.is_dir() {
         let error = dirs::not_granted(&pulse, std::io::ErrorKind::NotFound.into());
         tracing::warn!(%error, "libpulse's runtime directory is missing; the volume and microphone keys stay off until the next start");
     }
     Grants {
-        state,
+        nodes: dirs::existing(&[rfkill], dirs::owned_node),
         ..Grants::new(write, var)
     }
 }
@@ -146,7 +128,7 @@ impl Grants {
         Grants {
             read: dirs::beside_system(read),
             write,
-            state: None,
+            nodes: Vec::new(),
         }
     }
 
@@ -154,7 +136,7 @@ impl Grants {
     /// caller has proved the process single-threaded (`sandbox::ensure_single_threaded`).
     pub fn apply(&self) -> Result<(), Box<dyn Error>> {
         let read: Vec<&Path> = self.read.iter().map(PathBuf::as_path).collect();
-        sandbox::restrict(&read, &self.write)?;
+        sandbox::restrict_with_nodes(&read, &self.write, &self.nodes)?;
         sandbox::deny_tcp()
     }
 }
@@ -211,26 +193,18 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let base = std::env::temp_dir().join(format!("athanor-osd-cache-{}", std::process::id()));
         std::fs::remove_dir_all(&base).ok();
-        for dir in [
-            "cache",
-            "open/athanor",
-            "new/athanor",
-            "elsewhere",
-            "runtime",
-            "link/athanor",
-            "home/.local/state/athanor",
-        ] {
+        for dir in ["cache", "open", "new", "elsewhere", "runtime"] {
             std::fs::create_dir_all(base.join(dir)).expect("mkdir");
         }
-        for link in ["cache/athanor-osd", "link/athanor/osd"] {
-            std::os::unix::fs::symlink(base.join("elsewhere"), base.join(link)).expect("link");
-        }
-        for open in ["open/athanor-osd", "open/athanor/osd"] {
-            std::fs::create_dir(base.join(open)).expect("mkdir");
-            std::fs::set_permissions(base.join(open), std::fs::Permissions::from_mode(0o755))
-                .expect("chmod");
-        }
-        let overlay = |cache: &str, vars: &[(&str, &Path)]| {
+        std::os::unix::fs::symlink(base.join("elsewhere"), base.join("cache/athanor-osd"))
+            .expect("link");
+        std::fs::create_dir(base.join("open/athanor-osd")).expect("mkdir");
+        std::fs::set_permissions(
+            base.join("open/athanor-osd"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .expect("chmod");
+        let granted = |cache: &str| {
             let dirs = Dirs {
                 unit_runtime: base.join("runtime/athanor-osd"),
                 failures: base.join("runtime/athanor-osd/failures"),
@@ -238,30 +212,8 @@ mod tests {
                 cache: base.join(cache),
                 runtime: base.join("runtime"),
             };
-            overlay(&dirs, |name| {
-                let found = vars.iter().find(|(var, _)| *var == name);
-                found.map(|(_, value)| value.into())
-            })
+            overlay(&dirs, &base.join("rfkill"), env(&[])).write.len()
         };
-        let granted = |cache: &str| overlay(cache, &[]).write.len();
-        // The state directory, beside dconf's: where it is and how much is granted.
-        let state = |vars: &[(&str, &Path)]| {
-            let grants = overlay("cache", vars);
-            let within = grants.state.map(|dir| {
-                let dir = dir.strip_prefix(&base).expect("beneath the test's");
-                dir.to_str().expect("UTF-8").to_owned()
-            });
-            (within, grants.write.len())
-        };
-        let relative = Path::new("relative");
-        let states = [
-            state(&[("XDG_STATE_HOME", &base.join("link"))]),
-            state(&[("XDG_STATE_HOME", &base.join("open"))]),
-            state(&[("XDG_STATE_HOME", &base.join("elsewhere"))]),
-            state(&[("XDG_STATE_HOME", relative), ("HOME", relative)]),
-            state(&[("XDG_STATE_HOME", &base.join("new"))]),
-            state(&[("XDG_STATE_HOME", relative), ("HOME", &base.join("home"))]),
-        ];
         // dconf's directory alone, created private, then the cache too.
         let found = [
             granted("cache/athanor-osd"),
@@ -274,18 +226,6 @@ mod tests {
             found,
             [1, 1, 2, 1],
             "a link, mode 0755, created private, not named for the unit"
-        );
-        assert_eq!(
-            states,
-            [
-                (None, 1),
-                (None, 1),
-                (None, 1),
-                (None, 1),
-                (Some("new/athanor/osd".to_owned()), 2),
-                (Some("home/.local/state/athanor/osd".to_owned()), 2),
-            ],
-            "a link, mode 0755, no `athanor` directory, no absolute path, created private, the default"
         );
     }
 

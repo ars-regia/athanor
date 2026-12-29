@@ -1899,7 +1899,7 @@ mod tests {
         );
     }
 
-    /// Leaving airplane mode waits for BlueZ before NetworkManager: what the key announces is
+    /// Leaving airplane mode switches Bluetooth before NetworkManager: what the key announces is
     /// the outcome, however late, and not the state it was pressed in.
     #[test]
     fn the_airplane_key_announces_the_outcome() {

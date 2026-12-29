@@ -28,16 +28,14 @@ const NAME: &str = "athanor";
 /// What the code and the approved documents place under `$XDG_STATE_HOME/athanor`: the bar's
 /// first-session marker (`doc_shell.md` SH10), shelld's history and switch
 /// (`doc_notification_center.md` NC3), the launcher's usage (`doc_launcher.md`), the control
-/// center's marker (`doc_control_center.md` CC9), sessiond's reports (`doc_session.md` SN8),
-/// the on-screen display's list of Bluetooth adapters (`doc_osd.md` OD12) and the first-run
-/// marker (`doc_first_run.md`). A name absent from an account is skipped.
-const STATE: [&str; 7] = [
+/// center's marker (`doc_control_center.md` CC9), sessiond's reports (`doc_session.md` SN8) and
+/// the first-run marker (`doc_first_run.md`). A name absent from an account is skipped.
+const STATE: [&str; 6] = [
     "layout-first-session",
     "shelld",
     "search",
     "control-center",
     "crash-reports",
-    "osd",
     "first-run-applied",
 ];
 /// The real directory while it is filled, beside the link whose name it takes.
@@ -364,8 +362,6 @@ mod tests {
         fs::create_dir_all(config.join("search")).expect("search");
         fs::create_dir_all(config.join("shelld")).expect("shelld");
         fs::create_dir_all(config.join("sulphur")).expect("sulphur");
-        fs::create_dir_all(config.join("osd")).expect("osd");
-        fs::write(config.join("osd/airplane"), "/org/bluez/hci0\n").expect("adapters");
         fs::write(config.join("search/usage.json"), "{}").expect("usage");
         fs::write(config.join("layout-first-session"), "wide").expect("marker");
         fs::write(config.join("favorites.toml"), "schema = 1\n").expect("favorites");
@@ -395,17 +391,10 @@ mod tests {
             state.symlink_metadata().expect("state").is_dir(),
             "a directory, not a link"
         );
-        assert_eq!(
-            names(&state),
-            ["layout-first-session", "osd", "search", "shelld"]
-        );
+        assert_eq!(names(&state), ["layout-first-session", "search", "shelld"]);
         assert_eq!(
             fs::read_to_string(state.join("search/usage.json")).expect("usage"),
             "{}"
-        );
-        assert_eq!(
-            fs::read_to_string(state.join("osd/airplane")).expect("adapters"),
-            "/org/bluez/hci0\n"
         );
         assert_eq!(
             names(&config_home.join(NAME)),
@@ -436,10 +425,7 @@ mod tests {
             state.symlink_metadata().expect("state").is_dir(),
             "a directory, not a link"
         );
-        assert_eq!(
-            names(&state),
-            ["layout-first-session", "osd", "search", "shelld"]
-        );
+        assert_eq!(names(&state), ["layout-first-session", "search", "shelld"]);
         assert_eq!(
             names(&config_home.join(NAME)),
             ["bar", "own.env", "sulphur"]
@@ -463,7 +449,7 @@ mod tests {
         assert_eq!(
             moved,
             MigrationOutcome {
-                state: Outcome::Moved(4),
+                state: Outcome::Moved(3),
                 bar: BarOutcome {
                     moved: 1,
                     kept_existing: 0,
@@ -542,7 +528,7 @@ mod tests {
         fs::create_dir(&staging).expect("staging");
         fs::rename(config.join("search"), staging.join("search")).expect("moved");
         fs::create_dir(config.join("search")).expect("made again");
-        assert_eq!(migrate(&state_home, &config).expect("resumed"), 4);
+        assert_eq!(migrate(&state_home, &config).expect("resumed"), 3);
         assert_migrated(&state_home, &config_home);
         fs::remove_dir_all(base).expect("cleanup");
     }

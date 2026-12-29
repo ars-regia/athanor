@@ -5,8 +5,9 @@
 //! OD18, `AskLogOut`, `AskRestart` and `AskPowerOff`, and those of OD19's monitor
 //! identification, `IdentifyOutputs` and `DismissOutputIdentifiers`, and its headset dialog,
 //! `ConfirmHeadset`, which only athanor-sessiond.service may call, since the dialog takes the
-//! keyboard ([`sessiond`]), and `SetAirplane`, which the bar's switch calls and which answers
-//! once the radios have. Any other method is open to any peer on
+//! keyboard ([`sessiond`]), and `SetAirplane`, which the bar's switch calls, and
+//! `UnblockBluetooth`, which athanor-services' Bluetooth model calls when a person switches
+//! Bluetooth on: both answer once the radios have. Any other method is open to any peer on
 //! the session bus; more than
 //! [`logic::RATE_LIMIT`] calls a second from one sender are dropped, and each caller is logged
 //! once by its unique name and user. A key's method only hands its key
@@ -24,7 +25,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use athanor_services::agents::{self, Admit as AdmitUnit, Units};
-use athanor_services::airplane;
+use athanor_services::airplane::{self, Switch};
 use athanor_unit::bus_caller::Service;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{error::TrySendError, Sender};
@@ -46,12 +47,13 @@ const ASK: Duration = Duration::from_secs(2);
 const CHECKED: usize = 256;
 /// The keys queued for the core at most.
 pub const KEYS: usize = 16;
-/// The dialogs asked of the core at most, while it is behind, and so for `SetAirplane`.
+/// The dialogs asked of the core at most, while it is behind, and so for `SetAirplane` and
+/// `UnblockBluetooth` together.
 pub const ASKS: usize = 4;
 
 /// What the core answers a call: `Ok` once the dialog is open, for `ConfirmHeadset` once the
-/// surfaces have the question, and for `SetAirplane` once the radios have answered; else why
-/// it is not.
+/// surfaces have the question, and for `SetAirplane` and `UnblockBluetooth` once the radios have
+/// answered; else why it is not.
 pub type Opened = Result<(), String>;
 /// A dialog asked of the core, and where the core answers it.
 pub type Asked = (Ask, oneshot::Sender<Opened>);
@@ -179,9 +181,14 @@ impl Osd {
     /// Airplane mode as the key sets it, with no overlay. Answers once the radios have, with an
     /// error if one refused.
     async fn set_airplane(&self, on: bool, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
-        self.admit(&header)?;
-        let answer = offer(&self.airplanes, (Instant::now(), on))?;
-        reply(answer.await)
+        self.radios(Switch::Airplane(on), &header).await
+    }
+
+    /// Lifts the kernel's soft block of Bluetooth, which airplane mode sets, and leaves airplane
+    /// mode as it is: a person switched Bluetooth on, and BlueZ cannot while the block is there.
+    /// Answers as `SetAirplane` does, and with an error too if a hardware switch keeps it off.
+    async fn unblock_bluetooth(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
+        self.radios(Switch::UnblockBluetooth, &header).await
     }
 }
 
@@ -241,6 +248,13 @@ impl Osd {
     async fn ask(&self, ask: Ask, header: &Header<'_>) -> fdo::Result<()> {
         self.admit(header)?;
         let answer = offer(&self.asks, ask)?;
+        reply(answer.await)
+    }
+
+    /// Asks airplane mode for `switch` and answers once the radios have.
+    async fn radios(&self, switch: Switch, header: &Header<'_>) -> fdo::Result<()> {
+        self.admit(header)?;
+        let answer = offer(&self.airplanes, (Instant::now(), switch))?;
         reply(answer.await)
     }
 }

@@ -48,12 +48,13 @@ use athanor_osd::{bus, confine, i18n, link};
 use athanor_sal::driver::{self, Layer};
 use athanor_sal::LayerProbe;
 use athanor_services::agents::{self, Units};
-use athanor_services::airplane;
+use athanor_services::airplane::{self, Switch};
 use athanor_services::audio::{self, AudioCommand, AudioState, ClientIdentity};
 use athanor_services::battery::{self, BatteryCommand, BatteryState, BACKLIGHT_ROOT, LEDS_ROOT};
 use athanor_services::logind;
 use athanor_services::media::{self, MediaCommand, MediaState};
 use athanor_services::network::{self, NetworkState};
+use athanor_services::rfkill;
 use athanor_services::runtime::Buses;
 use athanor_services::Bus;
 use athanor_style::appearance::Watch;
@@ -89,7 +90,7 @@ fn main() -> ExitCode {
         tracing::error!("no absolute XDG_RUNTIME_DIR, or no absolute HOME to place the cache");
         return ExitCode::FAILURE;
     };
-    let mut grants = confine::overlay(&dirs, |name| env::var_os(name));
+    let mut grants = confine::overlay(&dirs, Path::new(rfkill::DEVICE), |name| env::var_os(name));
     let backlights = confine::backlights(Path::new(BACKLIGHT_ROOT), Path::new(LEDS_ROOT));
     if backlights.screen.is_none() {
         tracing::info!("no screen backlight; the brightness keys show nothing");
@@ -130,7 +131,6 @@ fn main() -> ExitCode {
     };
     let (state, commands) = audio::spawn(runtime.handle(), identity);
     let headset_commands = commands.clone();
-    let airplane_list = grants.state.map(|dir| dir.join("airplane"));
     runtime.spawn(async move {
         let handle = tokio::runtime::Handle::current();
         // Beside the keys: a slow athanor-sessiond or systemd delays no key.
@@ -160,7 +160,6 @@ fn main() -> ExitCode {
             Buses::new(handle.clone()),
             network.clone(),
             network_commands,
-            airplane_list,
         );
         if ready_rx.await.is_err() {
             tracing::error!("the overlay's loop ended before the compositor's answer");
@@ -386,8 +385,8 @@ fn set_airplane(airplane: &mpsc::Sender<airplane::Request>, request: airplane::R
         TrySendError::Full(_) => "airplane mode is behind; the request is refused",
         TrySendError::Closed(_) => "airplane mode stopped; the request is refused",
     };
-    let ((_, on), reply) = error.into_inner();
-    tracing::warn!(on, "{why}");
+    let ((_, switch), reply) = error.into_inner();
+    tracing::warn!(?switch, "{why}");
     // The key, or a caller that left, hears nothing.
     reply.send(Err(why.to_owned())).ok();
 }
@@ -594,7 +593,8 @@ async fn drive(
             match effect {
                 // The key hears no answer; airplane mode logs a failure.
                 Effect::Airplane(on) => {
-                    set_airplane(&airplane, ((Instant::now(), on), oneshot::channel().0));
+                    let asked = (Instant::now(), Switch::Airplane(on));
+                    set_airplane(&airplane, (asked, oneshot::channel().0));
                 }
                 Effect::Media(command) => {
                     if media_commands.send(command).is_err() {
@@ -730,13 +730,13 @@ mod tests {
         let mut played = played(AudioState::default());
         let (reply, answer) = oneshot::channel();
         let asked = Instant::now();
-        let request = ((asked, true), reply);
+        let request = ((asked, Switch::Airplane(true)), reply);
         played.airplanes.send(request).await.unwrap();
-        let ((at, on), reply) = timeout(WAIT, played.radios.recv())
+        let ((at, switch), reply) = timeout(WAIT, played.radios.recv())
             .await
             .expect("asked in time")
             .expect("the core runs");
-        assert!(on);
+        assert_eq!(switch, Switch::Airplane(true));
         assert_eq!(at, asked, "the wait in the core counts");
         reply.send(Err("Bluetooth stayed on".into())).unwrap();
         assert_eq!(answer.await, Ok(Err("Bluetooth stayed on".into())));
@@ -744,11 +744,12 @@ mod tests {
 
         played.sees_airplane(true).await;
         played.keys.send(Key::ToggleAirplane).await.unwrap();
-        let ((_, on), _) = timeout(WAIT, played.radios.recv())
+        let ((_, switch), _) = timeout(WAIT, played.radios.recv())
             .await
             .expect("asked in time")
             .expect("the core runs");
-        assert!(!on, "the key leaves what the switch set");
+        let left = Switch::Airplane(false);
+        assert_eq!(switch, left, "the key leaves what the switch set");
         assert!(matches!(played.shown.recv().await, Some(Input::View(_))));
     }
 
@@ -771,10 +772,10 @@ mod tests {
         });
         played.sees_airplane(false).await;
         let (reply, mut waits) = oneshot::channel();
-        let request = ((Instant::now(), true), reply);
+        let request = ((Instant::now(), Switch::Airplane(true)), reply);
         played.airplanes.send(request).await.unwrap();
         let (reply, refused) = oneshot::channel();
-        let request = ((Instant::now(), false), reply);
+        let request = ((Instant::now(), Switch::Airplane(false)), reply);
         played.airplanes.send(request).await.unwrap();
         played.keys.send(Key::VolumeUp).await.unwrap();
         let command = timeout(WAIT, played.audio_commands.recv())

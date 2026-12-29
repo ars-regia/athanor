@@ -1,5 +1,5 @@
-//! `os.athanor.Osd1`'s `SetAirplane` over a private session bus (doc_osd.md OD4): the request
-//! reaches the core, and the core's answer reaches the caller.
+//! `os.athanor.Osd1`'s `SetAirplane` and `UnblockBluetooth` over a private session bus
+//! (doc_osd.md OD4): the request reaches the core, and the core's answer reaches the caller.
 //!
 //! One test in this file: it sets the session bus of the whole process.
 
@@ -9,6 +9,8 @@ use std::time::Duration;
 use std::{env, fs, process};
 
 use athanor_osd::bus::{self, NAME, PATH};
+use athanor_osd::logic::RATE_LIMIT;
+use athanor_services::airplane::Switch;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 use zbus::{Connection, DBusError};
@@ -26,9 +28,23 @@ impl Drop for Daemon {
     }
 }
 
-async fn set(client: &Connection, on: bool) -> zbus::Result<()> {
-    let body = (on,);
-    let call = client.call_method(Some(NAME), PATH, Some(NAME), "SetAirplane", &body);
+async fn ask(client: &Connection, switch: Switch) -> zbus::Result<()> {
+    let call = async {
+        let (to, iface) = (Some(NAME), Some(NAME));
+        match switch {
+            Switch::Airplane(on) => {
+                let body = (on,);
+                client
+                    .call_method(to, PATH, iface, "SetAirplane", &body)
+                    .await
+            }
+            Switch::UnblockBluetooth => {
+                client
+                    .call_method(to, PATH, iface, "UnblockBluetooth", &())
+                    .await
+            }
+        }
+    };
     timeout(WAIT, call)
         .await
         .expect("answered in time")
@@ -49,7 +65,7 @@ fn error(result: zbus::Result<()>) -> (String, String) {
 }
 
 #[tokio::test]
-async fn set_airplane_answers_what_the_radios_answered() {
+async fn a_call_answers_what_the_radios_answered() {
     let dir = env::temp_dir().join(format!("athanor-osd-bus-{}", process::id()));
     fs::create_dir_all(&dir).expect("mkdir");
     // Its own configuration: the host's has no <listen> element where dbus-broker runs.
@@ -87,21 +103,28 @@ async fn set_airplane_answers_what_the_radios_answered() {
     );
     let _served = served.await.expect("the interface is served");
     let client = Connection::session().await.expect("a client");
+    let busy = Connection::session().await.expect("a second client");
     fs::remove_dir_all(&dir).expect("rm");
 
-    for (on, answer) in [
-        (true, Ok(())),
-        (false, Err("Bluetooth stayed off".to_owned())),
+    let (on, off) = (Switch::Airplane(true), Switch::Airplane(false));
+    for (switch, answer) in [
+        (on, Ok(())),
+        (off, Err("Bluetooth stayed off".to_owned())),
+        (Switch::UnblockBluetooth, Ok(())),
+        (
+            Switch::UnblockBluetooth,
+            Err("a hardware switch keeps Bluetooth off".to_owned()),
+        ),
     ] {
         let core = async {
             let ((_, found), reply) = timeout(WAIT, asked.recv())
                 .await
                 .expect("the core is asked in time")
                 .expect("the bus is served");
-            assert_eq!(found, on);
+            assert_eq!(found, switch);
             reply.send(answer.clone()).expect("the caller waits");
         };
-        let (answered, ()) = tokio::join!(set(&client, on), core);
+        let (answered, ()) = tokio::join!(ask(&client, switch), core);
         match answer {
             Ok(()) => answered.expect("the radios answered"),
             Err(why) => assert_eq!(
@@ -114,7 +137,7 @@ async fn set_airplane_answers_what_the_radios_answered() {
     // The core is behind: a call waits in its queue, and the one after is refused at once.
     let waiting = tokio::spawn({
         let client = client.clone();
-        async move { set(&client, true).await }
+        async move { ask(&client, on).await }
     });
     let queued = async {
         while asked.is_empty() {
@@ -122,9 +145,20 @@ async fn set_airplane_answers_what_the_radios_answered() {
         }
     };
     timeout(WAIT, queued).await.expect("the call is queued");
-    let (name, text) = error(set(&client, false).await);
+    let (name, text) = error(ask(&client, off).await);
     assert_eq!(name, "org.freedesktop.DBus.Error.LimitsExceeded");
     assert!(!text.contains("dialog"), "no dialog was asked: {text}");
+
+    // A caller past the rate limit is refused before the queue is looked at. Twice the limit, as
+    // the calls may fall in two windows of a second.
+    let mut refused = Vec::new();
+    for _ in 0..=2 * RATE_LIMIT {
+        refused.push(error(ask(&busy, Switch::UnblockBluetooth).await).1);
+    }
+    assert!(
+        refused.iter().any(|why| why.contains("calls a second")),
+        "{refused:?}"
+    );
 
     // The core stops: the call that waited hears so.
     drop(asked);
