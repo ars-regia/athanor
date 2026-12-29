@@ -302,7 +302,10 @@ fn parse_head(value: &serde_json::Value) -> Option<HeadConfig> {
         mode,
         x,
         y,
-        scale: value.get("scale")?.as_f64().filter(|s| s.is_finite())?,
+        scale: value
+            .get("scale")?
+            .as_f64()
+            .filter(|s| s.is_finite() && *s > 0.0)?,
         transform: Transform::from_number(transform)?,
         adaptive_sync,
     })

@@ -671,20 +671,23 @@ impl Drm {
         Ok(())
     }
 
-    /// Draws what a capture source names off screen and reads it back (`capture::read_back`).
-    pub fn read_back(
+    /// Draws what a capture source names off screen and gives `take` its pixels
+    /// (`capture::read_back`).
+    pub fn read_back<O>(
         &mut self,
         what: &Target,
         space: &smithay::desktop::Space<Window>,
         marks: &Marks,
         pointer: Option<Pointer<'_>>,
-    ) -> Result<Vec<u8>, Error> {
-        crate::capture::read_back::<_, GlesTexture>(
+        take: impl FnOnce(&[u8]) -> Result<O, Error>,
+    ) -> Result<O, Error> {
+        crate::capture::read_back::<_, GlesTexture, _>(
             gles(&mut self.gpus, &self.render_node)?,
             what,
             space,
             marks,
             pointer,
+            take,
         )
     }
 }

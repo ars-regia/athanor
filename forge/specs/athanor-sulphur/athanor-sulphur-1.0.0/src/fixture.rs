@@ -10385,6 +10385,52 @@ fn captured_output(
     contents(&file, usize::try_from(w * h * 4).expect("size"))
 }
 
+/// A capture goes where the client's buffer lies in its pool: rows farther apart than they are
+/// long, after an offset, hold the picture a buffer of nothing else holds, and every byte
+/// between them stays the client's.
+#[test]
+fn os9_a_capture_fills_only_its_rows() {
+    use ext_image_copy_capture_manager_v1::Options;
+    const OFFSET: i32 = 12;
+    const GAP: i32 = 20;
+    let mut run = Running::start(None);
+    let mut bar = Local::connect(&mut run, None);
+    let copy: ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1 = bar.bind(1);
+    let plain = captured_output(&mut bar, &mut run, &copy, 0, Options::empty());
+
+    let shm: wl_shm::WlShm = bar.bind(1);
+    let (_source, session) = output_session(&mut bar, &mut run, &copy, 0, Options::empty());
+    let qh = bar.queue.handle();
+    let (w, h) = (OUTPUTS[0].width, OUTPUTS[0].height);
+    let (stride, size) = (w * 4 + GAP, OFFSET + (w * 4 + GAP) * h);
+    let len = usize::try_from(size).expect("size");
+    let mut file = unlinked().expect("buffer file");
+    file.write_all(&vec![0x55; len]).expect("pixels");
+    let pool = shm.create_pool(file.as_fd(), size, &qh, ());
+    let format = wl_shm::Format::Argb8888;
+    let buffer = pool.create_buffer(OFFSET, w, h, stride, format, &qh, ());
+    bar.client.captured = None;
+    let frame = session.create_frame(&qh, ());
+    frame.attach_buffer(&buffer);
+    frame.damage_buffer(0, 0, w, h);
+    frame.capture();
+    bar.pump(&mut run, "the frame is captured", |client, _| {
+        client.captured.is_some()
+    });
+    assert_eq!(bar.client.captured, Some(Ok(())), "the frame is ready");
+
+    let mut expected = vec![0x55; usize::try_from(OFFSET).expect("offset")];
+    for row in plain.chunks_exact(usize::try_from(w * 4).expect("row")) {
+        expected.extend_from_slice(row);
+        expected.extend_from_slice(&[0x55; GAP as usize]);
+    }
+    assert!(
+        contents(&file, len) == expected,
+        "the rows and nothing between"
+    );
+    run.stop();
+}
+
 /// An output is captured with the pointer only when the session asks for cursors
 /// (`paint_cursors` of ext-image-copy-capture-v1, #744). With the pointer at 40,30 of output 0,
 /// a session with the option has the theme's fallback square there, 12 pixels a side at scale

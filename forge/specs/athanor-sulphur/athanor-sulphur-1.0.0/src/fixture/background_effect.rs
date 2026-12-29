@@ -577,6 +577,7 @@ fn d35_a_capture_leaves_the_screens_blur_as_it_was() {
         &run.state.space,
         &marks,
         None,
+        |_| Ok(()),
     );
     assert!(captured.is_ok(), "the capture: {:?}", captured.err());
     assert_eq!(blurs(&first), blurred + 1, "the capture blurs for itself");

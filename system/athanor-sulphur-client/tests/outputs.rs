@@ -526,4 +526,15 @@ fn configuration_text() {
     ] {
         assert_eq!(Configuration::parse(torn), None, "{torn}");
     }
+    for (scale, taken) in [
+        ("0.5", true),
+        ("0.0", false),
+        ("-0.0", false),
+        ("-1.0", false),
+    ] {
+        let text = format!(
+            "[{{\"name\":\"a\",\"enabled\":true,\"mode\":null,\"position\":[0,0],\"scale\":{scale},\"transform\":0,\"adaptive-sync\":null}}]"
+        );
+        assert_eq!(Configuration::parse(&text).is_some(), taken, "{text}");
+    }
 }
