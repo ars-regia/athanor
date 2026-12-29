@@ -90,7 +90,7 @@ pub trait Page {
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, page: WidgetId);
 
     /// A refusal not yet spoken. The window asks after a draw until there is none
-    /// ([`refusals`]), so each call takes away what it gives. No default: a page that shows an
+    /// (`refusals`), so each call takes away what it gives. No default: a page that shows an
     /// error must have it spoken.
     fn refusal(&mut self) -> Option<String>;
 
