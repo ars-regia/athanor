@@ -20,7 +20,7 @@ use zbus::names::BusName;
 use zbus::{Connection, Variant};
 
 use crate::mirror::TIMEOUT;
-use crate::network::{failure, no_answer, ConnectionInfo, NetworkCommand, NetworkState};
+use crate::network::{failure, no_answer, NetworkCommand, NetworkState};
 use crate::props::{self, Objects, OBJECT_MANAGER, PROPERTIES};
 use crate::runtime::{Bus, Buses};
 
@@ -56,9 +56,6 @@ pub fn spawn(
     handle.spawn(Airplane::new(buses, states, commands, file).run(rx));
     requests
 }
-
-/// The network model's count of refusals before a command, and what is answered after it.
-type Asked = (Option<u32>, oneshot::Receiver<Option<ConnectionInfo>>);
 
 struct Airplane {
     buses: Buses,
@@ -146,14 +143,12 @@ impl Airplane {
         self.observe().await;
         if on {
             // Bluetooth after it: the list is only ever of an airplane mode that is on.
-            let network = self.ask_network(on);
-            self.network_outcome(on, network).await?;
+            self.network(on).await?;
             self.active = true;
             return self.power_off().await;
         }
         let bluetooth = self.power_on().await;
-        let network = self.ask_network(on);
-        let network = self.network_outcome(on, network).await;
+        let network = self.network(on).await;
         let ended = self
             .states
             .borrow()
@@ -165,22 +160,24 @@ impl Airplane {
         bluetooth.and(network)
     }
 
-    /// Sends the command, and a question that the network model answers once the command has
-    /// ended: its refusals are in the state by then.
-    fn ask_network(&self, on: bool) -> Asked {
-        let refused = self.states.borrow().as_ref().map(|state| state.refused);
+    /// Waits for the commands sent before to end: their refusals are in the state by then.
+    async fn network_free(&self) -> Result<(), String> {
         let (answer, ended) = oneshot::channel();
-        // A model that stopped drops the question, which `network_outcome` hears.
-        self.commands.send(NetworkCommand::Airplane(on)).ok();
+        // A model that stopped drops the question, and so does one without the bus.
         self.commands
             .send(NetworkCommand::Details("/".to_owned(), answer))
             .ok();
-        (refused, ended)
+        let ended = ended.await.map(|_| ());
+        ended.map_err(|_| "NetworkManager stopped".to_owned())
     }
 
-    async fn network_outcome(&mut self, on: bool, (refused, ended): Asked) -> Result<(), String> {
+    async fn network(&mut self, on: bool) -> Result<(), String> {
         let lost = || "NetworkManager stopped".to_owned();
-        ended.await.map_err(|_| lost())?;
+        // A command of a request that ran out of time may still be under way.
+        self.network_free().await?;
+        let refused = self.states.borrow().as_ref().map(|state| state.refused);
+        self.commands.send(NetworkCommand::Airplane(on)).ok();
+        self.network_free().await?;
         let reached = self.states.wait_for(|state| {
             state
                 .as_ref()
@@ -413,7 +410,7 @@ mod tests {
     use tokio::task::JoinHandle;
 
     use super::*;
-    use crate::network::{self, NM, NM_PATH, NM_ROOT};
+    use crate::network::{self, ConnectionInfo, NM, NM_PATH, NM_ROOT};
     use crate::testbus::{self, TestBus, WAIT};
 
     const WIFI: usize = 0;
@@ -1232,11 +1229,18 @@ mod tests {
 
         /// The model takes airplane mode `on`: an answer to what it returns ends the command.
         async fn taken(&mut self, on: bool) -> oneshot::Sender<Option<ConnectionInfo>> {
+            let free = self.question().await;
+            free.send(None).expect("awaited");
             let taken = timeout(WAIT, self.commands.recv()).await.expect("in time");
             assert!(matches!(taken, Some(NetworkCommand::Airplane(found)) if found == on));
+            self.question().await
+        }
+
+        /// The question that the model answers once the commands before it have ended.
+        async fn question(&mut self) -> oneshot::Sender<Option<ConnectionInfo>> {
             let next = timeout(WAIT, self.commands.recv()).await.expect("in time");
             let Some(NetworkCommand::Details(_, ended)) = next else {
-                panic!("not the question that is answered after the command");
+                panic!("not the question that is answered after the commands");
             };
             ended
         }
@@ -1338,6 +1342,33 @@ mod tests {
         let answer = timeout(WAIT, answered).await.expect("in time");
         assert!(answer.expect("answered").is_err());
         assert!(!played.dir.file().exists(), "it was already on");
+    }
+
+    /// A command that outlived its request is refused as the next one begins.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_refusal_of_an_earlier_command_is_not_this_ones() {
+        let mut played = played().await;
+        let answered = played.ask(true).await;
+        let free = played.question().await;
+        let before = NetworkState {
+            refused: 1,
+            ..network(false)
+        };
+        played.states.send_replace(Some(before));
+        assert!(played.commands.try_recv().is_err(), "the model is not free");
+        free.send(None).expect("awaited");
+        let taken = timeout(WAIT, played.commands.recv()).await;
+        let taken = taken.expect("in time");
+        assert!(matches!(taken, Some(NetworkCommand::Airplane(true))));
+        let end = played.question().await;
+        played.states.send_replace(Some(NetworkState {
+            refused: 1,
+            ..network(true)
+        }));
+        end.send(None).expect("awaited");
+        let answer = timeout(WAIT, answered).await.expect("in time");
+        assert_eq!(answer, Ok(Ok(())));
+        assert_eq!(played.powered(), [false; 2]);
     }
 
     /// Its caller gives up about then, so nothing is switched behind their back.
