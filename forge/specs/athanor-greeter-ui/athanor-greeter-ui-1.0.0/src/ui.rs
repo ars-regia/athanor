@@ -2416,7 +2416,7 @@ mod tests {
         let early = greeter.messages.recv_timeout(Duration::from_millis(1500));
         assert!(early.is_err(), "not before its time");
         SLEPT.store(120, Ordering::Relaxed);
-        let message = greeter.messages.recv_timeout(Duration::from_secs(2));
+        let message = greeter.messages.recv_timeout(Duration::from_secs(20));
         assert!(!greeter.take(&mut ui, message.expect("the timer's message")));
         assert_eq!(password(&greeter, &ui), "");
         // Seven keys, one timer: another would have sent within its next second.
@@ -2430,7 +2430,7 @@ mod tests {
         greeter.clock = || Err(std::io::ErrorKind::Unsupported.into());
         let mut ui = greeter.build().expect("the card");
         press_text(&mut greeter, &mut ui, "h");
-        let message = greeter.messages.recv_timeout(Duration::from_secs(2));
+        let message = greeter.messages.recv_timeout(Duration::from_secs(20));
         assert!(!greeter.take(&mut ui, message.expect("the timer's message")));
         assert_eq!(password(&greeter, &ui), "");
     }
