@@ -158,7 +158,7 @@ struct Service {
     revision: Cell<u64>,
     popups: RefCell<Popups>,
     dnd: Cell<bool>,
-    /// What the switch pressed asks for, when the list is drawn again before the daemon answers.
+    /// What the switch pressed asks for, until the daemon answers.
     asked: Cell<Option<bool>>,
     /// The fullscreen reports to this owner.
     report: RefCell<Report>,
@@ -552,7 +552,10 @@ impl Service {
         let message = match method {
             "Close" => Some(tr("The notification could not be closed.")),
             "InvokeAction" => Some(tr("The action did not run.")),
-            "SetDoNotDisturb" => Some(tr("Do not disturb could not be changed.")),
+            "SetDoNotDisturb" => {
+                self.asked.take();
+                Some(tr("Do not disturb could not be changed."))
+            }
             _ => None,
         };
         let mut told = None;
@@ -761,10 +764,25 @@ impl Service {
     /// The bar takes the new state only once the daemon accepted it; a refused call leaves the
     /// switch as the daemon has it.
     fn set_dnd(&self, on: bool) {
+        self.asked.set(Some(on));
         self.call_then("SetDoNotDisturb", (on,).to_variant(), move |service, _| {
-            service.dnd_is(on);
-            service.changed();
+            service.dnd_set(on);
         });
+    }
+
+    /// The daemon accepted `on` from the switch.
+    fn dnd_set(&self, on: bool) {
+        // A later press still waits for its own answer.
+        if self.asked.get() == Some(on) {
+            self.asked.take();
+        }
+        self.dnd_is(on);
+        self.changed();
+    }
+
+    /// Do not disturb as the switch shows it.
+    fn shown_dnd(&self) -> bool {
+        self.asked.get().unwrap_or(self.dnd.get())
     }
 
     /// Do not disturb is now `on` in the daemon, whoever changed it: the bar, Settings or a
@@ -871,6 +889,7 @@ impl Service {
         self.generation.set(self.generation.get().wrapping_add(1));
         self.asking.reset();
         self.failed.take();
+        self.asked.take();
         self.report.take();
         self.subscription.take();
         self.peer.take();
@@ -1344,8 +1363,7 @@ fn build_list(
     }
     let separator = ui.add(content, Kind::Separator);
     ui.set_fill(separator, true);
-    let dnd = service.asked.take().unwrap_or(service.dnd.get());
-    let switch = ui.switch(content, &tr("Do not disturb"), dnd);
+    let switch = ui.switch(content, &tr("Do not disturb"), service.shown_dnd());
     let failed = if cx.top { line(&mut ui) } else { above };
     let list = List {
         acts,
@@ -1596,11 +1614,7 @@ impl Module for Notifications {
         }
         match event {
             Event::Toggled(widget) if widget == list.switch => {
-                let on = ui.is_active(widget);
-                if done == Reply::Reopen {
-                    self.service.asked.set(Some(on));
-                }
-                self.service.set_dnd(on);
+                self.service.set_dnd(ui.is_active(widget));
             }
             Event::Clicked(widget) => {
                 if let Some(act) = list.acts.act(widget) {
@@ -1623,7 +1637,7 @@ impl Module for Notifications {
         if list.revision != self.service.revision.get() {
             return Reply::Reopen;
         }
-        let dnd = self.service.dnd.get();
+        let dnd = self.service.shown_dnd();
         if ui.is_active(list.switch) != dnd {
             ui.set_active(list.switch, dnd);
         }
@@ -1634,7 +1648,6 @@ impl Module for Notifications {
         self.list = None;
         self.service.list_open.set(false);
         self.service.failed.take();
-        self.service.asked.take();
     }
 
     fn activation_token(&mut self, token: Option<String>) {
@@ -2160,8 +2173,8 @@ mod tests {
         });
     }
 
-    /// The list drawn again by the press itself, before the daemon answers, does not put the
-    /// switch back; a refusal does.
+    /// Until the daemon answers nothing puts the switch back, neither the list drawn again nor
+    /// the news of something else; a refusal does.
     #[test]
     fn the_switch_stays_as_pressed_in_the_list_drawn_again() {
         live(|service, _| {
@@ -2175,13 +2188,33 @@ mod tests {
                 let event = Event::Toggled(switch);
                 assert_eq!(module.event(cx, &mut ui, event), Reply::Reopen);
                 let mut on = || {
-                    let ui = module.open(cx).expect("a list");
-                    ui.is_active(module.list.as_ref().expect("the list").switch)
+                    let mut ui = module.open(cx).expect("a list");
+                    let drawn = ui.is_active(module.list.as_ref().expect("the list").switch);
+                    assert_eq!(module.refresh(cx, &mut ui), Reply::Stay);
+                    let list = module.list.as_ref().expect("the list");
+                    (drawn, ui.is_active(list.switch))
                 };
-                assert!(on(), "as pressed");
+                assert_eq!(on(), (true, true), "as pressed");
+                service.arrived(notice(1, ""));
+                assert_eq!(on(), (true, true), "no answer yet");
                 assert_eq!(service.refused("SetDoNotDisturb", None), None);
-                assert!(!on(), "as the daemon has it");
+                assert_eq!(on(), (false, false), "as the daemon has it");
             });
+        });
+    }
+
+    /// The answer to a press is not the answer to the press after it.
+    #[test]
+    fn an_answer_ends_only_its_own_press() {
+        live(|service, _| {
+            service.asked.set(Some(false));
+            service.dnd_set(true);
+            assert!(!service.shown_dnd(), "the second press waits");
+            service.dnd_set(false);
+            assert_eq!(service.asked.get(), None);
+            service.asked.set(Some(true));
+            service.stop(State::Absent);
+            assert_eq!(service.asked.get(), None, "a daemon gone answers nothing");
         });
     }
 
