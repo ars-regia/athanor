@@ -241,7 +241,10 @@ is a barrier against it.
   is repeated at each bind (decision 17). Reading the identity never waits on a
   file system a client controls: the executable is checked with `statx` and `AT_STATX_DONT_SYNC`,
   and a fixture test with a stalled FUSE server at an allow-listed path shows the compositor still
-  drawing (decision 18). A kernel that answers `SO_PEERPIDFD` with `ENOPROTOOPT`
+  drawing (decision 18). *Amended on 2026-12-29 (proposed, to be approved by the maintainer with the pull request that records it):* the test
+  mounts a FUSE file system whose server answers nothing, in namespaces of its own, and shows
+  that the read of a file there, through `/proc/<pid>`, returns without the server; it does not
+  draw a frame. A kernel that answers `SO_PEERPIDFD` with `ENOPROTOOPT`
   grants nothing, and a test exercises that answer. A client still running an executable that an
   update replaced is granted nothing on a new connection until it restarts; this is recorded, not
   prevented.

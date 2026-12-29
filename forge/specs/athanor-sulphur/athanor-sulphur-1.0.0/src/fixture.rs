@@ -5393,8 +5393,7 @@ fn task5_another_file_at_the_bar_s_path_gets_standard_globals() {
 }
 
 /// Only a client that names an allow-listed executable and unit has its executable's file read:
-/// that read can block on the client's own file system, a stalled FUSE mount, and the
-/// compositor with it.
+/// that read reaches the client's own file system.
 #[test]
 fn task5_only_an_allow_listed_name_has_its_file_read() {
     let mut run = Running::start(None);
