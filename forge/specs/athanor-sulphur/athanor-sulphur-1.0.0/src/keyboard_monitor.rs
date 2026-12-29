@@ -220,8 +220,8 @@ pub(crate) struct Monitor {
     /// The protected keys held, by xkb keycode: their release is sent to no client either.
     withheld: BTreeSet<u32>,
     full: Hush,
-    /// Where the signals go: the queue of the monitor's latest attempt to serve, which has no client
-    /// until the bus is reached; none where the monitor was not started, as in the fixture.
+    /// Where the signals go: the queue of the monitor's latest attempt to serve, with no client
+    /// until the bus is reached; none before the monitor starts. A test may set a queue of its own.
     pub events: Option<SyncSender<KeyEvent>>,
 }
 
