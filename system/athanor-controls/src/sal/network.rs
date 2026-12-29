@@ -881,9 +881,9 @@ mod tests {
                 let (tx, rx) = oneshot::channel();
                 page.service.heard(Some(rx));
                 match &answer {
-                    Some(answer) => tx.send(answer.clone()).ok(),
-                    None => Some(drop(tx)),
-                };
+                    Some(answer) => tx.send(answer.clone()).expect("the page listens"),
+                    None => drop(tx),
+                }
                 while context.iteration(false) {}
             });
             heard.expect("the context is this thread's");
