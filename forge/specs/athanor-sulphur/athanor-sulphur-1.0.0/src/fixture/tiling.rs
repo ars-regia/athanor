@@ -2391,6 +2391,348 @@ fn super_r_resizes_the_focused_tile_by_a_step() {
     run.stop();
 }
 
+const GROW: &[u32] = &[KEY_LEFTMETA, KEY_R];
+const SHRINK: &[u32] = &[KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_R];
+/// Where the tests of the resize keys put a floating window, and where a step outwards takes it.
+const FLOAT: (i32, i32, i32, i32) = (200, 200, 300, 200);
+const GROWN: (i32, i32, i32, i32) = (188, 188, 324, 224);
+
+/// Draws `window` at the size of `place` and moves it there.
+fn put(run: &mut Running, local: &mut Local, window: &Window, place: (i32, i32, i32, i32)) {
+    local.draw_unasked(run, place.2, place.3);
+    run.state.move_window(window, (place.0, place.1).into());
+    assert_eq!(geometry(run, window), rect(place));
+}
+
+/// A window of a new client put at `place` on a workspace not tiled, with the keyboard.
+fn floating_at(
+    run: &mut Running,
+    place: (i32, i32, i32, i32),
+) -> (Local, xdg_toplevel::XdgToplevel, Window) {
+    let (mut local, toplevel, window) = window(run);
+    put(run, &mut local, &window, place);
+    (local, toplevel, window)
+}
+
+/// Where `window` stands once its client answered the chord `codes`.
+fn stepped(
+    run: &mut Running,
+    local: &mut Local,
+    window: &Window,
+    codes: &[u32],
+) -> Rectangle<i32, Logical> {
+    answer_all(run, &mut [local], |run| {
+        fires(run, codes);
+    });
+    geometry(run, window)
+}
+
+/// The chord `codes` is the compositor's, and neither moves nor configures `window`.
+fn stays(run: &mut Running, local: &mut Local, window: &Window, codes: &[u32], what: &str) {
+    local.roundtrip(run);
+    local.client.configure = None;
+    let before = geometry(run, window);
+    assert_eq!(fires(run, codes).len(), 1, "{what}: the key is bound");
+    assert!(!configured(run, local), "{what}: no size is asked");
+    assert_eq!(geometry(run, window), before, "{what}: it stays");
+}
+
+/// Super+R moves each side of a floating window 12 pixels out and Super+Shift+R 12 in, on a
+/// workspace not tiled, at the commit that answers; a press before the answer adds its step.
+/// With no window focused, or the session locked, the keys are not the compositor's (OS13).
+#[test]
+fn super_r_resizes_a_floating_window_by_a_step() {
+    use crate::bindings::Action;
+    let mut run = Running::start(None);
+    without_the_fixture(&mut run);
+    assert!(fires(&mut run, GROW).is_empty(), "no window to resize");
+    let (mut local, _, window) = floating_at(&mut run, FLOAT);
+    local.roundtrip(&mut run);
+    local.client.configure = None;
+
+    assert_eq!(fires(&mut run, GROW), [Action::GrowTile]);
+    assert_eq!(
+        geometry(&run, &window),
+        rect(FLOAT),
+        "it waits for the client"
+    );
+    let (width, height, _) = local.redraw(&mut run);
+    assert_eq!((width, height), (324, 224));
+    assert_eq!(geometry(&run, &window), rect(GROWN));
+
+    local.client.configure = None;
+    assert_eq!(fires(&mut run, SHRINK), [Action::ShrinkTile]);
+    local.redraw(&mut run);
+    assert_eq!(geometry(&run, &window), rect(FLOAT));
+
+    let twice = answer_all(&mut run, &mut [&mut local], |run| {
+        fires(run, GROW);
+        fires(run, GROW);
+    });
+    assert_eq!((twice[0].0, twice[0].1), (348, 248));
+    assert_eq!(geometry(&run, &window), rect((176, 176, 348, 248)));
+
+    let (mut locker, _lock) = lock_session(&mut run);
+    reaches(&mut locker, &mut run, GROW, "Super+R");
+    reaches(&mut locker, &mut run, SHRINK, "Super+Shift+R");
+    assert!(!configured(&mut run, &mut local), "nothing while locked");
+    run.stop();
+}
+
+/// On a tiled workspace the keys resize the focused window that floats, and no tile.
+#[test]
+fn super_r_resizes_a_floating_window_over_the_tiles() {
+    let mut run = Running::start(None);
+    let mut pair = tiled_pair(&mut run);
+    run.state.focus(&pair.above);
+    answer_all(&mut run, &mut [&mut pair.lower, &mut pair.upper], |run| {
+        fires(run, &[KEY_LEFTMETA, KEY_G]);
+    });
+    put(&mut run, &mut pair.upper, &pair.above, FLOAT);
+
+    let grown = stepped(&mut run, &mut pair.upper, &pair.above, GROW);
+    assert_eq!(grown, rect(GROWN));
+    assert_eq!(tile_of(&run, pair.id, &pair.below), rect(WHOLE));
+    let back = stepped(&mut run, &mut pair.upper, &pair.above, SHRINK);
+    assert_eq!(back, rect(FLOAT));
+    run.stop();
+}
+
+/// Where a size limit leaves an axis less than its two steps, its sides share what is left, the
+/// odd pixel going to the right or the bottom one; an axis whose size the client fixes stays.
+#[test]
+fn a_floating_window_keeps_its_size_limits_under_the_resize_keys() {
+    let mut run = Running::start(None);
+    without_the_fixture(&mut run);
+    let (mut local, toplevel, window) = floating_at(&mut run, FLOAT);
+    // The least and the most sizes, 0 for no limit; where a step out and one in take `FLOAT`.
+    for (min, max, out, inward) in [
+        (
+            (0, 0),
+            (310, 211),
+            (195, 195, 310, 211),
+            (212, 212, 276, 176),
+        ),
+        (
+            (289, 190),
+            (0, 0),
+            (188, 188, 324, 224),
+            (205, 205, 289, 190),
+        ),
+        (
+            (300, 0),
+            (300, 0),
+            (200, 188, 300, 224),
+            (200, 212, 300, 176),
+        ),
+        (
+            (0, 400),
+            (0, 400),
+            (188, 200, 324, 200),
+            (212, 200, 276, 200),
+        ),
+    ] {
+        toplevel.set_min_size(min.0, min.1);
+        toplevel.set_max_size(max.0, max.1);
+        for (codes, to) in [(GROW, out), (SHRINK, inward)] {
+            put(&mut run, &mut local, &window, FLOAT);
+            let stands = stepped(&mut run, &mut local, &window, codes);
+            assert_eq!(stands, rect(to), "limits {min:?} to {max:?}");
+        }
+    }
+
+    toplevel.set_min_size(0, 0);
+    toplevel.set_max_size(300, 200);
+    put(&mut run, &mut local, &window, FLOAT);
+    stays(&mut run, &mut local, &window, GROW, "at its largest");
+    toplevel.set_max_size(0, 0);
+    toplevel.set_min_size(300, 200);
+    put(&mut run, &mut local, &window, FLOAT);
+    stays(&mut run, &mut local, &window, SHRINK, "at its smallest");
+    toplevel.set_min_size(0, 0);
+    put(&mut run, &mut local, &window, (200, 200, 8, 3));
+    let least = stepped(&mut run, &mut local, &window, SHRINK);
+    assert_eq!(least, rect((203, 201, 1, 1)), "no side crosses the other");
+    run.stop();
+}
+
+/// Outwards each side stops by itself at the edge of the window area, the other taking no more
+/// than its share, and one already past the edge stays where it is.
+#[test]
+fn a_floating_window_grows_to_the_edges_of_the_window_area() {
+    let mut run = Running::start(None);
+    without_the_fixture(&mut run);
+    let (mut local, toplevel, window) = floating_at(&mut run, FLOAT);
+    for (from, to, what) in [
+        ((5, 200, 300, 200), (0, 188, 317, 224), "one side short"),
+        ((4, 200, 1270, 200), (0, 188, 1280, 224), "two sides short"),
+        ((0, 200, 300, 200), (0, 188, 312, 224), "at the edge"),
+        ((-50, 200, 300, 200), (-50, 188, 312, 224), "past the left"),
+        (
+            (1200, 300, 200, 100),
+            (1188, 288, 212, 124),
+            "over two outputs",
+        ),
+        (
+            (200, 700, 300, 200),
+            (188, 688, 324, 212),
+            "past the bottom",
+        ),
+    ] {
+        put(&mut run, &mut local, &window, from);
+        let stands = stepped(&mut run, &mut local, &window, GROW);
+        assert_eq!(stands, rect(to), "{what}");
+    }
+
+    put(&mut run, &mut local, &window, (-50, 200, 300, 200));
+    let inward = stepped(&mut run, &mut local, &window, SHRINK);
+    assert_eq!(inward, rect((-38, 212, 276, 176)), "inwards no edge counts");
+
+    put(&mut run, &mut local, &window, OUTPUT);
+    stays(&mut run, &mut local, &window, GROW, "no side free");
+
+    toplevel.set_max_size(310, 0);
+    put(&mut run, &mut local, &window, (2, 200, 300, 200));
+    let shared = stepped(&mut run, &mut local, &window, GROW);
+    assert_eq!(shared, rect((0, 188, 307, 224)), "a share is not passed on");
+    toplevel.set_max_size(0, 0);
+
+    let mut bar = Local::connect(&mut run, None);
+    bar.bar(&mut run, 30);
+    put(&mut run, &mut local, &window, (200, 35, 300, 200));
+    let under = stepped(&mut run, &mut local, &window, GROW);
+    assert_eq!(
+        under,
+        rect((188, 30, 324, 217)),
+        "the bar's zone is no area"
+    );
+    run.stop();
+}
+
+/// The area is that of the output the window would be maximised on, its workspace's.
+#[test]
+fn a_floating_window_grows_to_the_edges_of_its_own_output() {
+    let mut run = Running::start(None);
+    without_the_fixture(&mut run);
+    let (mut local, _, window) = floating_at(&mut run, FLOAT);
+    let second = output_at(&run, 1);
+    let area = run.state.window_area_on(&second).expect("an area");
+    let id = run.state.active_workspace(&second).expect("a workspace");
+    assert!(run.state.move_window_to(&window, id));
+    run.state.focus(&window);
+    let (x, y) = (area.loc.x, area.loc.y);
+    put(&mut run, &mut local, &window, (x + 5, y + 50, 200, 100));
+
+    let left = stepped(&mut run, &mut local, &window, GROW);
+    assert_eq!(left, rect((x, y + 38, 217, 124)));
+    let right = x + area.size.w;
+    put(
+        &mut run,
+        &mut local,
+        &window,
+        (right - 203, y + 50, 200, 100),
+    );
+    let stands = stepped(&mut run, &mut local, &window, GROW);
+    assert_eq!(stands, rect((right - 215, y + 38, 215, 124)));
+    run.stop();
+}
+
+/// A maximised or full-screen window keeps its size, answered or not, and its place to go back
+/// to; one on its way back takes the step from there.
+#[test]
+fn the_resize_keys_leave_a_maximised_or_full_screen_window() {
+    let mut run = Running::start(None);
+    without_the_fixture(&mut run);
+    let (mut local, toplevel, window) = floating_at(&mut run, FLOAT);
+    for full in [false, true] {
+        let ask = |on: bool| match (full, on) {
+            (false, true) => toplevel.set_maximized(),
+            (false, false) => toplevel.unset_maximized(),
+            (true, true) => toplevel.set_fullscreen(None),
+            (true, false) => toplevel.unset_fullscreen(),
+        };
+        local.roundtrip(&mut run);
+        local.client.configure = None;
+        ask(true);
+        local.roundtrip(&mut run);
+        assert_eq!(fires(&mut run, GROW).len(), 1);
+        let (width, height, _) = local.redraw(&mut run);
+        assert_eq!((width, height), (OUTPUT.2, OUTPUT.3), "asked, not answered");
+        for codes in [GROW, SHRINK] {
+            stays(&mut run, &mut local, &window, codes, "it has the output");
+        }
+        ask(false);
+        local.roundtrip(&mut run);
+        // The way back is left unanswered: `redraw` waits for the configure of the key.
+        local.client.configure = None;
+        fires(&mut run, GROW);
+        local.redraw(&mut run);
+        assert_eq!(geometry(&run, &window), rect(GROWN), "from its place");
+        assert_eq!(
+            stepped(&mut run, &mut local, &window, SHRINK),
+            rect(FLOAT),
+            "and back"
+        );
+    }
+    run.stop();
+}
+
+/// Each side gives up its share of a step the client does not take whole: a window that keeps
+/// its size keeps its place, however often the key is pressed. One that took another size by
+/// itself is asked again for a size it was asked for before.
+#[test]
+fn a_floating_window_moves_by_what_its_client_draws() {
+    let mut run = Running::start(None);
+    without_the_fixture(&mut run);
+    let (mut local, _, window) = floating_at(&mut run, FLOAT);
+    for _ in 0..3 {
+        local.roundtrip(&mut run);
+        local.client.configure = None;
+        fires(&mut run, GROW);
+        local.draw_at(&mut run, 300, 200);
+        assert_eq!(geometry(&run, &window), rect(FLOAT), "it did not grow");
+    }
+    fires(&mut run, GROW);
+    local.draw_at(&mut run, 320, 210);
+    assert_eq!(geometry(&run, &window), rect((190, 195, 320, 210)));
+
+    put(&mut run, &mut local, &window, FLOAT);
+    assert_eq!(
+        stepped(&mut run, &mut local, &window, GROW),
+        rect(GROWN),
+        "asked for the same size again"
+    );
+    run.stop();
+}
+
+/// While the pointer resizes a window the keys leave it alone; after the release they take
+/// their step from the size and the place the pointer left it, answered or not.
+#[test]
+fn the_resize_keys_wait_for_a_resize_with_the_pointer() {
+    let mut run = Running::start(None);
+    without_the_fixture(&mut run);
+    let (mut local, toplevel, window) = floating_at(&mut run, FLOAT);
+    let at = Point::from((210.0, 210.0));
+    let serial = local.press_at(&mut run, at);
+    let seat = local.seat.clone().expect("a seat");
+    toplevel.resize(&seat, serial, xdg_toplevel::ResizeEdge::TopLeft);
+    local.roundtrip(&mut run);
+    stays(&mut run, &mut local, &window, GROW, "held");
+
+    run.state
+        .pointer_to(at - Point::from((50.0, 20.0)), InputTime::now());
+    release(&mut run);
+    fires(&mut run, GROW);
+    let (width, height, states) = local.redraw(&mut run);
+    assert_eq!((width, height), (374, 244));
+    assert!(!states.contains(&(xdg_toplevel::State::Resizing as u32)));
+    assert_eq!(geometry(&run, &window), rect((138, 168, 374, 244)));
+    // The record of the pointer's resize is gone: a later draw moves nothing.
+    local.draw_unasked(&mut run, 300, 200);
+    assert_eq!(geometry(&run, &window), rect((138, 168, 300, 200)));
+    run.stop();
+}
+
 /// Super+G takes the focused tile out of the tree, its neighbour taking the space, and it stays
 /// out when it draws again; Super+G again puts it back as a new window is placed, and the
 /// tiling of its workspace toggled off and on takes it as any window; while locked the key
@@ -2445,8 +2787,8 @@ fn super_g_floats_the_focused_tile_and_tiles_it_again() {
     run.stop();
 }
 
-/// On a workspace not tiled the tiling keys are no binding: each reaches the focused window
-/// whole, and the compositor does nothing with it (OS13, issue #1419).
+/// On a workspace not tiled the tiling keys, but the two that resize, are no binding: each
+/// reaches the focused window whole, and the compositor does nothing with it (OS13, issue #1419).
 #[test]
 fn the_tiling_keys_reach_a_window_on_a_floating_workspace() {
     let mut run = Running::start(None);
@@ -2464,8 +2806,6 @@ fn the_tiling_keys_reach_a_window_on_a_floating_workspace() {
             "Super+Shift+Right",
         ),
         (&[KEY_LEFTMETA, KEY_O], "Super+O"),
-        (&[KEY_LEFTMETA, KEY_R], "Super+R"),
-        (&[KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_R], "Super+Shift+R"),
         (&[KEY_LEFTMETA, KEY_G], "Super+G"),
     ] {
         reaches(&mut local, &mut run, codes, what);

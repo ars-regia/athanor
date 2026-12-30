@@ -4,6 +4,7 @@
 use crate::a11y::Look;
 use crate::background_effect::Blurs;
 use crate::cursor::Cursor;
+use crate::grabs::Step;
 use crate::handlers::{shown, HeldCommit};
 use crate::headless::{FrameStats, Headless};
 use crate::identity::{AllowList, Identity, Peer, Privilege, Proc, Process};
@@ -1487,7 +1488,9 @@ impl State {
     pub fn relocated(&mut self, window: &Window) -> bool {
         let mut landed = false;
         let relocate = window.user_data().get::<Relocate>();
-        if let Some(Destination { to, serial }) = relocate.and_then(|relocate| relocate.0.get()) {
+        if let Some(Destination { to, serial, step }) =
+            relocate.and_then(|relocate| relocate.0.get())
+        {
             if let (Some(serial), Some(toplevel)) = (serial, window.toplevel()) {
                 if !answered(toplevel, serial) {
                     return false;
@@ -1499,6 +1502,7 @@ impl State {
             });
             if let (Some(relocate), Some(to)) = (relocate, to) {
                 relocate.0.set(None);
+                let to = step.map_or(to, |step| step.landing(to, window.geometry().size));
                 self.space.relocate_element(window, to);
                 landed = true;
             }
@@ -2201,6 +2205,8 @@ struct Destination {
     /// `None` is where `placed` puts the window at the size it then has.
     to: Option<Point<i32, Logical>>,
     serial: Option<Serial>,
+    /// The step of the resize keys that asked for the move, if one did.
+    step: Option<Step>,
 }
 
 /// Whether the state `toplevel` committed answers the configure of `serial`, or a later one.
@@ -2219,6 +2225,21 @@ pub fn relocate(window: &Window, to: Point<i32, Logical>, serial: Option<Serial>
         .set(Some(Destination {
             to: Some(to),
             serial,
+            step: None,
+        }));
+}
+
+/// `relocate` for a `step` of the resize keys: the window lands by what its client then drew of
+/// it (`Step::landing`).
+pub(crate) fn relocate_step(window: &Window, step: Step, serial: Serial) {
+    window
+        .user_data()
+        .get_or_insert(Relocate::default)
+        .0
+        .set(Some(Destination {
+            to: Some(step.to.loc),
+            serial: Some(serial),
+            step: Some(step),
         }));
 }
 
@@ -2228,7 +2249,11 @@ pub(crate) fn place_again(window: &Window, serial: Option<Serial>) {
         .user_data()
         .get_or_insert(Relocate::default)
         .0
-        .set(Some(Destination { to: None, serial }));
+        .set(Some(Destination {
+            to: None,
+            serial,
+            step: None,
+        }));
 }
 
 /// A maximised window's geometry before it was maximised, and the area it was maximised to.

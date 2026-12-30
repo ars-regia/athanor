@@ -3,7 +3,8 @@
 //! where its title bar can be grabbed again, and that resize it from the edge it names, within
 //! the sizes it accepts.
 
-use crate::state::{answered, State};
+use crate::handlers::{moved, shown, size_limits, SizeLimits};
+use crate::state::{answered, kept_before, relocate_step, State};
 use smithay::backend::input::InputTime;
 use smithay::desktop::Window;
 use smithay::input::pointer::{
@@ -648,6 +649,132 @@ impl State {
         }
         self.move_window(window, at);
     }
+
+    /// Super+R and Super+Shift+R on the focused window when it floats (OS13): each of its sides
+    /// moves `by` pixels, outward when positive, at the commit that answers. A maximised or
+    /// full-screen window keeps its size, and one a grab holds follows the pointer or the finger.
+    pub(crate) fn grow_floating(&mut self, by: i32) {
+        let Some(window) = self.focused_window().filter(|window| {
+            shown(window)
+                && !self.is_tile(window)
+                && kept_before(window).is_none()
+                && !is_held(window)
+        }) else {
+            return;
+        };
+        let (Some(toplevel), Some(area)) = (window.toplevel(), self.home_area(&window)) else {
+            return;
+        };
+        let from = ending(&window).unwrap_or_else(|| self.settled_geometry(&window));
+        let to = stepped(from, by, size_limits(toplevel), area);
+        // Empty while the window waits for its first place.
+        if from.is_empty() || to == from {
+            return;
+        }
+        if let Some(resizing) = window.user_data().get::<Resizing>() {
+            resizing.0.set(None);
+        }
+        moved(&window);
+        toplevel.with_pending_state(|state| state.size = Some(to.size));
+        // Sent even when this size was the last one asked: the client may have left it since.
+        let serial = toplevel.send_configure();
+        relocate_step(&window, Step { from, to }, serial);
+    }
+}
+
+/// Where a resize of `window` that ended, its last configure not answered yet, leaves it.
+fn ending(window: &Window) -> Option<Rectangle<i32, Logical>> {
+    let resize = window.user_data().get::<Resizing>()?.0.get()?;
+    let size = window
+        .toplevel()?
+        .with_pending_state(|state| state.size)
+        .unwrap_or(resize.from.size);
+    let at = anchored(resize.edges, resize.from, size);
+    Some(Rectangle::new(at, size))
+}
+
+/// A step of the resize keys: the geometry the window had and the one it is asked for.
+#[derive(Clone, Copy)]
+pub(crate) struct Step {
+    from: Rectangle<i32, Logical>,
+    pub(crate) to: Rectangle<i32, Logical>,
+}
+
+impl Step {
+    /// Where the window goes, `at` being where the whole step takes it, when its client drew
+    /// `size`: each side gives up its share of what the client did not take, so that a window
+    /// that kept its size keeps its place.
+    pub(crate) fn landing(
+        &self,
+        at: Point<i32, Logical>,
+        size: Size<i32, Logical>,
+    ) -> Point<i32, Logical> {
+        let (from, to) = (self.from, self.to);
+        let along = |at: i32, from: (i32, i32), to: (i32, i32), size: i32| {
+            let share =
+                to.1.saturating_sub(size)
+                    .saturating_mul(from.0.saturating_sub(to.0))
+                    .checked_div(to.1.saturating_sub(from.1));
+            // None when the axis did not move.
+            at.saturating_add(share.unwrap_or(0))
+        };
+        let x = along(
+            at.x,
+            (from.loc.x, from.size.w),
+            (to.loc.x, to.size.w),
+            size.w,
+        );
+        let y = along(
+            at.y,
+            (from.loc.y, from.size.h),
+            (to.loc.y, to.size.h),
+            size.h,
+        );
+        (x, y).into()
+    }
+}
+
+/// `from` with each side moved `by` pixels, outward when positive, within the client's `min` and
+/// `max` (`resized`): the sides of an axis share evenly what a limit leaves them, the odd pixel
+/// going to the right or the bottom one, and then each stops by itself at the edge of `area`,
+/// or stays where it is past it. An axis whose size the client fixes stays.
+fn stepped(
+    from: Rectangle<i32, Logical>,
+    by: i32,
+    (min, max): SizeLimits,
+    area: Rectangle<i32, Logical>,
+) -> Rectangle<i32, Logical> {
+    let two = by.saturating_mul(2);
+    let delta = Point::from((f64::from(two), f64::from(two)));
+    let fitted = resized(ResizeEdge::BottomRight, from.size, delta, min, max);
+    let along = |(at, size): (i32, i32), fitted: i32, (min, max): (i32, i32), area: (i32, i32)| {
+        // A window outside its own limits moves no further than the step, nor the other way.
+        let grown = if max > 0 && min >= max {
+            0
+        } else {
+            fitted.saturating_sub(size).clamp(two.min(0), two.max(0))
+        };
+        let end = |(at, size): (i32, i32)| at.saturating_add(size);
+        let before = (grown / 2).min(at.saturating_sub(area.0).max(0));
+        let after = (grown - grown / 2).min(end(area).saturating_sub(end((at, size))).max(0));
+        (
+            at.saturating_sub(before),
+            size.saturating_add(before).saturating_add(after),
+        )
+    };
+    let (x, w) = along(
+        (from.loc.x, from.size.w),
+        fitted.w,
+        (min.w, max.w),
+        (area.loc.x, area.size.w),
+    );
+    let (y, h) = along(
+        (from.loc.y, from.size.h),
+        fitted.h,
+        (min.h, max.h),
+        (area.loc.y, area.size.h),
+    );
+    Rectangle::new((x, y).into(), (w, h).into())
 }
 
 fn left(edges: ResizeEdge) -> bool {
