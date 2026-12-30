@@ -2661,9 +2661,9 @@ fn the_resize_keys_leave_a_maximised_or_full_screen_window() {
         local.client.configure = None;
         ask(true);
         local.roundtrip(&mut run);
-        // Inwards first: outwards the output's edges alone would hold the window.
-        assert_eq!(fires(&mut run, SHRINK).len(), 1);
+        // Inwards last: outwards the output's edges alone would hold the window.
         assert_eq!(fires(&mut run, GROW).len(), 1);
+        assert_eq!(fires(&mut run, SHRINK).len(), 1);
         let (width, height, _) = local.redraw(&mut run);
         assert_eq!((width, height), (OUTPUT.2, OUTPUT.3), "asked, not answered");
         for codes in [GROW, SHRINK] {
@@ -2818,6 +2818,11 @@ fn a_window_made_smaller_stays_reachable() {
         ),
         ((200, 799, 300, 200), (212, 799, 276, 176), "off the bottom"),
         // Its workspace is the first output's, and it is seen on the second.
+        (
+            (1300, 100, 1000, 200),
+            (1312, 112, 976, 176),
+            "on the second",
+        ),
         (
             (1782, 100, 1000, 200),
             (1782, 112, 976, 176),
