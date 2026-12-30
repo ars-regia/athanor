@@ -113,7 +113,7 @@ async fn a_call_answers_what_the_radios_answered() {
         (Switch::UnblockBluetooth, Ok(())),
         (
             Switch::UnblockBluetooth,
-            Err("a hardware switch keeps Bluetooth off".to_owned()),
+            Err("Bluetooth is still blocked".to_owned()),
         ),
     ] {
         let core = async {

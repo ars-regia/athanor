@@ -144,12 +144,11 @@ where
                     .await
             }
             Switch::Airplane(false) => {
-                // A hardware switch that stays off is the person's.
-                let bluetooth = self.device(|device| unblock(device, false)).await;
+                let bluetooth = self.device(unblock).await;
                 let network = self.network(false).await;
                 all([bluetooth, network].into_iter().filter_map(Result::err))
             }
-            Switch::UnblockBluetooth => self.device(|device| unblock(device, true)).await,
+            Switch::UnblockBluetooth => self.device(unblock).await,
         }
     }
 
@@ -304,9 +303,9 @@ fn block(mut device: impl Read + Write, class: &Path, objects: &Objects) -> Resu
 }
 
 /// Lifts the soft block of every Bluetooth radio, whoever set it, and of those that come later,
-/// and reads back whether it went. BlueZ then powers the adapters itself. `whole` tells whether a
-/// radio that a hardware switch keeps off is an error.
-fn unblock(mut device: impl Read + Write, whole: bool) -> Result<(), String> {
+/// and reads back whether it went. BlueZ then powers the adapters itself. A hardware switch that
+/// keeps one off is the person's, and no error.
+fn unblock(mut device: impl Read + Write) -> Result<(), String> {
     let mut radios = Radios::default();
     read(&mut device, &mut radios)?;
     write(
@@ -322,9 +321,6 @@ fn unblock(mut device: impl Read + Write, whole: bool) -> Result<(), String> {
     read(&mut device, &mut radios)?;
     if radios.of(TYPE_BLUETOOTH).any(|radio| radio.soft) {
         return Err("Bluetooth is still blocked".to_owned());
-    }
-    if whole && radios.of(TYPE_BLUETOOTH).any(|radio| radio.hard) {
-        return Err("a hardware switch keeps Bluetooth off".to_owned());
     }
     Ok(())
 }
@@ -997,13 +993,14 @@ mod tests {
         assert!(rig.asked(Switch::UnblockBluetooth).await.is_err());
     }
 
-    /// Airplane mode may end with the switch set; the person who asks for Bluetooth hears of it.
+    /// The switch may be another adapter's than the one asked for: BlueZ answers for that one.
     #[tokio::test(flavor = "current_thread")]
-    async fn a_hardware_switch_is_an_error_only_when_bluetooth_is_asked_for() {
+    async fn a_hardware_switch_is_no_error() {
         let rig = rig(Without::Nothing).await;
         assert_eq!(rig.switch(true).await, Ok(()));
         rig.radios.lock().unwrap().hard = true;
-        assert!(rig.asked(Switch::UnblockBluetooth).await.is_err());
+        assert_eq!(rig.asked(Switch::UnblockBluetooth).await, Ok(()));
+        assert_eq!(rig.blocked()[BLUETOOTH..], [false; 2]);
         assert_eq!(rig.switch(false).await, Ok(()));
         assert_eq!(rig.blocked(), [false; 4]);
     }

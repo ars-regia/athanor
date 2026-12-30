@@ -186,7 +186,7 @@ impl Osd {
 
     /// Lifts the kernel's soft block of Bluetooth, which airplane mode sets, and leaves airplane
     /// mode as it is: a person switched Bluetooth on, and BlueZ cannot while the block is there.
-    /// Answers as `SetAirplane` does, and with an error too if a hardware switch keeps it off.
+    /// Answers as `SetAirplane` does.
     async fn unblock_bluetooth(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
         self.radios(Switch::UnblockBluetooth, &header).await
     }
