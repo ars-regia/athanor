@@ -110,9 +110,10 @@ pub enum Topic {
     Media,
     /// The display mode the outputs settled into (OD14, F-osd-07).
     Display,
-    /// What was asked for did not happen: a key with no device or whose model ended, or a
-    /// session that could not end.
+    /// What was asked for did not happen: a key with no device or whose model ended.
     Unavailable,
+    /// A session that could not end: said even after a dialog that had the surface meanwhile.
+    NotEnded,
 }
 
 /// A model beside the audio one, whose end [`Core::lost`] is told.
@@ -656,8 +657,12 @@ impl Core {
             SessionEnd::PowerOff => tr("Shut Down"),
             SessionEnd::RebootToFirmware => tr("Restart to Firmware Setup"),
         };
-        let text = tr_with("“{action}” did not work", "action", &action);
-        vec![self.unavailable(FAILED_ICON, text, now)]
+        let notice = Notice {
+            topic: Topic::NotEnded,
+            icon: FAILED_ICON,
+            text: tr_with("“{action}” did not work", "action", &action),
+        };
+        vec![self.notify(notice, now)]
     }
 
     /// The notice of what was asked for and did not happen.
@@ -1825,7 +1830,7 @@ mod tests {
         let text = "“Restart to Firmware Setup” did not work";
         assert_eq!(
             notice(&effects),
-            Some((Topic::Unavailable, FAILED_ICON, text.into()))
+            Some((Topic::NotEnded, FAILED_ICON, text.into()))
         );
         let due = core.deadline().expect("an announcement or the timeout");
         let read = core.tick(&state(40.0, false), due);

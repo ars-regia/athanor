@@ -18,7 +18,7 @@ use athanor_osd::dialog::{Answer, Ask, DialogView};
 use athanor_osd::headset::{HeadsetDialog, HeadsetView, Reply};
 use athanor_osd::i18n::{self, tr, tr_with};
 use athanor_osd::identify::{Change, Identify, Modes};
-use athanor_osd::logic::{Compositor, Level, Notice, Source, View, CEILING};
+use athanor_osd::logic::{Compositor, Level, Notice, Source, Topic, View, CEILING, TIMEOUT};
 use athanor_osd::pairing::PairingView;
 use athanor_sal::driver::{Anchor, KeyboardInteractivity, Layer, OutputInfo};
 use athanor_sal::{
@@ -162,6 +162,11 @@ pub struct Osd {
     surfaces: HashMap<SurfaceId, Surface>,
     /// The output of the workspace activated last.
     active: Option<String>,
+    /// The last word of a session that did not end, come while a dialog had the surface: shown
+    /// once it closes, until `held_until`. The core's times are of the notice it sent then.
+    held: Option<Notice>,
+    held_until: Option<Instant>,
+    held_wake: Wake,
     step: Option<Step>,
     /// The timer that draws the step, while one runs: at most one exists.
     timer: Option<glib::SourceId>,
@@ -264,6 +269,9 @@ impl Osd {
             images: HashMap::new(),
             surfaces: HashMap::new(),
             active: None,
+            held: None,
+            held_until: None,
+            held_wake: Wake::default(),
             step: None,
             timer: None,
             answers,
@@ -823,6 +831,37 @@ impl Osd {
         dialogs.contains(&Some(id)) || self.surfaces.get(&id).is_some_and(|s| s.shown.is_some())
     }
 
+    /// Whether a dialog or the pairing prompt has the surface of its output, and the person's
+    /// attention.
+    fn busy(&self) -> bool {
+        self.dialog.is_some() || self.pairing.is_some() || self.headset_ui.is_some()
+    }
+
+    /// Shows and reads the notice a dialog held back, for its own time.
+    fn show_held(&mut self, shell: &mut Shell) {
+        if self.held_until.is_some_and(|until| Instant::now() >= until) {
+            self.held_until = None;
+            self.leave(shell);
+        }
+        if self.busy() {
+            return;
+        }
+        if let Some(notice) = self.held.take() {
+            let text = notice.text.clone();
+            self.show_notice(shell, notice);
+            self.announce(shell, &text);
+            self.held_until = Instant::now().checked_add(TIMEOUT);
+            self.held_wake.set(TIMEOUT);
+        }
+    }
+
+    fn announce(&self, shell: &mut Shell, text: &str) {
+        let shown = self.surfaces.iter().find(|(_, s)| s.shown.is_some());
+        if let Some(ui) = shown.and_then(|(id, _)| shell.ui_mut(*id)) {
+            ui.announce(text, athanor_sal::Priority::Polite);
+        }
+    }
+
     /// The timeout ended: the overlay fades out, then hides ([`Application::settled`]).
     fn leave(&mut self, shell: &mut Shell) {
         let shown: Vec<SurfaceId> = self
@@ -1075,12 +1114,13 @@ impl Application for Osd {
         for input in inputs {
             match input {
                 Input::Identify(call) => calls.push(call),
-                // The dialogs and the pairing prompt have the surface of their output, and the
-                // person's attention.
-                Input::View(_)
-                    if self.dialog.is_some()
-                        || self.pairing.is_some()
-                        || self.headset_ui.is_some() => {}
+                Input::View(View::Notice(notice))
+                    if self.busy() && notice.topic == Topic::NotEnded =>
+                {
+                    self.held = Some(notice);
+                }
+                Input::View(_) if self.busy() => {}
+                Input::View(View::Hide | View::Announce(_)) if self.held_until.is_some() => {}
                 Input::Headset(card) => self.show_headset(shell, card),
                 // The end-of-session dialog and the pairing prompt take the surface: the headset
                 // dialog closes without a call.
@@ -1107,15 +1147,16 @@ impl Application for Osd {
                 Input::Pairing(Some(view)) => self.show_pairing(shell, &view),
                 Input::Pairing(None) => self.close_pairing(shell),
                 Input::Dialog(None, _) => self.close_dialog(shell),
-                Input::View(View::Show(level)) => self.show(shell, level),
-                Input::View(View::Notice(notice)) => self.show_notice(shell, notice),
-                Input::View(View::Hide) => self.leave(shell),
-                Input::View(View::Announce(text)) => {
-                    let shown = self.surfaces.iter().find(|(_, s)| s.shown.is_some());
-                    if let Some(ui) = shown.and_then(|(id, _)| shell.ui_mut(*id)) {
-                        ui.announce(&text, athanor_sal::Priority::Polite);
-                    }
+                Input::View(View::Show(level)) => {
+                    self.held_until = None;
+                    self.show(shell, level);
                 }
+                Input::View(View::Notice(notice)) => {
+                    self.held_until = None;
+                    self.show_notice(shell, notice);
+                }
+                Input::View(View::Hide) => self.leave(shell),
+                Input::View(View::Announce(text)) => self.announce(shell, &text),
                 Input::Fail(error) => shell.fail(error.into()),
                 Input::Appearance(appearance) => self.appearance(shell, appearance),
                 Input::Active(output) => self.active = Some(output),
@@ -1125,6 +1166,7 @@ impl Application for Osd {
             tracing::info!("the headset dialog had no answer for 60 s; nothing is applied");
             self.answer_headset(shell, Reply::Cancel);
         }
+        self.show_held(shell);
         self.identify_turn(shell, calls);
         self.draw_step(shell);
     }
@@ -1458,7 +1500,8 @@ fn number_colours(theme: &mut Theme, appearance: &Appearance) {
     theme.text = Rgba(palette.acc_ink);
 }
 
-/// The pending turn of the loop for the headset dialog's idle time: one at most.
+/// A pending turn of the loop, for the headset dialog's idle time or a held notice's: one at
+/// most each.
 #[derive(Default)]
 struct Wake(Rc<Cell<Option<glib::SourceId>>>);
 
@@ -1532,7 +1575,7 @@ fn theme(appearance: &Appearance) -> Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use athanor_osd::logic::{Topic, AIRPLANE_ICON};
+    use athanor_osd::logic::AIRPLANE_ICON;
     use athanor_sal::PointerButton;
 
     fn unasked() -> (LayerProbe, watch::Sender<bool>) {
@@ -1754,6 +1797,57 @@ mod tests {
             osd.close_dialog(shell);
             assert!(!osd.shows(id), "every dialog closed");
             true
+        });
+    }
+
+    /// Only the last word of a session that did not end waits for the dialog, and it then stays
+    /// its own two seconds, whatever the core asks of the notice it sent before.
+    #[test]
+    #[ignore = "needs a compositor: run it with forge/test/shell/with-display.sh"]
+    fn a_session_that_did_not_end_is_said_once_the_dialog_closes() {
+        let view = |osd: &Osd, view| osd.inputs.borrow_mut().push(Input::View(view));
+        let failed = |text: &str| {
+            View::Notice(Notice {
+                topic: Topic::NotEnded,
+                icon: "dialog-error-symbolic",
+                text: text.into(),
+            })
+        };
+        let (mut at, mut step) = (Instant::now(), 0);
+        play(move |osd, shell, id| {
+            let shown = osd.surfaces[&id].shown.is_some();
+            match step {
+                0 => {
+                    osd.show_headset(shell, 3);
+                    view(osd, failed("first"));
+                    view(osd, failed("last"));
+                    view(osd, View::Show(level(45.0, 100.0)));
+                }
+                1 => {
+                    assert!(!shown, "the dialog keeps the surface");
+                    osd.answer_headset(shell, Reply::Cancel);
+                }
+                2 => {
+                    let ui = shell.ui(id).expect("the overlay");
+                    assert!(shown && ui.title == "last", "shown: {}", ui.title);
+                    assert_eq!(ui.announcement().map(|(text, _)| text), Some("last"));
+                    view(osd, View::Announce("late".into()));
+                    view(osd, View::Hide);
+                    at = Instant::now();
+                }
+                3 => {
+                    let ui = shell.ui(id).expect("the overlay");
+                    assert_ne!(ui.announcement().map(|(text, _)| text), Some("late"));
+                    assert!(!osd.surfaces[&id].leaving, "the core's time is not its own");
+                }
+                4 if !shown => {
+                    assert!(at.elapsed() + FRAME * 4 >= TIMEOUT, "its own time");
+                    return true;
+                }
+                _ => return false,
+            }
+            step += 1;
+            false
         });
     }
 
