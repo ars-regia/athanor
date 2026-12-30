@@ -32,10 +32,14 @@ NAMESPACING = {"ProtectHome", "ProtectSystem", "ProtectControlGroups", "PrivateD
 RENDER = ROOT / "system/athanor-preview/src/render.rs"
 # What the unit's instance is, not how it is confined.
 RUN = {"ExecStart", "StandardInput", "StandardOutput", "StandardError"}
-# The limits the unit sizes for itself (SD17).
-OWN_LIMITS = {"RuntimeMaxSec", "MemoryMax", "TasksMax"}
+# The limits the unit sizes for itself (SD17), in place of the launcher's.
+OWN_LIMITS = ["RuntimeMaxSec=18", "MemoryMax=1G", "TasksMax=256"]
 # The launcher's decode has them and the unit does not, until the maintainer decides them for the unit.
 NOT_IN_THE_UNIT = ["InaccessiblePaths=/dev/shm /dev/pts", "SystemCallFilter=~@resources:EPERM prlimit64:EPERM"]
+
+
+def name(prop):
+    return prop.partition("=")[0]
 
 
 def service_properties():
@@ -51,20 +55,22 @@ def service_properties():
 
 
 def namespacing_properties():
-    return [arg for line in service_properties() if line.partition("=")[0] in NAMESPACING for arg in ("-p", line)]
+    return [arg for line in service_properties() if name(line) in NAMESPACING for arg in ("-p", line)]
 
 
 def image_properties():
-    """The properties render.rs gives an image's decode: COMMON, the image branch and what follows
-    the branches. The branch replaces COMMON's RestrictAddressFamilies=."""
+    """The properties render.rs gives an image's decode, in order: COMMON, what comes before the
+    branches, the image branch and what follows them. The branch replaces COMMON's
+    RestrictAddressFamilies=."""
     source = re.sub(r"(?m)^\s*//.*$", "", RENDER.read_text())
     common = source.split("const COMMON:")[1].split("\n];")[0]
     body = source.split("fn properties(")[1].split("\n}\n")[0]
-    image, pdf = body.split("Kind::Image =>")[1].split("Kind::Pdf =>")
+    before, branches = body.split("Kind::Image =>")
+    image, pdf = branches.split("Kind::Pdf =>")
     assignment = r'"([A-Z]\w+=[^"]+)"'
     props = re.findall(assignment, common)
     props.remove("RestrictAddressFamilies=AF_UNIX")
-    return props + re.findall(assignment, image) + re.findall(assignment, pdf.split("\n    }\n")[1])
+    return props + [p for part in (before, image, pdf.split("\n    }\n")[1]) for p in re.findall(assignment, part)]
 
 
 def user_manager_runs():
@@ -83,13 +89,17 @@ class WallpaperDecoderPropertiesTest(unittest.TestCase):
     maxDiff = None
 
     def test_the_unit_has_the_properties_of_the_launchers_image_decode(self):
-        decode = [p for p in image_properties() if p.partition("=")[0] not in OWN_LIMITS]
+        own = {name(limit) for limit in OWN_LIMITS}
+        decode = [p for p in image_properties() if name(p) not in own]
         self.assertGreater(len(decode), 10, "render.rs was not read")
         for prop in NOT_IN_THE_UNIT:
             self.assertIn(prop, decode, "the difference is gone: drop it from NOT_IN_THE_UNIT")
             decode.remove(prop)
-        unit = [p for p in service_properties() if p.partition("=")[0] not in RUN | OWN_LIMITS]
-        self.assertEqual(sorted(unit), sorted(decode))
+        unit = [p for p in service_properties() if name(p) not in RUN]
+        self.assertEqual(sorted(unit), sorted(decode + OWN_LIMITS))
+        # The first filter makes the list one of allowed or of refused calls: their order counts.
+        filters = [[p for p in props if name(p) == "SystemCallFilter"] for props in (unit, decode)]
+        self.assertEqual(filters[0], filters[1])
 
 
 class WallpaperDecoderKernelPremiseTest(unittest.TestCase):
@@ -108,12 +118,12 @@ class WallpaperDecoderKernelPremiseTest(unittest.TestCase):
 
     def test_a_namespaced_reader_reads_the_peers_cgroup_and_not_its_exe(self):
         props = namespacing_properties()
-        self.assertTrue({p.partition("=")[0] for p in props[1::2]} >= NAMESPACING, props)
-        name = f"athanor-test-peer-{uuid.uuid4().hex[:8]}"
-        started = run("systemd-run", "--user", f"--unit={name}", "-p", "PrivateIPC=yes", "sleep", "60")
-        self.addCleanup(run, "systemctl", "--user", "stop", f"{name}.service")
+        self.assertTrue({name(p) for p in props[1::2]} >= NAMESPACING, props)
+        peer = f"athanor-test-peer-{uuid.uuid4().hex[:8]}"
+        started = run("systemd-run", "--user", f"--unit={peer}", "-p", "PrivateIPC=yes", "sleep", "60")
+        self.addCleanup(run, "systemctl", "--user", "stop", f"{peer}.service")
         self.assertEqual(started.returncode, 0, started.stderr)
-        pid = run("systemctl", "--user", "show", "-p", "MainPID", "--value", f"{name}.service").stdout.strip()
+        pid = run("systemctl", "--user", "show", "-p", "MainPID", "--value", f"{peer}.service").stdout.strip()
         self.assertTrue(pid.isdigit() and pid != "0", pid)
         script = 'cat "/proc/$1/cgroup" >/dev/null; echo "cgroup=$?"; readlink "/proc/$1/exe" >/dev/null; echo "exe=$?"'
         reader = run("systemd-run", "--user", "--pipe", "--wait", "--collect", *props, "sh", "-c", script, "sh", pid)
@@ -126,7 +136,8 @@ class WallpaperDecoderKernelPremiseTest(unittest.TestCase):
     def test_the_unit_holds_the_control_groups_and_the_devices_and_starts_bubblewrap(self):
         # cgroup.procs is opened, never written.
         script = (
-            'group=$(sed "s/^0:://" /proc/self/cgroup); (: >> "/sys/fs/cgroup$group/cgroup.procs"); echo "cgroup=$?"; '
+            'group=$(sed "s/^0:://" /proc/self/cgroup); '
+            'if (: >> "/sys/fs/cgroup$group/cgroup.procs"); then echo cgroup=open; else echo cgroup=refused; fi; '
             'test -e /dev/kmsg; echo "kmsg=$?"; '
             'bwrap --unshare-all --die-with-parent --ro-bind /usr /usr --symlink usr/lib64 /lib64 --dev /dev /usr/bin/true; echo "bwrap=$?"'
         )
@@ -137,9 +148,9 @@ class WallpaperDecoderKernelPremiseTest(unittest.TestCase):
             return unit.stdout.split(), unit.stderr
 
         plain, err = reached()
-        self.assertEqual(plain, ["cgroup=0", "kmsg=0", "bwrap=0"], f"no control for the check: {err}")
-        confined, err = reached(*(arg for line in service_properties() if line.partition("=")[0] not in RUN for arg in ("-p", line)))
-        self.assertEqual(confined, ["cgroup=1", "kmsg=1", "bwrap=0"], err)
+        self.assertEqual(plain, ["cgroup=open", "kmsg=0", "bwrap=0"], f"no control for the check: {err}")
+        confined, err = reached(*(arg for line in service_properties() if name(line) not in RUN for arg in ("-p", line)))
+        self.assertEqual(confined, ["cgroup=refused", "kmsg=1", "bwrap=0"], err)
 
 
 if __name__ == "__main__":
