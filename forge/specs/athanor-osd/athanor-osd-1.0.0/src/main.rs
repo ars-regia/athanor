@@ -144,7 +144,7 @@ fn main() -> ExitCode {
             PathBuf::from(BACKLIGHT_ROOT),
             PathBuf::from(LEDS_ROOT),
         );
-        // Spawned, not awaited: a slow logind delays neither the bus name nor a call (M10).
+        // Spawned, not awaited: this request delays neither the bus name nor a call (M10).
         handle.spawn(hold_power_key(Buses::new(handle.clone())));
         let (keys, key_rx) = mpsc::channel(bus::KEYS);
         let (asks, ask_rx) = mpsc::channel(bus::ASKS);

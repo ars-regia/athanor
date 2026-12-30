@@ -102,6 +102,12 @@ AREAS = {
         "forge/specs/athanor-polkit-agent/",
         "system/athanor-auth/",
         "system/athanor-bus-api/",
+        # rig.sh restart-e2e builds athanor-a11y and runs its unit and athanor-wallpaper's; it and
+        # every scene install the schemas.
+        "system/athanor-a11y/",
+        "forge/specs/athanor-a11y/",
+        "forge/specs/athanor-wallpaper/",
+        "forge/specs/athanor-system-config/SOURCES/usr/share/glib-2.0/",
         "forge/test/shell/",
         "Cargo.toml",
         "Cargo.lock",
