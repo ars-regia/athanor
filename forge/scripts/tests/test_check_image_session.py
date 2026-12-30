@@ -1427,6 +1427,7 @@ class SchemaMainTest(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmp,
             mock.patch.object(mod, "problems", return_value=[]),
             mock.patch.object(mod, "usbguard_problems", return_value=[]),
+            mock.patch.object(mod, "usbguard_start_problems", return_value=[]),
             mock.patch.object(mod, "schema_problems", return_value=[]) as schemas,
             mock.patch.object(mod, "font_cache_problems", return_value=[]) as fonts,
         ):
@@ -1446,9 +1447,15 @@ class SchemaMainTest(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmp,
             mock.patch.object(mod, "problems", return_value=[]),
             mock.patch.object(mod, "usbguard_problems", return_value=["differs"]) as usbguard,
+            mock.patch.object(mod, "usbguard_start_problems", return_value=[]) as start,
         ):
             self.assertEqual(mod.main(["x", tmp]), 1)
             usbguard.assert_called_once_with(pathlib.Path(tmp))
+            start.assert_called_once_with(pathlib.Path(tmp))
+            usbguard.return_value = []
+            self.assertEqual(mod.main(["x", tmp]), 0)
+            start.return_value = ["differs"]
+            self.assertEqual(mod.main(["x", tmp]), 1)
 
 
 class UsbguardConfigTest(unittest.TestCase):
@@ -1519,6 +1526,41 @@ class UsbguardConfigTest(unittest.TestCase):
             found = self.found(owner)
             for name in self.FILES:
                 self.assertNamed(found, name, "owned by")
+
+    PACKAGE = "ExecStart=/usr/bin/usbguard-daemon -f -s -c /etc/usbguard/usbguard-daemon.conf"
+
+    def start(self, package=PACKAGE):
+        """What the check finds with the shipped drop-in over the package's unit."""
+        for rel, text in (
+            (mod.USBGUARD_UNIT, f"[Service]\n{package}\n"),
+            (
+                mod.USBGUARD_DROP_IN,
+                (mod.USBGUARD_SOURCES.parents[1] / mod.USBGUARD_DROP_IN).read_text(),
+            ),
+        ):
+            path = self.root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        return mod.usbguard_start_problems(self.root)
+
+    def test_the_drop_in_starts_the_daemon_as_the_package_does(self):
+        self.assertEqual(self.start(), [])
+
+    def test_a_package_that_starts_the_daemon_otherwise(self):
+        for package in (
+            self.PACKAGE.replace("-f -s", "-f -s -W"),
+            self.PACKAGE.replace("usbguard-daemon.conf", "daemon.conf"),
+            "",
+        ):
+            with self.subTest(package):
+                self.assertEqual(len(self.start(package)), 1)
+
+    def test_a_missing_drop_in(self):
+        self.start()
+        (self.root / mod.USBGUARD_DROP_IN).unlink()
+        self.assertEqual(
+            mod.usbguard_start_problems(self.root), [f"/{mod.USBGUARD_DROP_IN} is missing"]
+        )
 
 
 class FontCacheTest(unittest.TestCase):

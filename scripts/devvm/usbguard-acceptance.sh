@@ -18,7 +18,7 @@
 # session, without its password, only when it was unlocked before the stages.
 #
 #   image      5: usbguard and usbguard-dbus of one version-release; the preset's wants link
-#              and the dbus-org.usbguard.service alias; the drop-in in `systemctl cat`;
+#              and the dbus-org.usbguard.service alias; the drop-in of each in `systemctl cat`;
 #              the polkit rule of DK21, and no other naming usbguard
 #   s6a        6, S6 (a): the daemon's effective parameters and files (recorded); usbguard-dbus
 #              active, its interface on the bus, back after a restart of usbguard.service
@@ -30,7 +30,8 @@
 #   once       9: applyDevicePolicy(id, 0, false) asks for the password, allows the stick,
 #              writes no rule; a replug blocks it again
 #   always     10, S6 (d): applyDevicePolicy(id, 0, true) writes one rule with the attributes
-#              of DDK DK21, after the baseline's reject rules; a replug is allowed unasked
+#              of DDK DK21, after the baseline's reject rules; a replug, on another port
+#              too, is allowed unasked
 #   noclass    11: no rule of /etc/usbguard allows class 08 as a class
 #   locked     12, S6 (e): a stick plugged while locked stays blocked; a call left unanswered
 #              for 30 s allows nothing; whether a prompt showed over the lock (recorded);
@@ -44,6 +45,13 @@
 #              back, and so do another keyboard, on the port of the first one too, the first one on
 #              another port, or once root blocks it where it is, a mouse with its serial number
 #              on its port, and a keyboard allowed and unplugged before the lock
+#   daemoncrash a usbguard-daemon killed while locked, then one stopped and started, leaves
+#              every device as it was: allowed before the lock, a stick allowed once included,
+#              or blocked since; one plugged while it was stopped is blocked. Every state is
+#              recorded before the first FAIL
+#   controller a USB controller that comes back while usbguard-daemon is stopped authorises none
+#              of its devices: a stick no rule allows has no block device then, nor after the
+#              daemon starts again
 #   hub        10: the permanent rule behind a QEMU usb-hub (recorded)
 #   exposure   13, S6 (f): the measured exposure of usbguard-dbus.service, printed as MEASURED
 #              and failed above the 2.0 target; CapBnd zero and NoNewPrivs 1. The drop-in holds
@@ -51,7 +59,9 @@
 #              breaks a stage is pruned from the drop-in and from test_usbguard_dbus.py, and the
 #              measured value plus 0.3 becomes the recorded ceiling (#1650 criterion 13)
 #   health     14: no SELinux denial naming usbguard, no failed unit, no core dump
-#   reboot     10: after a reboot the stick is allowed, and on another port; ends the session
+#   reboot     10: after a reboot the stick is allowed, and so are a usb-hub and a usb-kbd on it,
+#              while a stick on that hub that no rule allows is blocked; plugged at the greeter
+#              the first stick is blocked; ends the session
 #   other      7: at the greeter, a non-wheel account (uma, 1007, password uma) is created and
 #              signed in through the greeter's card, as default-session-acceptance.sh signs
 #              its account in; pkcheck of applyDevicePolicy for a process of her active
@@ -70,7 +80,7 @@ source "$HERE/acceptance/lib.sh"
 source "$HERE/a11y-bus.sh"
 
 SHOTS=$ROOT/.scratch/usbguard-acceptance
-STAGES=(image s6a policy blocked once always noclass locked ipc lockedinput lockedreplug hub exposure health reboot health other)
+STAGES=(image s6a policy blocked once always noclass locked ipc lockedinput lockedreplug daemoncrash controller hub exposure health reboot health other)
 # The target of criterion 13 (doc_disks.md DK20 D (3)), in tenths, as systemd-analyze's
 # --threshold takes it. Not yet the ceiling: that is the exposure S6 (f) measures plus 0.3,
 # recorded after the VM run, when the drop-in is pruned.
@@ -247,6 +257,9 @@ stage_image() {
     guest_ssh systemctl cat usbguard-dbus.service |
         grep -qx '# /usr/lib/systemd/system/usbguard-dbus.service.d/50-athanor-hardening.conf' ||
         fail "systemctl cat usbguard-dbus.service does not show the drop-in"
+    guest_ssh systemctl cat usbguard.service |
+        grep -qx '# /usr/lib/systemd/system/usbguard.service.d/50-athanor-start.conf' ||
+        fail "systemctl cat usbguard.service does not show the drop-in"
     rules=$(guest_ssh sudo find /usr/share/polkit-1/rules.d /etc/polkit-1/rules.d -name "'*usbguard*'")
     [[ $rules == /usr/share/polkit-1/rules.d/20-athanor-usbguard.rules ]] || fail "the polkit rules naming usbguard: ${rules:-none}"
     pass "image"
@@ -357,7 +370,7 @@ stage_always() {
     where=$(guest_ssh sudo grep -rlF "'serial \"$SERIAL\"'" /etc/usbguard) || fail "no file of /etc/usbguard holds the rule"
     recorded "the rule: $new"
     recorded "written to: $where"
-    for attr in 'id ' "serial \"$SERIAL\"" 'name ' 'hash ' 'with-interface equals' 'with-connect-type' 'parent-hash'; do
+    for attr in 'id ' "serial \"$SERIAL\"" 'name ' 'hash ' 'with-interface ' 'with-connect-type' 'parent-hash'; do
         [[ $new == *"$attr"* ]] || fail "the rule lacks $attr: $new"
     done
     [[ $new != *via-port* ]] || fail "the rule pins via-port: $new"
@@ -369,6 +382,12 @@ stage_always() {
     plug "$SERIAL" 3
     wait_until 20 has_disk "$SERIAL" || fail "after a replug the stick has no block device: $(device_line "$SERIAL")"
     [[ -z $(journal_since "$since" 'polkit-agent-helper@*') ]] || fail "the replug started a polkit helper"
+    unplug "$SERIAL"
+    plug "$SERIAL" 4
+    wait_until 20 has_disk "$SERIAL" || fail "on port 4 the stick has no block device: $(device_line "$SERIAL")"
+    unplug "$SERIAL"
+    plug "$SERIAL" 3
+    wait_until 20 has_disk "$SERIAL" || fail "back on port 3 the stick has no block device: $(device_line "$SERIAL")"
     pass "always"
 }
 
@@ -547,6 +566,7 @@ stage_lockedreplug() {
     sleep 10
     blocked "${SERIAL}K6" || fail "unplugged before the lock, the keyboard did not stay blocked: $(device_line "${SERIAL}K6")"
     unplug_id "$left"
+    wait_until 20 gone "${SERIAL}K6" || fail "unplugged, the second keyboard is still listed: $(device_line "${SERIAL}K6")"
     add_input usb-kbd "${SERIAL}K8" 4.2
     other=$ADDED
     wait_until 20 blocked "${SERIAL}K8" || fail "another keyboard on the hub is not blocked: $(device_line "${SERIAL}K8")"
@@ -599,6 +619,139 @@ stage_lockedreplug() {
     wait_until 15 unlocked || fail "still locked 15 s after the password"
     wait_until 15 inserted_policy_applies || fail "InsertedDevicePolicy is not apply-policy 15 s after the unlock"
     pass "lockedreplug"
+}
+daemon_pid() { guest_ssh systemctl show -p MainPID --value usbguard.service; }
+# daemon_replaced OLD: another usbguard-daemon runs, and answers.
+daemon_replaced() {
+    local pid
+    pid=$(daemon_pid) && [[ $pid != 0 && $pid != "$1" ]] && guest_ssh sudo usbguard list-devices > /dev/null
+}
+listed() { device_line "$1" > /dev/null; }
+stage_daemoncrash() {
+    local hub old new down id serial pid when state line wrong=()
+    local -A want
+    [[ -n $SESSION ]] || fail "no graphical session"
+    unlocked || fail "the session is locked before the stage"
+    for serial in "$SERIAL" "$SERIAL_LOCKED"; do
+        if [[ -n ${AT[$serial]:-} ]]; then unplug "$serial"; fi
+    done
+    [[ -f $STICK ]] || truncate -s 16M "$STICK"
+    # Ports 3 and 4 are the free ones of the controller: the keyboards share a hub.
+    add_input usb-hub "${SERIAL}H3" 4
+    hub=$ADDED
+    wait_until 20 allowed "${SERIAL}H3" || fail "added unlocked, the hub is not allowed: $(device_line "${SERIAL}H3")"
+    add_input usb-kbd "${SERIAL}K3" 4.1
+    old=$ADDED
+    wait_until 20 allowed "${SERIAL}K3" || fail "added unlocked, the keyboard is not allowed: $(device_line "${SERIAL}K3")"
+    # As "Allow once" does: this connection only, by no rule.
+    plug "$SERIAL" 4.4
+    wait_until 20 blocked "$SERIAL" || fail "the stick is not blocked: $(device_line "$SERIAL")"
+    guest_ssh sudo usbguard allow-device "$(device_id "$SERIAL")"
+    wait_until 20 has_disk "$SERIAL" || fail "no block device 20 s after the allow"
+    guest_ssh loginctl lock-session "$SESSION"
+    wait_until 15 locked || fail "no lock 15 s after loginctl lock-session"
+    wait_until 15 inserted_policy_blocks || fail "InsertedDevicePolicy is not block 15 s after the lock"
+    add_input usb-kbd "${SERIAL}K4" 4.2
+    new=$ADDED
+    plug "$SERIAL_LOCKED" 3
+    for serial in "${SERIAL}K4" "$SERIAL_LOCKED"; do
+        wait_until 20 blocked "$serial" || fail "added while locked, $serial is not blocked: $(device_line "$serial")"
+    done
+    want=(["${SERIAL}H3"]=allow ["${SERIAL}K3"]=allow ["${SERIAL}K4"]=block ["$SERIAL_LOCKED"]=block ["$SERIAL"]=allow)
+
+    for when in killed stopped; do
+        pid=$(daemon_pid) || fail "cannot read the PID of usbguard-daemon"
+        if [[ $when == killed ]]; then
+            # SIGKILL restarts the unit as a crash does (Restart=on-failure) and leaves no core
+            # dump for the health stage to find.
+            guest_ssh sudo systemctl kill --kill-whom=main --signal=SIGKILL usbguard.service
+        else
+            guest_ssh sudo systemctl stop usbguard.service
+            add_input usb-kbd "${SERIAL}K5" 4.3
+            down=$ADDED
+            want["${SERIAL}K5"]=block
+            # usbguard-dbus requires the daemon, and stopped with it.
+            guest_ssh sudo systemctl start usbguard.service usbguard-dbus.service
+        fi
+        wait_until 30 daemon_replaced "$pid" || fail "$when, usbguard-daemon is not back after 30 s"
+        for serial in "${!want[@]}"; do
+            wait_until 20 listed "$serial" || fail "$when, usbguard-daemon does not list $serial"
+        done
+        wait_until 15 inserted_policy_blocks || fail "$when, InsertedDevicePolicy is not block after 15 s"
+        sleep 5
+        for serial in "${!want[@]}"; do
+            line=$(device_line "$serial") || fail "$when, usbguard-daemon no longer lists $serial"
+            state=${line#*: }
+            state=${state%% *}
+            recorded "$when, $serial: $state, expected ${want[$serial]}"
+            [[ $state == "${want[$serial]}" ]] || wrong+=("$when $serial $state")
+        done
+        has_disk "$SERIAL" || wrong+=("$when $SERIAL has no block device")
+        ! has_disk "$SERIAL_LOCKED" || wrong+=("$when $SERIAL_LOCKED has a block device")
+        wait_until 20 guest_ssh systemctl -q is-active usbguard-dbus.service ||
+            fail "$when, usbguard-dbus is not active 20 s after the daemon"
+        locked || fail "$when, the session is no longer locked"
+    done
+
+    # The ports are left free for the next stage, and the session unlocked.
+    unplug "$SERIAL_LOCKED"
+    unplug "$SERIAL"
+    for id in "$old" "$new" "$down" "$hub"; do unplug_id "$id"; done
+    type_keys "$USER_NAME" @enter
+    wait_until 15 unlocked || fail "still locked 15 s after the password"
+    add_input usb-kbd "${SERIAL}K6" 3
+    wait_until 20 allowed "${SERIAL}K6" || fail "added after the unlock, the keyboard is not allowed: $(device_line "${SERIAL}K6")"
+    unplug_id "$ADDED"
+    ((${#wrong[@]} == 0)) || fail "devices changed state with the daemon's restart: ${wrong[*]}"
+    pass "daemoncrash"
+}
+
+# Every USB controller leaves its driver and comes back, as one of a dock does.
+controllers_again() {
+    guest_ssh sudo bash -s << 'GUEST'
+set -euo pipefail
+cd /sys/bus/pci/drivers/xhci_hcd
+found=(0000:*)
+[[ -e ${found[0]} ]]
+for controller in "${found[@]}"; do
+    echo "$controller" > unbind
+    echo "$controller" > bind
+done
+GUEST
+}
+# authorized SERIAL: what the kernel holds for that device, without asking the daemon.
+authorized() {
+    local file
+    file=$(guest_ssh "grep -lx '$1' /sys/bus/usb/devices/*/serial") && guest_ssh cat "${file%/serial}/authorized"
+}
+present() { authorized "$1" > /dev/null; }
+stage_controller() {
+    local serial state
+    [[ -n $SESSION ]] || fail "no graphical session"
+    unlocked || fail "the session is locked before the stage"
+    for serial in "$SERIAL" "$SERIAL_LOCKED"; do
+        if [[ -n ${AT[$serial]:-} ]]; then unplug "$serial"; fi
+    done
+    [[ -f $STICK ]] || truncate -s 16M "$STICK"
+    plug "$SERIAL_LOCKED" 3
+    wait_until 20 blocked "$SERIAL_LOCKED" || fail "the stick is not blocked: $(device_line "$SERIAL_LOCKED")"
+    guest_ssh sudo systemctl stop usbguard.service
+    controllers_again || fail "the USB controllers did not come back"
+    wait_until 20 present "$SERIAL_LOCKED" || fail "the stick is not back 20 s after its controller"
+    sleep 5
+    state=$(authorized "$SERIAL_LOCKED")
+    recorded "with the daemon stopped, the stick is authorized=$state"
+    guest_ssh sudo systemctl start usbguard.service usbguard-dbus.service
+    wait_until 30 listed "$SERIAL_LOCKED" || fail "usbguard-daemon does not list the stick"
+    sleep 5
+    recorded "after the start: $(device_line "$SERIAL_LOCKED")"
+    [[ $state == 0 ]] || fail "with the daemon stopped, the kernel authorised the stick"
+    blocked "$SERIAL_LOCKED" || fail "after the start the stick is not blocked"
+    ! has_disk "$SERIAL_LOCKED" || fail "after the start the stick has a block device"
+    unplug "$SERIAL_LOCKED"
+    # The devices the guest had are decided by the rules again, for the next stages.
+    controllers_again || fail "the USB controllers did not come back for the next stage"
+    pass "controller"
 }
 stage_hub() {
     local hub line disk=no
@@ -660,8 +813,15 @@ stage_health() {
 
 # Not lib.sh's reboot_guest, which opens the registry tunnel this stage has no use for.
 stage_reboot() {
-    local boot now=
+    local boot now='' hub keyboard id
     allowed "$SERIAL" || fail "the stick is not plugged and allowed: run always first"
+    add_input usb-hub "${SERIAL}H4" 4
+    hub=$ADDED
+    wait_until 20 allowed "${SERIAL}H4" || fail "the hub is not allowed: $(device_line "${SERIAL}H4")"
+    add_input usb-kbd "${SERIAL}K7" 4.1
+    keyboard=$ADDED
+    plug "$SERIAL_LOCKED" 4.2
+    wait_until 20 blocked "$SERIAL_LOCKED" || fail "the stick no rule allows is not blocked: $(device_line "$SERIAL_LOCKED")"
     boot=$(boot_id)
     guest_ssh sudo systemd-run --quiet --on-active=2 systemctl reboot
     for _ in $(seq 300); do
@@ -672,10 +832,21 @@ stage_reboot() {
     STARTED=()
     SESSION=
     wait_until 60 has_disk "$SERIAL" || fail "after the reboot the stick has no block device: $(device_line "$SERIAL")"
+    for id in "${SERIAL}H4" "${SERIAL}K7"; do
+        wait_until 20 allowed "$id" || fail "after the reboot $id is not allowed: $(device_line "$id")"
+    done
+    wait_until 20 blocked "$SERIAL_LOCKED" ||
+        fail "after the reboot the stick no rule allows is not blocked: $(device_line "$SERIAL_LOCKED")"
+    ! has_disk "$SERIAL_LOCKED" || fail "after the reboot the stick no rule allows has a block device"
+    unplug "$SERIAL_LOCKED"
+    unplug_id "$keyboard"
+    unplug_id "$hub"
+    # Nobody is signed in: what is plugged now is blocked, a permanent rule or not (LP4).
     unplug "$SERIAL"
-    plug "$SERIAL" 4
-    wait_until 20 has_disk "$SERIAL" || fail "on port 4 the stick has no block device: $(device_line "$SERIAL")"
-    pass "reboot: allowed after a reboot and on another port, unasked"
+    plug "$SERIAL" 3
+    wait_until 20 blocked "$SERIAL" || fail "plugged at the greeter, the stick is not blocked: $(device_line "$SERIAL")"
+    ! has_disk "$SERIAL" || fail "blocked at the greeter, the stick has a block device"
+    pass "reboot: allowed after a reboot, unasked, and blocked when plugged at the greeter"
 }
 
 # The greeter's probes, as default-session-acceptance.sh puts them in the guest.
@@ -815,6 +986,8 @@ stage_other() {
 # Each step runs; a failed one is reported and makes the run fail.
 cleanup() {
     local rc=0 id name
+    # A stage that failed half-way may have left the daemon stopped, and the rules are read from it.
+    guest_ssh sudo systemctl start usbguard.service usbguard-dbus.service || rc=1
     if [[ -n ${SESSION:-} && -z $WAS_LOCKED ]] && ! unlocked; then
         if ! guest_ssh loginctl unlock-session "$SESSION" || ! wait_until 15 unlocked; then
             echo "FAIL  cleanup: the session is not unlocked" >&2
