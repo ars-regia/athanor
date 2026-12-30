@@ -34,7 +34,8 @@ with no writable cache, such as the greeter, rescans every font at each start. T
 run the image's own tools, so only on the running image's /. Last, the image's
 /etc/usbguard/usbguard-daemon.conf and rules.conf must be athanor-system-config's, 0600 root root:
 the usbguard RPM ships both in /etc, and tmpfiles never replaces a file that exists, so the daemon
-ran on the package's default configuration (#1948).
+ran on the package's default configuration (#1948). And athanor-system-config's drop-in of
+usbguard.service must start the daemon as the package's unit does, but for its configuration.
 """
 
 import configparser
@@ -162,6 +163,8 @@ USBGUARD_SOURCES = (
     pathlib.Path(__file__).resolve().parents[1] / "specs/athanor-system-config/SOURCES/etc/usbguard"
 )
 USBGUARD_FILES = ("usbguard-daemon.conf", "rules.conf")
+USBGUARD_UNIT = "usr/lib/systemd/system/usbguard.service"
+USBGUARD_DROP_IN = f"{USBGUARD_UNIT}.d/50-athanor-start.conf"
 FONT_DIR = "/usr/share/fonts"
 FONT_CACHE_VALID = ": skipping, existing cache is valid: "
 # What 90_athanor-appearance.gschema.override, 90_athanor-network.gschema.override and
@@ -725,6 +728,23 @@ def usbguard_problems(root, sources=USBGUARD_SOURCES, owner=(0, 0)):
     return found
 
 
+def usbguard_start_problems(root):
+    """The drop-in repeats the package's ExecStart=, so a change of the package's must reach it."""
+    commands = []
+    for rel in (USBGUARD_UNIT, USBGUARD_DROP_IN):
+        path = root / rel
+        if not path.is_file():
+            return [f"/{rel} is missing"]
+        lines = path.read_text().splitlines()
+        commands.append([line for line in lines if line.startswith("ExecStart=")])
+    package, athanor = commands
+    configuration = "/etc/usbguard/usbguard-daemon.conf"
+    wanted = [line.replace(configuration, "${ATHANOR_USBGUARD_CONF}") for line in package]
+    if wanted == package or athanor != ["ExecStart=", *wanted]:
+        return [f"/{USBGUARD_DROP_IN} starts {athanor}, the package's unit {package}"]
+    return []
+
+
 def schema_problems(schema_dir=SCHEMA_DIR):
     """glib-compile-schemas --strict --dry-run must accept schema_dir, and the memory backend
     must read the vendor defaults back from it: a key of an override that the schemas no longer
@@ -804,7 +824,7 @@ def main(argv):
         print(__doc__, file=sys.stderr)
         return 2
     root = pathlib.Path(argv[1] if len(argv) == 2 else "/")
-    found = problems(root) + usbguard_problems(root)
+    found = problems(root) + usbguard_problems(root) + usbguard_start_problems(root)
     if root.resolve() == pathlib.Path("/"):
         found += schema_problems() + font_cache_problems()
     for line in found:

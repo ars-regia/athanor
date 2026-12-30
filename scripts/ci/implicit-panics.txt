@@ -9,7 +9,7 @@ athanor-auth 14
 athanor-backup 0
 athanor-bar 12
 athanor-bus-api 0
-athanor-control-center 5
+athanor-control-center 4
 athanor-controls 11
 athanor-dock 7
 athanor-edid 0

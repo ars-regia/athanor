@@ -42,8 +42,8 @@ pub const MAX_NETWORKS: usize = 24;
 /// A call that waits for the person: a connection polkit asks about. `AddAndActivate` and
 /// `ActivateConnection` return when the activation has started, not when it has finished, so
 /// this bounds a stalled NetworkManager and nothing else.
-/// Every call to NetworkManager allows interactive authorisation, so polkit can ask: a refused
-/// prompt is a refusal, not a silent failure.
+/// Every action of the person on NetworkManager allows interactive authorisation, so polkit can
+/// ask: a refused prompt is a refusal, not a silent failure.
 const INTERACTIVE_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// `NM_STATE_CONNECTED_LOCAL`: from it on, NetworkManager counts the machine connected.
@@ -473,6 +473,9 @@ pub enum NetworkCommand {
         specific: String,
     },
     Deactivate(String),
+    /// A new scan on the Wi-Fi device of the last state, as a page that lists the networks
+    /// opens. The person asked for nothing that a refusal leaves undone, so none is counted.
+    Scan,
     /// The settings of a saved connection, read now; `None` when they cannot be read.
     Details(String, oneshot::Sender<Option<ConnectionInfo>>),
 }
@@ -517,7 +520,7 @@ pub fn spawn(
 
 /// Whether a failure of `command` is the person's action not completing.
 fn counts(command: &NetworkCommand) -> bool {
-    !matches!(command, NetworkCommand::Details(..))
+    !matches!(command, NetworkCommand::Details(..) | NetworkCommand::Scan)
 }
 
 /// A command being carried out.
@@ -767,6 +770,22 @@ async fn command_of(context: &Context, command: NetworkCommand) -> zbus::Result<
                     .await
             };
             no_answer(timeout(INTERACTIVE_TIMEOUT, call).await).map(|_| ())
+        }
+        NetworkCommand::Scan => {
+            let device = context
+                .device
+                .as_deref()
+                .ok_or_else(|| failure("no Wi-Fi device"))?;
+            // The person asked for no scan, so none may ask them for a password.
+            let body = (HashMap::<&str, Variant>::new(),);
+            let call = context.connection.call_method(
+                Some(NM),
+                device,
+                Some(WIRELESS),
+                "RequestScan",
+                &body,
+            );
+            no_answer(timeout(TIMEOUT, call).await).map(|_| ())
         }
         NetworkCommand::Details(path, reply) => {
             let info = match &context.owner {
@@ -1304,10 +1323,22 @@ mod tests {
         }
     }
 
-    struct FakeWireless;
+    struct FakeWireless {
+        log: Shared,
+    }
 
     #[zbus::interface(name = "org.freedesktop.NetworkManager.Device.Wireless")]
     impl FakeWireless {
+        /// Refused, as NetworkManager refuses a scan that comes too soon after another.
+        fn request_scan(
+            &self,
+            options: HashMap<String, OwnedVariant>,
+            #[zbus(header)] header: Header<'_>,
+        ) -> zbus::fdo::Result<()> {
+            flag(&self.log, &header, "RequestScan");
+            note(&self.log, format!("RequestScan {}", options.len()));
+            Err(zbus::fdo::Error::Failed("not allowed yet".into()))
+        }
         #[zbus(property)]
         fn access_points(&self) -> Vec<OwnedObjectPath> {
             [AP_HOME, AP_LAB]
@@ -1421,7 +1452,7 @@ mod tests {
                 },
             )
             .serve_at(WLAN, FakeDevice { kind: 2, state: 30 })
-            .serve_at(WLAN, FakeWireless)
+            .serve_at(WLAN, FakeWireless { log: log.clone() })
             .serve_at(
                 AP_HOME,
                 FakeAccessPoint {
@@ -1608,6 +1639,24 @@ mod tests {
             .unwrap();
         let state = wait_for(&mut rig.states, |state| state.refused == 1).await;
         assert!(state.airplane);
+    }
+
+    /// A page that opens asks for a scan: nobody is asked for a password for it, and one that
+    /// NetworkManager refuses is no action of the person's left undone.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_scan_reaches_the_wifi_device_and_its_refusal_is_not_counted() {
+        let mut rig = rig().await;
+        rig.commands.send(NetworkCommand::Scan).unwrap();
+        // Commands run in order: once the radio is off, the scan has its answer.
+        rig.commands.send(NetworkCommand::Wireless(false)).unwrap();
+        let state = wait_for(&mut rig.states, |state| {
+            state.wifi.as_ref().is_some_and(|wifi| !wifi.enabled)
+        })
+        .await;
+        assert_eq!(state.refused, 0);
+        let log = rig.log.lock().unwrap();
+        assert_eq!(log.calls, ["RequestScan 0", "WirelessEnabled false"]);
+        assert_eq!(log.plain, ["RequestScan"]);
     }
 
     /// NetworkManager's hardware switch is in the state, as the switch moves (doc_osd.md OD6,

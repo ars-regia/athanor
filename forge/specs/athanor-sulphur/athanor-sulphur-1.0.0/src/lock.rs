@@ -6,6 +6,7 @@
 
 use crate::drm_lease::Confirmation;
 use crate::state::{Backend, State};
+use athanor_i18n::Catalog;
 use smithay::backend::input::InputTime;
 use smithay::desktop::{find_popup_root_surface, Window};
 use smithay::input::keyboard::KeyboardSource;
@@ -20,8 +21,12 @@ use smithay::wayland::compositor::get_parent;
 use smithay::wayland::session_lock::{
     LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker,
 };
+use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
+use zbus::connection::Builder;
+use zbus::Variant;
 
 /// How often the DRM leases a lock waits on are tried again (decision 36).
 const LEASE_RETRY: Duration = Duration::from_secs(1);
@@ -329,8 +334,8 @@ impl State {
 }
 
 /// When the request to logind in flight started: a press meanwhile escapes locally and asks no
-/// more. The method timeout bounds the call but not the connection or its handshake, so a
-/// request older than twice `LOCK_TIMEOUT` counts as gone.
+/// more. A request ends within `LOCK_TIMEOUT`; one older than twice that counts as gone, so
+/// that no fault of its thread keeps a later press from asking.
 static REQUEST_STARTED: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Marks a request as started at `now`, unless one is in flight; whether it was.
@@ -351,8 +356,15 @@ fn end_request(slot: &Mutex<Option<Instant>>, now: Instant) {
     }
 }
 
-/// How long logind has to answer `Lock`.
-const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+/// The last notice of a failed lock, which the next one replaces; 0 before the first. Held while
+/// one is sent.
+static NOTICE: Mutex<u32> = Mutex::new(0);
+
+/// The catalog the notice's words are translated by.
+pub(crate) const NOTICE_CATALOG: &str = "athanor-idle";
+
+/// How long a request to a bus may take, from the connection to the answer.
+pub(crate) const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl State {
     /// Super+Escape: the keyboard leaves an exclusive surface at the press (`escape_exclusive`),
@@ -378,24 +390,33 @@ impl State {
         let spawned = std::thread::Builder::new()
             .name("lock-request".into())
             .spawn(move || {
-                if let Err(error) = lock_session() {
-                    tracing::error!(%error, "logind did not lock the session");
-                }
+                let locked = lock_session(Builder::system());
                 end_request(&REQUEST_STARTED, now);
+                tell_if_unlocked(locked, Builder::session(), &NOTICE);
             });
         if let Err(error) = spawned {
             end_request(&REQUEST_STARTED, now);
+            // Only logged: the notice needs a thread as well, and the loop must not wait.
             tracing::error!(%error, "the lock request could not be started");
         }
     }
 }
 
+/// Runs `request` on zbus's runtime, on this thread, and gives it up after `LOCK_TIMEOUT`: a
+/// method timeout would leave the connection and its handshake without a bound.
+fn within_deadline<T>(request: impl Future<Output = zbus::Result<T>>) -> zbus::Result<T> {
+    zbus::block_on(async {
+        tokio::time::timeout(LOCK_TIMEOUT, request)
+            .await
+            .unwrap_or_else(|_| Err(zbus::Error::Failure("no answer in time".into())))
+    })
+}
+
 /// `org.freedesktop.login1.Session.Lock` on the compositor's own session (`session/auto` is the
 /// session of the caller), which is what `loginctl lock-session` calls.
-fn lock_session() -> Result<(), zbus::Error> {
-    zbus::block_on(async {
-        zbus::connection::Builder::system()
-            .method_timeout(LOCK_TIMEOUT)
+pub(crate) fn lock_session(system: Builder<'static>) -> zbus::Result<()> {
+    within_deadline(async {
+        system
             .build()
             .await?
             .call_method(
@@ -408,6 +429,59 @@ fn lock_session() -> Result<(), zbus::Error> {
             .await?;
         Ok(())
     })
+}
+
+/// Tells the person of a lock request that failed, who may be about to leave the PC, in the words
+/// athanor-idle uses for a lock logind was asked for and that did not come
+/// (doc_session_daemons.md SD4). A logind that locks only after the deadline is told as well: a
+/// notice too many is safer than a PC left open. `last` is the notice to replace; while another
+/// thread sends the same words, this one has nothing to add.
+pub(crate) fn tell_if_unlocked(
+    locked: zbus::Result<()>,
+    session: Builder<'static>,
+    last: &Mutex<u32>,
+) {
+    let Err(error) = locked else {
+        return;
+    };
+    tracing::error!(%error, "logind did not lock the session");
+    let Ok(mut last) = last.try_lock() else {
+        return;
+    };
+    let catalog = Catalog::load(NOTICE_CATALOG).unwrap_or_else(|(path, error)| {
+        tracing::warn!(?path, %error, "the notice of a failed lock is not translated");
+        Catalog::empty()
+    });
+    // Critical: do not disturb does not hide it, and it stays until closed (doc_bar.md BR4).
+    let hints = HashMap::from([("urgency", Variant::U8(2))]);
+    let notice = (
+        "Athanor",
+        *last,
+        "",
+        catalog.tr("The screen did not lock"),
+        "",
+        [""; 0].as_slice(),
+        hints,
+        -1i32,
+    );
+    let told = within_deadline(async {
+        let reply = session
+            .build()
+            .await?
+            .call_method(
+                Some("org.freedesktop.Notifications"),
+                "/org/freedesktop/Notifications",
+                Some("org.freedesktop.Notifications"),
+                "Notify",
+                &notice,
+            )
+            .await?;
+        reply.body().deserialize()
+    });
+    match told {
+        Ok(id) => *last = id,
+        Err(error) => tracing::error!(%error, "the failed lock could not be told"),
+    }
 }
 
 #[cfg(test)]

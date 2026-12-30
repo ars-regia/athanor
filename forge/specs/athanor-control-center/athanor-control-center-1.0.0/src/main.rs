@@ -11,6 +11,7 @@ mod icons;
 mod media;
 mod night_light;
 mod panel;
+mod settings;
 
 use std::cell::RefCell;
 use std::env;
@@ -22,7 +23,8 @@ use athanor_control_center::{
     grants, launch_dir, parse_mode, parse_page, theme_grants, Mode, RFKILL,
 };
 use athanor_layout::loader::{self, Paths, Source};
-use athanor_sal::driver;
+use athanor_sal::driver::{self, Layer};
+use athanor_sal::LayerProbe;
 use athanor_services::audio::ClientIdentity;
 use athanor_services::battery::BACKLIGHT_ROOT;
 use athanor_services::Runtime;
@@ -141,24 +143,35 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Before the panel reads a key: dconf would open the connection GIO shares in its own
+    // thread, and at the end of the bus GIO would end the process there with SIGTERM, a clean
+    // exit to `Restart=on-failure`, before `bus::own` could fail it.
+    let _session = match gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+        Ok(session) => session,
+        Err(error) => {
+            tracing::error!(%error, "no session bus; nothing could open the control center");
+            return ExitCode::FAILURE;
+        }
+    };
     let inputs: Rc<RefCell<Vec<Input>>> = Rc::default();
     let bus = Rc::new(bus::Bus::default());
-    let (shown, toggled) = (inputs.clone(), inputs.clone());
-    // Held for the life of the process: dropping it releases the name.
-    let _owner = bus::own(
-        bus.clone(),
-        move |id| {
-            let page = parse_page(id)?;
-            shown.borrow_mut().push(Input::Show(page));
-            Ok(())
-        },
-        move || toggled.borrow_mut().push(Input::Toggle),
-        || {
-            if let Err(err) = athanor_unit::notify::notify_ready() {
-                tracing::warn!(error = %err, "cannot tell systemd the control center is ready");
-            }
-        },
-    );
+    let (served, shown, toggled) = (bus.clone(), inputs.clone(), inputs.clone());
+    let probe = LayerProbe::new(Layer::Overlay, "athanor-control-center-probe", move || {
+        bus::own(
+            served,
+            move |id| {
+                let page = parse_page(id)?;
+                shown.borrow_mut().push(Input::Show(page));
+                Ok(())
+            },
+            move || toggled.borrow_mut().push(Input::Toggle),
+            || {
+                if let Err(err) = athanor_unit::notify::notify_ready() {
+                    tracing::warn!(error = %err, "cannot tell systemd the control center is ready");
+                }
+            },
+        );
+    });
     let client = Connection::connect_to_env()
         .map_err(|error| error.to_string())
         .and_then(|connection| {
@@ -167,7 +180,7 @@ fn main() -> ExitCode {
     let client = match client {
         Ok(client) => Some(client),
         Err(error) => {
-            tracing::error!(%error, "no compositor client; the panel opens on the first output");
+            tracing::error!(%error, "no compositor client; the panel cannot start Settings and has no night light");
             None
         }
     };
@@ -182,7 +195,8 @@ fn main() -> ExitCode {
     let layout = Source::Live(Paths::for_config_home(&dirs.config));
     // The thread's appearance watch, made before any surface calls `appearance::watch`.
     let watch = Watch::new();
-    match driver::run_with_both(Center::new(inputs, client, layout, bus, panel), glib, watch) {
+    let center = Center::new(inputs, client, layout, bus, panel, probe);
+    match driver::run_with_both(center, glib, watch) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!(%error, "the control center stopped");

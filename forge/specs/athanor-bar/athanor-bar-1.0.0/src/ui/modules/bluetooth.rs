@@ -15,7 +15,6 @@ use athanor_sal::{Event, Ui, WidgetId};
 use athanor_services::bluetooth::{self, BluetoothState};
 
 use super::{controls, Cx, Module, Reply, Start, ICON};
-use crate::ui::look;
 
 struct Bluetooth {
     page: Page,
@@ -76,10 +75,9 @@ impl Module for Bluetooth {
     }
 
     fn open(&mut self, cx: &mut Cx) -> Option<Ui> {
-        let (mut ui, frame) =
-            look::popover(&tr("Bluetooth"), controls::rows(cx.theme), cx.rtl, cx.top);
-        let mut drawn_with = controls::look(cx.icons, cx.scale, cx.rtl, cx.secondary);
-        self.page.build(&mut ui, frame, &mut drawn_with);
+        let (mut ui, under, mut look) =
+            controls::popover(&tr("Bluetooth"), controls::rows(cx.theme), cx);
+        self.page.build(&mut ui, under, &mut look);
         Some(ui)
     }
 
@@ -106,5 +104,32 @@ impl Module for Bluetooth {
         // The popover's widgets went with it: a confirmation it showed is declined, and
         // discovery stops.
         self.page.dropped();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use athanor_services::Services;
+
+    use super::*;
+
+    #[test]
+    fn the_note_of_a_failure_moves_no_control() {
+        let models = Services::detached();
+        models.bluetooth.send_replace(Some(BluetoothState {
+            adapter: "/hci0".to_owned(),
+            powered: true,
+            discovering: false,
+            pairable: false,
+            discoverable: false,
+            paired: Vec::new(),
+            nearby: Vec::new(),
+            refused: 0,
+        }));
+        controls::tests::a_note_moves_no_control(|| Bluetooth {
+            page: Page::new(&models.services),
+            state: Rc::default(),
+            drawn: None,
+        });
     }
 }
