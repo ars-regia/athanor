@@ -27,7 +27,7 @@ const PAST: i32 = 4;
 
 /// Maps a red popup of `local`'s window whose frame, `side` by `side`, is at `offset` from the
 /// window's corner, and which paints `margin` more on every side.
-fn menu(
+pub(super) fn menu(
     run: &mut Running,
     local: &mut Local,
     offset: (i32, i32),
@@ -35,6 +35,18 @@ fn menu(
     margin: i32,
 ) -> wl_surface::WlSurface {
     let (_, parent) = local.window.clone().expect("a window");
+    menu_of(run, local, &parent, offset, side, margin).0
+}
+
+/// As `menu`, of `parent`, a window or a popup, from whose corner `offset` is.
+fn menu_of(
+    run: &mut Running,
+    local: &mut Local,
+    parent: &xdg_surface::XdgSurface,
+    offset: (i32, i32),
+    side: i32,
+    margin: i32,
+) -> (wl_surface::WlSurface, xdg_surface::XdgSurface) {
     let compositor: wl_compositor::WlCompositor = local.bind(4);
     let wm_base: xdg_wm_base::XdgWmBase = local.bind(1);
     let shm: wl_shm::WlShm = local.bind(1);
@@ -47,7 +59,7 @@ fn menu(
     positioner.set_offset(offset.0, offset.1);
     let surface = compositor.create_surface(&qh, ());
     let xdg = wm_base.get_xdg_surface(&surface, &qh, ());
-    let _popup = xdg.get_popup(Some(&parent), &positioner, &qh, ());
+    let _popup = xdg.get_popup(Some(parent), &positioner, &qh, ());
     local.client.configure = None;
     surface.commit();
     local.pump(run, "the popup is configured", |client, _| {
@@ -60,7 +72,7 @@ fn menu(
     surface.attach(Some(&buffer), 0, 0);
     surface.commit();
     local.roundtrip(run);
-    surface
+    (surface, xdg)
 }
 
 /// Puts `local`'s window at `(x, y)` of the space, on top.
@@ -584,16 +596,21 @@ fn a_subsurface_s_blur_stays_in_its_window_s_frame() {
     run.stop();
 }
 
+/// Puts the first output at scale 1.5.
+fn scale_the_output(run: &mut Running) {
+    let first = output_at(run, 0);
+    let scale = smithay::output::Scale::Fractional(1.5);
+    first.change_current_state(None, None, Some(scale), None);
+    layer_map_for_output(&first).arrange();
+    run.state.arrange_outputs();
+}
+
 /// At scale 1.5 too, with the frame's corner in the middle of a pixel: the blur is cut to the
 /// pixels the frame is, and starts from those of the whole surface.
 #[test]
 fn a_blur_stays_in_its_frame_at_a_fractional_scale() {
     let mut run = Running::start(None);
-    let first = output_at(&run, 0);
-    let scale = smithay::output::Scale::Fractional(1.5);
-    first.change_current_state(None, None, Some(scale), None);
-    layer_map_for_output(&first).arrange();
-    run.state.arrange_outputs();
+    scale_the_output(&mut run);
     let mut local = on_a_blurring_output(&mut run);
     put(&mut run, &local, (201, 101));
     let (surface, _) = local.window.clone().expect("a window");
@@ -614,15 +631,21 @@ fn a_blur_stays_in_its_frame_at_a_fractional_scale() {
 /// How far past its frame a confined window takes input: the grips its toolkit puts there.
 const GRIP: i32 = 12;
 
-/// A window at `AT` that takes input on all it paints, its margin included, over one of another
-/// client, not confined, that reaches further on every side.
-fn over_another(run: &mut Running, sandboxed: bool) -> (Local, Local) {
+/// An unconfined window that reaches further on every side than one at `AT` with its margin.
+fn beneath(run: &mut Running) -> Local {
     clear_the_fixture(run);
     let mut below = Local::connect(run, None);
     below.toplevel(run);
     let side = SIDE + 4 * MARGIN;
     paint(run, &mut below, side, side, [0, 255, 0, 255]);
     put(run, &below, (AT.0 - 2 * MARGIN, AT.1 - 2 * MARGIN));
+    below
+}
+
+/// A window at `AT` that takes input on all it paints, its margin included, over the one of
+/// `beneath`.
+fn over_another(run: &mut Running, sandboxed: bool) -> (Local, Local) {
+    let below = beneath(run);
     let context = sandboxed.then(|| sandbox(run));
     let mut above = Local::connect(run, context);
     above.toplevel(run);
@@ -704,6 +727,71 @@ fn a_confined_popup_takes_input_in_its_frame_alone() {
         assert_eq!(client_of(under(&run, (edge - 1, y))), past, "past it");
         run.stop();
     }
+}
+
+/// A popup of a popup takes input in its own frame alone too: past it are the popup it opened
+/// from and the window.
+#[test]
+fn a_confined_nested_popup_takes_input_in_its_frame_alone() {
+    for sandboxed in [true, false] {
+        let mut run = Running::start(None);
+        let (mut above, _below) = over_another(&mut run, sandboxed);
+        let (_, parent) = above.window.clone().expect("a window");
+        let (_, first) = menu_of(&mut run, &mut above, &parent, (80, 80), 100, 25);
+        menu_of(&mut run, &mut above, &first, (60, 60), 80, 20);
+        let on = |x: i32, y: i32| under(&run, (AT.0 + x, AT.1 + y));
+        let (window, first, nested) = (on(20, 20), on(100, 100), on(140, 150));
+        assert_ne!(first, window, "the first popup");
+        assert_ne!(nested, window, "the nested popup");
+        assert_ne!(nested, first, "over the first");
+        assert_eq!(client_of(nested.clone()), above.id, "its client");
+        for (past, seen) in [((139, 150), first), ((139, 200), window)] {
+            let to = if sandboxed { seen } else { nested.clone() };
+            assert_eq!(on(past.0, past.1), to, "{past:?}, sandboxed: {sandboxed}");
+        }
+        run.stop();
+    }
+}
+
+/// A maximised window has no grips: what is past its frame is what is below.
+#[test]
+fn a_confined_maximised_window_takes_input_in_its_frame_alone() {
+    let mut run = Running::start(None);
+    let below = beneath(&mut run);
+    let (mut above, toplevel) = confined(&mut run);
+    above.roundtrip(&mut run);
+    above.client.configure = None;
+    toplevel.set_maximized();
+    above.redraw(&mut run);
+    with_a_margin(&mut run, &mut above);
+    let y = AT.1 + 70;
+    for (inside, past) in [(AT.0, AT.0 - 1), (AT.0 + SIDE - 1, AT.0 + SIDE)] {
+        assert_eq!(client_of(under(&run, (inside, y))), above.id, "{inside}");
+        assert_eq!(client_of(under(&run, (past, y))), below.id, "{past}");
+    }
+    run.stop();
+}
+
+/// At scale 1.5 too, with the edges of the grips in the middle of a pixel: the pixels up to
+/// there are the window's.
+#[test]
+fn a_confined_window_s_grips_end_at_a_fractional_scale_too() {
+    let mut run = Running::start(None);
+    scale_the_output(&mut run);
+    let (above, below) = over_another(&mut run, true);
+    put(&mut run, &above, (AT.0 + 1, AT.1 + 1));
+    // The grips are from 389 to 673, pixels 583.5 to 1009.5.
+    for (pixel, to) in [
+        (583, &below.id),
+        (584, &above.id),
+        (1009, &above.id),
+        (1010, &below.id),
+    ] {
+        let at = Point::from((f64::from(pixel) / 1.5, 400.0));
+        let on = run.state.surface_under(at).map(|(surface, _)| surface);
+        assert_eq!(&client_of(on), to, "pixel {pixel}");
+    }
+    run.stop();
 }
 
 /// A subsurface that reaches past its window's frame takes input as the window does there.
