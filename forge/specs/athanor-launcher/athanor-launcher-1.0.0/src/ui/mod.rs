@@ -1147,7 +1147,13 @@ mod tests {
             "line\n".repeat(400),
             "a file مستخدم 漢字 \u{1F468} ".repeat(110),
         ];
-        for (font, output) in [(15.0, 800), (15.0, 533), (22.0, 800), (22.0, 533)] {
+        for (font, output) in [
+            (15.0, 800),
+            (15.0, 533),
+            (22.0, 800),
+            (22.0, 533),
+            (32.0, 533),
+        ] {
             for (text, picture) in texts.iter().flat_map(|t| [(t, false), (t, true)]) {
                 let mut look = look::look(&Appearance::default());
                 look.panel.font_size = font;

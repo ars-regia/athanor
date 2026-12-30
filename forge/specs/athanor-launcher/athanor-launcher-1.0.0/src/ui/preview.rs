@@ -126,7 +126,7 @@ fn fit(ui: &mut Ui, pane: WidgetId, texts: &[WidgetId], room: f32) {
 
 /// Fills `pane` with `card`: the picture, or else the icon, then the title, the body and the
 /// facts, each only when it has something to show, as the GTK pane hides an empty label. The
-/// texts are cut to keep the pane `room` tall, the body first, and the picture shrinks when a
+/// texts are cut to keep the pane `room` tall, the body first, and the image shrinks when a
 /// line of each is too much: what is under the pane keeps its place.
 pub fn draw(
     ui: &mut Ui,
@@ -135,30 +135,29 @@ pub fn draw(
     icons: &mut Icons,
     scale: u16,
 ) {
-    fill(ui, (pane, room), card, icons, scale, PICTURE);
+    fill(ui, (pane, room), card, icons, scale, 0.0);
     ui.layout();
     let over = ui.widget(pane).rect.h - room;
-    if over > 0.0 && card.picture.is_some() {
-        let side = (PICTURE - over).max(0.0);
-        fill(ui, (pane, room), card, icons, scale, side);
+    if over > 0.0 {
+        fill(ui, (pane, room), card, icons, scale, over);
     }
 }
 
-/// [`draw`], the picture in a square of `side`.
+/// [`draw`], the image `less` than its size.
 fn fill(
     ui: &mut Ui,
     (pane, room): (WidgetId, f32),
     card: &Card,
     icons: &mut Icons,
     scale: u16,
-    side: f32,
+    less: f32,
 ) {
     ui.remove_children(pane);
     if let Some(picture) = &card.picture {
         match Image::from_premultiplied_rgba8(picture.width, picture.height, picture.rgba.to_vec())
         {
             Ok(image) => {
-                ui.image(pane, image, side, "");
+                ui.image(pane, image, (PICTURE - less).max(0.0), "");
             }
             Err(err) => tracing::warn!(error = %err, "the preview's picture is not an image"),
         }
@@ -167,7 +166,7 @@ fn fill(
         .as_ref()
         .and_then(|icon| icons.image(icon, ICON, scale))
     {
-        ui.image(pane, image, f32::from(ICON), "");
+        ui.image(pane, image, (f32::from(ICON) - less).max(0.0), "");
     }
     let title = label(ui, pane, &card.title);
     let body = label(ui, pane, &card.body);
