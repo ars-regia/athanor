@@ -147,11 +147,15 @@ pub fn opener(opener: Opener) -> (&'static str, String) {
     }
 }
 
-/// Shows the opener's component through the client.
-pub async fn open(client: &Client, opener: Opener) {
-    if let Err(err) = client.open(opener).await {
-        tracing::error!(error = %err, opener = ?opener, "cannot open the component");
-    }
+/// Shows the opener's component through the client; whether it did, a failure being logged.
+pub async fn open(client: &Client, opener: Opener) -> bool {
+    client
+        .open(opener)
+        .await
+        .inspect_err(
+            |err| tracing::error!(error = %err, opener = ?opener, "cannot open the component"),
+        )
+        .is_ok()
 }
 
 pub fn activate(client: &Client, window: &Open<WindowId>) {
@@ -188,14 +192,14 @@ pub async fn launch(client: &Client, info: &DesktopAppInfo, app: &str, token: Op
     }
 }
 
-/// The arguments of the `Notify` call that says `name` did not start, sent as `app`.
-fn failure_notification(app: &str, name: &str) -> glib::Variant {
+/// The arguments of the `Notify` call that says an error, sent as `app`.
+fn notification(app: &str, summary: &str, body: &str) -> glib::Variant {
     (
         app,
         0u32,
         "dialog-error-symbolic",
-        tr_with("{name} could not start", "name", name),
-        tr("The reason is in the system journal."),
+        summary,
+        body,
         Vec::<String>::new(),
         HashMap::<String, glib::Variant>::new(),
         -1i32,
@@ -206,7 +210,14 @@ fn failure_notification(app: &str, name: &str) -> glib::Variant {
 /// BR2.6, LA10: tells the user, under `app`, the program's name, that `name` could not
 /// start. A notification that cannot be sent is logged.
 pub async fn notify_failure(app: &str, name: &str) {
-    let args = failure_notification(app, name);
+    let summary = tr_with("{name} could not start", "name", name);
+    notify(app, &summary, &tr("The reason is in the system journal.")).await;
+}
+
+/// Tells the user of an error under `app`, the program's name. A notification that cannot be
+/// sent is logged.
+pub async fn notify(app: &str, summary: &str, body: &str) {
+    let args = notification(app, summary, body);
     let sent = async {
         let bus = gio::bus_get_future(gio::BusType::Session).await?;
         bus.call_future(
@@ -222,7 +233,7 @@ pub async fn notify_failure(app: &str, name: &str) {
         .await
     };
     if let Err(err) = sent.await {
-        tracing::error!(error = %err, "cannot send the notification of the failed start");
+        tracing::error!(error = %err, summary, "cannot send the notification of the error");
     }
 }
 
@@ -231,8 +242,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_failed_start_notifies_with_the_one_text() {
-        let args = failure_notification("Athanor", "Files");
+    fn a_notification_carries_its_program_its_text_and_the_error_icon() {
+        let args = notification(
+            "Athanor",
+            "Files could not start",
+            "The reason is in the system journal.",
+        );
         let text = |i| args.child_value(i).get::<String>().expect("a string");
         assert_eq!(args.type_().as_str(), "(susssasa{sv}i)");
         assert_eq!(text(0), "Athanor");
