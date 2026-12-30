@@ -504,6 +504,33 @@ fn a_quiet_focus_stays_quiet_and_one_with_its_ring_keeps_it() {
 }
 
 #[test]
+fn a_press_is_under_way_until_its_release_or_the_pointer_leaves() {
+    let mut ui = page(&["a"], Keys::Set);
+    let r = ui.widget(button(&ui, "a", "Connect")).rect;
+    let (x, y) = (r.center_x(), r.y + r.h / 2.0);
+    assert!(!ui.press_under_way());
+    ui.pointer_press(x, y, PointerButton::Secondary);
+    assert!(!ui.press_under_way(), "the menu's button holds nothing");
+    ui.pointer_press(x, y, PointerButton::Primary);
+    assert!(ui.press_under_way());
+    ui.pointer_release(x, y, PointerButton::Primary);
+    assert!(!ui.press_under_way());
+    ui.pointer_press(x, y, PointerButton::Primary);
+    ui.pointer_leave();
+    assert!(!ui.press_under_way());
+}
+
+#[test]
+fn a_space_held_is_a_press_under_way() {
+    let mut ui = focused(&["a"], Keys::Set, "a", "Connect");
+    assert!(!ui.press_under_way());
+    ui.key(Key::Text(" ".into()));
+    assert!(ui.press_under_way());
+    ui.release_key(Key::Text(" ".into()));
+    assert!(!ui.press_under_way());
+}
+
+#[test]
 fn a_press_and_a_held_space_act_on_their_own_item_or_on_none() {
     let point = |ui: &Ui, id: WidgetId| {
         let r = ui.widget(id).rect;

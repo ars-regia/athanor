@@ -298,23 +298,32 @@ pub fn pinned(ids: &[String], id: &str) -> Result<Vec<String>, FavoritesError> {
     Ok(out)
 }
 
+/// `ids` without `id`, in any ASCII case: two spellings are one application, and one left behind
+/// would show it again.
 pub fn unpinned(ids: &[String], id: &str) -> Vec<String> {
-    ids.iter().filter(|known| *known != id).cloned().collect()
+    ids.iter()
+        .filter(|known| !known.eq_ignore_ascii_case(id))
+        .cloned()
+        .collect()
 }
 
 /// `ids` with `dragged` moved to the place `target` holds (doc_bar.md, BR7: dragging
 /// reorders the favourites). Unchanged when either id is absent: a drop can carry any
-/// string another client offers.
+/// string another client offers. An id is the same in any ASCII case: its place is its first
+/// spelling's, and all of them move.
 pub fn moved(ids: &[String], dragged: &str, target: &str) -> Vec<String> {
-    let (Some(from), Some(to)) = (
-        ids.iter().position(|id| id == dragged),
-        ids.iter().position(|id| id == target),
-    ) else {
+    let place = |ids: &[String], id: &str| ids.iter().position(|i| i.eq_ignore_ascii_case(id));
+    let (moving, mut out): (Vec<String>, Vec<String>) = ids
+        .iter()
+        .cloned()
+        .partition(|id| id.eq_ignore_ascii_case(dragged));
+    let (Some(from), Some(to), Some(at)) =
+        (place(ids, dragged), place(ids, target), place(&out, target))
+    else {
         return ids.to_vec();
     };
-    let mut out = ids.to_vec();
-    let id = out.remove(from);
-    out.insert(to, id);
+    let at = if from < to { at.saturating_add(1) } else { at };
+    out.splice(at..at, moving);
     out
 }
 
@@ -660,6 +669,21 @@ mod tests {
         assert_eq!(moved(&list, "c", "a"), ids(&["c", "a", "b"]));
         assert_eq!(moved(&list, "a", "c"), ids(&["b", "c", "a"]));
         assert_eq!(moved(&list, "b", "c"), ids(&["a", "c", "b"]));
+    }
+
+    /// A file edited by hand can hold two spellings of an id, which the row shows as one entry,
+    /// at the place of the first: a move takes both, and an unpin removes both.
+    #[test]
+    fn the_spellings_of_an_id_move_and_go_together() {
+        let list = ids(&["A", "b", "a", "c"]);
+        for spelling in ["A", "a"] {
+            assert_eq!(moved(&list, spelling, "b"), ids(&["b", "A", "a", "c"]));
+            assert_eq!(moved(&list, spelling, "c"), ids(&["b", "c", "A", "a"]));
+            assert_eq!(moved(&list, "c", spelling), ids(&["c", "A", "b", "a"]));
+            assert_eq!(moved(&list, "b", spelling), ids(&["b", "A", "a", "c"]));
+            assert_eq!(unpinned(&list, spelling), ids(&["b", "c"]));
+        }
+        assert_eq!(moved(&list, "a", "A"), list, "onto itself");
     }
 
     #[test]

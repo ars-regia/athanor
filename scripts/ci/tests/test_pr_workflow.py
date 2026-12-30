@@ -119,8 +119,13 @@ class ShellAreaTest(unittest.TestCase):
             package = tomllib.loads((ROOT / manifest).read_text()).get("package")
             if package:
                 crates[package["name"]] = posixpath.dirname(manifest)
-        built = set(re.findall(r"""(?:^|[\s"'])-p[ =](athanor-[a-z0-9-]+)""", (ROOT / "forge/test/shell/rig.sh").read_text()))
+        rig = (ROOT / "forge/test/shell/rig.sh").read_text()
+        built = set(re.findall(r"""(?:^|[\s"'])-p[ =](athanor-[a-z0-9-]+)""", rig))
         self.assertIn("athanor-settings", built)
+        # restart-e2e names its crates in the loop around one `-p "athanor-$program"`.
+        loops = re.findall(r'for program in ([a-z0-9 -]+); do\n.* -p "athanor-\$program"', rig)
+        built |= {f"athanor-{name}" for names in loops for name in names.split()}
+        self.assertEqual(len(loops), len(re.findall(r'-p[ =]"?athanor-\$', rig)))
         todo, reached = [crates[name] for name in built], set()
         while todo:
             crate = todo.pop()

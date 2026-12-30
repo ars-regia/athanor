@@ -1,3 +1,4 @@
+src/i18n.rs
 src/toolkit/dock.rs
 ../../../../system/athanor-apps/src/entries.rs
 ../../../../system/athanor-apps/src/sal.rs
