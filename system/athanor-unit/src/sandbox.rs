@@ -166,8 +166,8 @@ pub fn deny_abstract_unix_sockets() -> Result<(), Box<dyn Error>> {
 /// Denies signalling a process outside the calling thread's Landlock domain, by its pid, its
 /// pidfd or as the owner of a file, to the calling thread and every thread and process it starts
 /// afterwards (Landlock ABI 6). Its own children are signalled as before, and it still receives
-/// signals from outside. `prlimit` on another process is not a signal to Landlock, yet a
-/// `RLIMIT_CPU` ends that process: the unit's `SystemCallFilter=` refuses it.
+/// signals from outside. Landlock does not mediate the calls that set scheduling and resource
+/// limits: a unit's `SystemCallFilter=` refuses them.
 pub fn deny_signals() -> Result<(), Box<dyn Error>> {
     Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)

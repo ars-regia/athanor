@@ -56,8 +56,8 @@ const COMMON: [&str; 17] = [
     // carry on, when it cannot set that namespace up (systemd 262, insist_on_sandboxing).
     "ProtectControlGroups=yes",
     "PrivateDevices=yes",
-    // PrivateDevices= binds the host's own: the session's shared memory and its terminals, which
-    // the user may write. bubblewrap makes a /dev of its own for the loaders.
+    // PrivateDevices= binds these two from the host. No decoder uses them: bubblewrap makes a /dev
+    // of its own for the loaders.
     "InaccessiblePaths=/dev/shm /dev/pts",
     "NoNewPrivileges=yes",
     "PrivateNetwork=yes",
@@ -119,8 +119,7 @@ fn properties(kind: Kind) -> Vec<String> {
             properties.push("TasksMax=8".to_owned());
         }
     }
-    // These set the priority, the CPUs and the limits of any process of the user, and RLIMIT_CPU
-    // ends one; Landlock's signal scope, which the helper applies, does not cover them. Refused,
+    // No call that sets scheduling or resource limits, which Landlock does not mediate. Refused,
     // glibc takes its defaults, and glycin logs that a loader has no address-space limit of its
     // own: MemoryMax= bounds it. Last, since the first filter makes the list one of allowed calls.
     properties.push("SystemCallFilter=~@resources:EPERM prlimit64:EPERM".to_owned());
