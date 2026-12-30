@@ -3,7 +3,8 @@
 //! once the compositor has received each:
 //!
 //! - `move <x> <y>`: to the point, in logical pixels of a 1280 by 800 output;
-//! - `click <button>`: presses and releases the button, as an evdev code (272 is the left one).
+//! - `click <button>`: presses and releases the button, as an evdev code (272 is the left one);
+//! - `press <button>` and `release <button>`: the two halves of `click`, to hold the button down.
 
 use smithay_client_toolkit::reexports::protocols_wlr::virtual_pointer::v1::client::{
     zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1,
@@ -61,6 +62,14 @@ fn run() -> Result<(), Box<dyn Error>> {
                 pointer.button(time(), button, ButtonState::Pressed);
                 pointer.frame();
                 pointer.button(time(), button, ButtonState::Released);
+                pointer.frame();
+            }
+            ["press", button] => {
+                pointer.button(time(), button.parse()?, ButtonState::Pressed);
+                pointer.frame();
+            }
+            ["release", button] => {
+                pointer.button(time(), button.parse()?, ButtonState::Released);
                 pointer.frame();
             }
             _ => return Err(format!("unknown command {line:?}").into()),

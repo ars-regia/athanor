@@ -109,7 +109,7 @@ COSMIC's applications (`cosmic-files`, `cosmic-term`, `cosmic-edit`, `cosmic-sto
   - **The mark is the seal.** The Athanor mark is reserved for the trust shield (SH12) and appears nowhere else in the shell; the launcher uses a neutral glyph.
   - **The hearth wallpaper.** The default wallpaper is a set of concentric discs rising from a corner. Stage 1 ships it as two images, light and dark, in the factory accent. It follows the user's accent only when the accent comes from a curated palette, because each hue is then an image built ahead of time.
 - **Shipped assets:** Inter (`rsms-inter-fonts`) as the only interface family, with tabular figures for clocks, to be confirmed on the dev VM; `cosmic-icon-theme` stays in stage 1; our own symbolic icons only for the seal and its states.
-- **Depth is reserved for what floats:** windows, popovers and notifications carry a marked shadow; panels and docks carry a hairline and a faint one.
+- **Depth is reserved for what floats:** windows, popovers and notifications carry a marked shadow; panels and docks carry a hairline and a faint one. *Amended on 2026-12-30 (proposed, to be approved by the maintainer with the pull request that records it):* for windows, their menus and their popovers the levels of `doc_visual_language.md` VL9 replace this sentence.
 - Nothing in the identity relies on an effect GTK4 cannot draw.
 
 **SH6. The layout is a document with our own schema.**

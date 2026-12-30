@@ -42,6 +42,10 @@ on:
       - "forge/specs/athanor-polkit-agent/**"
       - "system/athanor-auth/**"
       - "system/athanor-bus-api/**"
+      - "system/athanor-a11y/**"
+      - "forge/specs/athanor-a11y/**"
+      - "forge/specs/athanor-wallpaper/**"
+      - "forge/specs/athanor-system-config/SOURCES/usr/share/glib-2.0/**"
       - "forge/test/shell/**"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -661,6 +665,7 @@ jobs:
           name: shell-rig-launcher
           path: |
             .scratch/shell-rig/*.log
+            .scratch/shell-rig/*.trace
             .scratch/shell-rig/orca-*.txt
             .scratch/shell-rig/launcher-*.png
 
@@ -844,12 +849,47 @@ jobs:
             .scratch/shell-rig/atspi-polkit-agent*.json
             .scratch/shell-rig/polkit-agent-*.png
 
+  program-start:
+    # restart-e2e comes first: it builds the launcher, the library and the dock start-e2e runs.
+    name: Shell programs, start, permission and restart
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Rig image
+        run: bash forge/test/shell/rig.sh build-image
+      - name: Build and test athanor-sulphur
+        run: bash forge/test/shell/rig.sh build-compositor
+      - name: Build and test the on-screen display
+        run: bash forge/test/shell/rig.sh build-osd
+      - name: Build the toolkit's scripted pointer
+        run: bash forge/test/shell/rig.sh build-toolkit-bins
+      - name: The units start again when a program or the session bus ends, and stay stopped when stopped
+        run: bash forge/test/shell/rig.sh restart-e2e
+      - name: Launcher, library and on-screen display are ready only with their permission
+        run: bash forge/test/shell/rig.sh start-e2e
+      - name: The dock's start, and its icons, focus and notices while it runs
+        run: bash forge/test/shell/rig.sh start-e2e dock
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: shell-rig-program-start
+          path: |
+            .scratch/shell-rig/*.log
+            .scratch/shell-rig/*.trace
+            .scratch/shell-rig/restart-e2e/*.log
+            .scratch/shell-rig/restart-e2e/*.ends
+            .scratch/shell-rig/restart-e2e/failures.json
+
   alert:
     # ADR-0146: the merge queue does not build the shell, so this push run on iso-v0 is where a
     # shell failure of the merged base is seen. A failed or cancelled job opens or updates its
     # ci-alert issue, and a success closes it (PL51). It never runs on a pull request or in the
     # merge queue, where pr.yml calls this workflow.
-    needs: [lint, css-parse, greeter, layout, compositor, no-gtk, toolkit-clipboard, toolkit-surfaces, shelld, bar, build-bar, bar-scenes, bar-popovers, dock, dock-scene, control-center, control-center-scenes, launcher, switcher, lock, polkit-agent, library, overview]
+    needs: [lint, css-parse, greeter, layout, compositor, no-gtk, toolkit-clipboard, toolkit-surfaces, shelld, bar, build-bar, bar-scenes, bar-popovers, dock, dock-scene, control-center, control-center-scenes, launcher, switcher, lock, polkit-agent, library, overview, program-start]
     if: ${{ always() && !cancelled() && github.event_name == 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
