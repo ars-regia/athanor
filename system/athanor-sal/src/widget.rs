@@ -2712,14 +2712,15 @@ impl Ui {
 
     /// Makes label `id` wrap as [`Wrap`] says, as GTK's `wrap`, `max-width-chars`, `lines` and
     /// end `ellipsize`, or, with `None`, keep its text on one line again; takes effect from its
-    /// next layout. `false`, and nothing changes, for a widget that is not a label.
+    /// next layout. A list's heading takes it too. `false`, and nothing changes, for any other
+    /// widget.
     ///
     /// # Panics
     ///
     /// When `id` names no widget of this `Ui`.
     pub fn set_wrap(&mut self, id: WidgetId, wrap: Option<Wrap>) -> bool {
         let widget = &mut self.widgets[id];
-        if !matches!(widget.kind, Kind::Label(_)) {
+        if !matches!(widget.kind, Kind::Label(_) | Kind::ListHeading(_)) {
             return false;
         }
         widget.wrap = wrap.map(|w| (w, None, 0.0));
@@ -3099,6 +3100,7 @@ impl Ui {
         };
         let widget = &mut self.widgets[id];
         let style = widget.style.clone();
+        let heading = matches!(widget.kind, Kind::ListHeading(_));
         let (w, h) = match &mut widget.kind {
             Kind::Menu => (pages, sizes.iter().map(|s| s.1).sum::<f32>()),
             Kind::List {
@@ -3230,14 +3232,16 @@ impl Ui {
                 let w = widest * cells as f32 + gap * cells.saturating_sub(1) as f32;
                 (w, sizes.iter().map(|s| s.1).fold(0.0, f32::max))
             }
-            Kind::Label(text) | Kind::Tooltip(text) => {
+            Kind::Label(text) | Kind::Tooltip(text) | Kind::ListHeading(text) => {
+                // A heading has the padding of the rows around its text.
+                let inset = if heading { pad } else { 0.0 };
                 let (layout, w) = match &mut widget.wrap {
                     Some((wrap, given, least)) => {
                         let (word, asked) =
                             wrap::request(&mut self.text, text, (size, rtl), &style, wrap);
-                        *least = word;
+                        *least = word + 2.0 * inset;
                         // Before its first place, at the width it asks for.
-                        let at = given.unwrap_or(asked);
+                        let at = given.map_or(asked, |w| (w - 2.0 * inset).max(0.0));
                         let shaped = (size, rtl);
                         (
                             wrap::layout(&mut self.text, text, shaped, &style, wrap, at),
@@ -3250,7 +3254,7 @@ impl Ui {
                         (layout, w)
                     }
                 };
-                let wh = (w, layout.height());
+                let wh = (w + 2.0 * inset, layout.height() + inset);
                 widget.text = Some(layout);
                 wh
             }
@@ -3318,7 +3322,7 @@ impl Ui {
                     sizes.iter().map(|s| s.1).fold(0.0, f32::max) + pad,
                 )
             }
-            Kind::ListRow(text) | Kind::ListHeading(text) => {
+            Kind::ListRow(text) => {
                 let layout = self.text.layout(text, size, rtl, &style);
                 let wh = (layout.width() + 2.0 * pad, layout.height() + pad);
                 widget.text = Some(layout);
@@ -8217,7 +8221,7 @@ mod tests {
             let label = ui.add(group, Kind::Label("A sentence long enough to wrap".into()));
             let wrap = Wrap {
                 max_width_chars: std::num::NonZeroU32::new(40),
-                lines: None,
+                ..Wrap::default()
             };
             assert!(ui.set_wrap(label, Some(wrap)));
             assert_eq!(

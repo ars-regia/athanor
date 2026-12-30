@@ -226,6 +226,40 @@ mod tests {
         assert_eq!(label, Some((Role::Label, Some("Applications"))));
     }
 
+    /// A heading takes a [`crate::Wrap`] as a label does, inside its padding: the window keeps its
+    /// width whatever a heading says, and assistive technologies read the whole of it.
+    #[test]
+    fn a_heading_that_wraps_keeps_to_its_list_and_is_read_whole() {
+        let wide = "a_provider_of_results".repeat(20);
+        for rtl in [false, true] {
+            let (mut ui, [_, _, list, heading], _) = results(2, rtl);
+            let window = ui.size().0;
+            let one = ui.widget(heading).rect.h;
+            ui.widgets[heading].kind = Kind::ListHeading(wide.clone());
+            for lines in [1, 3] {
+                let wrap = crate::Wrap {
+                    lines: std::num::NonZeroU32::new(lines),
+                    break_words: true,
+                    ..crate::Wrap::default()
+                };
+                assert!(ui.set_wrap(heading, Some(wrap)));
+                assert_eq!(ui.layout().0, window, "rtl {rtl}");
+                // Three lines make the list scroll, and the indicator takes its room beside it.
+                let (l, r) = (ui.widget(list).rect, ui.widget(heading).rect);
+                assert_eq!(l.w, r.w, "rtl {rtl}");
+                let layout = ui.widget(heading).text.as_ref();
+                assert_eq!(layout.map(|l| l.len()), Some(lines as usize), "rtl {rtl}");
+                let inside = r.w - 2.0 * ui.theme.padding;
+                assert!(layout.is_some_and(|l| l.width() <= inside + 0.5));
+                assert_eq!(r.h > one, lines > 1, "rtl {rtl}: {} from {one}", r.h);
+            }
+            let update = tree_update(&ui, 1.0);
+            let id = node_id(&ui, heading);
+            let node = update.nodes.iter().find(|(n, _)| *n == id);
+            assert_eq!(node.and_then(|(_, n)| n.label()), Some(wide.as_str()));
+        }
+    }
+
     #[test]
     fn a_row_lays_its_widgets_side_by_side_from_the_start_edge() {
         for rtl in [false, true] {

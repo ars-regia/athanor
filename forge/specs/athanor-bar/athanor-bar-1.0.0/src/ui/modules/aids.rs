@@ -23,7 +23,7 @@ pub struct Service {
     offer: Cell<Option<(KeyboardAid, Instant)>>,
 }
 
-fn aid_name(aid: KeyboardAid) -> String {
+pub fn aid_name(aid: KeyboardAid) -> String {
     match aid {
         KeyboardAid::Sticky => tr("sticky keys"),
         KeyboardAid::Slow => tr("slow keys"),
@@ -151,21 +151,26 @@ impl Service {
         shown.join(", ")
     }
 
-    /// The offer accepted: the aid's key is written, and the change reaches the compositor.
-    pub fn accept(&self) {
-        if let Some((aid, _)) = self.offer.take() {
-            self.write(aid, true);
+    /// The offer accepted: the aid's key is written, and the change reaches the compositor. The
+    /// error is the aid whose key could not be written.
+    pub fn accept(&self) -> Result<(), KeyboardAid> {
+        match self.offer.take() {
+            Some((aid, _)) if !self.write(aid, true) => Err(aid),
+            _ => Ok(()),
         }
     }
 
-    fn write(&self, aid: KeyboardAid, on: bool) {
+    /// Whether the key was written.
+    fn write(&self, aid: KeyboardAid, on: bool) -> bool {
         let Some(settings) = self.settings.get() else {
             tracing::warn!(?aid, on, "no key of the keyboard aids to write");
-            return;
+            return false;
         };
-        if let Err(err) = keyboard_aids::write(settings, aid, on) {
+        let written = keyboard_aids::write(settings, aid, on);
+        if let Err(err) = &written {
             tracing::error!(error = %err, ?aid, on, "cannot write a keyboard aid's key");
         }
+        written.is_ok()
     }
 }
 
@@ -218,7 +223,8 @@ mod tests {
         let said = service.heard(&Event::AidGesture(KeyboardAid::Sticky));
         assert_eq!(said.as_deref(), Some("Turn on sticky keys?"));
         assert_eq!(service.offer(), Some(KeyboardAid::Sticky));
-        service.accept();
+        let accepted = service.accept();
+        assert_eq!(accepted, Err(KeyboardAid::Sticky), "there is no key");
         assert_eq!(service.offer(), None, "accepted");
         service.heard(&Event::AidGesture(KeyboardAid::Slow));
         let past = Instant::now() - OFFERED;

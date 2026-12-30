@@ -896,7 +896,8 @@ pub fn paint<C: Canvas>(
                 }
                 let widget = &ui.widgets[id];
                 if let Some(layout) = &widget.text {
-                    let x = if ui.rtl {
+                    // A text that wraps is already set to the start edge of its room.
+                    let x = if ui.rtl && widget.wrap.is_none() {
                         r.x + r.w - t.padding - layout.width()
                     } else {
                         r.x + t.padding
@@ -2489,6 +2490,23 @@ mod tests {
             [],
             "(right to left, in an island) where the text is cut"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_heading_that_wraps_is_drawn_where_one_on_a_line_is() -> Result<(), Error> {
+        for (rtl, text) in [(false, "Files"), (true, "\u{5d3}\u{5d3}")] {
+            let drawn = |wrap: Option<crate::Wrap>| -> Result<_, Error> {
+                let mut ui = crate::Ui::new("Heading", crate::Theme::default(), rtl);
+                ui.min_width = 300.0;
+                let list = ui.list(crate::Ui::ROOT, "Rows");
+                let heading = ui.list_heading(list, text);
+                assert!(ui.set_wrap(heading, wrap));
+                Ok(render(&mut ui, 1.0)?.data_as_u8_slice().to_vec())
+            };
+            let same = drawn(None)? == drawn(Some(crate::Wrap::default()))?;
+            assert!(same, "rtl {rtl}");
+        }
         Ok(())
     }
 

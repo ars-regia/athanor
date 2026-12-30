@@ -6,7 +6,7 @@ use parley::fontique::FamilyId;
 use parley::setting::{FontFeature, Tag};
 use parley::{
     Alignment, AlignmentOptions, BaseDirection, FontContext, FontFeatures, FontWeight,
-    GenericFamily, Layout, LayoutContext, PlainEditor, StyleProperty,
+    GenericFamily, Layout, LayoutContext, OverflowWrap, PlainEditor, StyleProperty,
 };
 use std::collections::VecDeque;
 
@@ -150,13 +150,25 @@ impl TextContext {
         style: &TextStyle,
         width: Option<f32>,
     ) -> Layout<Brush> {
+        self.layout_breaking(text, (size, rtl), (style, false), width)
+    }
+
+    /// [`TextContext::layout_at`], where with `break_words` a word wider than its line breaks
+    /// inside it: see [`crate::Wrap::break_words`].
+    pub(crate) fn layout_breaking(
+        &mut self,
+        text: &str,
+        (size, rtl): (f32, bool),
+        (style, break_words): (&TextStyle, bool),
+        width: Option<f32>,
+    ) -> Layout<Brush> {
         shape(
             &mut self.layouts,
             &mut self.fonts,
             text,
             size,
             rtl,
-            style,
+            (style, break_words),
             width,
         )
     }
@@ -180,7 +192,7 @@ impl TextContext {
             text,
             size,
             direction(rtl),
-            &style,
+            (&style, false),
         );
         finish(layout, rtl, None);
         layout
@@ -218,7 +230,7 @@ impl TextContext {
             &fill,
             size,
             direction(rtl),
-            &style,
+            (&style, false),
         );
         finish(layout, rtl, None);
     }
@@ -231,14 +243,14 @@ impl Drop for TextContext {
 }
 
 /// Shapes one paragraph of `text` with `layouts` in the sans-serif font of `fonts`, as
-/// [`TextContext::layout_at`] describes.
+/// [`TextContext::layout_breaking`] describes.
 fn shape(
     layouts: &mut LayoutContext<Brush>,
     fonts: &mut FontContext,
     text: &str,
     size: f32,
     rtl: bool,
-    style: &TextStyle,
+    style: (&TextStyle, bool),
     width: Option<f32>,
 ) -> Layout<Brush> {
     let mut layout = Layout::default();
@@ -264,7 +276,7 @@ fn shape_into(
     text: &str,
     size: f32,
     direction: BaseDirection,
-    style: &TextStyle,
+    (style, break_words): (&TextStyle, bool),
 ) {
     let features: Vec<FontFeature> = style
         .features
@@ -280,6 +292,10 @@ fn shape_into(
     builder.push_default(StyleProperty::FontFeatures(FontFeatures::from(
         &features[..],
     )));
+    if break_words {
+        // Not `BreakWord`, whose narrowest width stays the whole word's: a label asks for it.
+        builder.push_default(StyleProperty::OverflowWrap(OverflowWrap::Anywhere));
+    }
     builder.set_base_direction(direction);
     builder.build_into(layout, text);
 }
