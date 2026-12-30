@@ -272,6 +272,10 @@ impl Module for Power {
                 self.update.apply();
                 Reply::Close
             }
+            Some(Act::Run(Choice::Logind(Action::Lock))) => {
+                glib::spawn_future_local(logind::lock_or_tell());
+                Reply::Close
+            }
             Some(Act::Run(Choice::Logind(action))) => {
                 let label = texts(Choice::Logind(action)).0;
                 let summary = tr_with("“{action}” did not work", "action", &label);

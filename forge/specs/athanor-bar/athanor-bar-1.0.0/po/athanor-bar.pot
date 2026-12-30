@@ -19,7 +19,7 @@ msgstr ""
 #: ../../../../system/athanor-apps/src/entries.rs:95
 #: ../../../../system/athanor-apps/src/entries.rs:267
 #: ../../../../system/athanor-apps/src/entries.rs:269
-#: src/ui/modules/notifications.rs:958
+#: src/ui/modules/notifications.rs:992
 msgid "Unknown application"
 msgstr ""
 
@@ -70,7 +70,7 @@ msgid "Minimise {title}"
 msgstr ""
 
 #: ../../../../system/athanor-apps/src/sal.rs:367
-#: src/ui/modules/notifications.rs:1222
+#: src/ui/modules/notifications.rs:1262
 #, rust-format
 msgid "Close {title}"
 msgstr ""
@@ -317,6 +317,10 @@ msgstr ""
 msgid "%A %-d %B %Y, %-I:%M %p"
 msgstr ""
 
+#: src/logind.rs:248
+msgid "The screen did not lock"
+msgstr ""
+
 #: src/ui/bar.rs:349
 msgid "The control center did not respond"
 msgstr ""
@@ -393,40 +397,40 @@ msgstr ""
 msgid "No colour filter"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:187 src/ui/modules/accessibility.rs:317
+#: src/ui/modules/accessibility.rs:191 src/ui/modules/accessibility.rs:353
 msgid "Accessibility"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:190 src/ui/modules/accessibility.rs:297
+#: src/ui/modules/accessibility.rs:201 src/ui/modules/accessibility.rs:333
 msgid "High contrast"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:197 src/ui/modules/accessibility.rs:382
+#: src/ui/modules/accessibility.rs:208 src/ui/modules/accessibility.rs:428
 msgid "Screen reader"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:200 src/ui/modules/accessibility.rs:394
+#: src/ui/modules/accessibility.rs:211 src/ui/modules/accessibility.rs:440
 msgid "Magnifier"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:201 src/ui/modules/accessibility.rs:420
+#: src/ui/modules/accessibility.rs:212 src/ui/modules/accessibility.rs:468
 msgid "Invert colours"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:202 src/ui/modules/accessibility.rs:422
+#: src/ui/modules/accessibility.rs:213 src/ui/modules/accessibility.rs:470
 msgid "Colour filter"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:213
+#: src/ui/modules/accessibility.rs:224
 msgid "Turn on"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:280
+#: src/ui/modules/accessibility.rs:310
 #, rust-format
 msgid "“{name}” changed, but the setting was not saved."
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:288
+#: src/ui/modules/accessibility.rs:324
 #, rust-format
 msgid "“{name}” could not be changed."
 msgstr ""
@@ -529,36 +533,36 @@ msgstr ""
 msgid "Layout {number}"
 msgstr ""
 
-#: src/ui/modules/notifications.rs:550
+#: src/ui/modules/notifications.rs:556
 msgid "The notification could not be closed."
 msgstr ""
 
-#: src/ui/modules/notifications.rs:551
+#: src/ui/modules/notifications.rs:557
 msgid "The action did not run."
 msgstr ""
 
-#: src/ui/modules/notifications.rs:552
+#: src/ui/modules/notifications.rs:558
 msgid "Do not disturb could not be changed."
 msgstr ""
 
-#: src/ui/modules/notifications.rs:1270 src/ui/modules/notifications.rs:1472
-#: src/ui/modules/notifications.rs:1531
+#: src/ui/modules/notifications.rs:1311 src/ui/modules/notifications.rs:1519
+#: src/ui/modules/notifications.rs:1578
 msgid "Notifications"
 msgstr ""
 
-#: src/ui/modules/notifications.rs:1280
+#: src/ui/modules/notifications.rs:1334
 msgid "Clear all"
 msgstr ""
 
-#: src/ui/modules/notifications.rs:1296
+#: src/ui/modules/notifications.rs:1352
 msgid "No notifications"
 msgstr ""
 
-#: src/ui/modules/notifications.rs:1330
+#: src/ui/modules/notifications.rs:1386
 msgid "Do not disturb"
 msgstr ""
 
-#: src/ui/modules/notifications.rs:1526
+#: src/ui/modules/notifications.rs:1573
 #, rust-format
 msgid "Notifications, {count} waiting"
 msgstr ""
@@ -613,11 +617,11 @@ msgid "Restart and install the update now?"
 msgstr ""
 
 #: src/ui/modules/power.rs:90 src/ui/modules/power.rs:229
-#: src/ui/modules/power.rs:405
+#: src/ui/modules/power.rs:409
 msgid "Power"
 msgstr ""
 
-#: src/ui/modules/power.rs:277
+#: src/ui/modules/power.rs:281
 #, rust-format
 msgid "“{action}” did not work"
 msgstr ""
@@ -915,6 +919,6 @@ msgstr ""
 msgid "Tile windows"
 msgstr ""
 
-#: src/ui/modules/tray.rs:955
+#: src/ui/modules/tray.rs:904
 msgid "System tray"
 msgstr ""

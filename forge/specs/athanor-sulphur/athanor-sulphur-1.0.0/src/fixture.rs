@@ -14900,6 +14900,9 @@ mod settings;
 #[cfg(test)]
 mod positions;
 
+#[cfg(test)]
+mod lock_request;
+
 // A layer surface opened without an output goes to the active output (maintainer decision,
 // 2026-12-03).
 #[cfg(test)]
