@@ -162,10 +162,10 @@ pub struct Osd {
     surfaces: HashMap<SurfaceId, Surface>,
     /// The output of the workspace activated last.
     active: Option<String>,
-    /// The last word of a session that did not end, come while a dialog had the surface: shown
-    /// once it closes, until `held_until`. The core's times are of the notice it sent then.
-    held: Option<Notice>,
-    held_until: Option<Instant>,
+    /// The last word of a session that did not end, and while it is on screen when it leaves:
+    /// kept until it was there for its whole time, or something else took its place. The core's
+    /// times do not count for it.
+    held: Option<(Notice, Option<Instant>)>,
     held_wake: Wake,
     step: Option<Step>,
     /// The timer that draws the step, while one runs: at most one exists.
@@ -270,7 +270,6 @@ impl Osd {
             surfaces: HashMap::new(),
             active: None,
             held: None,
-            held_until: None,
             held_wake: Wake::default(),
             step: None,
             timer: None,
@@ -837,22 +836,31 @@ impl Osd {
         self.dialog.is_some() || self.pairing.is_some() || self.headset_ui.is_some()
     }
 
-    /// Shows and reads the notice a dialog held back, for its own time.
+    /// Shows and reads the held notice as soon as it can be, and ends it after its own time. A
+    /// dialog that covers it, or its output that leaves, makes it wait again.
     fn show_held(&mut self, shell: &mut Shell) {
-        if self.held_until.is_some_and(|until| Instant::now() >= until) {
-            self.held_until = None;
+        let on_screen = self.surfaces.values().any(|s| s.shown.is_some());
+        let Some((notice, until)) = self.held.take() else {
+            return;
+        };
+        let until = until.filter(|_| on_screen);
+        if until.is_some_and(|until| Instant::now() >= until) {
             self.leave(shell);
-        }
-        if self.busy() {
             return;
         }
-        if let Some(notice) = self.held.take() {
-            let text = notice.text.clone();
-            self.show_notice(shell, notice);
-            self.announce(shell, &text);
-            self.held_until = Instant::now().checked_add(TIMEOUT);
-            self.held_wake.set(TIMEOUT);
+        if until.is_some() || self.busy() || self.chosen(shell).is_none() {
+            self.held = Some((notice, until));
+            return;
         }
+        self.show_notice(shell, notice.clone());
+        self.announce(shell, &notice.text);
+        self.held = Some((notice, Instant::now().checked_add(TIMEOUT)));
+        self.held_wake.set(TIMEOUT);
+    }
+
+    /// Whether the held notice is on screen, for its own time.
+    fn holds(&self) -> bool {
+        matches!(self.held, Some((_, Some(_))))
     }
 
     fn announce(&self, shell: &mut Shell, text: &str) {
@@ -1114,13 +1122,11 @@ impl Application for Osd {
         for input in inputs {
             match input {
                 Input::Identify(call) => calls.push(call),
-                Input::View(View::Notice(notice))
-                    if self.busy() && notice.topic == Topic::NotEnded =>
-                {
-                    self.held = Some(notice);
+                Input::View(View::Notice(notice)) if notice.topic == Topic::NotEnded => {
+                    self.held = Some((notice, None));
                 }
                 Input::View(_) if self.busy() => {}
-                Input::View(View::Hide | View::Announce(_)) if self.held_until.is_some() => {}
+                Input::View(View::Hide | View::Announce(_)) if self.holds() => {}
                 Input::Headset(card) => self.show_headset(shell, card),
                 // The end-of-session dialog and the pairing prompt take the surface: the headset
                 // dialog closes without a call.
@@ -1148,11 +1154,11 @@ impl Application for Osd {
                 Input::Pairing(None) => self.close_pairing(shell),
                 Input::Dialog(None, _) => self.close_dialog(shell),
                 Input::View(View::Show(level)) => {
-                    self.held_until = None;
+                    self.held.take_if(|(_, until)| until.is_some());
                     self.show(shell, level);
                 }
                 Input::View(View::Notice(notice)) => {
-                    self.held_until = None;
+                    self.held.take_if(|(_, until)| until.is_some());
                     self.show_notice(shell, notice);
                 }
                 Input::View(View::Hide) => self.leave(shell),
@@ -1800,19 +1806,73 @@ mod tests {
         });
     }
 
+    fn failed(text: &str) -> View {
+        View::Notice(Notice {
+            topic: Topic::NotEnded,
+            icon: "dialog-error-symbolic",
+            text: text.into(),
+        })
+    }
+
+    /// Whether the overlay shows `text` and reads it.
+    fn says(osd: &Osd, shell: &Shell, id: SurfaceId, text: &str) -> bool {
+        let ui = shell.ui(id).expect("the overlay");
+        let read = ui.announcement().map(|(text, _)| text);
+        osd.surfaces[&id].shown.is_some() && ui.title == text && read == Some(text)
+    }
+
+    #[test]
+    #[ignore = "needs a compositor: run it with forge/test/shell/with-display.sh"]
+    fn a_session_that_did_not_end_is_said_once_there_is_an_output() {
+        let mut turned = false;
+        play(move |osd, shell, id| {
+            if !turned {
+                turned = true;
+                let outputs = std::mem::take(&mut osd.surfaces);
+                osd.inputs.borrow_mut().push(Input::View(failed("late")));
+                osd.turn(shell);
+                osd.surfaces = outputs;
+                return false;
+            }
+            assert!(says(osd, shell, id, "late"), "it waited for the output");
+            true
+        });
+    }
+
+    /// The notice a dialog covers comes back, for its whole time.
+    #[test]
+    #[ignore = "needs a compositor: run it with forge/test/shell/with-display.sh"]
+    fn a_dialog_over_a_session_that_did_not_end_only_delays_it() {
+        let (mut at, mut step) = (Instant::now(), 0);
+        play(move |osd, shell, id| {
+            match step {
+                0 => osd.inputs.borrow_mut().push(Input::View(failed("said"))),
+                1 => {
+                    assert!(osd.surfaces[&id].shown.is_some());
+                    osd.show_headset(shell, 3);
+                }
+                2 => osd.answer_headset(shell, Reply::Cancel),
+                3 => {
+                    assert!(says(osd, shell, id, "said"), "it came back");
+                    at = Instant::now();
+                }
+                4 if osd.surfaces[&id].shown.is_none() => {
+                    assert!(at.elapsed() + FRAME * 4 >= TIMEOUT, "its whole time");
+                    return true;
+                }
+                _ => return false,
+            }
+            step += 1;
+            false
+        });
+    }
+
     /// Only the last word of a session that did not end waits for the dialog, and it then stays
     /// its own two seconds, whatever the core asks of the notice it sent before.
     #[test]
     #[ignore = "needs a compositor: run it with forge/test/shell/with-display.sh"]
     fn a_session_that_did_not_end_is_said_once_the_dialog_closes() {
         let view = |osd: &Osd, view| osd.inputs.borrow_mut().push(Input::View(view));
-        let failed = |text: &str| {
-            View::Notice(Notice {
-                topic: Topic::NotEnded,
-                icon: "dialog-error-symbolic",
-                text: text.into(),
-            })
-        };
         let (mut at, mut step) = (Instant::now(), 0);
         play(move |osd, shell, id| {
             let shown = osd.surfaces[&id].shown.is_some();
