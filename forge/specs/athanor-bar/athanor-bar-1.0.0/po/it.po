@@ -9,8 +9,8 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 #: ../../../../system/athanor-apps/src/entries.rs:95
-#: ../../../../system/athanor-apps/src/entries.rs:267
-#: ../../../../system/athanor-apps/src/entries.rs:269
+#: ../../../../system/athanor-apps/src/entries.rs:282
+#: ../../../../system/athanor-apps/src/entries.rs:284
 #: src/ui/modules/notifications.rs:992
 msgid "Unknown application"
 msgstr "Applicazione sconosciuta"
@@ -26,7 +26,7 @@ msgid "{app} ({count} windows)"
 msgstr "{app} ({count} finestre)"
 
 #: ../../../../system/athanor-apps/src/entries.rs:127
-#: ../../../../system/athanor-apps/src/entries.rs:325
+#: ../../../../system/athanor-apps/src/entries.rs:340
 msgid "Untitled window"
 msgstr "Finestra senza titolo"
 
@@ -43,35 +43,35 @@ msgstr "Applicazioni"
 msgid "Workspaces"
 msgstr "Spazi di lavoro"
 
-#: ../../../../system/athanor-apps/src/entries.rs:197
+#: ../../../../system/athanor-apps/src/entries.rs:213
 #, rust-format
 msgid "{name} could not start"
 msgstr "Impossibile avviare {name}"
 
-#: ../../../../system/athanor-apps/src/entries.rs:198 src/ui/modules/mod.rs:370
+#: ../../../../system/athanor-apps/src/entries.rs:214 src/ui/modules/mod.rs:370
 msgid "The reason is in the system journal."
 msgstr "Il motivo è nel registro di sistema."
 
-#: ../../../../system/athanor-apps/src/sal.rs:172
+#: ../../../../system/athanor-apps/src/sal.rs:181
 msgid "Running"
 msgstr "In esecuzione"
 
-#: ../../../../system/athanor-apps/src/sal.rs:356
+#: ../../../../system/athanor-apps/src/sal.rs:386
 #, rust-format
 msgid "Minimise {title}"
 msgstr "Riduci a icona {title}"
 
-#: ../../../../system/athanor-apps/src/sal.rs:367
+#: ../../../../system/athanor-apps/src/sal.rs:397
 #: src/ui/modules/notifications.rs:1262
 #, rust-format
 msgid "Close {title}"
 msgstr "Chiudi {title}"
 
-#: ../../../../system/athanor-apps/src/sal.rs:384
+#: ../../../../system/athanor-apps/src/sal.rs:414
 msgid "Open"
 msgstr "Apri"
 
-#: ../../../../system/athanor-apps/src/sal.rs:386
+#: ../../../../system/athanor-apps/src/sal.rs:416
 msgid "New Window"
 msgstr "Nuova finestra"
 
@@ -325,7 +325,7 @@ msgstr "%a %-d %b %-I:%M %p"
 msgid "%A %-d %B %Y, %-I:%M %p"
 msgstr "%A %-d %B %Y, %-I:%M %p"
 
-#: src/logind.rs:248
+#: src/logind.rs:262
 msgid "The screen did not lock"
 msgstr "Lo schermo non si è bloccato"
 

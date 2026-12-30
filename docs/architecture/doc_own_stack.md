@@ -1,6 +1,6 @@
 # Athanor's own compositor and toolkit
 
-Status: **revision 4 (2026-11-21), approved by the maintainer on 2026-11-21 with the pull request that records it.** An amendment of 2026-12-23, proposed and to be approved by the maintainer with the pull request that records it (#1602), states for every document of `docs/architecture/` what a sentence about the outgoing compositor is worth once it has left (section 1.1), and that `shortcuts` writes no file of COSMIC's (decision 38). An amendment of 2026-12-22, proposed and to be approved by the maintainer with the pull request that records it (#1602), records in OS19, item 1, that the rig draws every case under this compositor and keeps the goldens as its frozen baseline. Revision 4 adds OS21, the greeter's mode, in which greetd's greeter session runs on this compositor instead of cosmic-comp once the greeter has moved to Sal, before cosmic-comp leaves the image (#1356; ADR-0141 decisions 2 and 3), and decision 41, which records the maintainer's choices of 2026-11-21: the grant that admits the greeter to the mode is decided with the greeter's port to Sal, which becomes a prerequisite of the change that takes cosmic-comp's session off the greeter, and before login the mode serves the greeter's aids, Orca's keyboard monitor and Super+Alt+S once it is verified how the compositor finds the `greetd` user's bus. It amends the opening of OS19, the greeter's clause of OS19 item 1 and section 6, step 5, and moves to release 1.0, by ADR-0141 decisions 3 and 4, what revision 3 placed in release 1.1: the own compositor replacing cosmic-comp, cosmic-comp's session leaving the greeter and cosmic-workspaces' retirement (the list of revision 3's changes, OS5, OS19's opening, section 6 step 4, decision 28 and its note on the overview, section 8 and its line on what release 1.1 waits for, and decision 33's capture of a workspace for the overview's thumbnails). Its rules carry "(revision 4)" or "(maintainer decision, 2026-11-21)". Revision 3 was decided by the maintainer on 2026-11-05 ([ADR-0135](../decisions/0135-faster-road-to-1-0.md)) and approved with the pull request that records it. Revision 3 changes what release 1.0 waits for: 1.0 ships the own compositor as the default session of decision 28, with cosmic-comp's session as the second choice, and OS19 in full, the overview, the window switcher on Alt+Tab and cosmic-workspaces' retirement are release 1.1's. Revision 2 was approved by the maintainer on 2026-10-23 (#755). Revision 1 was approved by An amendment of 2026-11-26 records the Athanor preference store of ADR-0150 in decisions 27, 28, 31 and 38, with the table of the store's files in decision 38: its parts marked as the maintainer's decision of that day are ADR-0150's, and those marked proposed are to be approved by the maintainer with the pull request that records them.
+Status: **revision 4 (2026-11-21), approved by the maintainer on 2026-11-21 with the pull request that records it.** An amendment of 2026-12-30, proposed and to be approved by the maintainer with the pull request that records it, gives the compositor the shadow of the windows whose edge is its own (decision 31), a resize grip (OS12) and the resize keys on floating windows (OS13). An amendment of 2026-12-23, proposed and to be approved by the maintainer with the pull request that records it (#1602), states for every document of `docs/architecture/` what a sentence about the outgoing compositor is worth once it has left (section 1.1), and that `shortcuts` writes no file of COSMIC's (decision 38). An amendment of 2026-12-22, proposed and to be approved by the maintainer with the pull request that records it (#1602), records in OS19, item 1, that the rig draws every case under this compositor and keeps the goldens as its frozen baseline. Revision 4 adds OS21, the greeter's mode, in which greetd's greeter session runs on this compositor instead of cosmic-comp once the greeter has moved to Sal, before cosmic-comp leaves the image (#1356; ADR-0141 decisions 2 and 3), and decision 41, which records the maintainer's choices of 2026-11-21: the grant that admits the greeter to the mode is decided with the greeter's port to Sal, which becomes a prerequisite of the change that takes cosmic-comp's session off the greeter, and before login the mode serves the greeter's aids, Orca's keyboard monitor and Super+Alt+S once it is verified how the compositor finds the `greetd` user's bus. It amends the opening of OS19, the greeter's clause of OS19 item 1 and section 6, step 5, and moves to release 1.0, by ADR-0141 decisions 3 and 4, what revision 3 placed in release 1.1: the own compositor replacing cosmic-comp, cosmic-comp's session leaving the greeter and cosmic-workspaces' retirement (the list of revision 3's changes, OS5, OS19's opening, section 6 step 4, decision 28 and its note on the overview, section 8 and its line on what release 1.1 waits for, and decision 33's capture of a workspace for the overview's thumbnails). Its rules carry "(revision 4)" or "(maintainer decision, 2026-11-21)". Revision 3 was decided by the maintainer on 2026-11-05 ([ADR-0135](../decisions/0135-faster-road-to-1-0.md)) and approved with the pull request that records it. Revision 3 changes what release 1.0 waits for: 1.0 ships the own compositor as the default session of decision 28, with cosmic-comp's session as the second choice, and OS19 in full, the overview, the window switcher on Alt+Tab and cosmic-workspaces' retirement are release 1.1's. Revision 2 was approved by the maintainer on 2026-10-23 (#755). Revision 1 was approved by An amendment of 2026-11-26 records the Athanor preference store of ADR-0150 in decisions 27, 28, 31 and 38, with the table of the store's files in decision 38: its parts marked as the maintainer's decision of that day are ADR-0150's, and those marked proposed are to be approved by the maintainer with the pull request that records them.
 the maintainer on 2026-10-17 and amended on 2026-10-19 (ADR-0126), the amendment approved by the
 maintainer on 2026-10-19 (#629). Revision 2 was amended on 2026-10-28 by decision 27, the keyboard
 layouts under the own compositor, the amendment approved by the maintainer with #806, and on
@@ -446,6 +446,35 @@ back. A dialog that takes the keyboard of its parent, another program's window, 
 too. A program is the application instance that its security context names, with all its connections,
 or one connection when there is no such name. The X11 applications, which reach the compositor through
 one connection (OS4), are one program here.
+*Amended on 2026-12-30 (proposed, to be approved by the maintainer with the pull request that
+records it; maintainer decision, 2026-12-30):* the compositor has a resize grip of its own, for
+every window whose edge is the compositor's (decision 31, "The shadow") and that is neither
+maximised nor full screen, nor asked by the compositor to be so and yet to answer. A floating
+window has it around its whole frame, as it is before decision 31 cuts it to an output. On each axis
+the grip reaches 12 px past the frame, or a quarter of the frame's size on that axis where that is
+less, and a corner takes 24 px of each edge, or a third, each rounded down to a whole logical pixel,
+so that a tiny frame takes no more room around it than its size gives and one of 1 by 1 pixel takes
+none. An axis whose size
+the client fixes has no grip, and a corner there acts as the side that can move. A window the pointer
+carries has no grip, nor has one under a full-screen window, and an output has the grip of a window
+only if it shows part of that window's frame. The grip stands at its window's place in the stacking
+order, so what stands above it takes the press. What counts is the geometry at the press, and a
+size limit the client changes during a resize holds at once.
+A press on a grip is a press on that window, except that no client receives it: it raises the
+window, gives the keyboard as a click on it does, to its modal dialog where one is shown (decision
+33), and ends the activation tokens of the other programs, although it goes to no program. It
+reaches no surface, so it does not end a suspension that Ctrl+Alt+Tab made (decision 30). With any
+device it first closes a menu that holds a grab. The left button then resizes the window until every
+button is up, as a resize a client asks for does; another button starts no resize. The first finger
+on a grip acts as the left button and a further finger takes no grip; the tip of a pen acts as the left button of the pointer it moves, released when the tip is lifted or
+the pen leaves the tablet's range, and no window it crosses meanwhile receives it. The pointer shows
+the theme's cursor of the side or the corner over a grip while nothing is pressed, and during every
+resize, one a client asked for included.
+Between two tiles the grip is the gap: each tile whose edge is the compositor's has the half of it on
+its side, 4 px, and a press there moves the split, as a client's resize does (`shell-features.md`
+F-windows-07). Its corners are measured as a floating window's and move the splits of both their
+sides. A side of a tile at the edge of the area has no grip, and a corner there acts as the side
+that has one.
 
 **OS13. Key bindings.** The compositor binds by default the keys the approved documents name: Super
 for the launcher, except while sticky keys are on, when Super alone latches and shows nothing and
@@ -474,7 +503,7 @@ ships, is bound as said above, amended on 2026-10-30, #865); until then a fixtur
 their own fixture tests come with them. *Amended on 2026-12-19 (proposed, to be approved by the maintainer with the pull request that records it; #1587):* the overview has come: Super+W and `XF86LaunchA` toggle it through `os.athanor.Overview1`, and the three-finger swipe shows and hides it (`doc_overview.md` OV33), each with its fixture test; Super+V alone stays unbound. Super+= and Super+- are bound since the own compositor has the magnifier (amended on 2026-10-30, #864). Until `athanor-osd` (`doc_osd.md` OD15) and `athanor-a11y`
 (`doc_accessibility.md` AX3) exist, the volume and display brightness keys and Super+Alt+S call
 cosmic-settings-daemon, as cosmic-comp's session does, from one source file of the compositor,
-`src/bindings/cosmic.rs` (decision 29). *Amended on 2026-12-12 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-10, #1599):* Super+Alt+S has left that file: it runs `athanor-a11y toggle screen-reader` as a transient unit, as the compositor runs its other commands (`doc_accessibility.md` AX3, revision 6), and the file keeps the volume and display brightness keys until `athanor-osd`. *Amended 2026-12-15 (#1596):* `athanor-osd` has taken them (`doc_osd.md` OD17 step 5), and the file is gone. *Amended on 2026-11-25 (maintainer decision, 2026-11-25), #1419:* on a tiled workspace (OS12) the compositor also binds the default tiling keys of COSMIC 1.11, as `cosmic-comp-1.11.0` installs them in `/usr/share/cosmic/com.system76.CosmicSettings.Shortcuts/v1/defaults`. Super with Left, Right, Up or Down, or with h, l, k or j, moves the keyboard focus to the neighbouring tile on that side; at an edge of the workspace it does nothing, where COSMIC moves the focus to the previous or next workspace, or to the output on that side across the workspaces' layout ([`Action::Focus`](https://github.com/pop-os/cosmic-comp/blob/epoch-1.11.0/src/input/actions.rs#L746-L792)), since OV13's keys already step between workspaces. Super+Shift with the same keys swaps the focused tile with that neighbour, each window taking the other's tile, and at an edge does nothing either, where COSMIC moves the tile through the tree ([`move_current_node`](https://github.com/pop-os/cosmic-comp/blob/epoch-1.11.0/src/shell/layout/tiling/mod.rs#L1507)). Super+O changes the orientation of the split that holds the focused tile, each part keeping its share ([`update_orientation`](https://github.com/pop-os/cosmic-comp/blob/epoch-1.11.0/src/shell/layout/tiling/mod.rs#L2089)); a tile alone on its workspace has no split, and nothing changes. Super+R makes the focused tile one step larger and Super+Shift+R one step smaller. One step is 12 logical pixels: each side of the focused tile that borders another tile moves that far outwards, or inwards, by the split nearest it, as the tree's `resize` moves a split for a client's resize, and a side at the edge of the area does not move. COSMIC moves an edge by 12 logical pixels on a first press, and by 2 more at each repeat up to 20 ([`Shell::resize`](https://github.com/pop-os/cosmic-comp/blob/epoch-1.11.0/src/shell/mod.rs#L4814-L4820)), but its Super+R and Super+Shift+R open a resize mode in which an arrow or h, j, k, l, pressed while the key is held, names the edge that moves ([`src/input/mod.rs`](https://github.com/pop-os/cosmic-comp/blob/epoch-1.11.0/src/input/mod.rs#L2479-L2493)); these keys act at once, with no mode. The step, the sides it moves, and a swap that does nothing at an edge were decided by the maintainer on 2026-11-25. Super+G takes the focused window out of the tiling tree, to float, or puts it back as a new window is placed (OS12). Super+X, COSMIC's swap with a tile picked interactively, stays unbound, since it needs a picking interface, and so do Super+U and Super+I, the focus out of and into a group, and Super+S, since they need stacks, which stay excluded (`shell-features.md` F-windows-03). These keys are defaults that a user binding of decision 38 may take, not protected keys of decision 30, and each has its fixture test, as every default binding does.
+`src/bindings/cosmic.rs` (decision 29). *Amended on 2026-12-12 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-10, #1599):* Super+Alt+S has left that file: it runs `athanor-a11y toggle screen-reader` as a transient unit, as the compositor runs its other commands (`doc_accessibility.md` AX3, revision 6), and the file keeps the volume and display brightness keys until `athanor-osd`. *Amended 2026-12-15 (#1596):* `athanor-osd` has taken them (`doc_osd.md` OD17 step 5), and the file is gone. *Amended on 2026-11-25 (maintainer decision, 2026-11-25), #1419:* on a tiled workspace (OS12) the compositor also binds the default tiling keys of COSMIC 1.11, as `cosmic-comp-1.11.0` installs them in `/usr/share/cosmic/com.system76.CosmicSettings.Shortcuts/v1/defaults`. Super with Left, Right, Up or Down, or with h, l, k or j, moves the keyboard focus to the neighbouring tile on that side; at an edge of the workspace it does nothing, where COSMIC moves the focus to the previous or next workspace, or to the output on that side across the workspaces' layout ([`Action::Focus`](https://github.com/pop-os/cosmic-comp/blob/epoch-1.11.0/src/input/actions.rs#L746-L792)), since OV13's keys already step between workspaces. Super+Shift with the same keys swaps the focused tile with that neighbour, each window taking the other's tile, and at an edge does nothing either, where COSMIC moves the tile through the tree ([`move_current_node`](https://github.com/pop-os/cosmic-comp/blob/epoch-1.11.0/src/shell/layout/tiling/mod.rs#L1507)). Super+O changes the orientation of the split that holds the focused tile, each part keeping its share ([`update_orientation`](https://github.com/pop-os/cosmic-comp/blob/epoch-1.11.0/src/shell/layout/tiling/mod.rs#L2089)); a tile alone on its workspace has no split, and nothing changes. Super+R makes the focused tile one step larger and Super+Shift+R one step smaller. One step is 12 logical pixels: each side of the focused tile that borders another tile moves that far outwards, or inwards, by the split nearest it, as the tree's `resize` moves a split for a client's resize, and a side at the edge of the area does not move. COSMIC moves an edge by 12 logical pixels on a first press, and by 2 more at each repeat up to 20 ([`Shell::resize`](https://github.com/pop-os/cosmic-comp/blob/epoch-1.11.0/src/shell/mod.rs#L4814-L4820)), but its Super+R and Super+Shift+R open a resize mode in which an arrow or h, j, k, l, pressed while the key is held, names the edge that moves ([`src/input/mod.rs`](https://github.com/pop-os/cosmic-comp/blob/epoch-1.11.0/src/input/mod.rs#L2479-L2493)); these keys act at once, with no mode. The step, the sides it moves, and a swap that does nothing at an edge were decided by the maintainer on 2026-11-25. Super+G takes the focused window out of the tiling tree, to float, or puts it back as a new window is placed (OS12). Super+X, COSMIC's swap with a tile picked interactively, stays unbound, since it needs a picking interface, and so do Super+U and Super+I, the focus out of and into a group, and Super+S, since they need stacks, which stay excluded (`shell-features.md` F-windows-03). These keys are defaults that a user binding of decision 38 may take, not protected keys of decision 30, and each has its fixture test, as every default binding does. *Amended on 2026-12-30 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-30):* Super+R and Super+Shift+R act on the focused window when it floats too, on a tiled workspace or not, so that a window can be resized without a pointer, a finger or a pen: each of its sides moves one step of 12 logical pixels outwards, or inwards, within the size limits a resize with the pointer keeps. Where a size limit leaves an axis less than its two steps, its two sides share what is left of it evenly, an odd pixel going to the right or the bottom one; the edge of the window area then stops each side by itself, and the other side takes no more than its share. The sides of an axis whose size the client fixes do not move. Outwards, a side stops at the edge of the window area of the output the window would be maximised on, and one already at or past that edge stays where it is. A window that is maximised or full screen keeps its size.
 
 **OS14. Outputs.** The compositor drives every output of the GPU that boots the machine, each at its
 own scale, which the control center sets through `zwlr_output_manager_v1` (OS9 plan, question 10).
@@ -841,7 +870,9 @@ the accent, the background, the font, the padding, the dark variant, the right-t
 task 4). Before the dock moves, this document gains the tier measurement, the live blur and the
 dock's window geometry (ADR-0124). *Amended 2026-11-11:* decision 35 gives the geometry, the blur and the tier's protocol. It
 leaves the tier's thresholds to spike VL-S5, with M0 until then; revision 4 of
-`doc_visual_language.md` records them (VL13).
+`doc_visual_language.md` records them (VL13). *Amended on 2026-12-30 (proposed, to be
+approved by the maintainer with the pull request that records it):* decision 31 gives the window's
+shadow.
 
 ## 5. The first two milestones
 
@@ -1374,6 +1405,34 @@ compositor and that the own compositor did not yet offer:
       This replaces what this decision says above of a frame that a client paints out to that
       margin, and the entry of its list of what is not taken that names the cut of a confined
       window's tree to the frame.
+      *Amended on 2026-12-30 (proposed, to be approved by the maintainer with the pull request that
+      records it; maintainer decision, 2026-12-30):* the compositor now draws the shadow, as the
+      item below says, and has the resize grip of OS12. The 12 px of input past its frame that a
+      confined window kept go in the change that brings the grip, and not before it.
+    - **The shadow.** *Amended on 2026-12-30 (proposed, to be approved by the maintainer with the
+      pull request that records it; maintainer decision, 2026-12-30, which replaces the one of
+      2026-11-01 that the compositor draws no shadow):* the compositor draws the shadow of every
+      floating window and of every popup whose edge is its own. An edge is the compositor's when the
+      client is confined, as above, or when the surface tree lies wholly within the geometry, as it
+      does for Sal's windows: such a client shows nothing past its frame, so it can show no shadow.
+      A popup counts as confined when its own client or its window's is. A client outside a security
+      context that paints past its geometry keeps its shadow and its resize margin, and gets no
+      second one. The rule reads the state the client has committed, never the one asked of it. A
+      tiled, maximised or full-screen window has no shadow, nor has a layer surface or a popup of
+      one, whose shadow is their client's to draw, a drag icon or a window of 1 by 1 pixel, which is there to be
+      invisible.
+      The shadow lies outside the border and starts from the border's outer edge, the frame grown by
+      the three lines, cut as the border is on each output, so an output that shows no border shows
+      no shadow. Its corners are concentric with the border's, and square where the cut falls. Where
+      there is no border it starts from the geometry, cut the same way, with the theme's window
+      radius. Its level and its measures are those of `doc_visual_language.md` VL9 and VL10.
+      It is no mark of trust: a window outside a security context has one too. It takes no input,
+      and it stands with its window in the stack that draws the marks, so the lock covers it, a
+      capture of an output shows it, a workspace's frame (decision 32) draws it and a capture of a
+      window does not. It is never drawn over a straight line of any border that stands below it,
+      a window's or a popup's, that of the window it belongs to included, where that line is seen,
+      so that no number of shadows darkens a white line; the arcs of a border's corners, and a
+      focus outline, may darken under it.
     - **Together.** The outline stands outside the border, so a confined window with the focus
       shows the accent around the three lines and the agent's window shows the accent alone. The
       difference is one of shape, whatever the accent, and the two marks together are 3 px wider
@@ -1451,7 +1510,22 @@ compositor and that the own compositor did not yet offer:
     fractional scale; that a tree at the far end of the coordinates ends nothing; that its popup
     is bordered and its layer surface refused; that an unconfined window is not bordered; that a
     maximised window has no outline; that the lock covers the marks; that a window above covers a mark of the window below; and that a mark
-    follows a theme change without a new client. Not taken: one grey line of 1 px in `#808080`, which
+    follows a theme change without a new client. *Amended on 2026-12-30 (proposed, to be approved by
+    the maintainer with the pull request that records it):* with the shadow it also tests that a
+    window whose edge is the compositor's has one and a client that draws its own has no second one,
+    through every change between floating, tiled and maximised; that ten popups over a border, their
+    own window's, another's or a popup's, leave its lines as they were, and that no trace of a
+    covered border shows; that a popup cut away casts
+    none; and that a shadow meets its border at a fractional scale. With the grip of OS12 it tests
+    who has one and how far it reaches, a press on it with each device, the split it moves between
+    two tiles, and that no client receives any of it. The entries of #737 in
+    `forge/test/shell/golden/athanor-differences.toml`, which record that the compositor draws no
+    shadow, are measured again with the shadow and take the cause that then holds. Not taken for the
+    shadow and the grip: confinement alone as the rule, which leaves Sal's windows with neither;
+    remembering that a client once painted past its geometry, which one passing subsurface would turn
+    into a window with no shadow until it closes; a grip inside the frame, which takes input from the
+    client; and a press that resizes a window without raising it, which leaves another program's
+    activation token alive after the user has turned to this window. Not taken: one grey line of 1 px in `#808080`, which
     a grey backdrop hides and which, with the focus, tells the two apart by one pixel inside the
     outline; two lines, black outside and white inside, which a dark wallpaper and a white edge
     hide together; the border always around the tree, which stands off from nearly every window

@@ -143,6 +143,15 @@ pub fn redraws<K: Clone + PartialEq>(
     drawn(before) != drawn(now)
 }
 
+/// What an entry's button stands for across a redraw ([`Ui::set_key`]): its application, and
+/// the window of one that names none. ASCII case is ignored, as when an application is matched
+/// to its favourite.
+fn identity<K>(entry: &Entry<K>) -> (String, Option<&K>) {
+    let app = entry.desktop_id.as_deref().unwrap_or(&entry.app_id);
+    let unnamed = entry.windows.first().filter(|_| entry.app_id.is_empty());
+    (app.to_ascii_lowercase(), unnamed.map(|window| &window.id))
+}
+
 /// The entries' buttons of one surface, with the states they were drawn from.
 #[derive(Default)]
 pub struct Row {
@@ -172,6 +181,7 @@ impl Row {
                 ui.set_description(button, Some(&tr("Running")));
             }
             ui.set_has_popup(button, true);
+            ui.set_key(button, identity(entry));
             buttons.push(button);
         }
         Row {
@@ -228,6 +238,26 @@ impl Row {
         let (entry, _) = old.entry(widget)?;
         let index = model::same_entry(entry, self.states.iter().map(|(entry, _)| entry))?;
         self.buttons.get(index).copied()
+    }
+
+    /// Before this row's widgets replace `ui`, `old`'s: the focused entry takes the key it has
+    /// here, as a window that gets the name of its application has another. The focus goes with
+    /// it as it is, without its ring while no key has asked for it.
+    pub fn follow(&self, old: &Row, ui: &mut Ui) {
+        let focused = ui.focus();
+        let now = focused.and_then(|focused| self.same_entry(old, focused));
+        let entry = now.and_then(|now| self.entry(now));
+        let (Some(focused), Some((entry, _))) = (focused, entry) else {
+            return;
+        };
+        let own = identity(entry);
+        // The button that has that key, as when two entries join, gives it up.
+        for (at, (button, (entry, _))) in old.buttons.iter().zip(&old.states).enumerate() {
+            if identity(entry) == own {
+                ui.set_key(*button, ("gone", at));
+            }
+        }
+        ui.set_key(focused, own);
     }
 
     /// The desktop id of a pinned entry's button.
@@ -425,6 +455,7 @@ pub fn menu_act(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use athanor_sal::{Event, PointerButton, Theme};
 
     #[test]
     fn a_reset_empties_the_cache_and_tints_the_next_images_with_the_new_ink() {
@@ -449,6 +480,140 @@ mod tests {
         // Unavailable favourites, or an entry without a desktop id: no row.
         assert!(pin_act(None, Some(id)).is_none());
         assert!(pin_act(Some(Vec::new()), None).is_none());
+    }
+
+    /// A pinned entry without windows, installed under `name`.
+    fn pinned_state(stem: &str, name: &str) -> State {
+        let entry = Entry {
+            desktop_id: Some(format!("{stem}.desktop")),
+            app_id: stem.to_owned(),
+            pinned: true,
+            windows: Vec::new(),
+        };
+        (entry, info("mail-client", name))
+    }
+
+    /// The row of `states` on widgets of its own, laid out.
+    fn drawn(states: &[State]) -> (Ui, Row) {
+        let mut ui = Ui::new("Dock", Theme::default(), false);
+        let mut icons = Icons::new("Adwaita", Rgba::rgb(0, 0, 0));
+        let row = Row::build(&mut ui, Ui::ROOT, states, &mut icons, 48, 1, Side::Bottom);
+        ui.layout();
+        (ui, row)
+    }
+
+    /// A point of `ui` on `widget`.
+    fn point_on(ui: &Ui, widget: WidgetId) -> (f32, f32) {
+        let (width, height) = ui.size();
+        (0..height as u32)
+            .step_by(4)
+            .flat_map(|y| {
+                (0..width as u32)
+                    .step_by(4)
+                    .map(move |x| (x as f32, y as f32))
+            })
+            .find(|&(x, y)| ui.hit(x, y) == Some(widget))
+            .expect("the button is on the surface")
+    }
+
+    /// An application is pinned before the one the person is on, whose entry is edited too:
+    /// the rows before and after, and the button of that application in each.
+    fn rebuilt() -> ((Ui, WidgetId), (Ui, WidgetId)) {
+        let (old, before) = drawn(&[pinned_state("org.example.Files", "Files")]);
+        let (new, after) = drawn(&[
+            pinned_state("org.example.Mail", "Mail"),
+            pinned_state("org.example.Files", "Document Files"),
+        ]);
+        ((old, before.buttons[0]), (new, after.buttons[1]))
+    }
+
+    #[test]
+    fn the_focus_stays_on_its_application_when_the_row_is_drawn_again() {
+        let ((mut old, on), (mut new, now)) = rebuilt();
+        old.set_focus(Some(on));
+        new.carry(&old);
+        assert_eq!(new.focus(), Some(now));
+    }
+
+    #[test]
+    fn a_click_under_way_stays_on_its_application_when_the_row_is_drawn_again() {
+        let ((mut old, on), (mut new, now)) = rebuilt();
+        let (x, y) = point_on(&old, on);
+        old.pointer_press(x, y, PointerButton::Primary);
+        new.carry(&old);
+        let (x, y) = point_on(&new, now);
+        assert_eq!(
+            new.pointer_release(x, y, PointerButton::Primary),
+            Some(Event::Clicked(now))
+        );
+    }
+
+    /// An application takes another name, as a window that names it late: the focus stays on it,
+    /// and the ring shows only once a key is pressed, as before. A ring that shows stays.
+    #[test]
+    fn the_focus_goes_with_an_entry_that_takes_another_name() {
+        let mut unnamed = pinned_state("late", "Files");
+        (unnamed.0.desktop_id, unnamed.0.pinned) = (None, false);
+        let mut named = pinned_state("Files", "Files");
+        named.0.app_id = "late".to_owned();
+        let mail = pinned_state("Mail", "Mail");
+        let (states, later) = ([unnamed, mail.clone()], [named, mail]);
+        let (mut old, before) = drawn(&states);
+        let (mut new, after) = drawn(&later);
+        let (x, y) = point_on(&old, before.buttons[0]);
+        old.pointer_press(x, y, PointerButton::Primary);
+        old.pointer_release(x, y, PointerButton::Primary);
+        after.follow(&before, &mut old);
+        new.carry(&old);
+        assert_eq!(new.focus(), Some(after.buttons[0]));
+        let quiet = athanor_sal::render(&mut new, 1.0).expect("drawn");
+        new.set_focus(None);
+        new.set_focus(Some(after.buttons[0]));
+        let ring = athanor_sal::render(&mut new, 1.0).expect("drawn");
+        assert!(quiet.data() != ring.data(), "a click shows no ring");
+
+        let (mut old, before) = drawn(&states);
+        let (mut new, after) = drawn(&later);
+        old.set_focus(Some(before.buttons[0]));
+        after.follow(&before, &mut old);
+        new.carry(&old);
+        assert_eq!(new.focus(), Some(after.buttons[0]));
+        let kept = athanor_sal::render(&mut new, 1.0).expect("drawn");
+        assert!(kept.data() == ring.data(), "the keyboard's ring stays");
+    }
+
+    #[test]
+    fn a_window_that_names_no_application_is_told_apart_by_its_id() {
+        let unnamed = |id: u32| {
+            let window = Open {
+                id,
+                app_id: String::new(),
+                title: String::new(),
+                activated: false,
+                minimized: false,
+            };
+            Entry {
+                desktop_id: None,
+                app_id: String::new(),
+                pinned: false,
+                windows: vec![window],
+            }
+        };
+        assert_ne!(identity(&unnamed(1)), identity(&unnamed(2)));
+    }
+
+    #[test]
+    fn a_favourite_written_in_another_case_is_the_same_application() {
+        let entry = |id: &str, pinned| Entry::<u32> {
+            desktop_id: Some(id.to_owned()),
+            app_id: "org.example.files".to_owned(),
+            pinned,
+            windows: Vec::new(),
+        };
+        assert_eq!(
+            identity(&entry("Org.Example.Files.desktop", true)),
+            identity(&entry("org.example.files.desktop", false))
+        );
     }
 
     fn info(icon: &str, name: &str) -> Option<DesktopAppInfo> {
