@@ -90,7 +90,8 @@ impl Service {
 
     fn command(&self, command: AudioCommand) {
         if self.commands.send(command).is_err() {
-            tracing::debug!("the audio model ended; the command is dropped");
+            tracing::warn!("the audio model ended; the command is dropped");
+            self.failed();
         }
     }
 
@@ -172,6 +173,7 @@ impl Channel {
         parent: WidgetId,
         direction: Direction,
         state: &AudioState,
+        kept: &[(String, String, bool)],
         title: impl Fn() -> TextStyle,
     ) -> Channel {
         let (heading, slider, mute) = match direction {
@@ -183,13 +185,14 @@ impl Channel {
         ui.set_text_style(label, title());
         let slider = ui.slider(section, &slider, 0.0, 100.0, 1.0, 0.0);
         let mute = switch_row(ui, section, &mute, false);
-        let shown = rows(direction.devices(state), direction.default(state));
+        let shown = rows(direction.devices(state), direction.default(state), kept);
         let list = column(ui, section);
         let devices = shown
             .iter()
             .map(|(name, label, in_use)| {
                 // Across the page, its text centred, as GTK's button with a label.
                 let row = ui.add(list, Kind::Button(row_text(label, *in_use)));
+                ui.set_key(row, name);
                 ui.set_fill(row, true);
                 (name.clone(), row)
             })
@@ -207,7 +210,7 @@ impl Channel {
     }
 
     /// Shows the device in use, and a row's new label or use in place. Whether the device rows
-    /// must change, which the widgets cannot: a device came, went or moved.
+    /// must change, which the widgets cannot: a device came or went.
     fn show(&mut self, ui: &mut Ui, state: &AudioState) -> bool {
         let (devices, default) = (self.direction.devices(state), self.direction.default(state));
         let chosen = audio::chosen(devices, default).and_then(|index| devices.get(index));
@@ -227,7 +230,7 @@ impl Channel {
                 ui.set_active(self.mute, device.muted);
             }
         }
-        let rows = rows(devices, default);
+        let rows = rows(devices, default, &self.shown);
         if !rows
             .iter()
             .map(|row| &row.0)
@@ -317,6 +320,7 @@ impl StreamRow {
     /// A row at the end of `section`, for the stream `index`, which [`Streams::show`] fills.
     fn add(ui: &mut Ui, section: WidgetId, index: u32) -> StreamRow {
         let row = column(ui, section);
+        ui.set_key(row, index);
         StreamRow {
             index: Some(index),
             row,
@@ -328,10 +332,12 @@ impl StreamRow {
 }
 
 impl Streams {
+    /// The streams of `kept`, the rows on screen, come first, in their order.
     fn build(
         ui: &mut Ui,
         parent: WidgetId,
         state: &AudioState,
+        kept: &[StreamRow],
         title: impl Fn() -> TextStyle,
     ) -> Streams {
         let section = column(ui, parent);
@@ -341,7 +347,12 @@ impl Streams {
             section,
             rows: Vec::new(),
         };
-        streams.show(ui, &state.streams);
+        let mut playing = state.streams.clone();
+        playing.sort_by_key(|stream| {
+            let place = kept.iter().position(|row| row.index == Some(stream.index));
+            place.unwrap_or(usize::MAX)
+        });
+        streams.show(ui, &playing);
         streams
     }
 
@@ -351,13 +362,28 @@ impl Streams {
     /// voice, which is a stream, moves nothing when it starts or stops. A row never passes from
     /// one stream to another in the same turn, where the focus on it would follow unannounced.
     fn show(&mut self, ui: &mut Ui, streams: &[Stream]) {
+        let leaves_with_the_focus = self.rows.iter().any(|row| {
+            ui.focus()
+                .is_some_and(|id| id == row.mute || Some(id) == row.slider)
+                && !streams.iter().any(|stream| Some(stream.index) == row.index)
+        });
+        if leaves_with_the_focus {
+            // A press moves the focus to its control: it ends with the stream, or its release would
+            // act on the next one in the row. When the keyboard moved the focus with the button
+            // still down, the focus does not say where the press is: one on this row does not end,
+            // and its release can still act on the next stream.
+            ui.pointer_leave();
+        }
         ui.set_visible(self.section, !streams.is_empty());
         for stream in streams {
             if self.rows.iter().any(|row| row.index == Some(stream.index)) {
                 continue;
             }
             match self.rows.iter_mut().find(|row| row.index.is_none()) {
-                Some(row) => row.index = Some(stream.index),
+                Some(row) => {
+                    row.index = Some(stream.index);
+                    ui.set_key(row.row, stream.index);
+                }
                 None => self
                     .rows
                     .push(StreamRow::add(ui, self.section, stream.index)),
@@ -369,6 +395,9 @@ impl Streams {
                 .is_some_and(|index| !streams.iter().any(|stream| stream.index == index))
             {
                 row.index = None;
+                // A stream that comes back with this number may take another row: two widgets
+                // with one key would both lose the focus.
+                ui.set_key(row.row, ("left", row.row));
             }
         }
         for row in &self.rows {
@@ -443,13 +472,19 @@ fn row_text(label: &str, in_use: bool) -> String {
     }
 }
 
-/// The device rows, (name, label, in use): one per device when there are several.
-fn rows(devices: &[Device], default: Option<&str>) -> Vec<(String, String, bool)> {
+/// The device rows, (name, label, in use): one per device when there are several. Those of
+/// `kept`, the rows on screen, keep their order, whatever the sound server's becomes, and a new
+/// one is after them.
+fn rows(
+    devices: &[Device],
+    default: Option<&str>,
+    kept: &[(String, String, bool)],
+) -> Vec<(String, String, bool)> {
     if devices.len() < 2 {
         return Vec::new();
     }
     let chosen = audio::chosen(devices, default);
-    devices
+    let mut rows: Vec<_> = devices
         .iter()
         .enumerate()
         .map(|(index, device)| {
@@ -459,7 +494,12 @@ fn rows(devices: &[Device], default: Option<&str>) -> Vec<(String, String, bool)
                 chosen == Some(index),
             )
         })
-        .collect()
+        .collect();
+    rows.sort_by_key(|(name, ..)| {
+        let place = kept.iter().position(|(kept, ..)| kept == name);
+        place.unwrap_or(usize::MAX)
+    });
+    rows
 }
 
 /// The icons of the media buttons, from the surface's icon theme at its scale.
@@ -573,13 +613,12 @@ pub struct Face {
 /// every event with [`Page::event`].
 pub struct Page {
     service: Rc<Service>,
-    /// The state and the failure the page shows last.
+    /// The state the page shows, and the last failure it said, or let go while off screen. One
+    /// that comes with a rebuild waits for the page built again: the surface drops the old
+    /// page's [`Ui`] unannounced.
     seen: (u64, u64),
     /// A failure's note is on screen: a page built again, while the old one is, shows it too.
     noted: bool,
-    /// A failure came with a rebuild: the surface drops the old page's [`Ui`] unannounced, so
-    /// the page built again announces it.
-    unheard: bool,
     /// The page is on screen: built, and not closed or discarded since.
     shown: bool,
     /// The page builds the media controls.
@@ -593,7 +632,6 @@ impl Page {
             service: Service::get(services),
             seen: (0, 0),
             noted: false,
-            unheard: false,
             shown: false,
             media: true,
             ids: None,
@@ -645,11 +683,18 @@ impl Page {
             ..TextStyle::default()
         };
         let page = column(ui, parent);
+        // While the page is on screen its rows keep their order.
+        let kept = self.ids.take().filter(|_| self.shown);
+        let kept = kept.as_ref();
         let (output, input) = {
             let state = self.service.state.borrow();
+            let mut channel = |direction, kept: Option<&Channel>| {
+                let kept = kept.map_or(&[][..], |channel| channel.shown.as_slice());
+                Channel::build(ui, page, direction, &state, kept, title)
+            };
             (
-                Channel::build(ui, page, Direction::Output, &state, title),
-                Channel::build(ui, page, Direction::Input, &state, title),
+                channel(Direction::Output, kept.map(|ids| &ids.output)),
+                channel(Direction::Input, kept.map(|ids| &ids.input)),
             )
         };
         let media = self
@@ -657,9 +702,11 @@ impl Page {
             .then(|| MediaIds::build(ui, page, icons, look, title));
         // The streams come last: their number changes with what plays, a screen reader's own
         // voice included, and before the media row they moved its buttons in the Tab order.
-        let streams = Streams::build(ui, page, &self.service.state.borrow(), title);
+        let kept = kept.map_or(&[][..], |ids| ids.streams.rows.as_slice());
+        let streams = Streams::build(ui, page, &self.service.state.borrow(), kept, title);
         let failure = Failure::new(ui, page, look);
-        if std::mem::take(&mut self.unheard) {
+        let now = (self.service.states.get(), self.service.failures.get());
+        if self.shown && now.1 != self.seen.1 {
             self.noted |= failure.show(ui);
         } else if self.noted {
             failure.restore(ui);
@@ -672,6 +719,7 @@ impl Page {
             failure,
         });
         self.shown = true;
+        self.seen = now;
         self.show(ui);
         page
     }
@@ -689,11 +737,11 @@ impl Page {
         if now == self.seen {
             return Turn::Unchanged;
         }
-        let failed = now.1 != self.seen.1;
         if self.show(ui) {
-            self.unheard |= failed && self.shown;
             return Turn::Rebuild;
         }
+        let failed = now.1 != self.seen.1;
+        self.seen = now;
         if let (true, Some(ids)) = (failed, &self.ids) {
             self.noted |= ids.failure.show(ui);
         }
@@ -711,7 +759,6 @@ impl Page {
     /// The surface that showed the page closed: a page built again shows no note.
     pub fn discarded(&mut self) {
         self.noted = false;
-        self.unheard = false;
         self.shown = false;
     }
 
@@ -809,7 +856,6 @@ impl Page {
 
     /// Shows the models' state. Whether the device rows must change.
     fn show(&mut self, ui: &mut Ui) -> bool {
-        self.seen = (self.service.states.get(), self.service.failures.get());
         let Some(ids) = &mut self.ids else {
             return false;
         };
@@ -843,9 +889,10 @@ impl Page {
 
 #[cfg(test)]
 mod tests {
-    use athanor_sal::Theme;
+    use athanor_sal::{Key, PointerButton, Theme};
 
     use super::*;
+    use crate::sal::{middle, road};
 
     fn page() -> (Page, mpsc::UnboundedReceiver<AudioCommand>) {
         let (commands, received) = mpsc::unbounded_channel();
@@ -860,7 +907,6 @@ mod tests {
             service,
             seen: (0, 0),
             noted: false,
-            unheard: false,
             shown: false,
             media: true,
             ids: None,
@@ -1342,10 +1388,10 @@ mod tests {
     }
 
     /// A row whose device comes into use, or takes a new label, is set in place, which keeps
-    /// the keyboard focus on the row the person just pressed; a device that comes, goes or
-    /// moves builds the rows again (#1248).
+    /// the keyboard focus on the row the person just pressed; a device that comes or goes
+    /// builds the rows again (#1248).
     #[test]
-    fn a_device_in_use_keeps_the_rows_and_a_device_that_moves_rebuilds_them() {
+    fn a_device_in_use_keeps_the_rows_and_a_new_device_rebuilds_them() {
         let texts = |page: &Page, ui: &Ui| -> Vec<String> {
             let devices = page.ids.as_ref().map_or(&[][..], |ids| &ids.output.devices);
             devices
@@ -1386,21 +1432,245 @@ mod tests {
             Ok(AudioCommand::Default { sink: true, name }) if name == "headset"
         ));
 
-        let mut moved = state.clone();
-        moved.outputs.reverse();
         let mut added = state.clone();
         added.outputs.push(device("hdmi", 50.0, false));
         let mut removed = added.clone();
         removed.outputs.remove(1);
-        for (now, why) in [
-            (moved, "the same devices in another order"),
-            (added, "a device came"),
-            (removed, "a device left"),
-        ] {
+        for (now, why) in [(added, "a device came"), (removed, "a device left")] {
             publish(&page, now);
             assert_eq!(page.turn(&mut ui), Turn::Rebuild, "{why}");
             ui = build(&mut page);
         }
+    }
+
+    fn built(state: AudioState, row: fn(&Ids) -> WidgetId) -> (Ui, WidgetId) {
+        let (mut page, _) = page();
+        publish(&page, state);
+        let mut ui = Ui::new("Sound", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, None, &Look::plain());
+        let row = row(page.ids.as_ref().expect("built"));
+        (ui, row)
+    }
+
+    /// A device's row, and `later` the same one with another above it.
+    fn device_row(later: bool) -> (Ui, WidgetId) {
+        let mut state = speakers_and_headset();
+        if later {
+            state.outputs.insert(0, device("hdmi", 50.0, false));
+            state.default_output = Some("hdmi".into());
+        }
+        built(state, |ids| {
+            let headset = ids.output.devices.iter().find(|d| d.0 == "headset");
+            headset.expect("the headset's row").1
+        })
+    }
+
+    /// The button of the second of two streams of one application, and `later` with a third
+    /// above them.
+    fn stream_row(later: bool) -> (Ui, WidgetId) {
+        let mut streams = vec![
+            stream(7, "Browser", 60.0, false),
+            stream(9, "Browser", 30.0, false),
+        ];
+        if later {
+            streams.insert(0, stream(5, "Browser", 50.0, false));
+        }
+        let state = AudioState {
+            streams,
+            ..speakers_and_headset()
+        };
+        built(state, |ids| {
+            let second = ids.streams.rows.iter().find(|r| r.index == Some(9));
+            second.expect("the second tab's row").mute
+        })
+    }
+
+    /// A row is its device's, and a stream's controls are that stream's, even with two of one
+    /// application: the focus, a held Space and a press stay on it when another comes above.
+    #[test]
+    fn a_device_and_a_stream_keep_what_the_person_began_on_their_rows() {
+        crate::sal::keeps_a_row(device_row);
+        crate::sal::keeps_a_row(stream_row);
+    }
+
+    /// The same in the bar's popover, which is drawn again as a popover opened anew.
+    #[test]
+    fn a_popover_keeps_what_the_person_began_on_a_device_and_a_stream() {
+        road::on_shell(
+            "sal::audio::tests::a_popover_keeps_what_the_person_began_on_a_device_and_a_stream",
+            |shell| {
+                road::keeps_a_row(shell, device_row);
+                road::keeps_a_row(shell, stream_row);
+            },
+        );
+    }
+
+    /// A press or a Space held on a stream's control ends when the stream leaves: the stream that
+    /// takes its row, in the same place, hears nothing of the release, nor does it when the page
+    /// is built again in between.
+    #[test]
+    fn what_began_on_a_stream_that_left_does_not_reach_the_next_one_in_its_row() {
+        #[derive(Clone, Copy, Debug)]
+        enum Began {
+            Space,
+            Press,
+            Drag,
+        }
+        for began in [Began::Space, Began::Press, Began::Drag] {
+            for built_again in [false, true] {
+                let (mut page, mut received) = page();
+                let mut state = AudioState {
+                    streams: vec![stream(7, "Browser", 60.0, false)],
+                    ..speakers_and_headset()
+                };
+                publish(&page, state.clone());
+                let mut ui = Ui::new("Sound", Theme::default(), false);
+                page.build(&mut ui, Ui::ROOT, None, &Look::plain());
+                ui.layout();
+                let control = |page: &Page| {
+                    let row = &page.ids.as_ref().expect("built").streams.rows[0];
+                    match began {
+                        Began::Drag => row.slider.expect("the stream's slider"),
+                        Began::Space | Began::Press => row.mute,
+                    }
+                };
+                let first = control(&page);
+                let (x, y) = middle(&ui, first);
+                if let Began::Space = began {
+                    ui.set_focus(Some(first));
+                    assert_eq!(ui.key(Key::Text(" ".into())), None);
+                } else {
+                    // The volume the press itself sets is the first stream's.
+                    ui.pointer_press(x, y, PointerButton::Primary);
+                }
+                assert_eq!(ui.focus(), Some(first));
+
+                for streams in [vec![], vec![stream(9, "Browser", 30.0, false)]] {
+                    state.streams = streams;
+                    publish(&page, state.clone());
+                    assert_eq!(page.turn(&mut ui), Turn::Updated);
+                    ui.layout();
+                }
+                assert_eq!(control(&page), first, "the same row");
+                assert_eq!(middle(&ui, first), (x, y), "in the same place");
+                if built_again {
+                    let mut new = Ui::new("Sound", Theme::default(), false);
+                    page.build(&mut new, Ui::ROOT, None, &Look::plain());
+                    new.carry(&ui);
+                    new.layout();
+                    ui = new;
+                }
+                let (x, y) = middle(&ui, control(&page));
+                let events = match began {
+                    Began::Space => [None, ui.release_key(Key::Text(" ".into()))],
+                    Began::Press | Began::Drag => [
+                        ui.pointer_motion(x + 3.0, y),
+                        ui.pointer_release(x + 3.0, y, PointerButton::Primary),
+                    ],
+                };
+                for event in events.iter().flatten() {
+                    page.event(&mut ui, event);
+                }
+                let sent = received.try_recv().ok();
+                assert_eq!(sent, None, "{began:?}, built again: {built_again}");
+            }
+        }
+    }
+
+    /// A row hidden when its stream left is another stream's afterwards: the page built again
+    /// finds what the person began on it as that one's, also when the row that stream had before
+    /// is still there, hidden.
+    #[test]
+    fn a_row_taken_by_another_stream_is_no_longer_the_first_ones() {
+        let (mut page, mut received) = page();
+        let mut state = AudioState {
+            streams: vec![
+                stream(7, "Browser", 60.0, false),
+                stream(9, "Browser", 30.0, false),
+            ],
+            ..speakers_and_headset()
+        };
+        publish(&page, state.clone());
+        let mut old = Ui::new("Sound", Theme::default(), false);
+        page.build(&mut old, Ui::ROOT, None, &Look::plain());
+        for streams in [vec![], vec![stream(9, "Browser", 30.0, false)]] {
+            state.streams = streams;
+            publish(&page, state.clone());
+            assert_eq!(page.turn(&mut old), Turn::Updated);
+        }
+        let mute = |page: &Page| page.ids.as_ref().expect("built").streams.rows[0].mute;
+        old.set_focus(Some(mute(&page)));
+        assert_eq!(old.key(Key::Text(" ".into())), None);
+        // The page is built again with the stream 9 alone: the held Space is still on it.
+        state.outputs.push(device("hdmi", 50.0, false));
+        publish(&page, state);
+        assert_eq!(page.turn(&mut old), Turn::Rebuild);
+        let mut new = Ui::new("Sound", Theme::default(), false);
+        page.build(&mut new, Ui::ROOT, None, &Look::plain());
+        new.carry(&old);
+        let event = new.release_key(Key::Text(" ".into()));
+        assert_eq!(event, Some(Event::Toggled(mute(&page))));
+        assert!(event.is_some_and(|event| page.event(&mut new, &event)));
+        assert_eq!(
+            received.try_recv().ok(),
+            Some(AudioCommand::StreamMute { index: 9, on: true })
+        );
+    }
+
+    /// The sound server lists devices and streams as it likes. While the page is on screen its
+    /// rows stay where they are all the same, and a new one comes after them; the next opening
+    /// has the server's order.
+    #[test]
+    fn the_rows_stay_in_place_until_the_next_opening() {
+        let order = |page: &Page| {
+            let ids = page.ids.as_ref().expect("built");
+            let devices = ids.output.devices.iter().map(|(name, _)| name.clone());
+            let streams = ids.streams.rows.iter().filter_map(|row| row.index);
+            (devices.collect::<Vec<_>>(), streams.collect::<Vec<_>>())
+        };
+        let shown = |devices: &[&str], streams: &[u32]| {
+            let devices = devices.iter().map(|&name| name.to_owned());
+            (devices.collect::<Vec<_>>(), streams.to_vec())
+        };
+        let build = |page: &mut Page| {
+            let mut ui = Ui::new("Sound", Theme::default(), false);
+            page.build(&mut ui, Ui::ROOT, None, &Look::plain());
+            ui
+        };
+        let (mut page, _) = page();
+        let mut state = AudioState {
+            streams: vec![
+                stream(7, "Music", 60.0, false),
+                stream(9, "Browser", 30.0, false),
+            ],
+            ..speakers_and_headset()
+        };
+        publish(&page, state.clone());
+        let mut ui = build(&mut page);
+        state.outputs.reverse();
+        state.streams.reverse();
+        publish(&page, state.clone());
+        assert_eq!(page.turn(&mut ui), Turn::Updated, "another order");
+        assert_eq!(order(&page), shown(&["speakers", "headset"], &[7, 9]));
+        let headset = page.ids.as_ref().expect("built").output.devices[1].1;
+        assert_eq!(label(&ui, headset), "HEADSET, in use");
+
+        state.outputs.insert(0, device("hdmi", 50.0, false));
+        state.streams.insert(0, stream(5, "Call", 50.0, false));
+        publish(&page, state);
+        assert_eq!(page.turn(&mut ui), Turn::Rebuild);
+        build(&mut page);
+        assert_eq!(
+            order(&page),
+            shown(&["speakers", "headset", "hdmi"], &[7, 9, 5])
+        );
+
+        page.discarded();
+        build(&mut page);
+        assert_eq!(
+            order(&page),
+            shown(&["hdmi", "headset", "speakers"], &[5, 9, 7])
+        );
     }
 
     /// The surface polls the page at each turn of its loop (#2009). A state the model's
@@ -1489,6 +1759,24 @@ mod tests {
         assert!(!ui.is_visible(note));
     }
 
+    /// A model that ended does nothing more: the switch goes back and the page says so.
+    #[test]
+    fn an_action_the_model_no_longer_takes_is_said_and_put_back() {
+        let (mut page, received) = page();
+        publish(&page, speakers_and_headset());
+        let mut ui = Ui::new("Sound", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, None, &Look::plain());
+        let ids = page.ids.as_ref().expect("built");
+        let (mute, note) = (ids.output.mute, ids.failure.note);
+        assert!(ui.is_active(mute), "the headset is muted");
+        drop(received);
+        let event = ui.activate(mute).expect("the switch turns");
+        assert!(page.event(&mut ui, &event));
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        assert!(ui.is_visible(note));
+        assert!(ui.is_active(mute), "still muted");
+    }
+
     #[test]
     fn a_note_shown_stays_in_the_page_built_again_until_its_surface_closes() {
         let note = |page: &Page, ui: &Ui| {
@@ -1561,6 +1849,38 @@ mod tests {
         let last = build(&mut page);
         assert!(!note(&page, &last));
         assert_eq!(last.announcement(), None);
+    }
+
+    /// The surface builds the page again on its own, as for a new height, before `turn` saw the
+    /// refusal.
+    #[test]
+    fn a_refusal_just_before_the_surface_builds_the_page_again_is_said() {
+        let (mut page, _received) = page();
+        publish(&page, speakers_and_headset());
+        let mut ui = Ui::new("Sound", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, None, &Look::plain());
+        page.service.failed();
+        let mut again = Ui::new("Sound", Theme::default(), false);
+        page.build(&mut again, Ui::ROOT, None, &Look::plain());
+        let note = page.ids.as_ref().map(|ids| ids.failure.note);
+        assert_eq!(note.map(|id| again.is_visible(id)), Some(true));
+        assert_eq!(
+            again.announcement().map(|(text, _)| text.to_owned()),
+            Some(tr("The action did not complete."))
+        );
+        assert_eq!(page.turn(&mut again), Turn::Unchanged, "said once");
+
+        // A refusal with a device that left waits for the page the surface builds.
+        let mut headset = speakers_and_headset();
+        headset.outputs.remove(0);
+        headset.refused = 1;
+        publish(&page, headset);
+        assert_eq!(page.turn(&mut again), Turn::Rebuild);
+        assert!(page.changed(), "not shown yet");
+        let mut third = Ui::new("Sound", Theme::default(), false);
+        page.build(&mut third, Ui::ROOT, None, &Look::plain());
+        assert!(third.announcement().is_some());
+        assert_eq!(page.turn(&mut third), Turn::Unchanged);
     }
 
     #[test]

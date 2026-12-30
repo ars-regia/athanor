@@ -757,9 +757,9 @@ impl Displays {
             self.model.apply(&next)
         };
         match outcome {
-            Ok(Outcome::Applied) => self.note = None,
+            Ok(Outcome::Applied) => (self.note, self.unsaid) = (None, None),
             // The question of a trial is what the page says of it.
-            Ok(Outcome::Unanswered) if asks => self.note = None,
+            Ok(Outcome::Unanswered) if asks => (self.note, self.unsaid) = (None, None),
             Ok(Outcome::Unanswered) => self.refuse(
                 name,
                 tr("The display did not answer: the change may still take effect"),
@@ -1313,6 +1313,10 @@ impl Page for Displays {
             self.identifying = false;
             self.osd.identify(false);
         }
+    }
+
+    fn keeps_refusal(&self) -> bool {
+        true
     }
 }
 
@@ -2300,6 +2304,7 @@ mod tests {
     #[test]
     fn leaving_keeps_an_error_not_yet_spoken() {
         let mut rig = rig("leave-unsaid", vec![head("eDP-1", 0)], false);
+        assert!(rig.page.keeps_refusal());
         rig.harness.choose(&mut rig.page, "Resolution", 1);
         rig.fake.borrow_mut().answers.push_back(Outcome::Failed);
         rig.page.keeper.borrow_mut().tick(Some(Answer::Revert));
@@ -2312,6 +2317,19 @@ mod tests {
             rig.harness.ui.announcement().map(|(text, _)| text),
             Some(said)
         );
+    }
+
+    #[test]
+    fn a_change_that_applies_drops_a_refusal_not_yet_spoken() {
+        // One sent and not answered is a trial as well.
+        for answer in [Outcome::Applied, Outcome::Unanswered] {
+            let mut rig = rig("applied-unsaid", vec![head("eDP-1", 0)], false);
+            rig.page.refuse("eDP-1", "Not applied".to_owned());
+            rig.fake.borrow_mut().answers.push_back(answer);
+            rig.harness.choose(&mut rig.page, "Refresh rate", 1);
+            assert_eq!(rig.sent(), 1);
+            assert_eq!(rig.announced(), None, "{answer:?}");
+        }
     }
 
     /// Settings keeps no output file: the state, configuration and data homes stand for the

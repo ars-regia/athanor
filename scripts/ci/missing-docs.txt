@@ -4,7 +4,7 @@
 athanor-a11y 0
 athanor-apps 34
 athanor-auth 30
-athanor-bar 169
+athanor-bar 168
 athanor-bus-api 3
 athanor-control-center 27
 athanor-controls 10

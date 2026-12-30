@@ -2011,14 +2011,23 @@ mod tests {
     fn the_card_follows_and_leaves_the_time_and_the_date() {
         let (mut greeter, _runtime, _ping) = greeter();
         greeter.size = AREA.0;
-        let card = greeter.build().expect("the card");
-        let (ui, (clock, date)) = greeter.plain(AREA.0).expect("the clock");
-        let w = greeter.widgets.as_ref().expect("the widgets");
-        for (id, beside) in [(clock, w.clock), (date, w.date)] {
-            let Kind::Label(text) = &ui.widget(id).kind else {
-                panic!("not a label");
-            };
-            assert!(!text.is_empty());
+        let mut both = || {
+            let card = greeter.build().expect("the card");
+            let (ui, plain) = greeter.plain(AREA.0).expect("the clock");
+            let w = greeter.widgets.as_ref().expect("the widgets");
+            (card, (w.clock, w.date), ui, plain)
+        };
+        let mut seen = both();
+        // The minute changed between the two: it does not again.
+        if shown(&seen.0, seen.1 .0) != shown(&seen.2, seen.3 .0)
+            || shown(&seen.0, seen.1 .1) != shown(&seen.2, seen.3 .1)
+        {
+            seen = both();
+        }
+        let (card, (time, day), ui, (clock, date)) = seen;
+        for (id, beside) in [(clock, time), (date, day)] {
+            assert!(shown(&ui, id).is_some_and(|text| !text.is_empty()));
+            assert_eq!(shown(&ui, id), shown(&card, beside));
             assert_eq!(ui.widget(id).rect, card.widget(beside).rect);
         }
         assert_eq!(ui.focus(), None);

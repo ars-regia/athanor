@@ -3,13 +3,15 @@
 //! where the models' bridge and the rfkill stream run.
 
 use std::cell::Cell;
-use std::fs::OpenOptions;
-use std::io::Read;
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use athanor_sal::{Key, Rgba, Theme};
+use athanor_sal::{Key, PointerButton, Rgba, Theme};
 use athanor_services::audio::Device as Sink;
 use athanor_services::battery::{Backlight, Battery, Charge, Profiles};
 use athanor_services::media::{MediaCommand, Player, Track};
@@ -20,7 +22,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::*;
 
-struct Rig {
+pub(crate) struct Rig {
     services: Services,
     network: watch::Sender<Option<NetworkState>>,
     network_commands: mpsc::UnboundedReceiver<NetworkCommand>,
@@ -69,7 +71,7 @@ fn rig() -> Rig {
 
 /// Runs `test` with a main context of its own as the thread's default, as the tests run on
 /// threads of their own.
-fn on_context(test: impl FnOnce(&glib::MainContext)) {
+pub(crate) fn on_context(test: impl FnOnce(&glib::MainContext)) {
     let context = glib::MainContext::new();
     context
         .with_thread_default(|| test(&context))
@@ -77,7 +79,7 @@ fn on_context(test: impl FnOnce(&glib::MainContext)) {
 }
 
 /// Lets the models' bridge and the rfkill stream run until they wait.
-fn settle(context: &glib::MainContext) {
+pub(crate) fn settle(context: &glib::MainContext) {
     for _ in 0..50 {
         while context.iteration(false) {}
     }
@@ -87,12 +89,12 @@ fn settle(context: &glib::MainContext) {
 fn view(panel: &mut Panel, icons: &mut Icons) -> Ui {
     let mut ui = Ui::new("Control center", Theme::default(), false);
     let content = ui.add(Ui::ROOT, Kind::Group("Control center".into()));
-    panel.build(&mut ui, content, icons, Rgba([0, 0, 0, 255]));
+    panel.build(&mut ui, content, icons, Rgba([0, 0, 0, 255]), None);
     ui
 }
 
 /// Every widget of `ui` that is shown, in reading order.
-fn shown(ui: &Ui) -> Vec<WidgetId> {
+pub(crate) fn shown(ui: &Ui) -> Vec<WidgetId> {
     let mut found = Vec::new();
     let mut stack = vec![Ui::ROOT];
     while let Some(id) = stack.pop() {
@@ -106,7 +108,10 @@ fn shown(ui: &Ui) -> Vec<WidgetId> {
 }
 
 /// The text a widget shows or is named by.
-fn text(ui: &Ui, id: WidgetId) -> Option<&str> {
+pub(crate) fn text(ui: &Ui, id: WidgetId) -> Option<&str> {
+    if let Some(name) = ui.accessible_name(id) {
+        return Some(name);
+    }
     match &ui.widget(id).kind {
         Kind::Label(t) | Kind::Button(t) | Kind::Group(t) => Some(t),
         Kind::Tile(tile) => Some(&tile.title),
@@ -115,6 +120,19 @@ fn text(ui: &Ui, id: WidgetId) -> Option<&str> {
         Kind::Image { description, .. } => Some(description),
         _ => None,
     }
+}
+
+/// Shows the view's note that an action did not complete, as a failure does.
+pub(crate) fn show_failure(ui: &mut Ui) {
+    let said = tr("The action did not complete.");
+    let mut stack = vec![Ui::ROOT];
+    while let Some(id) = stack.pop() {
+        if text(ui, id) == Some(&said) {
+            return ui.set_visible(id, true);
+        }
+        stack.extend(&ui.widget(id).children);
+    }
+    panic!("the view has no note of a failure");
 }
 
 fn says(ui: &Ui, wanted: &str) -> bool {
@@ -431,16 +449,16 @@ fn the_tiles_follow_their_models_and_send_the_persons_presses() {
         // An arrow opens the tile's page; Back returns to the panel.
         let arrow = named(&ui, "Open the Wi-Fi page");
         assert_eq!(press(&mut panel, &mut ui, arrow), Action::Rebuild);
-        assert_eq!(panel.view(), View::Page(Page::Network));
+        assert_eq!(panel.view, View::Page(Page::Network));
         let mut ui = view(&mut panel, &mut icons);
         let back = named(&ui, "Back");
         assert_eq!(panel.first(), Some(back), "the keyboard starts on Back");
         assert_eq!(press(&mut panel, &mut ui, back), Action::Rebuild);
-        assert_eq!(panel.view(), View::Panel);
+        assert_eq!(panel.view, View::Panel);
         let mut ui = view(&mut panel, &mut icons);
         let sound = named(&ui, "Open the Sound page");
         assert_eq!(press(&mut panel, &mut ui, sound), Action::Rebuild);
-        assert_eq!(panel.view(), View::Page(Page::Audio));
+        assert_eq!(panel.view, View::Page(Page::Audio));
         panel.show(None);
         let mut ui = view(&mut panel, &mut icons);
 
@@ -602,15 +620,511 @@ fn another_track_and_level_leave_the_buttons_beside_them_the_same() {
             ui
         };
         for button in ["Previous track", "Pause", "Next track", "Settings"] {
-            let mut before = drawn("A song", 80.0);
-            let focus = Some(named(&before, button));
-            before.set_focus(focus);
-            assert_eq!(before.focus(), focus);
-            let mut after = drawn("Another song", 79.0);
-            after.carry(&before);
-            assert_eq!(after.focus(), Some(named(&after, button)), "{button}");
+            keeps(button, |later| {
+                if later {
+                    drawn("Another song", 79.0)
+                } else {
+                    drawn("A song", 80.0)
+                }
+            });
         }
     });
+}
+
+/// The view drawn again in place of `before`, as `Shell::replace_ui` puts it there.
+fn redrawn(before: &Ui, mut after: Ui) -> Ui {
+    after.carry(before);
+    after
+}
+
+/// That the focus, a held Space and a press begun on the control `name` of `build(false)` end on
+/// it in `build(true)`, the same view drawn again, and on no other.
+fn keeps(name: &str, mut build: impl FnMut(bool) -> Ui) {
+    let acted = |event: &Option<Event>, ui: &Ui| match event {
+        Some(Event::Clicked(id) | Event::Toggled(id)) => *id == named(ui, name),
+        _ => false,
+    };
+    let space = Key::Text(" ".into());
+    let mut before = build(false);
+    before.set_focus(Some(named(&before, name)));
+    assert_eq!(before.key(space.clone()), None);
+    let mut after = redrawn(&before, build(true));
+    let focus = after.focus().and_then(|id| text(&after, id));
+    assert_eq!(focus, Some(name), "the focus");
+    let event = after.release_key(space);
+    assert!(acted(&event, &after), "the Space held on {name}: {event:?}");
+
+    for stays in [true, false] {
+        let mut before = build(false);
+        let at = before.widget(named(&before, name)).rect;
+        let was = (at.x + at.w / 2.0, at.y + at.h / 2.0);
+        before.pointer_press(was.0, was.1, PointerButton::Primary);
+        let mut after = redrawn(&before, build(true));
+        let now = after.widget(named(&after, name)).rect;
+        let (x, y) = if stays {
+            was
+        } else {
+            (now.x + now.w / 2.0, now.y + now.h / 2.0)
+        };
+        let over = (now.x..now.x + now.w).contains(&x) && (now.y..now.y + now.h).contains(&y);
+        let event = after.pointer_release(x, y, PointerButton::Primary);
+        assert_eq!(
+            acted(&event, &after),
+            over,
+            "the press on {name}: {event:?}"
+        );
+        assert!(over || event.is_none(), "another control acted: {event:?}");
+    }
+}
+
+/// A Wi-Fi adapter plugged in while the panel is open: its tile comes first, and every control
+/// after it moves.
+#[test]
+fn a_tile_that_comes_leaves_what_the_person_began_on_the_other_controls() {
+    on_context(|context| {
+        let rig = rig();
+        let mut icons = Icons::new(Theme::default().text);
+        let mut panel = Panel::new(Some(rig.services.clone()), None, false, false);
+        rig.bluetooth.send(Some(bluetooth_state())).unwrap();
+        rig.audio.send(audio_state()).unwrap();
+        for control in [
+            "Dark mode",
+            "Bluetooth",
+            "Open the Bluetooth page",
+            "Mute output",
+            "Mute microphone",
+            "Open the Sound page",
+            "Settings",
+        ] {
+            keeps(control, |later| {
+                rig.network.send(later.then(wifi_state)).unwrap();
+                settle(context);
+                let ui = view(&mut panel, &mut icons);
+                assert_eq!(says(&ui, "Wi-Fi"), later);
+                ui
+            });
+        }
+    });
+}
+
+/// A page is not the panel drawn again: nothing begun on the arrow reaches it.
+#[test]
+fn a_page_takes_nothing_from_the_panel_it_replaces() {
+    on_context(|context| {
+        let rig = rig();
+        let mut icons = Icons::new(Theme::default().text);
+        let mut panel = Panel::new(Some(rig.services.clone()), None, false, false);
+        rig.bluetooth.send(Some(bluetooth_state())).unwrap();
+        settle(context);
+        let mut before = view(&mut panel, &mut icons);
+        before.set_focus(Some(named(&before, "Bluetooth")));
+        assert_eq!(before.key(Key::Text(" ".into())), None);
+        panel.show(Some(Page::Bluetooth));
+        let mut after = redrawn(&before, view(&mut panel, &mut icons));
+        assert_eq!(after.focus(), Some(named(&after, "Back")));
+        assert_eq!(after.release_key(Key::Text(" ".into())), None);
+    });
+}
+
+#[test]
+fn asking_for_the_panel_leaves_the_page_on_screen() {
+    let mut panel = Panel::new(None, None, false, false);
+    assert!(panel.shows(None) && !panel.shows(Some(Page::Network)));
+    panel.show(Some(Page::Network));
+    assert!(panel.shows(Some(Page::Network)));
+    assert!(!panel.shows(Some(Page::Audio)));
+    assert!(!panel.shows(None), "the panel is not what is on screen");
+}
+
+/// The kernel announces a radio that comes after the start, as a USB adapter, and one that
+/// leaves.
+#[test]
+fn a_radio_that_comes_later_brings_its_airplane_tile() {
+    on_context(|context| {
+        let (ours, mut kernel) = UnixStream::pair().expect("a socket pair");
+        ours.set_nonblocking(true).expect("non-blocking");
+        let device = Rfkill::new(File::from(OwnedFd::from(ours)));
+        let mut icons = Icons::new(Theme::default().text);
+        let mut panel = Panel::new(None, Some(device.clone()), false, false);
+        settle(context);
+        let mut ui = view(&mut panel, &mut icons);
+        assert!(!says(&ui, "Airplane mode"), "no radio, no tile");
+        for (op, comes) in [(rfkill::OP_ADD, true), (rfkill::OP_DEL, false)] {
+            let event = RfkillEvent {
+                idx: 0,
+                kind: 1,
+                op,
+                soft: false,
+                hard: false,
+            };
+            kernel.write_all(&event.encode()).expect("the event");
+            settle(context);
+            assert_eq!(panel.turn(&mut ui, &mut icons), Action::Rebuild);
+            ui = view(&mut panel, &mut icons);
+            assert_eq!(says(&ui, "Airplane mode"), comes);
+        }
+    });
+}
+
+/// A theme that lacks the icons leaves no hole in the grid: each tile is there with its text,
+/// and its arrow.
+#[test]
+fn a_tile_without_its_icon_is_there_with_its_text() {
+    on_context(|context| {
+        let rig = rig();
+        let (rfkill, path) = fake_rfkill(1);
+        let mut icons = Icons::missing(Theme::default().text);
+        let mut panel = Panel::new(Some(rig.services.clone()), Some(rfkill), false, false);
+        rig.network.send(Some(wifi_state())).unwrap();
+        rig.bluetooth.send(Some(bluetooth_state())).unwrap();
+        rig.battery.send(battery_state()).unwrap();
+        settle(context);
+        let mut ui = view(&mut panel, &mut icons);
+        for tile in [
+            "Wi-Fi",
+            "Bluetooth",
+            "Airplane mode",
+            "Dark mode",
+            "Power mode",
+        ] {
+            assert!(says(&ui, tile), "the {tile} tile");
+        }
+        for page in ["Wi-Fi", "Bluetooth", "Power mode"] {
+            let arrow = named(&ui, &format!("Open the {page} page"));
+            assert_eq!(press(&mut panel, &mut ui, arrow), Action::Rebuild);
+            panel.show(None);
+            ui = view(&mut panel, &mut icons);
+        }
+        std::fs::remove_file(&path).ok();
+    });
+}
+
+const FAILED: &str = "The action did not complete.";
+
+/// Presses the tile `name`, whose action is refused: the tile goes back to `on`, and the panel
+/// says so until it leaves the screen.
+fn refused(panel: &mut Panel, icons: &mut Icons, name: &str, on: bool) {
+    let mut ui = view(panel, icons);
+    assert!(!says(&ui, FAILED));
+    let tile = named(&ui, name);
+    assert_eq!(ui.is_active(tile), on);
+    press(panel, &mut ui, tile);
+    assert_eq!(panel.turn(&mut ui, icons), Action::Done);
+    assert_eq!(ui.is_active(tile), on, "{name} goes back");
+    assert!(says(&ui, FAILED), "{name} was refused");
+    let mut ui = view(panel, icons);
+    assert!(says(&ui, FAILED), "the same view drawn again");
+    panel.closed(&mut ui);
+    assert!(!says(&ui, FAILED));
+    assert!(!says(&view(panel, icons), FAILED), "the next opening");
+}
+
+#[test]
+fn an_airplane_mode_the_kernel_refuses_is_said_and_put_back() {
+    on_context(|_| {
+        let (_, path) = fake_rfkill(1);
+        // Open for reading alone: every write is refused.
+        let device = Rfkill::new(File::open(&path).expect("the fake rfkill opens"));
+        let mut panel = Panel::new(None, Some(device), false, false);
+        let mut icons = Icons::new(Theme::default().text);
+        refused(&mut panel, &mut icons, "Airplane mode", false);
+        std::fs::remove_file(&path).ok();
+    });
+}
+
+/// The kernel takes the write, and the radio stays off by its switch: nothing would say so.
+#[test]
+fn an_airplane_mode_the_hardware_switch_holds_is_said() {
+    on_context(|_| {
+        let (_, path) = fake_rfkill(0);
+        let blocked = RfkillEvent {
+            idx: 0,
+            kind: 1,
+            op: rfkill::OP_ADD,
+            soft: false,
+            hard: true,
+        };
+        std::fs::write(&path, blocked.encode()).expect("the fake rfkill is written");
+        let file = OpenOptions::new().read(true).write(true).open(&path);
+        let device = Rfkill::new(file.expect("the fake rfkill opens"));
+        let mut panel = Panel::new(None, Some(device), false, false);
+        let mut icons = Icons::new(Theme::default().text);
+        refused(&mut panel, &mut icons, "Airplane mode", true);
+        std::fs::remove_file(&path).ok();
+    });
+}
+
+#[test]
+fn a_night_light_that_cannot_be_written_is_said_and_put_back() {
+    on_context(|_| {
+        let mut panel = Panel::new(None, None, false, false);
+        let settings = crate::night_light::tests::settings_over(&gio::null_settings_backend_new());
+        panel.night_light = Some(night_light::Tile::over(settings));
+        let mut icons = Icons::new(Theme::default().text);
+        refused(&mut panel, &mut icons, "Night light", false);
+    });
+}
+
+/// The output leaves with the panel on it: the next opening says nothing of the actions before,
+/// and the Network page looks for networks again.
+#[test]
+fn a_view_that_left_with_its_output_starts_afresh() {
+    on_context(|context| {
+        let mut icons = Icons::new(Theme::default().text);
+        let mut panel = Panel::new(None, None, false, false);
+        let settings = crate::night_light::tests::settings_over(&gio::null_settings_backend_new());
+        panel.night_light = Some(night_light::Tile::over(settings));
+        let mut ui = view(&mut panel, &mut icons);
+        let tile = named(&ui, "Night light");
+        press(&mut panel, &mut ui, tile);
+        assert_eq!(panel.turn(&mut ui, &mut icons), Action::Done);
+        assert!(says(&ui, FAILED));
+        panel.dropped();
+        let mut kept = Vec::new();
+        if says(&view(&mut panel, &mut icons), FAILED) {
+            kept.push("the panel".to_owned());
+        }
+
+        let (mut rig, mut panel) = full(context);
+        for page in Page::ALL {
+            panel.show(Some(page));
+            // The page asks for its models as it is built, and they answer.
+            view(&mut panel, &mut icons);
+            settle(context);
+            let mut ui = view(&mut panel, &mut icons);
+            assert!(!says(&ui, FAILED), "{page:?}");
+            match page {
+                Page::Network => {
+                    let refused = NetworkState {
+                        refused: 1,
+                        ..wifi_state()
+                    };
+                    rig.network.send(Some(refused)).unwrap();
+                }
+                Page::Bluetooth => {
+                    let refused = BluetoothState {
+                        refused: 1,
+                        ..bluetooth_state()
+                    };
+                    rig.bluetooth.send(Some(refused)).unwrap();
+                }
+                Page::Audio => {
+                    let refused = AudioState {
+                        refused: 1,
+                        ..audio_state()
+                    };
+                    rig.audio.send(refused).unwrap();
+                }
+                Page::Battery => {
+                    let refused = BatteryState {
+                        refused: 1,
+                        ..battery_state()
+                    };
+                    rig.battery.send(refused).unwrap();
+                }
+            }
+            settle(context);
+            panel.turn(&mut ui, &mut icons);
+            assert!(says(&ui, FAILED), "{page:?} was refused");
+            panel.dropped();
+            if says(&view(&mut panel, &mut icons), FAILED) {
+                kept.push(format!("{page:?}"));
+            }
+        }
+        assert_eq!(kept, Vec::<String>::new(), "the next opening says it");
+        let scans = std::iter::from_fn(|| rig.network_commands.try_recv().ok())
+            .filter(|command| matches!(command, NetworkCommand::Scan))
+            .count();
+        assert_eq!(scans, 2, "one for each opening");
+    });
+}
+
+#[test]
+fn a_command_whose_model_ended_is_said_and_put_back() {
+    on_context(|context| {
+        let rig = rig();
+        drop(rig.network_commands);
+        let mut icons = Icons::new(Theme::default().text);
+        let mut panel = Panel::new(Some(rig.services.clone()), None, false, false);
+        rig.network.send(Some(wifi_state())).unwrap();
+        settle(context);
+        refused(&mut panel, &mut icons, "Wi-Fi", true);
+    });
+}
+
+/// A model takes a command, and its service refuses it later: the panel says so while it is on
+/// screen, and nothing of what was refused behind a page or with no view at all.
+#[test]
+fn a_command_refused_after_its_model_took_it_is_said() {
+    on_context(|context| {
+        let (rig, mut panel) = full(context);
+        let mut icons = Icons::new(Theme::default().text);
+        let refusals: [(&str, &dyn Fn()); 5] = [
+            ("network", &|| {
+                let refuse = |s: &mut Option<NetworkState>| s.as_mut().unwrap().refused += 1;
+                rig.network.send_modify(refuse);
+            }),
+            ("bluetooth", &|| {
+                let refuse = |s: &mut Option<BluetoothState>| s.as_mut().unwrap().refused += 1;
+                rig.bluetooth.send_modify(refuse);
+            }),
+            ("audio", &|| rig.audio.send_modify(|s| s.refused += 1)),
+            ("battery", &|| rig.battery.send_modify(|s| s.refused += 1)),
+            ("media", &|| rig.media.send_modify(|s| s.refused += 1)),
+        ];
+        let mut wrong = Vec::new();
+        for (model, refuse) in refusals {
+            panel.show(None);
+            let mut ui = view(&mut panel, &mut icons);
+            assert!(!says(&ui, FAILED), "{model}");
+            refuse();
+            settle(context);
+            panel.turn(&mut ui, &mut icons);
+            if !says(&ui, FAILED) {
+                wrong.push(format!("{model}: the panel is silent"));
+            }
+            panel.closed(&mut ui);
+
+            // The surface builds the view again, as for another text size, in the turn the
+            // refusal comes in.
+            panel.show(None);
+            view(&mut panel, &mut icons);
+            refuse();
+            settle(context);
+            let mut ui = view(&mut panel, &mut icons);
+            panel.turn(&mut ui, &mut icons);
+            if !says(&ui, FAILED) {
+                wrong.push(format!("{model}: the view built again is silent"));
+            }
+            panel.closed(&mut ui);
+            refuse();
+            settle(context);
+            panel.show(None);
+            let mut ui = view(&mut panel, &mut icons);
+            panel.turn(&mut ui, &mut icons);
+            if says(&ui, FAILED) {
+                wrong.push(format!("{model}: said at the next opening"));
+            }
+            panel.closed(&mut ui);
+
+            panel.show(Some(Page::Battery));
+            let mut ui = view(&mut panel, &mut icons);
+            refuse();
+            settle(context);
+            panel.turn(&mut ui, &mut icons);
+            panel.closed(&mut ui);
+            panel.show(None);
+            let mut ui = view(&mut panel, &mut icons);
+            panel.turn(&mut ui, &mut icons);
+            if says(&ui, FAILED) {
+                wrong.push(format!("{model}: said after a page"));
+            }
+            panel.closed(&mut ui);
+        }
+        assert_eq!(wrong, Vec::<String>::new());
+    });
+}
+
+/// The first drawing of a page that scrolls describes what the model already knows: Orca reads
+/// the description as the page opens, and it is not written again.
+#[test]
+fn the_first_drawing_of_a_page_describes_what_it_scrolls() {
+    on_context(|context| {
+        let (_rig, mut panel) = full(context);
+        panel.set_height(300.0);
+        panel.show(Some(Page::Battery));
+        let ui = view(&mut panel, &mut Icons::new(Theme::default().text));
+        let content = ui.widget(Ui::ROOT).children[0];
+        let said = ui.description(content).unwrap_or_default();
+        assert!(said.contains("2 h 0 min left"), "{said:?}");
+    });
+}
+
+/// A panel with every tile, its sliders, a player and a battery.
+pub(crate) fn full(context: &glib::MainContext) -> (Rig, Panel) {
+    let rig = rig();
+    let (device, path) = fake_rfkill(1);
+    // The panel reads it through its open file.
+    std::fs::remove_file(path).expect("the fake rfkill goes");
+    let mut panel = Panel::new(Some(rig.services.clone()), Some(device), false, false);
+    let settings = crate::night_light::tests::settings_over(&gio::null_settings_backend_new());
+    panel.night_light = Some(night_light::Tile::over(settings));
+    rig.network.send(Some(wifi_state())).unwrap();
+    rig.bluetooth.send(Some(bluetooth_state())).unwrap();
+    rig.audio.send(audio_state()).unwrap();
+    rig.battery.send(battery_state()).unwrap();
+    rig.media
+        .send(MediaState {
+            players: vec![player()],
+            current: Some(0),
+            refused: 0,
+            settled: true,
+        })
+        .unwrap();
+    settle(context);
+    let tiles = panel.shown_tiles(&panel.present());
+    assert_eq!(tiles.len(), TileKind::ALL.len(), "a tile is missing");
+    (rig, panel)
+}
+
+/// Fills every list of `rig`'s models: as many entries as the models keep, and 8 VPNs, whose
+/// number has no limit.
+pub(crate) fn crowd(rig: &Rig, context: &glib::MainContext) {
+    use athanor_services::{audio, bluetooth, network};
+
+    let mut state = wifi_state();
+    let wifi = state.wifi.as_mut().expect("a Wi-Fi device");
+    wifi.networks = (0..network::MAX_NETWORKS)
+        .map(|n| network::Network {
+            ssid: format!("network-{n}").into_bytes(),
+            label: format!("Network {n}"),
+            strength: 50,
+            security: network::Security::Open,
+            access_point: format!("/ap/{n}"),
+            link: Link::Idle,
+            active: None,
+            saved: None,
+        })
+        .collect();
+    state.vpns = (0..8)
+        .map(|n| network::Vpn {
+            connection: format!("/vpn/{n}"),
+            label: format!("VPN {n}"),
+            active: None,
+            link: Link::Idle,
+        })
+        .collect();
+    rig.network.send(Some(state)).unwrap();
+
+    let mut state = bluetooth_state();
+    state.paired = (0..bluetooth::MAX_DEVICES)
+        .map(|n| bluetooth::Device {
+            path: format!("/hci0/dev_{n}"),
+            label: format!("Device {n}"),
+            icon: "audio-headphones-symbolic",
+            paired: true,
+            connected: false,
+        })
+        .collect();
+    rig.bluetooth.send(Some(state)).unwrap();
+
+    let mut state = audio_state();
+    let more = |name: &str| {
+        let devices = (1..audio::MAX_DEVICES).map(|n| sink(&format!("{name} {n}"), 50.0));
+        devices.collect::<Vec<_>>()
+    };
+    state.outputs.extend(more("speakers"));
+    state.inputs.extend(more("mic"));
+    state.streams = (0..audio::MAX_STREAMS as u32)
+        .map(|index| audio::Stream {
+            index,
+            label: format!("Application {index}"),
+            percent: 50.0,
+            muted: false,
+        })
+        .collect();
+    rig.audio.send(state).unwrap();
+    settle(context);
 }
 
 #[test]

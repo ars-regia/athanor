@@ -10,7 +10,7 @@ use std::rc::Rc;
 use athanor_control_center::tiles::{present, Present, Snapshot};
 use athanor_control_center::Page;
 use athanor_controls::sal::audio::{self, MediaIcons};
-use athanor_controls::sal::widgets::Look;
+use athanor_controls::sal::widgets::{column, Failure, Look};
 use athanor_controls::sal::{battery, bluetooth, network, Turn};
 use athanor_controls::{bridge, Services};
 use athanor_sal::{Event, Kind, Rgba, TextStyle, Ui, WidgetId};
@@ -19,6 +19,7 @@ use athanor_services::battery::{self as battery_model, BatteryCommand, BatterySt
 use athanor_services::bluetooth::{BluetoothCommand, BluetoothState};
 use athanor_services::media::MediaState;
 use athanor_services::network::{Link, NetworkCommand, NetworkState};
+use athanor_style::appearance::Appearance;
 use athanor_style::sal;
 
 use crate::airplane::Rfkill;
@@ -29,6 +30,22 @@ use crate::night_light;
 
 /// The width of the panel, as GTK's `width-request` on it (CC4).
 pub const WIDTH: f32 = 360.0;
+/// The most a page grows to before it scrolls.
+const PAGE_HEIGHT: f32 = 560.0;
+/// What the surface holds beside the panel's controls: the island's margins and padding, 40, and
+/// the note of a failure, 33 with "Large text" at its largest.
+const BESIDE_PANEL: f32 = 73.0;
+/// What it holds beside a page: the same, and the page's header with the room under it, 44.
+const BESIDE_PAGE: f32 = BESIDE_PANEL + 44.0;
+/// The height from which no page needs less than it takes, and the panel up to [`LARGEST`].
+const ENOUGH: f32 = PAGE_HEIGHT + BESIDE_PAGE;
+/// Past the size of the text with "Large text" at its largest, 22 px as rounded.
+const LARGEST: f32 = 22.5;
+/// The least height the panel fits with the text as it ships, 518 beside [`BESIDE_PANEL`]: a
+/// 720-high screen has 592 between the bar and the dock.
+const PANEL_FITS: f32 = 592.0;
+/// How far the focus ring reaches past a control: the scroll of a page cuts what is past it.
+const RING: f32 = 3.0;
 
 /// The last state of each model, which every widget is drawn from.
 #[derive(Default)]
@@ -40,8 +57,22 @@ struct States {
     media: MediaState,
 }
 
+impl States {
+    /// How many commands each model took and then did not carry out, `None` for a model whose
+    /// service is absent.
+    fn refusals(&self) -> [Option<u32>; 5] {
+        [
+            self.network.as_ref().map(|s| s.refused),
+            self.bluetooth.as_ref().map(|s| s.refused),
+            Some(self.audio.refused),
+            Some(self.battery.refused),
+            Some(self.media.refused),
+        ]
+    }
+}
+
 /// The tiles, in the order they are drawn (CC4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum TileKind {
     Wifi,
     Bluetooth,
@@ -105,10 +136,11 @@ struct Ids {
     battery_icon: WidgetId,
     battery_level: WidgetId,
     settings: WidgetId,
+    failure: Failure,
 }
 
 /// The view the surface shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum View {
     Panel,
     Page(Page),
@@ -154,9 +186,15 @@ pub struct Panel {
     ids: Option<Ids>,
     /// The tiles the panel's view was built with.
     built: Vec<TileKind>,
+    /// The panel's view says that an action did not complete, until it leaves the screen.
+    failed: bool,
+    /// [`States::refusals`] as the panel's view last knew them: a new one is its own.
+    refusals: [Option<u32>; 5],
     media: Media,
     pages: Pages,
     back: Option<WidgetId>,
+    /// The height of the surface, up to [`ENOUGH`]: the last one's until the next is configured.
+    height: f32,
 }
 
 fn on_off(on: bool) -> String {
@@ -219,28 +257,59 @@ fn style(step: sal::Step) -> TextStyle {
     }
 }
 
-/// The room between the power mode's radio rows, for GTK's 28 px apart: a radio is its 15.75 px
-/// line of Inter at 13 px and the theme's padding of 10 tall.
-pub(crate) const RADIO_GAP: f32 = 2.25;
+/// The room between the power mode's radio rows, for GTK's 28 px apart: a radio is its 17.75 px
+/// line of Inter at the default 14.67 px and the theme's padding of 10 tall.
+pub(crate) const RADIO_GAP: f32 = 0.25;
 
 /// What a page is drawn with: the theme's icons at a button's size, secondary lines in the
 /// caption's size and `secondary`'s ink, as calmo's `bar-popover-note`, and GTK's radio rows.
-fn look(icons: &mut Icons, secondary: Rgba) -> Look<'_> {
+/// `above` is the note of a failure where the surface has it above the view.
+fn look(icons: &mut Icons, secondary: Rgba, above: Option<WidgetId>) -> Look<'_> {
     Look {
         icon: Box::new(|name| icons.get(name, Icons::BUTTON)),
         icon_size: Icons::BUTTON,
         caption: style(sal::size::CAPTION),
         secondary,
         radio_gap: Some(RADIO_GAP),
+        above,
     }
 }
 
-fn send<T>(tx: Option<&tokio::sync::mpsc::UnboundedSender<T>>, command: T) {
-    if let Some(tx) = tx {
-        if tx.send(command).is_err() {
-            tracing::debug!("a model ended; the command is dropped");
+/// A scroll under `parent`, as high as what it holds up to `most`, with room for the focus ring:
+/// where to add what it holds.
+fn scroll(ui: &mut Ui, parent: WidgetId, most: f32) -> WidgetId {
+    let view = ui.scroll(parent, most);
+    ui.set_natural_height(view, true);
+    ui.inline(view, [RING; 2])
+}
+
+/// Describes `view` with the texts its scroll holds. When a view opens Orca reads its labels of
+/// three words and more, and looks for none inside a scroll. Only as the view is built: Orca also
+/// reads a description that changes around the focus, as the time left does every minute.
+fn describe(ui: &mut Ui, view: WidgetId) {
+    let mut texts = Vec::new();
+    let mut left = vec![(view, false)];
+    while let Some((id, scrolled)) = left.pop() {
+        let widget = ui.widget(id);
+        let scrolled = scrolled || matches!(widget.kind, Kind::Scroll { .. });
+        if let Kind::Label(text) = &widget.kind {
+            if scrolled && ui.is_visible(id) && text.split_whitespace().count() > 2 {
+                texts.push(text.clone());
+            }
         }
+        left.extend(widget.children.iter().rev().map(|&child| (child, scrolled)));
     }
+    let texts = texts.join(" ");
+    ui.set_description(view, Some(texts.as_str()).filter(|texts| !texts.is_empty()));
+}
+
+/// Sends `command` to its model: whether the model takes it.
+fn send<T>(tx: Option<&tokio::sync::mpsc::UnboundedSender<T>>, command: T) -> bool {
+    let taken = tx.is_some_and(|tx| tx.send(command).is_ok());
+    if !taken {
+        tracing::warn!("a model ended; the command is dropped");
+    }
+    taken
 }
 
 impl Panel {
@@ -271,8 +340,8 @@ impl Panel {
             feed!(services.battery, |s: &mut States, v| s.battery = v);
             feed!(services.media, |s: &mut States, v| s.media = v);
         }
-        // A device that reports no radio has nothing to block: no tile.
-        let rfkill = rfkill.filter(|device| device.has_radios());
+        // Followed without a radio too: one may come later, as a USB adapter, or once its driver
+        // is loaded.
         if let Some(device) = &rfkill {
             let changed = changed.clone();
             device.watch(move || changed.set(true));
@@ -280,6 +349,7 @@ impl Panel {
         let night_light = own_compositor
             .then(|| night_light::Tile::open(changed.clone()))
             .flatten();
+        let refusals = states.borrow().refusals();
         Panel {
             services,
             states,
@@ -291,19 +361,30 @@ impl Panel {
             view: View::Panel,
             ids: None,
             built: Vec::new(),
+            failed: false,
+            refusals,
             media: Media::default(),
             pages: Pages::default(),
             back: None,
+            height: ENOUGH,
         }
     }
 
-    pub fn view(&self) -> View {
-        self.view
+    /// The surface is `height` high: whether the view must be built again for it.
+    pub fn set_height(&mut self, height: f32) -> bool {
+        let height = height.min(ENOUGH);
+        std::mem::replace(&mut self.height, height) != height
+    }
+
+    /// Whether the view is already the one asked for: the page `page` names, else the panel.
+    pub fn shows(&self, page: Option<Page>) -> bool {
+        self.view == page.map_or(View::Panel, View::Page)
     }
 
     /// Shows the panel, or the page `page` names, from the next build on.
     pub fn show(&mut self, page: Option<Page>) {
         self.view = page.map_or(View::Panel, View::Page);
+        self.refusals = self.states.borrow().refusals();
     }
 
     /// The theme says whether the dark tile is on.
@@ -321,8 +402,9 @@ impl Panel {
         ids.tiles.iter().find(|t| t.0 == kind).map(|t| t.1)
     }
 
-    /// The control the keyboard starts on when the panel opens: its first tile.
-    pub fn first(&self) -> Option<WidgetId> {
+    /// The control the keyboard starts on when the view opens: the panel's first tile, or the
+    /// page's Back button.
+    fn first(&self) -> Option<WidgetId> {
         match self.view {
             View::Panel => self.ids.as_ref().and_then(|ids| ids.first),
             View::Page(_) => self.back,
@@ -346,7 +428,8 @@ impl Panel {
             .filter(|kind| match kind {
                 TileKind::Wifi => here.wifi,
                 TileKind::Bluetooth => here.bluetooth,
-                TileKind::Airplane => self.rfkill.is_some(),
+                // Without a radio there is nothing to block.
+                TileKind::Airplane => self.rfkill.as_ref().is_some_and(|d| d.has_radios()),
                 TileKind::Dark => true,
                 TileKind::NightLight => self.night_light.is_some(),
                 TileKind::Profile => here.power_profile,
@@ -354,22 +437,54 @@ impl Panel {
             .collect()
     }
 
-    /// Adds the view's widgets under `parent`, drawn from the models' states, a page's secondary
-    /// lines in `secondary`'s ink.
-    pub fn build(&mut self, ui: &mut Ui, parent: WidgetId, icons: &mut Icons, secondary: Rgba) {
+    /// Adds the view's widgets under `parent`, drawn from the models' states, secondary lines in
+    /// `secondary`'s ink, with the keyboard on the first control: the same view drawn again keeps
+    /// what the person began in it instead (`Shell::replace_ui`). `above` is the view's
+    /// `failure_note` when it is above the view, and not under it.
+    pub fn build(
+        &mut self,
+        ui: &mut Ui,
+        parent: WidgetId,
+        icons: &mut Icons,
+        secondary: Rgba,
+        above: Option<WidgetId>,
+    ) {
         self.ids = None;
         self.back = None;
+        ui.set_key(Ui::ROOT, self.view);
         match self.view {
-            View::Panel => self.build_panel(ui, parent, icons),
-            View::Page(page) => self.build_page(ui, parent, page, icons, secondary),
+            View::Panel => self.build_panel(ui, parent, icons, secondary, above),
+            View::Page(page) => self.build_page(ui, parent, page, icons, secondary, above),
         }
-        self.changed.set(false);
+        // `changed` stays as it is: a command refused in this same turn is still to be said.
         self.draw(ui, icons);
+        describe(ui, parent);
+        ui.set_focus(self.first());
     }
 
-    fn build_panel(&mut self, ui: &mut Ui, parent: WidgetId, icons: &mut Icons) {
+    fn build_panel(
+        &mut self,
+        ui: &mut Ui,
+        parent: WidgetId,
+        icons: &mut Icons,
+        secondary: Rgba,
+        above: Option<WidgetId>,
+    ) {
         let here = self.present();
         self.built = self.shown_tiles(&here);
+        let fits = match ui.theme.font_size {
+            size if size > LARGEST => f32::INFINITY,
+            size if size > Appearance::default().font_size => ENOUGH,
+            _ => PANEL_FITS,
+        };
+        let parent = if self.height < fits {
+            let view = scroll(ui, parent, self.height - BESIDE_PANEL);
+            let controls = column(ui, view);
+            ui.set_spacing(controls, Some(ui.theme.gap));
+            controls
+        } else {
+            parent
+        };
         // Two equal columns, in order, over the tiles shown: a tile that is not built leaves no
         // hole, and the keyboard meets the tiles in the order they are drawn.
         let grid = ui.add(parent, Kind::Column);
@@ -382,17 +497,26 @@ impl Panel {
                 row = Some(new);
             }
             let Some(row) = row else { continue };
-            let cell = ui.inline(row, [0.0; 2]);
-            let Some(image) = icons.get(tile_icon(kind), Icons::GLYPH) else {
+            // A tile whose icon the theme lacks is there with its text.
+            let image = icons.get(tile_icon(kind), Icons::GLYPH);
+            let Some(image) = image.or_else(Icons::blank) else {
                 continue;
             };
+            let cell = ui.inline(row, [0.0; 2]);
+            ui.set_key(cell, kind);
             let title = kind.title();
             let tile = ui.tile(cell, &title, "", image, false);
             ui.set_fill(tile, true);
-            let arrow = kind.page().and_then(|_| {
-                let image = icons.get("go-next-symbolic", Icons::BUTTON)?;
+            let arrow = kind.page().map(|_| {
                 let name = tr_with("Open the {name} page", "name", &title);
-                Some(ui.icon_button(cell, &name, image, Icons::BUTTON, None))
+                match icons.get("go-next-symbolic", Icons::BUTTON) {
+                    Some(image) => ui.icon_button(cell, &name, image, Icons::BUTTON, None),
+                    None => {
+                        let arrow = ui.add(cell, Kind::Button("›".to_owned()));
+                        ui.set_accessible_name(arrow, Some(&name));
+                        arrow
+                    }
+                }
             });
             tiles.push((kind, tile, arrow));
         }
@@ -417,6 +541,7 @@ impl Panel {
             tracing::warn!("the media section's icons are unavailable; it is not shown");
         }
         let footer = ui.inline(parent, [0.0; 2]);
+        ui.set_key(footer, "footer");
         let battery = ui.add(footer, Kind::Group(String::new()));
         // Its icon and level make a row, as the GTK panel's horizontal box.
         ui.set_horizontal(battery, true);
@@ -435,6 +560,10 @@ impl Panel {
             None => ui.add(footer, Kind::Button(settings_name.clone())),
         };
         ui.set_tooltip(settings, Some(&settings_name));
+        let failure = Failure::new(ui, parent, &look(icons, secondary, above));
+        if self.failed {
+            failure.restore(ui);
+        }
         self.ids = Some(Ids {
             first: tiles.first().map(|t| t.1),
             tiles,
@@ -446,6 +575,7 @@ impl Panel {
             battery_icon,
             battery_level,
             settings,
+            failure,
         });
     }
 
@@ -459,6 +589,8 @@ impl Panel {
         page: bool,
     ) -> Option<SliderRow> {
         let row = ui.inline(parent, [0.0; 2]);
+        // The volume rows have the same arrow.
+        ui.set_key(row, name);
         let icon_name = if page {
             "audio-volume-medium-symbolic"
         } else {
@@ -497,8 +629,10 @@ impl Panel {
         page: Page,
         icons: &mut Icons,
         secondary: Rgba,
+        above: Option<WidgetId>,
     ) {
         let header = ui.inline(parent, [0.0; 2]);
+        ui.set_key(header, "header");
         let back_name = tr("Back");
         let back = match icons.get("go-previous-symbolic", Icons::BUTTON) {
             Some(image) => ui.icon_button(header, &back_name, image, Icons::BUTTON, None),
@@ -516,40 +650,50 @@ impl Panel {
             ui.add(parent, Kind::Label(note));
             return;
         };
+        let short = page == Page::Battery && ui.theme.font_size <= LARGEST;
+        let parent = if short && self.height >= PANEL_FITS {
+            parent
+        } else {
+            scroll(ui, parent, self.height - BESIDE_PAGE)
+        };
         let pages = &mut self.pages;
         match page {
             Page::Network => {
                 let page = pages
                     .network
                     .get_or_insert_with(|| network::Page::without_airplane(services));
-                page.build(ui, parent, &mut look(icons, secondary));
+                page.build(ui, parent, &mut look(icons, secondary, above));
             }
             Page::Bluetooth => {
                 let page = pages
                     .bluetooth
                     .get_or_insert_with(|| bluetooth::Page::new(services));
-                page.build(ui, parent, &mut look(icons, secondary));
+                page.build(ui, parent, &mut look(icons, secondary, above));
             }
             Page::Audio => {
                 let media = media_icons(icons);
                 let page = pages
                     .audio
                     .get_or_insert_with(|| audio::Page::new(services));
-                page.build(ui, parent, media, &look(icons, secondary));
+                page.build(ui, parent, media, &look(icons, secondary, above));
             }
             Page::Battery => {
                 let page = pages
                     .battery
                     .get_or_insert_with(|| battery::Page::new(services));
-                page.build(ui, parent, &look(icons, secondary));
+                page.build(ui, parent, &look(icons, secondary, above));
                 page.opened(ui);
             }
         }
     }
 
-    /// The view left the screen: a page's note says nothing of the actions to come.
+    /// The view leaves the screen: its note says nothing of the actions to come.
     pub fn closed(&mut self, ui: &mut Ui) {
         let View::Page(page) = self.view else {
+            self.failed = false;
+            if let Some(ids) = &self.ids {
+                ids.failure.hide(ui);
+            }
             return;
         };
         let pages = &mut self.pages;
@@ -558,6 +702,23 @@ impl Panel {
             Page::Bluetooth => pages.bluetooth.as_mut().map(|p| p.closed(ui)),
             Page::Audio => pages.audio.as_mut().map(|p| p.closed(ui)),
             Page::Battery => pages.battery.as_mut().map(|p| p.closed(ui)),
+        };
+    }
+
+    /// The compositor took the surface away with the view on it, and its `Ui` is gone: the view
+    /// leaves the screen as [`Panel::closed`] says, with no widgets left to set.
+    pub fn dropped(&mut self) {
+        let View::Page(page) = self.view else {
+            self.failed = false;
+            self.ids = None;
+            return;
+        };
+        let pages = &mut self.pages;
+        match page {
+            Page::Network => pages.network.as_mut().map(|p| p.dropped()),
+            Page::Bluetooth => pages.bluetooth.as_mut().map(|p| p.dropped()),
+            Page::Audio => pages.audio.as_mut().map(|p| p.discarded()),
+            Page::Battery => pages.battery.as_mut().map(|p| p.discarded()),
         };
     }
 
@@ -580,6 +741,16 @@ impl Panel {
             return Action::Rebuild;
         }
         if self.changed.replace(false) && self.view == View::Panel {
+            let now = self.states.borrow().refusals();
+            let before = std::mem::replace(&mut self.refusals, now);
+            // A service that came or went refused nothing.
+            if before
+                .iter()
+                .zip(&now)
+                .any(|(before, now)| before.is_some() && now.is_some() && before != now)
+            {
+                self.fail(ui);
+            }
             let here = self.present();
             if self.shown_tiles(&here) != self.built {
                 return Action::Rebuild;
@@ -713,7 +884,7 @@ impl Panel {
     pub fn event(&mut self, ui: &mut Ui, event: &Event) -> Action {
         if let (Event::Clicked(id), Some(back)) = (event, self.back) {
             if *id == back {
-                return self.open(None);
+                return self.open(ui, None);
             }
         }
         if let View::Page(page) = self.view {
@@ -730,13 +901,16 @@ impl Panel {
             return Action::Done;
         }
         if let Some(command) = self.media.event(ui, event) {
-            send(self.services.as_ref().map(|s| &s.media.1), command);
+            if !send(self.services.as_ref().map(|s| &s.media.1), command) {
+                self.fail(ui);
+            }
             return Action::Done;
         }
         let Some(ids) = &self.ids else {
             return Action::Done;
         };
         let services = self.services.as_ref();
+        let mut taken = true;
         match *event {
             Event::Toggled(id) => {
                 if let Some(&(kind, tile, _)) = ids.tiles.iter().find(|t| t.1 == id) {
@@ -748,7 +922,7 @@ impl Panel {
                         let on = ui.is_active(id);
                         if let Some(name) = self.chosen(sink) {
                             let command = AudioCommand::Mute { sink, name, on };
-                            send(services.map(|s| &s.audio.1), command);
+                            taken = send(services.map(|s| &s.audio.1), command);
                         }
                     }
                 }
@@ -771,7 +945,7 @@ impl Panel {
                                 name,
                                 percent,
                             };
-                            send(services.map(|s| &s.audio.1), command);
+                            taken = send(services.map(|s| &s.audio.1), command);
                         }
                     }
                 }
@@ -782,7 +956,7 @@ impl Panel {
                             raw: backlight.raw(f64::from(percent)),
                             device: backlight.name,
                         };
-                        send(services.map(|s| &s.battery.1), command);
+                        taken = send(services.map(|s| &s.battery.1), command);
                     }
                 }
             }
@@ -797,24 +971,39 @@ impl Panel {
                     .into_iter()
                     .any(|row| row.as_ref().and_then(|r| r.arrow) == Some(id));
                 if let Some(page) = page.or(sound.then_some(Page::Audio)) {
-                    return self.open(Some(page));
+                    return self.open(ui, Some(page));
                 }
             }
             _ => {}
         }
+        if !taken {
+            self.fail(ui);
+        }
         Action::Done
     }
 
-    /// Shows `page`, or the panel: the surface builds the new view.
-    fn open(&mut self, page: Option<Page>) -> Action {
+    /// Shows `page`, or the panel, in place of the view on screen: the surface builds the new
+    /// one.
+    fn open(&mut self, ui: &mut Ui, page: Option<Page>) -> Action {
+        self.closed(ui);
         self.show(page);
         Action::Rebuild
+    }
+
+    /// Says that an action of the panel's view did not complete; the next turn puts its control
+    /// back to the model's state.
+    fn fail(&mut self, ui: &mut Ui) {
+        self.failed = true;
+        self.changed.set(true);
+        if let Some(ids) = &self.ids {
+            ids.failure.show(ui);
+        }
     }
 
     /// A tile was pressed, asking for `on`.
     fn pressed(&mut self, ui: &mut Ui, kind: TileKind, tile: WidgetId, on: bool) -> Action {
         let services = self.services.as_ref();
-        match kind {
+        let taken = match kind {
             TileKind::Wifi => send(services.map(|s| &s.network.1), NetworkCommand::Wireless(on)),
             TileKind::Bluetooth => send(
                 services.map(|s| &s.bluetooth.1),
@@ -823,20 +1012,24 @@ impl Panel {
             TileKind::Airplane => {
                 // The tile follows the kernel's report, not the press: after a refused write it
                 // goes back to what the radios are.
-                if let Some(device) = &self.rfkill {
-                    if let Err(err) = device.set_blocked(on) {
-                        tracing::warn!(error = %err, "the radios were not blocked");
-                    }
-                }
                 self.changed.set(true);
+                let set = self.rfkill.as_ref().map(|device| device.set_blocked(on));
+                if let Some(Err(err)) = &set {
+                    tracing::warn!(error = %err, "the radios were not blocked");
+                }
+                // The kernel takes the write, and the hardware switch keeps the radios off.
+                let held = !on && self.rfkill.as_ref().is_some_and(|device| device.held());
+                !matches!(set, Some(Err(_))) && !held
             }
             TileKind::Dark => return Action::SetDark(on),
             TileKind::NightLight => {
-                if let Some(Err(err)) = self.night_light.as_ref().map(night_light::Tile::press) {
-                    tracing::warn!(error = %err, "night light was not turned over");
-                }
                 // The tile follows the keys, not the press: after a refused write it stays.
                 self.changed.set(true);
+                let set = self.night_light.as_ref().map(night_light::Tile::press);
+                if let Some(Err(err)) = &set {
+                    tracing::warn!(error = %err, "night light was not turned over");
+                }
+                !matches!(set, Some(Err(_)))
             }
             TileKind::Profile => {
                 let next = self
@@ -846,13 +1039,16 @@ impl Panel {
                     .profiles
                     .as_ref()
                     .and_then(|p| next_profile(&p.offered, &p.active));
-                if let Some(next) = next {
-                    let command = BatteryCommand::SetProfile(next.to_owned());
-                    send(services.map(|s| &s.battery.1), command);
-                }
                 // The tile shows the profile the service reports, so it goes back until then.
                 ui.set_active(tile, false);
+                next.is_none_or(|next| {
+                    let command = BatteryCommand::SetProfile(next.to_owned());
+                    send(services.map(|s| &s.battery.1), command)
+                })
             }
+        };
+        if !taken {
+            self.fail(ui);
         }
         Action::Done
     }
@@ -912,4 +1108,4 @@ fn media_icons(icons: &mut Icons) -> Option<MediaIcons> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

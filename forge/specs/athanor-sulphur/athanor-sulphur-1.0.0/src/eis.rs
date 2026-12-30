@@ -1077,7 +1077,10 @@ impl State {
             keys.state.update_key(code, xkb::KeyDirection::Up);
             KeyState::Released
         };
-        let mask = keys.mask();
+        let (mask, syms) = (keys.mask(), keys.raw_syms(code));
+        if pressed {
+            self.key_pressed_in_focus(&syms);
+        }
         self.eis_send_key(code, key_state, mask, time);
     }
 

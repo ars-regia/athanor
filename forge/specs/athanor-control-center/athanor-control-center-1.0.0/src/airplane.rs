@@ -111,6 +111,11 @@ impl Rfkill {
         self.radios.borrow().airplane()
     }
 
+    /// Whether a hardware switch keeps every radio off.
+    pub fn held(&self) -> bool {
+        self.radios.borrow().held()
+    }
+
     /// Soft-blocks, or unblocks, every radio. The tile changes when the kernel reports it.
     pub fn set_blocked(&self, blocked: bool) -> io::Result<()> {
         (&self.file).write_all(&rfkill::block_all(blocked).encode())

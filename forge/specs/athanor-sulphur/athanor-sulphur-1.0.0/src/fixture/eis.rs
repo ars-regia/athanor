@@ -550,6 +550,26 @@ fn eis_yields_a_key_to_a_virtual_press() {
     run.stop();
 }
 
+/// An injected key ends the activation tokens of the other clients as a hardware one does, and
+/// an injected modifier ends none.
+#[test]
+fn eis_keys_end_tokens_but_for_modifiers() {
+    let mut run = Running::start(None);
+    let mut maker = Local::connect(&mut run, None);
+    maker.toplevel(&mut run);
+    let keyboard = run.state.seat.get_keyboard().expect("a keyboard");
+    let serial = keyboard.last_enter().expect("an enter");
+    let token = run.activation_token(&mut maker, serial.into());
+    let (_window, _) = focused_window(&mut run);
+    let mut ei = Ei::sender(&mut run, "/session/1", 1, 1);
+    assert!(granted(&run, &token), "the focus moved on its own");
+    ei.keys(&mut run, &[KEY_LEFTMETA]);
+    assert!(granted(&run, &token), "a modifier alone");
+    ei.keys(&mut run, &[KEY_C]);
+    assert!(!granted(&run, &token), "a letter");
+    run.stop();
+}
+
 /// A virtual keyboard with a keymap of its own, a wtype, wins over a key a context holds and
 /// still types under its own keymap and modifiers: the context lets go of the key before the
 /// virtual keymap is loaded, and the client is sent that keymap once, not the seat's again.
