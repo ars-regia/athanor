@@ -238,6 +238,8 @@ fn unlocked<E: std::fmt::Display>(locked: Result<bool, E>, call: &str) -> Result
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
     use std::time::Duration;
 
     use super::*;
@@ -287,6 +289,64 @@ mod tests {
         session.open(Ask::Restart, Facts::default()).unwrap();
         let closed = withdrawn(&mut session).await;
         assert!(matches!(closed, Some(Input::Dialog(None, None))));
+    }
+
+    const DISPLAY: &str = "/org/freedesktop/login1/session/_31";
+
+    /// A logind whose session locks while it answers for a dialog's facts.
+    #[derive(Clone, Default)]
+    struct Locking(Arc<AtomicBool>);
+
+    #[zbus::interface(name = "org.freedesktop.login1.Manager")]
+    impl Locking {
+        fn list_inhibitors(&self) -> Vec<(String, String, String, String, u32, u32)> {
+            self.0.store(true, Ordering::SeqCst);
+            Vec::new()
+        }
+    }
+
+    struct Hint(Locking);
+
+    #[zbus::interface(name = "org.freedesktop.login1.Session")]
+    impl Hint {
+        #[zbus(property)]
+        fn locked_hint(&self) -> bool {
+            self.0 .0.load(Ordering::SeqCst)
+        }
+    }
+
+    struct User;
+
+    #[zbus::interface(name = "org.freedesktop.login1.User")]
+    impl User {
+        #[zbus(property)]
+        fn display(&self) -> (String, zbus::OwnedObjectPath) {
+            let path = zbus::OwnedObjectPath::try_from(DISPLAY).expect("a path");
+            ("_31".into(), path)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_dialog_reads_the_lock_after_the_rest_of_what_logind_says() {
+        let logind = Locking::default();
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("a socket pair");
+        let server = zbus::connection::Builder::unix_stream(theirs)
+            .server(zbus::Guid::generate())
+            .p2p()
+            .serve_at("/org/freedesktop/login1", logind.clone())
+            .serve_at("/org/freedesktop/login1/user/self", User)
+            .serve_at(DISPLAY, Hint(logind.clone()))
+            .build();
+        let client = zbus::connection::Builder::unix_stream(ours).p2p().build();
+        let (client, _server) = tokio::try_join!(client, server).expect("logind");
+        let (_lock, locked) = watch::channel(Some(false));
+        let mut session = Session::new(Buses::with(client), locked);
+
+        // A log out asks logind for nothing else, and the session is unlocked.
+        assert!(session.ask(Ask::LogOut).await.is_ok());
+        let asked = session.ask(Ask::PowerOff).await;
+        assert!(logind.0.load(Ordering::SeqCst), "the facts were asked for");
+        assert_eq!(asked.err().as_deref(), Some("the session is locked"));
     }
 
     #[tokio::test]
