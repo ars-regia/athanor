@@ -17,11 +17,17 @@ StandardError=journal
 # The properties of athanor-preview's image decode (doc_launcher.md, LA9;
 # system/athanor-preview/src/render.rs, COMMON and Kind::Image), the common set first: nothing
 # of the user's, nothing of /run (the buses and every daemon socket live there,
-# $XDG_RUNTIME_DIR too), no network, no swap. The picture arrives as a descriptor.
+# $XDG_RUNTIME_DIR too), no network, no swap. The picture arrives as a descriptor. One property
+# of LA9 is not here, the refusal of @resources and prlimit64: system/tests/
+# test_wallpaper_decoder_peer.py names it and holds the rest equal.
 ProtectHome=yes
 # On ostree /home and /root are links to /var/home and /var/roothome.
 InaccessiblePaths=-/var/home -/var/roothome
 ProtectSystem=strict
+# ProtectSystem=strict leaves /sys and /dev as they are. Both hold in the mount namespace of
+# TemporaryFileSystem= below, without which the user manager fails the unit.
+ProtectControlGroups=yes
+PrivateDevices=yes
 NoNewPrivileges=yes
 PrivateNetwork=yes
 PrivateIPC=yes

@@ -12,9 +12,15 @@ and a reader with the shipped unit's own properties against a real user manager.
 there is none, as in CI containers, and where the manager cannot give a unit a namespace, as on
 Ubuntu, whose AppArmor restricts unprivileged user namespaces: the unit then exits with status
 226 before it runs (python3 -B -m unittest discover -s system/tests -v).
+
+The same units show that the properties hold the control groups and the devices and let bubblewrap
+start, and WallpaperDecoderPropertiesTest, which needs no manager, that the unit has the
+properties of the launcher's image decode (doc_launcher.md LA9, athanor-preview's render.rs).
 """
 
 import pathlib
+import re
+import shutil
 import subprocess
 import unittest
 import uuid
@@ -22,18 +28,43 @@ import uuid
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 UNIT = ROOT / "forge/specs/athanor-wallpaper/athanor-wallpaper-1.0.0/data/athanor-wallpaper-decode@.service"
 # The properties that give a unit namespaces; the rest of the unit does not change what is read.
-NAMESPACING = {"ProtectHome", "ProtectSystem", "PrivateNetwork", "PrivateIPC", "TemporaryFileSystem", "InaccessiblePaths"}
+NAMESPACING = {"ProtectHome", "ProtectSystem", "ProtectControlGroups", "PrivateDevices", "PrivateNetwork", "PrivateIPC", "TemporaryFileSystem", "InaccessiblePaths"}
+RENDER = ROOT / "system/athanor-preview/src/render.rs"
+# What the unit's instance is, not how it is confined.
+RUN = {"ExecStart", "StandardInput", "StandardOutput", "StandardError"}
+# The limits the unit sizes for itself (SD17).
+OWN_LIMITS = {"RuntimeMaxSec", "MemoryMax", "TasksMax"}
+# The launcher's decode has it and the unit does not, until the maintainer decides it for the unit.
+NOT_IN_THE_UNIT = ["SystemCallFilter=~@resources:EPERM prlimit64:EPERM"]
 
 
-def namespacing_properties():
+def service_properties():
+    """The assignments of the unit's [Service] section, in order."""
     props, in_service = [], False
     for line in UNIT.read_text().splitlines():
         line = line.strip()
         if line.startswith("["):
             in_service = line == "[Service]"
-        elif in_service and line.partition("=")[0] in NAMESPACING:
-            props += ["-p", line]
+        elif in_service and "=" in line and not line.startswith("#"):
+            props.append(line)
     return props
+
+
+def namespacing_properties():
+    return [arg for line in service_properties() if line.partition("=")[0] in NAMESPACING for arg in ("-p", line)]
+
+
+def image_properties():
+    """The properties render.rs gives an image's decode: COMMON, the image branch and what follows
+    the branches. The branch replaces COMMON's RestrictAddressFamilies=."""
+    source = re.sub(r"(?m)^\s*//.*$", "", RENDER.read_text())
+    common = source.split("const COMMON:")[1].split("\n];")[0]
+    body = source.split("fn properties(")[1].split("\n}\n")[0]
+    image, pdf = body.split("Kind::Image =>")[1].split("Kind::Pdf =>")
+    assignment = r'"([A-Z]\w+=[^"]+)"'
+    props = re.findall(assignment, common)
+    props.remove("RestrictAddressFamilies=AF_UNIX")
+    return props + re.findall(assignment, image) + re.findall(assignment, pdf.split("\n    }\n")[1])
 
 
 def user_manager_runs():
@@ -46,6 +77,19 @@ def user_manager_runs():
 
 def run(*args, **kwargs):
     return subprocess.run(args, capture_output=True, text=True, timeout=60, **kwargs)
+
+
+class WallpaperDecoderPropertiesTest(unittest.TestCase):
+    maxDiff = None
+
+    def test_the_unit_has_the_properties_of_the_launchers_image_decode(self):
+        decode = [p for p in image_properties() if p.partition("=")[0] not in OWN_LIMITS]
+        self.assertGreater(len(decode), 10, "render.rs was not read")
+        for prop in NOT_IN_THE_UNIT:
+            self.assertIn(prop, decode, "the difference is gone: drop it from NOT_IN_THE_UNIT")
+            decode.remove(prop)
+        unit = [p for p in service_properties() if p.partition("=")[0] not in RUN | OWN_LIMITS]
+        self.assertEqual(sorted(unit), sorted(decode))
 
 
 class WallpaperDecoderKernelPremiseTest(unittest.TestCase):
@@ -77,6 +121,25 @@ class WallpaperDecoderKernelPremiseTest(unittest.TestCase):
         result = dict(line.split("=") for line in reader.stdout.split() if "=" in line)
         self.assertEqual(result.get("cgroup"), "0", reader.stdout + reader.stderr)
         self.assertNotEqual(result.get("exe"), "0", "the peer's exe was readable; SD17's premise no longer holds")
+
+    @unittest.skipUnless(shutil.which("bwrap"), "no bubblewrap")
+    def test_the_unit_holds_the_control_groups_and_the_devices_and_starts_bubblewrap(self):
+        # cgroup.procs is opened, never written.
+        script = (
+            'group=$(sed "s/^0:://" /proc/self/cgroup); (: >> "/sys/fs/cgroup$group/cgroup.procs"); echo "cgroup=$?"; '
+            'test -e /dev/kmsg; echo "kmsg=$?"; '
+            'bwrap --unshare-all --die-with-parent --ro-bind /usr /usr --symlink usr/lib64 /lib64 --dev /dev /usr/bin/true; echo "bwrap=$?"'
+        )
+
+        def reached(*props):
+            unit = run("systemd-run", "--user", "--pipe", "--wait", "--collect", *props, "sh", "-c", script)
+            self.assertEqual(unit.returncode, 0, unit.stderr)
+            return unit.stdout.split(), unit.stderr
+
+        plain, err = reached()
+        self.assertEqual(plain, ["cgroup=0", "kmsg=0", "bwrap=0"], f"no control for the check: {err}")
+        confined, err = reached(*(arg for line in service_properties() if line.partition("=")[0] not in RUN for arg in ("-p", line)))
+        self.assertEqual(confined, ["cgroup=1", "kmsg=1", "bwrap=0"], err)
 
 
 if __name__ == "__main__":
