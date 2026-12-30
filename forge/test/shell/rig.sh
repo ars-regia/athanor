@@ -96,7 +96,7 @@
 #   rig.sh overview-e2e     athanor-overview under athanor-sulphur as its unit, called with gdbus: it owns its name and binds the workspace manager without a protocol error, every call is refused before a fake logind answers and while it reports the session locked, and answered otherwise, opening its layer surfaces and the hot corner; a second instance exits non-zero; as a unit with no line of the allow-list it keeps its name and refuses every call naming the missing globals; no libvulkan is mapped (overview_e2e.py; run build-overview and build-compositor first)
 #   rig.sh build-polkit-agent   clippy, tests and release build of athanor-polkit-agent into <out>/bin
 #   rig.sh polkit-agent-e2e athanor-polkit-agent under athanor-sulphur as its unit, against a fake logind, polkitd and polkit helper at their real paths: READY=1 after polkitd accepts the registration, no same-uid attach, a wrong then a right password typed through wtype, Escape answered Cancelled, a request open at Super+Escape, polkit's and one for a Wi-Fi password, shown again with its field focused after the lock, and the overlay layer refused to the binary run from another unit (polkit_agent_e2e.py; run build-polkit-agent and build-compositor first)
-#   rig.sh lock-e2e         athanor-lock under athanor-sulphur on two outputs, as its unit, against a fake logind at the real system bus: Lock, a lock surface per output, LockedHint, no same-uid attach to the running lock (#1558), a relock after kill -9, and unlock_and_destroy on logind's Unlock; then nested in sway, whose keys it reads as physical, PAM's text for a wrong password and unlock_and_destroy for the right one, with the status's privacy against NetworkManager and UPower mocks, Super+Alt+A's menu, and the layout switched from the chip and by Super+Space and restored at unlock (lock_e2e.py; run build-lock, build-compositor and build-compositor-client first); `rig.sh lock-timing` runs its headless scene alone for RIG_LOCK_TIMING (20) cycles of Lock and Unlock, each after a write to a key the lock never reads or, with RIG_LOCK_TIMING_CHANGE=1, after a change of the variant, timed from logind's Lock to locked, the 95th percentile in <out>/lock-timing-timing.txt (LP14, amended 2026-12-12); `rig.sh lock-memory` runs it on RIG_LOCK_OUTPUTS (3) 3840x2160 outputs at scale 1.0 and 2.0 for RIG_LOCK_MEMORY (20) cycles in each variant and writes the lock's PSS and its cgroup's memory.current at rest and locked, and the cgroup's memory.peak and memory.stat, to <out>/lock-memory-<scale>-memory.json, with RIG_LOCK_MEMORY_ENFORCE=1 under the unit's MemoryMax= and no swap (spike L5, LP15)
+#   rig.sh lock-e2e         athanor-lock under athanor-sulphur on two outputs, as its unit, against a fake logind at the real system bus: Lock, a lock surface per output, LockedHint, no same-uid attach to the running lock (#1558), a relock after kill -9, and unlock_and_destroy on logind's Unlock; then nested in sway, whose keys it reads as physical, PAM's text for a wrong password and unlock_and_destroy for the right one, with the status's privacy against NetworkManager and UPower mocks, Super+Alt+A's menu, and the layout switched from the chip and by Super+Space and restored at unlock (lock_e2e.py; run build-lock, build-compositor and build-compositor-client first); `rig.sh lock-timing` runs its headless scene alone for RIG_LOCK_TIMING (20) cycles of Lock and Unlock, each after a write to a key the lock never reads or, with RIG_LOCK_TIMING_CHANGE=1, after a change of the variant, timed from logind's Lock to locked, the 95th percentile in <out>/lock-timing-timing.txt (LP14, amended 2026-12-12); `rig.sh lock-memory` runs it on two 3840x2160 outputs, then on three (RIG_LOCK_OUTPUTS picks one count), at scale 1.0 and 2.0 for RIG_LOCK_MEMORY (20) cycles in each variant and writes the lock's PSS and its cgroup's memory.current at rest and locked, and the cgroup's memory.peak and memory.stat, to <out>/lock-memory-<outputs>-<scale>-memory.json, with RIG_LOCK_MEMORY_ENFORCE=1 under the unit's MemoryMax= and no swap (spike L5, LP15)
 #                           (run build-greeter, build-layout, build-bar, build-dock, build-launcher, build-shelld and build-compositor first)
 #
 # Every scene runs under athanor-sulphur (run build-compositor first), on its headless backend with
@@ -2374,11 +2374,13 @@ lock-timing)
         dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 lock-timing -- sleep 600
     ;;
 lock-memory)
-    # Spike L5 (LP15): the lock's memory on RIG_LOCK_OUTPUTS (3) 4K outputs, at scale 1.0 and 2.0,
-    # over RIG_LOCK_MEMORY (20) cycles of logind's Lock and Unlock in each of the four
+    # Spike L5 (LP15): the lock's memory on two 4K outputs, where its locked PSS budget is judged,
+    # then on three, where only the peak and the budget at rest are; RIG_LOCK_OUTPUTS picks one
+    # count. Each at scale 1.0 and 2.0, over RIG_LOCK_MEMORY (20) cycles of logind's Lock and Unlock in each of the four
     # variants (lock_e2e.py): its PSS at rest and locked against LP15's budgets, read with
     # CAP_SYS_PTRACE as the lock is not dumpable (D42), and its cgroup's memory.current and
-    # memory.peak, which the unit's MemoryMax= caps, in <out>/lock-memory-<scale>-memory.json. With
+    # memory.peak, which the unit's MemoryMax= caps, in
+    # <out>/lock-memory-<outputs>-<scale>-memory.json. With
     # RIG_LOCK_MEMORY_ENFORCE=1 the cgroup takes that MemoryMax= before the cycles, with no swap.
     # A cgroup gets a memory controller only from its parent's subtree_control, which the kernel
     # refuses to set while the container's root cgroup holds a process: the command first moves
@@ -2386,13 +2388,16 @@ lock-memory)
     require athanor-lock build-lock
     require athanor-sulphur build-compositor
     lock_failed=
-    for scale in 1.0 2.0; do
-        # shellcheck disable=SC2016 # $$ and $@ expand in the container's shell
-        RIG_HEADLESS_OUTPUTS="${RIG_LOCK_OUTPUTS:-3}" RIG_PTRACE=1 in_rig "$(rig_image)" bash -c \
-            'mkdir /sys/fs/cgroup/rig && echo $$ > /sys/fs/cgroup/rig/cgroup.procs && echo +memory > /sys/fs/cgroup/cgroup.subtree_control && exec "$@"' lock-memory \
-            env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=2 \
-            RIG_LOCK_MEMORY="${RIG_LOCK_MEMORY:-20}" RIG_LOCK_MEMORY_ENFORCE="${RIG_LOCK_MEMORY_ENFORCE:-0}" RIG_HOLD="python3 -B /repo/forge/test/shell/lock_e2e.py" \
-            dbus-run-session -- /repo/forge/test/shell/scene.sh 3840 2160 "$scale" "lock-memory-$scale" -- sleep 600 || lock_failed=1
+    read -ra counts <<<"${RIG_LOCK_OUTPUTS:-2 3}"
+    for outputs in "${counts[@]}"; do
+        for scale in 1.0 2.0; do
+            # shellcheck disable=SC2016 # $$ and $@ expand in the container's shell
+            RIG_HEADLESS_OUTPUTS="$outputs" RIG_PTRACE=1 in_rig "$(rig_image)" bash -c \
+                'mkdir /sys/fs/cgroup/rig && echo $$ > /sys/fs/cgroup/rig/cgroup.procs && echo +memory > /sys/fs/cgroup/cgroup.subtree_control && exec "$@"' lock-memory \
+                env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=2 \
+                RIG_LOCK_MEMORY="${RIG_LOCK_MEMORY:-20}" RIG_LOCK_MEMORY_ENFORCE="${RIG_LOCK_MEMORY_ENFORCE:-0}" RIG_HOLD="python3 -B /repo/forge/test/shell/lock_e2e.py" \
+                dbus-run-session -- /repo/forge/test/shell/scene.sh 3840 2160 "$scale" "lock-memory-$outputs-$scale" -- sleep 600 || lock_failed=1
+        done
     done
     [ -z "$lock_failed" ]
     ;;

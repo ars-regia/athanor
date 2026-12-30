@@ -37,9 +37,11 @@ RestartSec=100ms
 RestartSteps=5
 RestartMaxDelaySec=30s
 Slice=session.slice
-# LP15, ADR-0068: the highest memory.peak of `rig.sh lock-memory`, 246.5 MiB over two runs on
-# three 3840x2160 outputs in the shell rig (2026-12-30), plus 15%, rounded up to the MiB.
-MemoryMax=284M
+# LP15: a ceiling against a runaway, not a budget: a lock ended for memory can leave the person
+# locked out. The highest memory.peak measured is 246.5 MiB, on three 3840x2160 outputs in the
+# shell rig (2026-12-30). An exception to ADR-0068's measured value plus 15%, by the maintainer's
+# decision of 2026-12-30.
+MemoryMax=1G
 
 # D43 (#1558): no line that makes the user manager create a user namespace. Under a per-user
 # manager ProtectSystem=, ProtectHome=, the Private*= and the ProtectKernel*= and
