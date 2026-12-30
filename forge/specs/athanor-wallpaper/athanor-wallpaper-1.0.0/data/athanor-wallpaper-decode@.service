@@ -17,17 +17,19 @@ StandardError=journal
 # The properties of athanor-preview's image decode (doc_launcher.md, LA9;
 # system/athanor-preview/src/render.rs, COMMON and Kind::Image), the common set first: nothing
 # of the user's, nothing of /run (the buses and every daemon socket live there,
-# $XDG_RUNTIME_DIR too), no network, no swap. The picture arrives as a descriptor. Two properties
-# of LA9 are not here, the refusal of @resources and prlimit64 and the closed /dev/shm and
-# /dev/pts: system/tests/test_wallpaper_decoder_peer.py names them and holds the rest equal.
+# $XDG_RUNTIME_DIR too), no network, no swap. The picture arrives as a descriptor.
+# system/tests/test_wallpaper_decoder_peer.py holds them equal, but for the three limits this unit
+# sizes for itself: RuntimeMaxSec=, MemoryMax= and TasksMax=.
 ProtectHome=yes
 # On ostree /home and /root are links to /var/home and /var/roothome.
 InaccessiblePaths=-/var/home -/var/roothome
 ProtectSystem=strict
-# ProtectSystem=strict leaves /sys and /dev as they are. Both hold in the mount namespace of
-# TemporaryFileSystem= below, without which the user manager fails the unit.
+# ProtectSystem=strict leaves /sys and /dev as they are, and PrivateDevices= binds /dev/shm and
+# /dev/pts from the host. The three hold in the mount namespace of TemporaryFileSystem= below,
+# without which the user manager fails the unit.
 ProtectControlGroups=yes
 PrivateDevices=yes
+InaccessiblePaths=/dev/shm /dev/pts
 NoNewPrivileges=yes
 PrivateNetwork=yes
 PrivateIPC=yes
@@ -49,6 +51,9 @@ TimeoutStopSec=1
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
 SystemCallArchitectures=native
 SystemCallFilter=@system-service @mount @privileged
+# No call that sets scheduling or resource limits. glycin then gives a loader no address-space
+# limit of its own, and MemoryMax= bounds it.
+SystemCallFilter=~@resources:EPERM prlimit64:EPERM
 # glycin and bubblewrap need connect(2), so sockets are hidden by path: the nix daemon's is
 # the one filesystem socket outside /run.
 InaccessiblePaths=-/nix/var/nix/daemon-socket -/var/nix/var/nix/daemon-socket

@@ -13,9 +13,10 @@ there is none, as in CI containers, and where the manager cannot give a unit a n
 Ubuntu, whose AppArmor restricts unprivileged user namespaces: the unit then exits with status
 226 before it runs (python3 -B -m unittest discover -s system/tests -v).
 
-The same units show that the properties hold the control groups and the devices and let bubblewrap
-start, and WallpaperDecoderPropertiesTest, which needs no manager, that the unit has the
-properties of the launcher's image decode (doc_launcher.md LA9, athanor-preview's render.rs).
+The same units show that the properties hold the control groups, the devices and the limits of
+other processes and let bubblewrap start, and WallpaperDecoderPropertiesTest, which needs no
+manager, that the unit has the properties of the launcher's image decode (doc_launcher.md LA9,
+athanor-preview's render.rs).
 """
 
 import pathlib
@@ -34,8 +35,6 @@ RENDER = ROOT / "system/athanor-preview/src/render.rs"
 RUN = {"ExecStart", "StandardInput", "StandardOutput", "StandardError"}
 # The limits the unit sizes for itself (SD17), in place of the launcher's.
 OWN_LIMITS = ["RuntimeMaxSec=18", "MemoryMax=1G", "TasksMax=256"]
-# The launcher's decode has them and the unit does not, until the maintainer decides them for the unit.
-NOT_IN_THE_UNIT = ["InaccessiblePaths=/dev/shm /dev/pts", "SystemCallFilter=~@resources:EPERM prlimit64:EPERM"]
 
 
 def name(prop):
@@ -93,9 +92,6 @@ class WallpaperDecoderPropertiesTest(unittest.TestCase):
         own = {name(limit) for limit in OWN_LIMITS}
         decode = [p for p in image_properties() if name(p) not in own]
         self.assertGreater(len(decode), 10, "render.rs was not read")
-        for prop in NOT_IN_THE_UNIT:
-            self.assertIn(prop, decode, "the difference is gone: drop it from NOT_IN_THE_UNIT")
-            decode.remove(prop)
         unit = [p for p in service_properties() if name(p) not in RUN]
         self.assertEqual(sorted(unit), sorted(decode + OWN_LIMITS))
         # The first filter makes the list one of allowed or of refused calls: their order counts.
@@ -134,12 +130,14 @@ class WallpaperDecoderKernelPremiseTest(unittest.TestCase):
         self.assertNotEqual(result.get("exe"), "0", "the peer's exe was readable; SD17's premise no longer holds")
 
     @unittest.skipUnless(shutil.which("bwrap"), "no bubblewrap")
-    def test_the_unit_holds_the_control_groups_and_the_devices_and_starts_bubblewrap(self):
-        # cgroup.procs is opened, never written.
+    def test_the_unit_holds_what_is_outside_it_and_starts_bubblewrap(self):
+        # cgroup.procs is opened, never written; the limits are the user manager's, only read.
         script = (
+            'reach() { if "$@" > /dev/null; then echo "$1=open"; else echo "$1=refused"; fi; }; '
             'group=$(sed "s/^0:://" /proc/self/cgroup); '
             'if (: >> "/sys/fs/cgroup$group/cgroup.procs"); then echo cgroup=open; else echo cgroup=refused; fi; '
             'test -e /dev/kmsg; echo "kmsg=$?"; '
+            'reach prlimit --pid $PPID --cpu; reach ls /dev/shm; reach ls /dev/pts; '
             'bwrap --unshare-all --die-with-parent --ro-bind /usr /usr --symlink usr/lib64 /lib64 --dev /dev /usr/bin/true; echo "bwrap=$?"'
         )
 
@@ -149,9 +147,9 @@ class WallpaperDecoderKernelPremiseTest(unittest.TestCase):
             return unit.stdout.split(), unit.stderr
 
         plain, err = reached()
-        self.assertEqual(plain, ["cgroup=open", "kmsg=0", "bwrap=0"], f"no control for the check: {err}")
+        self.assertEqual(plain, ["cgroup=open", "kmsg=0", "prlimit=open", "ls=open", "ls=open", "bwrap=0"], f"no control for the check: {err}")
         confined, err = reached(*(arg for line in service_properties() if name(line) not in RUN for arg in ("-p", line)))
-        self.assertEqual(confined, ["cgroup=refused", "kmsg=1", "bwrap=0"], err)
+        self.assertEqual(confined, ["cgroup=refused", "kmsg=1", "prlimit=refused", "ls=refused", "ls=refused", "bwrap=0"], err)
 
 
 if __name__ == "__main__":
