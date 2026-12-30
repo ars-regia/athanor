@@ -333,6 +333,38 @@ fn a_release_before_a_cancel_keeps_its_frame() {
     run.stop();
 }
 
+/// A second finger put on another client's window while the first moves a window is sent to
+/// nobody, and ends no activation token; the same finger with no move does.
+#[test]
+fn a_finger_sent_to_nobody_ends_no_token() {
+    for moving in [true, false] {
+        let mut run = Running::start(None);
+        park_the_fixture(&mut run);
+        let (other, _, _) = window_at(&mut run, (700, 500));
+        let (mut x, toplevel, _) = window_at(&mut run, (300, 200));
+        let seat = x.seat.clone().expect("a seat");
+        down(&mut run, 0, (320.0, 210.0).into());
+        x.pump(&mut run, "the touch", |client, _| {
+            !client.touch.downs.is_empty()
+        });
+        if moving {
+            toplevel._move(&seat, x.client.touch.downs[0].3);
+            x.roundtrip(&mut run);
+        }
+        assert_eq!(touch_grab_is::<MoveGrab<TouchStart>>(&run), moving);
+        let keyboard = run.state.seat.get_keyboard().expect("a keyboard");
+        let enter = keyboard.last_enter().expect("an enter");
+        let token = run.activation_token(&mut x, enter.into());
+        assert!(granted(&run, &token), "the keyboard grants");
+        let at = (720.0, 510.0).into();
+        let under = run.state.surface_under(at).and_then(|(s, _)| s.client());
+        assert_eq!(under.map(|client| client.id()), other.id, "the other's");
+        down(&mut run, 1, at);
+        assert_eq!(granted(&run, &token), moving, "a move: {moving}");
+        run.stop();
+    }
+}
+
 /// A touchscreen removed while its finger moves a window: the move ends, the window's client is
 /// sent `cancel`, and a device of the same name touches the window again on the same slot.
 #[test]

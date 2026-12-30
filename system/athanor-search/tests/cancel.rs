@@ -2,7 +2,6 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use athanor_search::engine::{Engine, DEADLINE, DEBOUNCE};
 use athanor_search::item::Group;
@@ -10,13 +9,13 @@ use athanor_search::item::Group;
 mod common;
 use common::{live_qalc, wait_until};
 
-/// Puts a `qalc` ahead on PATH that outlives `DEADLINE` on `1+1` unless it is killed,
-/// and runs the real one for everything else.
+/// Puts a `qalc` ahead on PATH that outlives `DEADLINE` on `1+1` unless it is killed, answers
+/// `2+2` at once with the line the real one prints, and nothing else: a loaded machine can take
+/// longer than `DEADLINE` to start the real one, which `sources.rs` tests.
 struct SlowFirstQalc(std::ffi::OsString, std::path::PathBuf);
 
 impl SlowFirstQalc {
     fn install() -> Self {
-        let real = gio::glib::find_program_in_path("qalc").expect("qalc is on PATH");
         let dir = std::env::temp_dir().join(format!("athanor-slow-qalc-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("stub dir");
         let stub = dir.join("qalc");
@@ -26,9 +25,8 @@ impl SlowFirstQalc {
         let sleep = gio::glib::find_program_in_path("sleep").expect("sleep is on PATH");
         std::os::unix::fs::symlink(sleep, &sleeper).expect("sleeper");
         let script = format!(
-            "#!/bin/sh\ncase \"$*\" in *1+1*) exec {} 30;; esac\nexec {} \"$@\"\n",
-            sleeper.display(),
-            real.display()
+            "#!/bin/sh\ncase \"$*\" in *1+1*) exec {} 30;; *'-- 2+2') echo '2 + 2 = 4';; esac\n",
+            sleeper.display()
         );
         std::fs::write(&stub, script).expect("stub");
         std::fs::set_permissions(&stub, std::os::unix::fs::PermissionsExt::from_mode(0o755))
@@ -48,7 +46,7 @@ impl Drop for SlowFirstQalc {
     }
 }
 
-/// Both tests start the stub and count the process's qalc children: they take turns.
+/// The tests start the stub and count the process's qalc children: they take turns.
 static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]
@@ -65,10 +63,8 @@ fn a_dropped_engine_kills_its_running_calculator() {
                 ));
                 let engine = Engine::new(state, None, Vec::new(), |_| {});
                 engine.query("1+1");
-                gio::glib::timeout_future(DEBOUNCE + Duration::from_millis(15)).await;
-                assert_eq!(
-                    live_qalc().len(),
-                    1,
+                assert!(
+                    wait_until(DEBOUNCE + DEADLINE / 4, || live_qalc().len() == 1).await,
                     "the stub qalc is running before the drop"
                 );
                 drop(engine);
@@ -101,8 +97,9 @@ fn typing_cancels_the_previous_generation() {
                     }
                 });
                 engine.query("1+1");
-                gio::glib::timeout_future(DEBOUNCE + Duration::from_millis(15)).await;
+                let started = wait_until(DEBOUNCE + DEADLINE / 4, || !live_qalc().is_empty()).await;
                 let first = live_qalc();
+                assert!(started, "a qalc runs for the first query");
                 assert_eq!(first.len(), 1, "one qalc for the first query: {first:?}");
                 engine.query("2+2");
                 let killed = wait_until(DEADLINE / 2, || {
@@ -124,6 +121,48 @@ fn typing_cancels_the_previous_generation() {
                     wait_until(DEADLINE / 2, || live_qalc().is_empty()).await,
                     "no qalc is left"
                 );
+            })
+        })
+        .expect("a fresh context is free");
+}
+
+#[test]
+fn a_query_made_by_the_listener_aborts_the_outer_generation() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _slow = SlowFirstQalc::install();
+    let context = gio::glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            context.block_on(async {
+                let state = std::env::temp_dir().join(format!(
+                    "athanor-engine-reentrant-{}/usage.json",
+                    std::process::id()
+                ));
+                let slot: Rc<RefCell<Option<Engine>>> = Rc::default();
+                let again = slot.clone();
+                let asked = Rc::new(std::cell::Cell::new(false));
+                let answered = Rc::new(std::cell::Cell::new(false));
+                let shown = answered.clone();
+                let engine = Engine::new(state, None, Vec::new(), move |rows| {
+                    if rows.sections.iter().any(|s| s.group == Group::Calc) {
+                        shown.set(true);
+                    }
+                    if !asked.replace(true) {
+                        if let Some(engine) = again.borrow().clone() {
+                            engine.query("2+2");
+                        }
+                    }
+                });
+                slot.replace(Some(engine.clone()));
+                engine.query("1+1");
+                assert!(
+                    wait_until(DEBOUNCE + 2 * DEADLINE, || answered.get()).await,
+                    "the inner query is answered"
+                );
+                // The inner qalc was reaped before its answer. The outer one would still sleep, and
+                // a wait here could see `DEADLINE` kill it.
+                assert!(live_qalc().is_empty(), "only the inner generation ran qalc");
+                slot.replace(None);
             })
         })
         .expect("a fresh context is free");

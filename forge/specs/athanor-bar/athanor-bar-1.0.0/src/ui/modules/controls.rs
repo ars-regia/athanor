@@ -3,12 +3,13 @@
 //! as each page follows its model itself.
 
 use athanor_apps::sal::Icons;
-use athanor_controls::sal::widgets::Look;
+use athanor_controls::sal::widgets::{column, failure_note, Look};
 use athanor_controls::sal::Turn;
-use athanor_sal::{Image, Rgba, TextStyle, Theme};
+use athanor_sal::{Image, Rgba, TextStyle, Theme, Ui, WidgetId};
 use athanor_style::sal;
 
-use super::{Reply, ICON};
+use super::{Cx, Reply, ICON};
+use crate::ui::look;
 
 /// The room between a page's radio rows, for the GTK popover's 30 px apart (measured on the
 /// goldens of bar-battery at scale 1).
@@ -41,10 +42,32 @@ pub fn rows(popover: &Theme) -> Theme {
     theme
 }
 
-/// What a page is drawn with in a popover at `scale`: the bar's icons at a module's size, in
-/// their right-to-left variant when `rtl`, and secondary lines in the caption's size and
-/// `secondary`, the popovers' ink2, as calmo's `bar-popover-note`.
-pub fn look(icons: &mut Icons, scale: u16, rtl: bool, secondary: Rgba) -> Look<'_> {
+/// A page's popover, what the page goes under, and what it is drawn with: the bar's icons at a
+/// module's size and the output's scale, in their right-to-left variant when it reads that way,
+/// and secondary lines in the caption's size and the popovers' ink2, as calmo's
+/// `bar-popover-note`. With the bar at the bottom the popover grows upwards, so the page has the
+/// note of a failure above it, where it moves no control.
+pub fn popover<'a>(name: &str, theme: Theme, cx: &'a mut Cx) -> (Ui, WidgetId, Look<'a>) {
+    let (mut ui, frame) = look::popover(name, theme, cx.rtl, cx.top);
+    let (under, above) = if cx.top {
+        (frame, None)
+    } else {
+        // The page's own room between its rows, which the frame's is not.
+        let under = column(&mut ui, frame);
+        let above = failure_note(&mut ui, under);
+        (under, Some(above))
+    };
+    let look = look(cx.icons, cx.scale, cx.rtl, cx.secondary, above);
+    (ui, under, look)
+}
+
+fn look(
+    icons: &mut Icons,
+    scale: u16,
+    rtl: bool,
+    secondary: Rgba,
+    above: Option<WidgetId>,
+) -> Look<'_> {
     Look {
         icon: Box::new(move |name| image(icons, name, scale, rtl)),
         icon_size: f32::from(ICON),
@@ -55,6 +78,7 @@ pub fn look(icons: &mut Icons, scale: u16, rtl: bool, secondary: Rgba) -> Look<'
         },
         secondary,
         radio_gap: Some(RADIO_GAP),
+        above,
     }
 }
 
@@ -85,12 +109,78 @@ pub fn after_turn(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use athanor_layout::preset::Preset;
+    use athanor_sal::Kind;
     use athanor_style::appearance::Appearance;
 
+    use super::super::Module;
     use super::*;
-    use crate::ui::look;
+
+    /// The widgets of `ui` that are shown, in reading order.
+    fn shown(ui: &Ui) -> Vec<WidgetId> {
+        let mut found = Vec::new();
+        let mut left = vec![Ui::ROOT];
+        while let Some(id) = left.pop() {
+            if ui.is_visible(id) {
+                found.push(id);
+                left.extend(ui.widget(id).children.iter().rev());
+            }
+        }
+        found
+    }
+
+    /// A failure's note leaves each control of the popover of the module `made` makes as far
+    /// from the bar as it was, with the bar at the top and at the bottom of its output: the
+    /// popover grows away from the bar, and the control stays under the pointer.
+    pub fn a_note_moves_no_control<M: Module>(made: impl FnOnce() -> M) {
+        let context = glib::MainContext::new();
+        let run = || {
+            let mut module = made();
+            for _ in 0..50 {
+                while context.iteration(false) {}
+            }
+            let theme = look::look(&Appearance::default(), Preset::Float).popover;
+            let mut icons = Icons::new("Adwaita", theme.text);
+            for top in [true, false] {
+                let mut cx = Cx {
+                    icons: &mut icons,
+                    theme: &theme,
+                    secondary: theme.text,
+                    rtl: false,
+                    top,
+                    scale: 1,
+                    connector: None,
+                };
+                let mut ui = module.open(&mut cx).expect("the popover");
+                let places = |ui: &mut Ui| -> Vec<f32> {
+                    let (_, height) = ui.layout();
+                    let controls = shown(ui).into_iter();
+                    let controls = controls.filter(|&id| ui.widget(id).is_focusable());
+                    let at = controls.map(|id| ui.widget(id).rect.y);
+                    at.map(|y| if top { y } else { height - y }).collect()
+                };
+                let before = places(&mut ui);
+                assert!(!before.is_empty(), "the popover has a control");
+                let mut left = vec![Ui::ROOT];
+                let note = std::iter::from_fn(|| {
+                    let id = left.pop()?;
+                    left.extend(&ui.widget(id).children);
+                    Some(id)
+                })
+                .find(|&id| {
+                    matches!(&ui.widget(id).kind, Kind::Label(text)
+                        if text == "The action did not complete.")
+                })
+                .expect("the note of a failure");
+                ui.set_visible(note, true);
+                assert_eq!(places(&mut ui), before, "with the bar at the top: {top}");
+            }
+        };
+        context
+            .with_thread_default(run)
+            .expect("a new context is free to own");
+    }
 
     #[test]
     fn a_page_set_in_place_reopens_the_popover_only_when_its_size_changed() {

@@ -6,7 +6,7 @@ use super::parented::Created;
 use super::*;
 
 /// A context the launcher's client `creator` made for the instance `instance`.
-fn context(creator: ClientId, instance: Option<&str>) -> SecurityContext {
+pub(super) fn context(creator: ClientId, instance: Option<&str>) -> SecurityContext {
     SecurityContext {
         sandbox_engine: Some("os.athanor".into()),
         app_id: Some("org.gnome.Ptyxis".into()),

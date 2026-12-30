@@ -91,6 +91,7 @@
 #   rig.sh build-osd        clippy, tests and release build of athanor-osd into <out>/bin
 #   rig.sh start-e2e [program...]  launcher, library and osd by default, each under athanor-sulphur as its unit: ready within 5 s once the compositor accepted a layer of it, with nothing on the screen; and from a unit with no line of the allow-list: never ready, no bus name, and an exit with an error that names the permission; then in a sway with no output, where they are ready at once and the osd's calls go on, a power-off after its 60 s through a fake logind (start_e2e.py; run build-compositor and each program's build first)
 #   rig.sh restart-e2e      the shell's units, as shipped, under a real user manager and session bus: a program that ends by itself on SIGTERM starts again, one that is stopped stays stopped, and the programs run again after the session bus ended and its socket started it (restart_e2e.py; run build-compositor first; it builds the eight programs)
+#   rig.sh control-center-e2e  athanor-control-center under athanor-sulphur as its unit, on two outputs: no surface while hidden, it opens on the output of the last press, Show with no page goes back to the panel, a press outside closes it, and from Show to its first frame within 100 ms at the 95th percentile (control_center_e2e.py; run build-control-center, build-compositor and build-toolkit first)
 #   rig.sh build-overview   clippy, tests and release build of athanor-overview into <out>/bin
 #   rig.sh overview-e2e     athanor-overview under athanor-sulphur as its unit, called with gdbus: it owns its name and binds the workspace manager without a protocol error, every call is refused before a fake logind answers and while it reports the session locked, and answered otherwise, opening its layer surfaces and the hot corner; a second instance exits non-zero; as a unit with no line of the allow-list it keeps its name and refuses every call naming the missing globals; no libvulkan is mapped (overview_e2e.py; run build-overview and build-compositor first)
 #   rig.sh build-polkit-agent   clippy, tests and release build of athanor-polkit-agent into <out>/bin
@@ -2292,6 +2293,16 @@ restart-e2e)
         install -D -m 0755 "$out/target/release/athanor-$program" "$out/bin/athanor-$program"
     done
     in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/restart_e2e.py
+    ;;
+control-center-e2e)
+    # doc_control_center.md CC9: the output the panel opens on and the time to its first frame (control_center_e2e.py). The scene's client is a window on the first output.
+    require athanor-control-center build-control-center
+    require athanor-sulphur build-compositor
+    require athanor-sal-pointer build-toolkit
+    RIG_HEADLESS_OUTPUTS=2 in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=2 \
+        RIG_HOLD="python3 -B /repo/forge/test/shell/control_center_e2e.py" \
+        dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 control-center-e2e -- \
+        python3 /repo/forge/test/shell/cc_window.py 1
     ;;
 build-overview)
     mkdir -p "$out/bin" "$out/target"

@@ -120,10 +120,14 @@ impl State {
         let locked = keyboard.modifier_state().serialized.locked;
         // One of Orca's virtual modifiers, pressed or let go: it changes no modifier.
         let mut virtual_modifier = false;
+        let mut pressed = Vec::new();
+        // Not for a key another source holds already.
+        let mut sent_now = true;
         // Let go, it changed the locked modifiers (Caps Lock): those before its press.
         let mut relock = None;
         let filtered =
             keyboard.input_intercept(source, self, code, key_state, |state, modifiers, handle| {
+                pressed = handle.raw_syms().to_vec();
                 let found = match key_state {
                     KeyState::Pressed if state.greeter.is_some() => {
                         bindings::find_in_greeter(modifiers, &handle)
@@ -242,6 +246,7 @@ impl State {
             // A key another source holds already: there is nothing to send, so no serial.
             None => {
                 to = None;
+                sent_now = false;
                 None
             }
         };
@@ -251,7 +256,13 @@ impl State {
                 self.last_input_serial = Some(serial);
                 let sent = to.map(|client| (serial, client.id()));
                 match key_state {
-                    KeyState::Pressed => self.grab_serials.key_press = sent,
+                    KeyState::Pressed => {
+                        self.grab_serials.key_press = sent;
+                        // An input method's grab takes the key for the focus, as `to` does not say.
+                        if sent_now {
+                            self.key_pressed_in_focus(&pressed);
+                        }
+                    }
                     KeyState::Released => self.grab_serials.key_release = sent,
                 }
             }
@@ -336,7 +347,13 @@ impl State {
                 .map(Output::downgrade);
         }
         if button_state == ButtonState::Pressed && !pointer.is_grabbed() {
-            self.click_focus(pointer.current_location());
+            // The window clicked is the one the press is sent to, though it came under the
+            // pointer, or what covered it left, without a motion. A locked pointer stays on its
+            // window, which has the keyboard: the loss of either would end the lock.
+            if !self.pointer_locked(&pointer) {
+                self.repoint();
+                self.click_focus(pointer.current_location());
+            }
         }
         // After the focus: the button's serial is then newer than the keyboard's enter, so a
         // token made from the click that focused a window is in range.
@@ -357,7 +374,9 @@ impl State {
         // popup's grab that the press dismisses sends it to the surface under the pointer.
         if button_state == ButtonState::Pressed {
             self.grab_serials.press = Some(serial);
-            let to = pointer.current_focus().and_then(|surface| surface.client());
+            let to = pointer.current_focus();
+            self.press_sent_to(to.as_ref());
+            let to = to.and_then(|surface| surface.client());
             self.grab_serials.button = to.map(|client| (serial, client.id()));
             self.grab_serials.held_button = Some((serial, button));
         } else if self
