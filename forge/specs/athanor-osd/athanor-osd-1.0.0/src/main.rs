@@ -48,7 +48,7 @@ use athanor_osd::{bus, confine, i18n, link};
 use athanor_sal::driver::{self, Layer};
 use athanor_sal::LayerProbe;
 use athanor_services::agents::{self, Units};
-use athanor_services::airplane::{self, Switch};
+use athanor_services::airplane::{self, Failure, Switch};
 use athanor_services::audio::{self, AudioCommand, AudioState, ClientIdentity};
 use athanor_services::battery::{self, BatteryCommand, BatteryState, BACKLIGHT_ROOT, LEDS_ROOT};
 use athanor_services::logind;
@@ -376,10 +376,10 @@ async fn hold_power_key(buses: Buses) {
 }
 
 /// Hands `request` to airplane mode without waiting for room, so the other keys are served while a
-/// radio does not answer. One that finds none is answered here.
-fn set_airplane(airplane: &mpsc::Sender<airplane::Request>, request: airplane::Request) {
+/// radio does not answer. One that finds none is answered here, and is not taken.
+fn set_airplane(airplane: &mpsc::Sender<airplane::Request>, request: airplane::Request) -> bool {
     let Err(error) = airplane.try_send(request) else {
-        return;
+        return true;
     };
     let why = match error {
         TrySendError::Full(_) => "airplane mode is behind; the request is refused",
@@ -387,8 +387,9 @@ fn set_airplane(airplane: &mpsc::Sender<airplane::Request>, request: airplane::R
     };
     let ((_, switch), reply) = error.into_inner();
     tracing::warn!(?switch, "{why}");
-    // The key, or a caller that left, hears nothing.
-    reply.send(Err(why.to_owned())).ok();
+    // A caller that left hears nothing.
+    reply.send(Err(Failure::Refused(why.to_owned()))).ok();
+    false
 }
 
 /// The keys' core: each key against the models' states, their changes, the compositor's events,
@@ -428,6 +429,8 @@ async fn drive(
     } = models;
     let mut lit = true;
     let (mut radios, mut players, mut client, mut asking) = (true, true, true, true);
+    // The airplane mode the last key that was taken asked for, and its answer still to come.
+    let mut outcome: Option<(bool, oneshot::Receiver<Result<(), Failure>>)> = None;
     loop {
         let deadline = core.deadline();
         // Never reached while `deadline` is `None`: the branch is off then.
@@ -505,6 +508,19 @@ async fn drive(
                     return;
                 }
             },
+            (on, answer) = async {
+                match &mut outcome {
+                    Some((on, answer)) => (*on, answer.await),
+                    None => std::future::pending().await,
+                }
+            } => {
+                outcome = None;
+                match answer {
+                    Ok(Err(Failure::OnlyBluetooth(_))) => core.bluetooth_stayed(on, Instant::now()),
+                    // The network model's state tells the rest.
+                    _ => Vec::new(),
+                }
+            }
             changed = state.changed() => match changed {
                 Ok(()) => {
                     let seen = state.borrow_and_update().clone();
@@ -591,10 +607,14 @@ async fn drive(
         }
         for effect in effects {
             match effect {
-                // The key hears no answer; airplane mode logs a failure.
                 Effect::Airplane(on) => {
                     let asked = (Instant::now(), Switch::Airplane(on));
-                    set_airplane(&airplane, (asked, oneshot::channel().0));
+                    let (reply, answer) = oneshot::channel();
+                    // The answer to an earlier key says nothing of this one, unless this one is
+                    // not taken.
+                    if set_airplane(&airplane, (asked, reply)) {
+                        outcome = Some((on, answer));
+                    }
                 }
                 Effect::Media(command) => {
                     if media_commands.send(command).is_err() {
@@ -625,6 +645,7 @@ async fn drive(
 #[cfg(test)]
 mod tests {
     use athanor_osd::dialog::Ask;
+    use athanor_osd::logic::View;
     use athanor_services::audio::Device;
     use tokio::time::timeout;
 
@@ -738,8 +759,9 @@ mod tests {
             .expect("the core runs");
         assert_eq!(switch, Switch::Airplane(true));
         assert_eq!(at, asked, "the wait in the core counts");
-        reply.send(Err("Bluetooth stayed on".into())).unwrap();
-        assert_eq!(answer.await, Ok(Err("Bluetooth stayed on".into())));
+        let stayed = Err(Failure::OnlyBluetooth("Bluetooth stayed on".into()));
+        reply.send(stayed.clone()).unwrap();
+        assert_eq!(answer.await, Ok(stayed));
         assert!(played.shown.try_recv().is_err(), "nothing is shown");
 
         played.sees_airplane(true).await;
@@ -751,6 +773,72 @@ mod tests {
         let left = Switch::Airplane(false);
         assert_eq!(switch, left, "the key leaves what the switch set");
         assert!(matches!(played.shown.recv().await, Some(Input::View(_))));
+    }
+
+    /// Bluetooth did not follow the key: the overlay says so, but not for a press that a later one
+    /// took the place of. A press that found no room takes no place.
+    #[tokio::test]
+    async fn the_key_hears_that_bluetooth_did_not_follow() {
+        async fn asked(played: &mut Played, on: bool) -> oneshot::Sender<Result<(), Failure>> {
+            let request = timeout(WAIT, played.radios.recv()).await;
+            let ((_, switch), reply) = request.expect("asked in time").expect("the core runs");
+            assert_eq!(switch, Switch::Airplane(on));
+            reply
+        }
+        async fn text(played: &mut Played) -> String {
+            let shown = async {
+                loop {
+                    match played.shown.recv().await {
+                        Some(Input::View(View::Notice(notice))) => return notice.text,
+                        // Its timers run meanwhile.
+                        Some(_) => {}
+                        None => panic!("the core ended"),
+                    }
+                }
+            };
+            timeout(WAIT, shown).await.expect("shown in time")
+        }
+        let stayed = || Err(Failure::OnlyBluetooth("Bluetooth stayed on".into()));
+
+        let mut played = played(AudioState::default());
+        played.sees_airplane(false).await;
+        played.keys.send(Key::ToggleAirplane).await.unwrap();
+        assert_eq!(text(&mut played).await, "Airplane mode off");
+        let old = asked(&mut played, true).await;
+        // The second press undoes the first, whose answer comes only then.
+        played.keys.send(Key::ToggleAirplane).await.unwrap();
+        assert_eq!(text(&mut played).await, "Airplane mode off");
+        let _new = asked(&mut played, false).await;
+        played.sees_airplane(true).await;
+        assert_eq!(text(&mut played).await, "Airplane mode on");
+        assert!(old.send(stayed()).is_err(), "no one awaits it");
+
+        // The second press finds no room behind the bar's switch: the first one still tells.
+        let mut played = self::played(AudioState::default());
+        played.sees_airplane(false).await;
+        played.keys.send(Key::ToggleAirplane).await.unwrap();
+        assert_eq!(text(&mut played).await, "Airplane mode off");
+        let taken = asked(&mut played, true).await;
+        let request = (
+            (Instant::now(), Switch::Airplane(true)),
+            oneshot::channel().0,
+        );
+        played.airplanes.send(request).await.unwrap();
+        let full = async {
+            while played.radios.is_empty() {
+                tokio::task::yield_now().await;
+            }
+        };
+        timeout(WAIT, full).await.expect("the request goes on");
+        played.keys.send(Key::ToggleAirplane).await.unwrap();
+        assert_eq!(text(&mut played).await, "Airplane mode off");
+        played.sees_airplane(true).await;
+        assert_eq!(text(&mut played).await, "Airplane mode on");
+        taken.send(stayed()).expect("the core awaits it");
+        assert_eq!(
+            text(&mut played).await,
+            "Airplane mode on, but Bluetooth did not turn off"
+        );
     }
 
     /// A radio does not answer: the requests that find no room are refused, and the volume key

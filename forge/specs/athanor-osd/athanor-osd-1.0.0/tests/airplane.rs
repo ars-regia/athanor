@@ -10,7 +10,7 @@ use std::{env, fs, process};
 
 use athanor_osd::bus::{self, NAME, PATH};
 use athanor_osd::logic::RATE_LIMIT;
-use athanor_services::airplane::Switch;
+use athanor_services::airplane::{Failure, Switch};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 use zbus::{Connection, DBusError};
@@ -109,11 +109,11 @@ async fn a_call_answers_what_the_radios_answered() {
     let (on, off) = (Switch::Airplane(true), Switch::Airplane(false));
     for (switch, answer) in [
         (on, Ok(())),
-        (off, Err("Bluetooth stayed off".to_owned())),
+        (off, Err(Failure::OnlyBluetooth("Bluetooth off".to_owned()))),
         (Switch::UnblockBluetooth, Ok(())),
         (
             Switch::UnblockBluetooth,
-            Err("Bluetooth is still blocked".to_owned()),
+            Err(Failure::Refused("Bluetooth is still blocked".to_owned())),
         ),
     ] {
         let core = async {
@@ -129,7 +129,10 @@ async fn a_call_answers_what_the_radios_answered() {
             Ok(()) => answered.expect("the radios answered"),
             Err(why) => assert_eq!(
                 error(answered),
-                ("org.freedesktop.DBus.Error.Failed".to_owned(), why)
+                (
+                    "org.freedesktop.DBus.Error.Failed".to_owned(),
+                    why.to_string()
+                )
             ),
         }
     }

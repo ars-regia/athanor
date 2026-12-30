@@ -7,6 +7,7 @@
 //! over a restart of the computer: nothing is remembered here.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs::File;
 use std::future::Future;
 use std::io::{self, Read, Write};
@@ -17,7 +18,7 @@ use std::time::{Duration, Instant};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{spawn_blocking, JoinHandle};
-use tokio::time::timeout;
+use tokio::time::{timeout, timeout_at};
 use zbus::fdo::{self, DBusProxy};
 use zbus::names::BusName;
 use zbus::Connection;
@@ -52,8 +53,26 @@ pub enum Switch {
     UnblockBluetooth,
 }
 
+/// Why a request was not carried out in full.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// Something else than Bluetooth, or it too: the network model's state tells whether airplane
+    /// mode is on.
+    Refused(String),
+    /// Airplane mode is as asked for, and only Bluetooth did not follow it, or did not say so in
+    /// time.
+    OnlyBluetooth(String),
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (Failure::Refused(why) | Failure::OnlyBluetooth(why)) = self;
+        f.write_str(why)
+    }
+}
+
 /// When it was asked for, what, and where the outcome goes.
-pub type Request = ((Instant, Switch), oneshot::Sender<Result<(), String>>);
+pub type Request = ((Instant, Switch), oneshot::Sender<Result<(), Failure>>);
 
 /// Starts airplane mode over the network model's `states` and `commands`. Requests run one at a
 /// time, in their order, so the last one wins that the channel had room for.
@@ -107,7 +126,6 @@ where
         while let Some(((asked, switch), answer)) = requests.recv().await {
             let outcome = self.answer(asked, switch).await;
             if let Err(error) = &outcome {
-                // The key has no one to answer.
                 tracing::warn!(%error, ?switch, "the radios were not switched as asked");
             }
             // A caller that is gone asks for nothing more.
@@ -115,7 +133,7 @@ where
         }
     }
 
-    async fn answer(&mut self, asked: Instant, switch: Switch) -> Result<(), String> {
+    async fn answer(&mut self, asked: Instant, switch: Switch) -> Result<(), Failure> {
         let left = || LATEST.saturating_sub(asked.elapsed()).min(DEADLINE);
         // A block that lands late would undo this request.
         let free = match &mut self.writing {
@@ -126,33 +144,52 @@ where
             self.writing = None;
         }
         if !free || left() < LEAST {
-            return Err("the radios were busy for too long".to_owned());
+            let busy = "the radios were busy for too long";
+            return Err(Failure::Refused(busy.to_owned()));
         }
-        timeout(left(), self.carry_out(switch))
+        self.carry_out(switch, tokio::time::Instant::now() + left())
             .await
-            .unwrap_or_else(|_| Err("the radios did not answer in time".to_owned()))
     }
 
-    async fn carry_out(&mut self, switch: Switch) -> Result<(), String> {
+    /// Each radio has until `end`, so that one that does not answer is told from the others.
+    async fn carry_out(
+        &mut self,
+        switch: Switch,
+        end: tokio::time::Instant,
+    ) -> Result<(), Failure> {
         match switch {
             Switch::Airplane(true) => {
                 // Bluetooth after it: there is no airplane mode when NetworkManager refuses it.
-                self.network(true).await?;
-                let Some(objects) = self.bluez().await? else {
-                    return Ok(());
-                };
-                let class = self.class.clone();
-                self.device(move |device| block(device, &class, &objects))
-                    .await
+                let network = within(end, self.network(true)).await;
+                network.map_err(Failure::Refused)?;
+                let bluetooth = within(end, self.block_bluetooth()).await;
+                bluetooth.map_err(Failure::OnlyBluetooth)
             }
             Switch::Airplane(false) => {
                 // Together: a device that does not answer holds no other radio back.
-                let bluetooth = self.device(unblock);
-                let (bluetooth, network) = tokio::join!(bluetooth, self.network(false));
-                all([bluetooth, network].into_iter().filter_map(Result::err))
+                let bluetooth = within(end, self.device(unblock));
+                match tokio::join!(bluetooth, within(end, self.network(false))) {
+                    (Err(why), Ok(())) => Err(Failure::OnlyBluetooth(why)),
+                    (bluetooth, network) => {
+                        all([bluetooth, network].into_iter().filter_map(Result::err))
+                            .map_err(Failure::Refused)
+                    }
+                }
             }
-            Switch::UnblockBluetooth => self.device(unblock).await,
+            Switch::UnblockBluetooth => {
+                let bluetooth = within(end, self.device(unblock)).await;
+                bluetooth.map_err(Failure::Refused)
+            }
         }
+    }
+
+    async fn block_bluetooth(&mut self) -> Result<(), String> {
+        let Some(objects) = self.bluez().await? else {
+            return Ok(());
+        };
+        let class = self.class.clone();
+        self.device(move |device| block(device, &class, &objects))
+            .await
     }
 
     /// Waits for the commands sent before to end: their refusals are in the state by then.
@@ -231,6 +268,15 @@ where
             answered.await.unwrap_or_else(stopped)
         }
     }
+}
+
+async fn within(
+    end: tokio::time::Instant,
+    work: impl Future<Output = Result<(), String>>,
+) -> Result<(), String> {
+    timeout_at(end, work)
+        .await
+        .unwrap_or_else(|_| Err("the radios did not answer in time".to_owned()))
 }
 
 async fn objects(connection: &Connection) -> zbus::Result<Option<Objects>> {
@@ -784,6 +830,22 @@ mod tests {
         }
     }
 
+    /// Why airplane mode is not as asked for.
+    fn refused(outcome: Result<(), Failure>) -> String {
+        match outcome {
+            Err(Failure::Refused(why)) => why,
+            other => panic!("not refused: {other:?}"),
+        }
+    }
+
+    /// Why Bluetooth did not follow, while airplane mode is as asked for.
+    fn only_bluetooth(outcome: Result<(), Failure>) -> String {
+        match outcome {
+            Err(Failure::OnlyBluetooth(why)) => why,
+            other => panic!("not Bluetooth alone: {other:?}"),
+        }
+    }
+
     impl Rig {
         async fn state(&mut self, wanted: impl Fn(&NetworkState) -> bool) {
             let reached = self
@@ -795,14 +857,14 @@ mod tests {
                 .expect("the model is running");
         }
 
-        async fn ask(&self, switch: Switch) -> oneshot::Receiver<Result<(), String>> {
+        async fn ask(&self, switch: Switch) -> oneshot::Receiver<Result<(), Failure>> {
             let (answer, answered) = oneshot::channel();
             let asked = self.requests.send(((Instant::now(), switch), answer)).await;
             asked.expect("airplane mode is running");
             answered
         }
 
-        async fn asked(&self, switch: Switch) -> Result<(), String> {
+        async fn asked(&self, switch: Switch) -> Result<(), Failure> {
             timeout(WAIT, self.ask(switch).await)
                 .await
                 .expect("answered in time")
@@ -810,7 +872,7 @@ mod tests {
         }
 
         /// The key or the bar's switch, and what its caller hears.
-        async fn switch(&self, on: bool) -> Result<(), String> {
+        async fn switch(&self, on: bool) -> Result<(), Failure> {
             self.asked(Switch::Airplane(on)).await
         }
 
@@ -1005,7 +1067,7 @@ mod tests {
         ] {
             let rig = rig(Without::Nothing).await;
             rig.refuse(Some(property));
-            assert!(rig.switch(true).await.is_err(), "{property} refused");
+            refused(rig.switch(true).await);
             assert_eq!(rig.working(), left, "{property} refused");
             assert_eq!(rig.radios.lock().unwrap().writes, 0);
             // The person asks again.
@@ -1020,17 +1082,17 @@ mod tests {
         let rig = rig(Without::Nothing).await;
         assert_eq!(rig.switch(true).await, Ok(()));
         rig.refuse(Some("WirelessEnabled"));
-        let refused = rig.switch(false).await.expect_err("refused");
-        assert!(refused.contains("NetworkManager"), "{refused}");
+        let why = refused(rig.switch(false).await);
+        assert!(why.contains("NetworkManager"), "{why}");
         assert_eq!(rig.powered(), [true, false]);
 
         // Both failures are said.
         rig.radios.lock().unwrap().stuck = Some(BLUETOOTH);
         rig.tile(true).await;
         rig.radios.lock().unwrap().blocked[BLUETOOTH] = true;
-        let refused = rig.switch(false).await.expect_err("refused");
-        assert!(refused.contains("NetworkManager"), "{refused}");
-        assert!(refused.contains("Bluetooth"), "{refused}");
+        let why = refused(rig.switch(false).await);
+        assert!(why.contains("NetworkManager"), "{why}");
+        assert!(why.contains("Bluetooth"), "{why}");
     }
 
     /// The kernel answers a write that switched nothing as any other.
@@ -1039,16 +1101,16 @@ mod tests {
         let rig = rig(Without::Nothing).await;
         rig.power([true; 2]);
         rig.radios.lock().unwrap().stuck = Some(BLUETOOTH);
-        assert!(rig.switch(true).await.is_err());
+        only_bluetooth(rig.switch(true).await);
         assert_eq!(rig.powered(), [true, false], "the other one goes off");
 
         rig.radios.lock().unwrap().stuck = None;
         assert_eq!(rig.switch(true).await, Ok(()));
         assert_eq!(rig.powered(), [false; 2]);
         rig.radios.lock().unwrap().stuck = Some(BLUETOOTH + 1);
-        assert!(rig.switch(false).await.is_err());
+        only_bluetooth(rig.switch(false).await);
         assert_eq!(rig.working(), [true; 3], "and no other stays off");
-        assert!(rig.asked(Switch::UnblockBluetooth).await.is_err());
+        refused(rig.asked(Switch::UnblockBluetooth).await);
     }
 
     /// The switch may be another adapter's than the one asked for: BlueZ answers for that one.
@@ -1099,7 +1161,7 @@ mod tests {
         let rig = rig(Without::Nothing).await;
         rig.power([true; 2]);
         fs::remove_file(rig.class.link(FIRST + 2)).expect("a link");
-        let error = rig.switch(true).await.expect_err("one has no radio");
+        let error = only_bluetooth(rig.switch(true).await);
         assert!(error.contains("hci0"), "{error}");
         assert_eq!(rig.powered(), [true, false]);
     }
@@ -1127,10 +1189,10 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn without_network_manager_only_leaving_switches_bluetooth() {
         let rig = rig(Without::NetworkManager).await;
-        assert!(rig.switch(true).await.is_err());
+        refused(rig.switch(true).await);
         assert_eq!(rig.blocked(), [false; 4]);
         rig.radios.lock().unwrap().blocked[BLUETOOTH] = true;
-        assert!(rig.switch(false).await.is_err());
+        refused(rig.switch(false).await);
         assert_eq!(rig.blocked(), [false; 4]);
     }
 
@@ -1149,7 +1211,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn a_bluez_that_does_not_answer_is_an_error_and_nothing_is_blocked() {
         let rig = rig(Without::BluezAnswer).await;
-        let error = rig.switch(true).await.expect_err("no answer");
+        let error = only_bluetooth(rig.switch(true).await);
         assert!(error.contains("BlueZ"), "{error}");
         assert_eq!(rig.radios.lock().unwrap().writes, 0);
         assert_eq!(rig.powered(), [true, false]);
@@ -1247,7 +1309,7 @@ mod tests {
     }
 
     impl Played {
-        async fn ask(&self, switch: Switch) -> oneshot::Receiver<Result<(), String>> {
+        async fn ask(&self, switch: Switch) -> oneshot::Receiver<Result<(), Failure>> {
             self.asked(Instant::now(), switch).await
         }
 
@@ -1255,7 +1317,7 @@ mod tests {
             &self,
             at: Instant,
             switch: Switch,
-        ) -> oneshot::Receiver<Result<(), String>> {
+        ) -> oneshot::Receiver<Result<(), Failure>> {
             let (answer, answered) = oneshot::channel();
             let asked = self.requests.send(((at, switch), answer)).await;
             asked.expect("airplane mode is running");
@@ -1309,7 +1371,7 @@ mod tests {
         }
     }
 
-    async fn answer(answered: oneshot::Receiver<Result<(), String>>) -> Result<(), String> {
+    async fn answer(answered: oneshot::Receiver<Result<(), Failure>>) -> Result<(), Failure> {
         let answer = timeout(DEADLINE + WAIT, answered).await;
         answer.expect("in time").expect("answered")
     }
@@ -1323,11 +1385,12 @@ mod tests {
         let late = played.asked(long_ago(), Switch::Airplane(true)).await;
         played.done(true).await;
         played.held().await;
-        assert!(answer(late).await.is_err(), "the write is not over");
+        // The write is not over.
+        only_bluetooth(answer(late).await);
 
         // One that waits as long is told so.
         let waited = played.asked(long_ago(), Switch::UnblockBluetooth).await;
-        assert!(answer(waited).await.is_err());
+        refused(answer(waited).await);
         assert_eq!(played.radios.lock().unwrap().writes, 0);
 
         let mut next = played.ask(Switch::UnblockBluetooth).await;
@@ -1396,7 +1459,7 @@ mod tests {
         let answered = played.asked(long_ago(), Switch::Airplane(false)).await;
         played.held().await;
         played.done(false).await;
-        assert!(answer(answered).await.is_err(), "Bluetooth is not back");
+        only_bluetooth(answer(answered).await);
         release.send(()).expect("the write waits");
     }
 
@@ -1452,7 +1515,7 @@ mod tests {
         for waited in [LATEST, LATEST - Duration::from_secs(1)] {
             for switch in [Switch::Airplane(true), Switch::UnblockBluetooth] {
                 let answered = played.asked(ago(waited), switch).await;
-                assert!(answer(answered).await.is_err());
+                refused(answer(answered).await);
                 assert!(played.commands.try_recv().is_err(), "nothing was asked");
                 assert_eq!(played.radios.lock().unwrap().writes, 0);
             }
@@ -1472,7 +1535,7 @@ mod tests {
         let mut played = played().await;
         let answered = played.ask(Switch::Airplane(true)).await;
         let _never = played.taken(true).await;
-        assert!(answer(answered).await.is_err());
+        refused(answer(answered).await);
         assert_eq!(played.powered(), [true, false], "no airplane mode");
 
         let answered = played.ask(Switch::Airplane(false)).await;

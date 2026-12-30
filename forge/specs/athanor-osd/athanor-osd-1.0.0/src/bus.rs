@@ -51,9 +51,8 @@ pub const KEYS: usize = 16;
 /// `UnblockBluetooth` together.
 pub const ASKS: usize = 4;
 
-/// What the core answers a call: `Ok` once the dialog is open, for `ConfirmHeadset` once the
-/// surfaces have the question, and for `SetAirplane` and `UnblockBluetooth` once the radios have
-/// answered; else why it is not.
+/// What the core answers a dialog's call: `Ok` once the dialog is open, and for `ConfirmHeadset`
+/// once the surfaces have the question; else why it is not.
 pub type Opened = Result<(), String>;
 /// A dialog asked of the core, and where the core answers it.
 pub type Asked = (Ask, oneshot::Sender<Opened>);
@@ -279,10 +278,10 @@ async fn sessiond(units: &impl AdmitUnit, sender: Option<&str>) -> fdo::Result<(
 
 /// Hands `ask` to the core without waiting: a full queue or a stopped core is an error the
 /// caller sees, never a call dropped in silence.
-fn offer<T: Debug>(
-    asks: &Sender<(T, oneshot::Sender<Opened>)>,
+fn offer<T: Debug, A>(
+    asks: &Sender<(T, oneshot::Sender<A>)>,
     ask: T,
-) -> fdo::Result<oneshot::Receiver<Opened>> {
+) -> fdo::Result<oneshot::Receiver<A>> {
     let (answer, answered) = oneshot::channel();
     match asks.try_send((ask, answer)) {
         Ok(()) => Ok(answered),
@@ -304,10 +303,10 @@ fn offer<T: Debug>(
 }
 
 /// The method's reply to the core's answer.
-fn reply(answer: Result<Opened, oneshot::error::RecvError>) -> fdo::Result<()> {
+fn reply(answer: Result<Result<(), impl ToString>, oneshot::error::RecvError>) -> fdo::Result<()> {
     match answer {
         Ok(Ok(())) => Ok(()),
-        Ok(Err(why)) => Err(fdo::Error::Failed(why)),
+        Ok(Err(why)) => Err(fdo::Error::Failed(why.to_string())),
         Err(_) => Err(fdo::Error::Failed(
             "the overlay's core stopped before it answered".into(),
         )),
@@ -429,7 +428,7 @@ mod tests {
     /// a stopped core's; none is dropped without a reply (OD18, BR3).
     #[test]
     fn a_dialogs_call_is_answered_whatever_becomes_of_it() {
-        let (asks, mut rx) = tokio::sync::mpsc::channel(1);
+        let (asks, mut rx) = tokio::sync::mpsc::channel::<Asked>(1);
         let answered = offer(&asks, Ask::PowerOff);
         assert!(answered.is_ok());
         assert!(matches!(
