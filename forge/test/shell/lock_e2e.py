@@ -81,11 +81,12 @@ so a build that reads the variant restyles at each lock.
 With RIG_LOCK_MEMORY=<n> (`rig.sh lock-memory`, spike L5 of LP15) the headless scene runs n cycles of
 Lock and Unlock in each of the four variants and reads, at rest and with every lock surface up, the
 lock's PSS from /proc/<pid>/smaps_rollup and the memory.current of its cgroup, then the cgroup's
-memory.peak and memory.stat: what `MemoryMax=` caps. The lock is not dumpable (D42), so its
-smaps_rollup is refused to a reader without CAP_SYS_PTRACE; `rig.sh lock-memory` grants that
-capability to its container alone, and enables the memory controller for the lock's cgroup. PSS is
-compared with LP15's budgets (80 MB at rest, 120 MB locked); everything goes to
-/out/<tag>-memory.json.
+memory.peak and memory.stat: what `MemoryMax=` caps. With RIG_LOCK_MEMORY_ENFORCE=1 the cgroup takes
+the unit's `MemoryMax=` and no swap before the cycles, and any OOM kill fails the scene. The lock
+is not dumpable (D42), so its smaps_rollup is refused to a reader without CAP_SYS_PTRACE;
+`rig.sh lock-memory` grants that capability to its container alone, and enables the memory
+controller for the lock's cgroup. PSS is compared with LP15's budgets (80 MB at rest; 120 MB
+locked, on two outputs or fewer); everything goes to /out/<tag>-memory.json.
 """
 
 import contextlib
@@ -175,6 +176,7 @@ WRAP = 2**32
 TIMING = int(os.environ.get("RIG_LOCK_TIMING", "0"))
 TIMING_CHANGE = os.environ.get("RIG_LOCK_TIMING_CHANGE") == "1"
 MEMORY = int(os.environ.get("RIG_LOCK_MEMORY", "0"))
+ENFORCE = os.environ.get("RIG_LOCK_MEMORY_ENFORCE") == "1"
 # LP15's budgets of PSS in bytes, its MB being 10^6 bytes: resident with no surface, and locked
 # on two outputs.
 BUDGET_REST = 80 * 10**6
@@ -774,6 +776,10 @@ def memory(logind, trace, lock):
     rest and locked. It fails when PSS or memory.peak is missing, when PSS is over one of LP15's
     budgets, or when memory.peak is over the unit's MemoryMax=."""
     limit = memory_max()
+    if ENFORCE:
+        # No swap, so the limit cannot be met by paging the buffers out.
+        (CGROUP / "memory.swap.max").write_text("0")
+        (CGROUP / "memory.max").write_text(str(limit))
     rest = [sample(lock.pid)]
     locked = {}
     cycle = 0
@@ -819,6 +825,12 @@ def memory(logind, trace, lock):
         f" {locked_pss * 2**20 / 10**6:.1f} MB locked of {BUDGET_LOCKED // 10**6} MB"
     )
     problems = []
+    events = None
+    if ENFORCE:
+        events = dict(line.split() for line in (CGROUP / "memory.events").read_text().splitlines())
+        note(f"enforced MemoryMax=, no swap; memory.events: {events}")
+        if events["oom_kill"] != "0":
+            problems.append(f"{events['oom_kill']} OOM kills under the unit's MemoryMax=")
     if peak is None:
         problems.append("the lock's cgroup has no memory.peak")
     else:
@@ -828,7 +840,8 @@ def memory(logind, trace, lock):
             problems.append(f"memory.peak {peak:.1f} MiB is over the unit's MemoryMax= of {limit / 2**20:.1f} MiB")
     for what, value, budget in (
         ("at rest", rest_pss, BUDGET_REST),
-        (f"locked on {OUTPUTS} outputs", locked_pss, BUDGET_LOCKED),
+        # LP15 names two outputs for the locked budget: more are measured, not judged.
+        (f"locked on {OUTPUTS} outputs", locked_pss, BUDGET_LOCKED if OUTPUTS <= 2 else math.inf),
     ):
         if value * 2**20 > budget:
             problems.append(f"over LP15's budget: PSS {value * 2**20 / 10**6:.1f} MB {what}, budget {budget // 10**6} MB")
@@ -843,6 +856,7 @@ def memory(logind, trace, lock):
                 "peak_mib": peak,
                 "stat_mib": stat,
                 "memory_max_mib": limit / 2**20,
+                "events": events,
             }
         )
         + "\n",
