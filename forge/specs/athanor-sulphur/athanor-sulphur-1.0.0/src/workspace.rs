@@ -479,6 +479,7 @@ impl State {
             return true;
         }
         strip.active = index;
+        self.keep_tokens_of(None);
         if let Some(left) = left {
             let leaving: Vec<Window> = self
                 .space
@@ -558,12 +559,15 @@ impl State {
 
     /// The window with the keyboard focus, if a window or a popup of one has it.
     pub(crate) fn focused_window(&self) -> Option<Window> {
-        let surface = self.seat.get_keyboard()?.current_focus()?;
-        let root = match self.popups.find_popup(&surface) {
-            Some(popup) => find_popup_root_surface(&popup).ok()?,
-            None => surface,
-        };
-        self.window_for(&root)
+        self.window_over(&self.seat.get_keyboard()?.current_focus()?)
+    }
+
+    /// The mapped window whose toplevel, or a popup of which, is `surface`.
+    pub(crate) fn window_over(&self, surface: &WlSurface) -> Option<Window> {
+        match self.popups.find_popup(surface) {
+            Some(popup) => self.window_for(&find_popup_root_surface(&popup).ok()?),
+            None => self.window_for(surface),
+        }
     }
 
     /// The workspaces of the output the workspace keys act on: the focused window's, else the
@@ -1264,6 +1268,7 @@ impl State {
     /// Super with a direction key: the focus goes to the neighbouring tile that way.
     pub(crate) fn focus_toward(&mut self, to: Direction) {
         if let Some((_, next, _)) = self.neighbour_toward(to) {
+            self.keep_tokens_of(None);
             self.focus(&next);
         }
     }

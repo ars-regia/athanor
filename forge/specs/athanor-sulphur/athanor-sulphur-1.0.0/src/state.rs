@@ -30,7 +30,6 @@ use smithay::backend::renderer::element::{
 };
 use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
 use smithay::backend::renderer::{ImportDma, Texture};
-use smithay::desktop::space::SpaceElement;
 use smithay::desktop::utils::{
     send_frames_surface_tree, surface_presentation_feedback_flags_from_states,
     surface_primary_scanout_output, update_surface_primary_scanout_output,
@@ -1697,7 +1696,7 @@ impl State {
             .filter(|window| !carried.contains(window));
         let above_top = lifted.and_then(|window| {
             let location = self.space.element_location(window)? - window.geometry().loc;
-            window.surface_under(pos - location.to_f64(), WindowSurfaceType::ALL)?;
+            crate::marks::surface_under(window, pos - location.to_f64())?;
             Some((Under::Window(window.clone()), location))
         });
         // The top surface of `layer` with input at `pos`: one whose input region leaves `pos`
@@ -1731,7 +1730,8 @@ impl State {
                     Point::from((at.x.checked_sub(offset.x)?, at.y.checked_sub(offset.y)?));
                 let relative =
                     Point::from((pos.x - f64::from(location.x), pos.y - f64::from(location.y)));
-                let inside = bbox.to_f64().contains(pos) && window.is_in_input_region(&relative);
+                let inside = bbox.to_f64().contains(pos)
+                    && crate::marks::surface_under(window, relative).is_some();
                 inside.then_some((window, location))
             });
         let black = self
@@ -1767,7 +1767,7 @@ impl State {
         let local = pos - origin.to_f64();
         let found = match &under {
             Under::Layer(layer) => layer.surface_under(local, WindowSurfaceType::ALL),
-            Under::Window(window) => window.surface_under(local, WindowSurfaceType::ALL),
+            Under::Window(window) => crate::marks::surface_under(window, local),
         };
         found.map(|(surface, at)| (surface, (at + origin).to_f64()))
     }
@@ -2074,7 +2074,7 @@ pub struct ClientState {
     identity: Option<Identity>,
     /// The application instance its security context names: the context's creator and its
     /// instance id. The clients that share it are one application, as a terminal and the
-    /// commands it runs are (`same_instance`).
+    /// commands it runs are (`Program`).
     instance: Option<(ClientId, String)>,
     /// The name of its application as its security context gives it, bounded for the reveal
     /// key's plate (`reveal::bounded`): never the client's own title.
@@ -2106,17 +2106,28 @@ pub fn unidentified(client: &Client) -> bool {
         .is_none_or(|data| !data.confined && data.identity.is_none())
 }
 
-/// Whether `a` and `b` connected through security contexts that name one application instance:
-/// the same creator, which is the launcher, and the same instance id. A context without an
-/// instance id names none, and neither does xwayland-satellite's socket.
-pub fn same_instance(a: &Client, b: &Client) -> bool {
-    let instance = |client: &Client| {
+/// The program a client is of, which stays known once the client is gone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Program {
+    /// The application instance its security context names: the context's creator, which is the
+    /// launcher, and the instance id. Every connection made through that context is of it.
+    Instance(ClientId, String),
+    /// The connection alone. A client outside a context names no instance, nor does a context
+    /// without an instance id or xwayland-satellite's socket.
+    Connection(ClientId),
+}
+
+impl Program {
+    /// The program of `client`.
+    pub fn of(client: &Client) -> Self {
         client
             .get_data::<ClientState>()
             .and_then(|data| data.instance.clone())
-    };
-    let first = instance(a);
-    first.is_some() && first == instance(b)
+            .map_or_else(
+                || Self::Connection(client.id()),
+                |(creator, instance)| Self::Instance(creator, instance),
+            )
+    }
 }
 
 /// Whether `client` was granted `privilege` when it connected.
