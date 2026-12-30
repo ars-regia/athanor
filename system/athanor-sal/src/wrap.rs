@@ -7,7 +7,8 @@ use parley::{Layout, Line};
 
 use crate::text::{Brush, TextContext, TextStyle};
 
-/// How a [`crate::Kind::Label`] wraps. A wrapping label asks its parent for the width of its
+/// How a [`crate::Kind::Label`] wraps, or a [`crate::Kind::ListHeading`], inside its padding. A
+/// wrapping label asks its parent for the width of its
 /// longest word, or of `max_width_chars` characters when that is wider, and never for more than
 /// its text on one line, as GTK's minimum and `max-width-chars` ask; it then breaks its lines
 /// at the width its place gives it. A column or a group gives it its whole width and a row its
@@ -26,6 +27,11 @@ pub struct Wrap {
     /// needs more, or whose last line shown is wider than the label, is cut, and its last line
     /// shown ends with an ellipsis. Assistive technologies still read the whole text.
     pub lines: Option<NonZeroU32>,
+    /// Whether a word wider than its line breaks inside it, between two grapheme clusters, as
+    /// CSS's `overflow-wrap: anywhere`. The label's longest word is then its widest cluster, so
+    /// no text makes it wider than its place: what a label of someone else's text needs, such as
+    /// a file's name. Off by default.
+    pub break_words: bool,
 }
 
 /// Pango's sample sentence for English, whose mean character gives the approximate width.
@@ -73,7 +79,7 @@ pub(crate) fn request(
     wrap: &Wrap,
 ) -> (f32, f32) {
     let widths = cx
-        .layout_at(text, size, rtl, style, None)
+        .layout_breaking(text, (size, rtl), (style, wrap.break_words), None)
         .calculate_content_widths();
     let chars = wrap
         .max_width_chars
@@ -91,7 +97,8 @@ pub(crate) fn layout(
     wrap: &Wrap,
     width: f32,
 ) -> Layout<Brush> {
-    let full = cx.layout_at(text, at.0, at.1, style, Some(width));
+    let style = (style, wrap.break_words);
+    let full = cx.layout_breaking(text, at, style, Some(width));
     match wrap.lines {
         Some(limit) => cut(cx, text, at, style, (limit.get() as usize, width), full).1,
         None => full,
@@ -104,12 +111,12 @@ pub(crate) fn layout(
 /// grapheme clusters whole, as Pango's end ellipsis. Pango lays the rest of the text on the last
 /// line shown before it cuts it, so a word that broke to the next line is cut where the room ends:
 /// "Not connected" in a narrow label shows "Not connec…", not "Not…". The cut is found by
-/// bisection over those clusters.
+/// bisection over those clusters. `style` says too whether a word breaks inside, as `full` does.
 fn cut(
     cx: &mut TextContext,
     text: &str,
-    (size, rtl): (f32, bool),
-    style: &TextStyle,
+    at: (f32, bool),
+    style: (&TextStyle, bool),
     (limit, width): (usize, f32),
     full: Layout<Brush>,
 ) -> (String, Layout<Brush>) {
@@ -128,14 +135,14 @@ fn cut(
     // Only whitespace after the last line shown, such as a final newline: the text without it.
     if text[end..].trim().is_empty() {
         let kept = text.trim_end();
-        let shaped = cx.layout_at(kept, size, rtl, style, Some(width));
+        let shaped = cx.layout_breaking(kept, at, style, Some(width));
         if fits(&shaped) {
             return (kept.to_owned(), shaped);
         }
     }
     let mut shape = |cut: usize| {
         let shown = format!("{}{ELLIPSIS}", text[..cut].trim_end());
-        let layout = cx.layout_at(&shown, size, rtl, style, Some(width));
+        let layout = cx.layout_breaking(&shown, at, style, Some(width));
         (shown, layout)
     };
     // The largest cut that fits: less text needs no more room, so every cut below it fits too.
@@ -186,7 +193,7 @@ fn cuts<'a>(lines: impl IntoIterator<Item = Line<'a, Brush>>, text: &str) -> Vec
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{layout as layout_of, *};
     use crate::{Kind, Theme, Ui, WidgetId};
 
     const SENTENCE: &str =
@@ -197,6 +204,7 @@ mod tests {
         Wrap {
             max_width_chars: NonZeroU32::new(max_width_chars),
             lines: NonZeroU32::new(lines),
+            ..Wrap::default()
         }
     }
 
@@ -240,7 +248,7 @@ mod tests {
     ) -> (String, Layout<Brush>) {
         let style = TextStyle::default();
         let full = cx.layout_at(text, 15.0, rtl, &style, Some(width));
-        cut(cx, text, (15.0, rtl), &style, (limit, width), full)
+        cut(cx, text, (15.0, rtl), (&style, false), (limit, width), full)
     }
 
     /// `shown`, cut from `text`: a prefix of it, the whitespace before the cut trimmed, and the
@@ -273,6 +281,99 @@ mod tests {
             assert!(inked_within(layout, r.w, rtl), "rtl {rtl}");
             assert_eq!(r.h, layout.height(), "rtl {rtl}");
             assert!(ui.size().1 > short.size().1, "rtl {rtl}");
+        }
+    }
+
+    /// Words of several scripts, each wider than 300 px and without a place to break of its own.
+    fn long_words() -> Vec<String> {
+        [
+            "W",
+            "report_of_the_year",
+            "Cafe\u{301}",
+            "Донаудампфшиф",
+            "مستخدم",
+            "שלום",
+            "क्षत्रिय",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+        ]
+        .iter()
+        .map(|part| part.repeat(60))
+        .collect()
+    }
+
+    fn breaking(lines: u32) -> Wrap {
+        Wrap {
+            break_words: true,
+            ..wrap(0, lines)
+        }
+    }
+
+    #[test]
+    fn a_word_wider_than_its_place_breaks_inside_when_asked_in_every_script() {
+        let mut cx = TextContext::default();
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        for text in long_words() {
+            let parted = inside(&text, &["e\u{301}", family]);
+            for rtl in [false, true] {
+                let (ui, label) = window(&text, Some(breaking(0)), rtl);
+                assert_eq!(ui.size().0, 300.0, "{text}, rtl {rtl}");
+                let (r, layout) = (ui.widget(label).rect, shaped(&ui, label));
+                assert!(layout.len() > 1, "{text}, rtl {rtl}");
+                assert!(inked_within(layout, r.w, rtl), "{text}, rtl {rtl}");
+                assert_eq!(r.h, layout.height(), "{text}, rtl {rtl}");
+                assert!(
+                    layout
+                        .lines()
+                        .all(|line| !parted.contains(&line.text_range().start)),
+                    "{text}, rtl {rtl}: a grapheme cluster stays whole"
+                );
+                // The lines before the last one shown keep what they hold; the last one ends in
+                // the ellipsis.
+                let at = (15.0, rtl);
+                let style = TextStyle::default();
+                let cut = layout_of(&mut cx, &text, at, &style, &breaking(2), 200.0);
+                assert_eq!(cut.len(), 2, "{text}, rtl {rtl}");
+                assert!(inked_within(&cut, 200.0, rtl), "{text}, rtl {rtl}");
+            }
+        }
+        // A word that fits a line of its own is not parted.
+        let (ui, label) = window(SENTENCE, Some(breaking(0)), false);
+        let (whole, same) = window(SENTENCE, Some(Wrap::default()), false);
+        assert_eq!(
+            lines(shaped(&ui, label)),
+            lines(shaped(&whole, same)),
+            "the same lines"
+        );
+    }
+
+    /// What each line of `layout` holds, and its width.
+    fn lines(layout: &Layout<Brush>) -> Vec<(std::ops::Range<usize>, f32)> {
+        let line = |line: Line<'_, Brush>| (line.text_range(), line.metrics().advance);
+        layout.lines().map(line).collect()
+    }
+
+    /// The lock and the greeter wrap without `break_words`: their labels ask for the width, and
+    /// break at the places, of text shaped without the option.
+    #[test]
+    fn without_break_words_a_label_asks_and_breaks_as_text_alone_does() {
+        let mut cx = TextContext::default();
+        let style = TextStyle::default();
+        let texts = long_words().into_iter().chain([SENTENCE.to_owned()]);
+        for text in texts {
+            for rtl in [false, true] {
+                let at = (15.0, rtl);
+                let alone = cx
+                    .layout_at(&text, 15.0, rtl, &style, None)
+                    .calculate_content_widths();
+                assert_eq!(
+                    request(&mut cx, &text, at, &style, &Wrap::default()),
+                    (alone.min, alone.min),
+                    "{text}, rtl {rtl}"
+                );
+                let alone = cx.layout_at(&text, 15.0, rtl, &style, Some(200.0));
+                let label = layout_of(&mut cx, &text, at, &style, &Wrap::default(), 200.0);
+                assert_eq!(lines(&label), lines(&alone), "{text}, rtl {rtl}");
+            }
         }
     }
 
@@ -562,7 +663,7 @@ mod tests {
     }
 
     #[test]
-    fn set_wrap_takes_only_a_label_and_follows_a_change_of_text() {
+    fn set_wrap_refuses_a_button_and_follows_a_change_of_text() {
         let mut ui = Ui::new("Wrap", Theme::default(), false);
         ui.min_width = 300.0;
         let button = ui.add(Ui::ROOT, Kind::Button("Go".into()));

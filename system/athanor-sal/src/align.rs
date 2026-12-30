@@ -364,7 +364,7 @@ mod tests {
         ui.min_width = 400.0;
         let wrap = crate::Wrap {
             max_width_chars: std::num::NonZeroU32::new(10),
-            lines: None,
+            ..crate::Wrap::default()
         };
         let filled = ui.add(
             Ui::ROOT,
