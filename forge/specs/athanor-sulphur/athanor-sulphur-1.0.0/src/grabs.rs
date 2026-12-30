@@ -756,7 +756,9 @@ fn stepped(
         };
         let end = |(at, size): (i32, i32)| at.saturating_add(size);
         let before = (grown / 2).min(at.saturating_sub(area.0).max(0));
-        let after = (grown - grown / 2).min(end(area).saturating_sub(end((at, size))).max(0));
+        let after = grown
+            .saturating_sub(grown / 2)
+            .min(end(area).saturating_sub(end((at, size))).max(0));
         (
             at.saturating_sub(before),
             size.saturating_add(before).saturating_add(after),
