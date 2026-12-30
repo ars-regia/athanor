@@ -43,7 +43,7 @@ pub enum RenderError {
 
 /// The properties every decode has: nothing of the user's, nothing of /run (the system bus
 /// and every daemon socket live there; `$XDG_RUNTIME_DIR` too), no network, no swap.
-const COMMON: [&str; 16] = [
+const COMMON: [&str; 17] = [
     "ProtectHome=yes",
     // ProtectHome covers /home, /root and /run/user; on ostree /home and /root are symlinks
     // to /var/home and /var/roothome. systemd 258 hides those through the symlinks too
@@ -56,6 +56,9 @@ const COMMON: [&str; 16] = [
     // carry on, when it cannot set that namespace up (systemd 262, insist_on_sandboxing).
     "ProtectControlGroups=yes",
     "PrivateDevices=yes",
+    // PrivateDevices= binds the host's own: the session's shared memory and its terminals, which
+    // the user may write. bubblewrap makes a /dev of its own for the loaders.
+    "InaccessiblePaths=/dev/shm /dev/pts",
     "NoNewPrivileges=yes",
     "PrivateNetwork=yes",
     "PrivateIPC=yes",
@@ -393,6 +396,7 @@ mod tests {
                 "RuntimeMaxSec=5",
                 "ProtectControlGroups=yes",
                 "PrivateDevices=yes",
+                "InaccessiblePaths=/dev/shm /dev/pts",
                 "--unit=athanor-preview-1-0",
             ] {
                 assert!(argv.iter().any(|a| a == wanted), "{kind:?} lacks {wanted}");

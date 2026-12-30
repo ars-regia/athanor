@@ -545,6 +545,7 @@ stage_hostile() {
 # (the live units are compared with them below).
 decoder_args() { # decoder_args image|pdf: the -p arguments of systemd-run
     local common=(ProtectHome=yes "InaccessiblePaths=-/var/home -/var/roothome" ProtectSystem=strict ProtectControlGroups=yes PrivateDevices=yes
+        "InaccessiblePaths=/dev/shm /dev/pts"
         NoNewPrivileges=yes PrivateNetwork=yes PrivateIPC=yes
         TemporaryFileSystem=/tmp TemporaryFileSystem=/run RuntimeMaxSec=5 MemoryMax=512M MemorySwapMax=0 TimeoutStopSec=1 SystemCallArchitectures=native)
     local props
@@ -590,7 +591,8 @@ check_nix_unreachable() {
 }
 
 # Prints what a program reaches: its control group's cgroup.procs opened for writing, the limits
-# of its parent, the user manager, read, and whether /dev has the kernel log's node.
+# of its parent, the user manager, read, whether /dev has the kernel log's node, and the folders of
+# the session's shared memory and terminals listed.
 REACH="import errno, os, resource
 def tried(call):
     try:
@@ -601,20 +603,21 @@ def tried(call):
 group = '/sys/fs/cgroup' + open('/proc/self/cgroup').read().strip()[3:] + '/cgroup.procs'
 print(tried(lambda: os.open(group, os.O_WRONLY)),
     tried(lambda: resource.prlimit(os.getppid(), resource.RLIMIT_CPU)),
-    os.path.exists('/dev/kmsg'))"
+    os.path.exists('/dev/kmsg'),
+    tried(lambda: os.listdir('/dev/shm')), tried(lambda: os.listdir('/dev/pts')))"
 
 # From inside a decoder unit of either kind the control groups are read-only, no other process's
-# limits are reached and /dev holds no physical or kernel device. The control is a unit with none
-# of those properties, not the SSH session: root owns the control group of a session's scope, and
-# the user that of a unit of their manager. The signals are refused by the helper itself, which its
-# own tests cover.
+# limits are reached and /dev holds no physical or kernel device, nor the session's shared memory
+# and terminals. The control is a unit with none of those properties, not the SSH session: root owns
+# the control group of a session's scope, and the user that of a unit of their manager. The signals
+# are refused by the helper itself, which its own tests cover.
 check_confined() {
     local kind got
     got=$(in_session systemd-run --user --pipe --wait --collect --quiet python3 -c "\"$REACH\"")
-    [[ $got == "done done True" ]] || fail "a unit without the decoder's properties gave '$got', want 'done done True': no control for the check"
+    [[ $got == "done done True done done" ]] || fail "a unit without the decoder's properties gave '$got', want 'done done True done done': no control for the check"
     for kind in image pdf; do
         got=$(in_decoder_unit $kind "$REACH")
-        [[ $got == "EROFS EPERM False" ]] || fail "the $kind decoder unit reaches '$got', want 'EROFS EPERM False'"
+        [[ $got == "EROFS EPERM False EACCES EACCES" ]] || fail "the $kind decoder unit reaches '$got', want 'EROFS EPERM False EACCES EACCES'"
     done
 }
 

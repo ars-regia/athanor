@@ -34,8 +34,8 @@ RENDER = ROOT / "system/athanor-preview/src/render.rs"
 RUN = {"ExecStart", "StandardInput", "StandardOutput", "StandardError"}
 # The limits the unit sizes for itself (SD17).
 OWN_LIMITS = {"RuntimeMaxSec", "MemoryMax", "TasksMax"}
-# The launcher's decode has it and the unit does not, until the maintainer decides it for the unit.
-NOT_IN_THE_UNIT = ["SystemCallFilter=~@resources:EPERM prlimit64:EPERM"]
+# The launcher's decode has them and the unit does not, until the maintainer decides them for the unit.
+NOT_IN_THE_UNIT = ["InaccessiblePaths=/dev/shm /dev/pts", "SystemCallFilter=~@resources:EPERM prlimit64:EPERM"]
 
 
 def service_properties():
