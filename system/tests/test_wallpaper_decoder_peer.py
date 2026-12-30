@@ -59,18 +59,22 @@ def namespacing_properties():
 
 def image_properties():
     """The properties render.rs gives an image's decode, in order: COMMON, what comes before the
-    branches, the image branch and what follows them. The branch replaces COMMON's
-    RestrictAddressFamilies=."""
+    branches, the image branch and what follows them. A `retain` there takes away what COMMON gives."""
     source = re.sub(r"(?m)^\s*//.*$", "", RENDER.read_text())
     common = source.split("const COMMON:")[1].split("\n];")[0]
     body = source.split("fn properties(")[1].split("\n}\n")[0]
     before, branches = body.split("Kind::Image =>")
     image, pdf = branches.split("Kind::Pdf =>")
+    parts = (before, image, *pdf.split("\n    }\n")[1:])
+    text = "".join(parts)
+    removed = re.findall(r'\.retain\(\|(\w+)\| !\1\.starts_with\("(\w+)="\)\)', text)
+    if len(removed) != text.count(".retain("):
+        raise ValueError("render.rs takes properties away in a form this test does not read")
     # An empty assignment resets a list; the branch's starts_with("...=") is not one.
     assignment = r'(?<!starts_with\()"([A-Z]\w+=[^"]*)"'
-    props = re.findall(assignment, common)
-    props.remove("RestrictAddressFamilies=AF_UNIX")
-    return props + [p for part in (before, image, *pdf.split("\n    }\n")[1:]) for p in re.findall(assignment, part)]
+    gone = {prop for _, prop in removed}
+    props = [p for p in re.findall(assignment, common) if name(p) not in gone]
+    return props + [p for part in parts for p in re.findall(assignment, part)]
 
 
 def user_manager_runs():
