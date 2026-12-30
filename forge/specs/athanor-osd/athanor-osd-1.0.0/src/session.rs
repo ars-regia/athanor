@@ -195,23 +195,26 @@ fn slept(opened: Clocks, now: Clocks) -> bool {
 }
 
 /// Makes `call`, which ends the session as `end` says, once `locked` says that it is not: read
-/// again here, as the session may have locked since the dialog opened. A call that fails is
-/// told to `failed`, for the person.
+/// again here, as the session may have locked since the dialog opened. A call that fails, or
+/// that an unknown lock state drops, is told to `failed`, for the person; behind the lock
+/// nobody is.
 async fn carry_out<E: std::fmt::Display>(
     end: SessionEnd,
     locked: impl Future<Output = Result<bool, E>>,
     call: impl Future<Output = Result<(), E>>,
     failed: &mpsc::UnboundedSender<SessionEnd>,
 ) {
-    if unlocked(locked.await, &format!("{end:?}")).is_err() {
-        return;
-    }
-    tracing::info!(?end, "the session ends");
-    if let Err(error) = call.await {
-        tracing::error!(%error, ?end, "the session could not end");
-        if failed.send(end).is_err() {
-            tracing::error!("the overlay stopped; nobody is told");
+    let locked = locked.await;
+    let mut tell = locked.is_err();
+    if unlocked(locked, &format!("{end:?}")).is_ok() {
+        tracing::info!(?end, "the session ends");
+        if let Err(error) = call.await {
+            tracing::error!(%error, ?end, "the session could not end");
+            tell = true;
         }
+    }
+    if tell && failed.send(end).is_err() {
+        tracing::error!("the overlay stopped; nobody is told");
     }
 }
 
@@ -288,7 +291,11 @@ mod tests {
 
     #[tokio::test]
     async fn the_end_of_the_session_asks_again_whether_it_is_locked() {
-        for (locked, made) in [(Ok(false), true), (Ok(true), false), (Err("gone"), false)] {
+        for (locked, made, told) in [
+            (Ok(false), true, false),
+            (Ok(true), false, false),
+            (Err("gone"), false, true),
+        ] {
             let called = Cell::new(false);
             let call = async {
                 called.set(true);
@@ -298,7 +305,7 @@ mod tests {
             let locked_now = std::future::ready(locked);
             carry_out(SessionEnd::PowerOff, locked_now, call, &failed).await;
             assert_eq!(called.get(), made, "{locked:?}");
-            assert!(failures.try_recv().is_err(), "nothing failed: {locked:?}");
+            assert_eq!(failures.try_recv().is_ok(), told, "{locked:?}");
         }
     }
 
