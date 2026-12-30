@@ -2664,6 +2664,8 @@ fn the_resize_keys_leave_a_maximised_or_full_screen_window() {
         // Inwards last: outwards the output's edges alone would hold the window.
         assert_eq!(fires(&mut run, GROW).len(), 1);
         assert_eq!(fires(&mut run, SHRINK).len(), 1);
+        // So that `redraw` answers what the keys sent, if anything.
+        local.roundtrip(&mut run);
         let (width, height, _) = local.redraw(&mut run);
         assert_eq!((width, height), (OUTPUT.2, OUTPUT.3), "asked, not answered");
         for codes in [GROW, SHRINK] {
