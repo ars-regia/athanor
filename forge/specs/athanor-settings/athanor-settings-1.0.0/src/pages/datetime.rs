@@ -18,7 +18,7 @@ use athanor_settings_core::writes::handle;
 use glib::variant::ToVariant;
 
 use super::sysbus::{self, TIMEDATED, TIMEDATED_PATH};
-use super::{Bind, Bound, Ctx, Notifier, Page, RowSpec};
+use super::{Bind, Bound, Ctx, Notifier, Page, Reply, RowSpec};
 use crate::gsettings::Store;
 use crate::i18n::{self, tr};
 use crate::row;
@@ -55,15 +55,15 @@ impl Bind for Control {
     }
 }
 
-/// What timedated told the page, and what it refused since.
+/// What timedated told the page.
 #[derive(Default)]
 struct State {
     ntp: Option<bool>,
     timezone: Option<String>,
     zones: Vec<String>,
     unread: Option<String>,
-    refused: Option<(Control, String)>,
-    saved: Option<Control>,
+    /// The answers to writes, in order, for the page to show on their rows at the next draw.
+    answers: Vec<Reply<Control>>,
     /// The date and the time chosen and not sent yet, each once a person changed it, kept while
     /// the page is drawn again.
     chosen: (Option<Date>, Option<Time>),
@@ -276,16 +276,11 @@ impl DateTime {
                 if control == Control::SetTime {
                     state.setting = false;
                 }
-                match reply {
-                    Ok(()) => {
-                        state.saved = Some(control);
-                        done(&mut state);
-                    }
-                    Err(error) => {
-                        tracing::error!(%error, method, "timedated refused");
-                        state.refused = Some((control, error));
-                    }
+                match &reply {
+                    Ok(()) => done(&mut state),
+                    Err(error) => tracing::error!(%error, method, "timedated refused"),
                 }
+                state.answers.push((control, reply));
                 dirty.notify();
             };
             match bus {
@@ -381,7 +376,7 @@ impl DateTime {
                 tracing::error!(%error, "the time was not set");
                 let mut state = state.borrow_mut();
                 state.setting = false;
-                state.refused = Some((Control::SetTime, error));
+                state.answers.push((Control::SetTime, Err(error)));
                 dirty.notify();
             };
             let bus = match bus {
@@ -414,17 +409,12 @@ impl DateTime {
         });
     }
 
-    /// Writes a key of the table and records the answer on the control's row.
-    fn write_key(&mut self, ctx: &Ctx, control: Control, result: Result<(), String>) {
-        match result {
-            Ok(()) => {
-                self.bound.saved_at(control);
-            }
-            Err(error) => {
-                tracing::error!(%error, ?control, "cannot write a date setting");
-                self.bound.refuse(control, error);
-            }
+    /// Records the answer to the write of a key of the table, after those of timedated so far.
+    fn write_key(&self, ctx: &Ctx, control: Control, result: Result<(), String>) {
+        if let Err(error) = &result {
+            tracing::error!(%error, ?control, "cannot write a date setting");
         }
+        self.state.borrow_mut().answers.push((control, result));
         ctx.dirty.notify();
     }
 }
@@ -442,12 +432,7 @@ impl Page for DateTime {
         }
         let (ntp, timezone, zones, unread) = {
             let mut state = self.state.borrow_mut();
-            if let Some((control, error)) = state.refused.take() {
-                self.bound.refuse(control, error);
-            }
-            if let Some(control) = state.saved.take() {
-                self.bound.saved_at(control);
-            }
+            self.bound.answered(std::mem::take(&mut state.answers));
             (
                 state.ntp,
                 state.timezone.clone(),
@@ -603,12 +588,16 @@ impl Page for DateTime {
 
     /// Forgets what was chosen and not sent; the next visit reads timedated again.
     fn leave(&mut self) {
-        self.bound.saved();
+        self.bound.left();
         let mut state = self.state.borrow_mut();
         state.chosen = (None, None);
         state.unread = None;
         self.failed = None;
         self.started = false;
+    }
+
+    fn keeps_refusal(&self) -> bool {
+        true
     }
 }
 
@@ -821,7 +810,7 @@ mod tests {
         fake.deny.set(true);
         harness.event(&mut page, &Event::Clicked(button));
         let state = page.state.clone();
-        pump(|| state.borrow().refused.is_some());
+        pump(|| !state.borrow().answers.is_empty());
         harness.draw(&mut page);
         assert!(page.bound.error(Control::SetTime).is_some());
         assert!(harness
@@ -862,10 +851,66 @@ mod tests {
         fake.deny.set(true);
         harness.toggle(&mut page, "Set the time automatically", false);
         let state = page.state.clone();
-        pump(|| state.borrow().refused.is_some());
+        pump(|| !state.borrow().answers.is_empty());
         harness.draw(&mut page);
         assert!(page.bound.error(Control::Ntp).is_some());
         assert!(fake.ntp.get());
+    }
+
+    #[test]
+    fn leaving_keeps_a_refusal_not_yet_spoken() {
+        let (mut page, fake, mut harness, _private) = ready("datetime-leave-unsaid");
+        fake.deny.set(true);
+        harness.toggle(&mut page, "Set the time automatically", false);
+        let state = page.state.clone();
+        pump(|| !state.borrow().answers.is_empty());
+        page.leave();
+        harness.draw(&mut page);
+        assert!(page.bound.error(Control::Ntp).is_some());
+        page.leave();
+        harness.draw(&mut page);
+        assert!(page.bound.error(Control::Ntp).is_none(), "said once");
+
+        // One of a key the page writes itself, with no draw since.
+        page.write_key(
+            &harness.ctx(),
+            Control::WeekNumbers,
+            Err("locked".to_owned()),
+        );
+        page.leave();
+        harness.draw(&mut page);
+        assert!(page.bound.error(Control::WeekNumbers).is_some());
+        assert!(page.keeps_refusal(), "the window leaves it to the page");
+    }
+
+    #[test]
+    fn a_refusal_after_a_write_that_succeeded_is_shown() {
+        let (mut page, fake, mut harness, _private) = ready("datetime-last");
+        let state = page.state.clone();
+        fake.deny.set(true);
+        harness.toggle(&mut page, "Set the time automatically", false);
+        // An earlier write of the row was answered, and not drawn yet.
+        state.borrow_mut().answers.push((Control::Ntp, Ok(())));
+        pump(|| state.borrow().answers.len() == 2);
+        harness.draw(&mut page);
+        assert!(page.bound.error(Control::Ntp).is_some());
+
+        // A key the page writes itself takes its turn after timedated's answer, and a failed
+        // read does not silence either.
+        let answer = (Control::Ntp, Err("denied".to_owned()));
+        state.borrow_mut().answers.push(answer);
+        state.borrow_mut().unread = Some("gone".to_owned());
+        page.write_key(
+            &harness.ctx(),
+            Control::WeekNumbers,
+            Err("locked".to_owned()),
+        );
+        harness.draw(&mut page);
+        assert_eq!(page.bound.error(Control::WeekNumbers), Some("locked"));
+        assert_eq!(
+            harness.ui.announcement().map(|(text, _)| text),
+            Some("The time settings cannot be read: gone Not saved: denied Not saved: locked")
+        );
     }
 
     #[test]

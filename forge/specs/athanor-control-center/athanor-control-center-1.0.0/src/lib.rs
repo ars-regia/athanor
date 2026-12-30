@@ -9,7 +9,7 @@ pub mod rfkill;
 pub mod tiles;
 
 /// The detail pages of CC5; the panel itself is the empty page id.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Page {
     Network,
     Bluetooth,
@@ -71,20 +71,6 @@ pub fn anchor(bar: PanelEdge, rtl: bool) -> Anchor {
 
 /// The gap between the panel and the bar, and between the panel and the output's side.
 pub const GAP: i32 = 8;
-
-// ponytail: the launcher's `place::focused_output`, copied; share it through the compositor
-// client when a third surface needs it.
-/// The output the activated window entered first, else the first output.
-pub fn focused_output(activated: Option<&[String]>, outputs: &[Option<String>]) -> usize {
-    activated
-        .and_then(|entered| entered.first())
-        .and_then(|first| {
-            outputs
-                .iter()
-                .position(|output| output.as_deref() == Some(first.as_str()))
-        })
-        .unwrap_or(0)
-}
 
 /// The write grants of the Landlock ruleset (CC2). Reads are never restricted
 /// (`sandbox::restrict_writes`), which covers `/proc` for the
@@ -221,14 +207,6 @@ mod tests {
                 horizontal: Side::Start
             }
         );
-    }
-
-    #[test]
-    fn the_focused_output_is_the_first_one_the_activated_window_entered() {
-        let outputs = [Some("DP-1".to_owned()), Some("HDMI-A-1".to_owned()), None];
-        assert_eq!(focused_output(Some(&["HDMI-A-1".to_owned()]), &outputs), 1);
-        assert_eq!(focused_output(None, &outputs), 0);
-        assert_eq!(focused_output(Some(&["DP-9".to_owned()]), &outputs), 0);
     }
 
     fn dirs() -> Dirs {

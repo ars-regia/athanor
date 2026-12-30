@@ -10,7 +10,6 @@ use athanor_controls::sal::Turn;
 use athanor_sal::{Event, Ui, WidgetId};
 
 use super::{controls, Cx, Module, Reply, Start, ICON};
-use crate::ui::look;
 
 struct Audio {
     page: Page,
@@ -58,15 +57,9 @@ impl Module for Audio {
     }
 
     fn open(&mut self, cx: &mut Cx) -> Option<Ui> {
-        let (mut ui, frame) =
-            look::popover(&tr("Sound"), controls::theme(cx.theme), cx.rtl, cx.top);
         let media = media_icons(cx);
-        self.page.build(
-            &mut ui,
-            frame,
-            media,
-            &controls::look(cx.icons, cx.scale, cx.rtl, cx.secondary),
-        );
+        let (mut ui, under, look) = controls::popover(&tr("Sound"), controls::theme(cx.theme), cx);
+        self.page.build(&mut ui, under, media, &look);
         Some(ui)
     }
 
@@ -183,6 +176,23 @@ mod tests {
             stack.extend(ui.widget(id).children.iter().copied());
         }
         None
+    }
+
+    #[test]
+    fn the_note_of_a_failure_moves_no_control() {
+        let models = Services::detached();
+        models.media.send_replace(playing());
+        models.audio.send_replace(AudioState {
+            outputs: vec![device("speakers")],
+            inputs: vec![device("mic")],
+            settled: true,
+            ..AudioState::default()
+        });
+        controls::tests::a_note_moves_no_control(|| Audio {
+            page: Page::new(&models.services),
+            drawn: None,
+            kept: None,
+        });
     }
 
     /// A screen reader starts to speak while the person is on the media buttons: its voice is a

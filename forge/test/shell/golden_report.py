@@ -69,7 +69,7 @@ LAYOUTS = {case.tag: case for case in cases.layout_cases()}
 # from the case's reference in OWN, None when none was compared.
 Result = namedtuple("Result", "surface case differing allowed closed bounds own", defaults=(None, None))
 # The issues whose regions cover most of a panel (the audit of #2197).
-OWN_ISSUES = (136, 1994, 2129, 2130)
+OWN_ISSUES = (136, 1994, 2129, 2130, 2230)
 
 
 def toolkit(surface):

@@ -122,14 +122,15 @@ pub(crate) mod tests {
 
     /// The shipped schema over a memory backend.
     pub(crate) fn settings() -> gio::Settings {
+        settings_over(&gio::memory_settings_backend_new())
+    }
+
+    /// The shipped schema over `backend`.
+    pub(crate) fn settings_over(backend: &gio::SettingsBackend) -> gio::Settings {
         let source =
             gio::SettingsSchemaSource::from_directory(schemas(), None, false).expect("the source");
         let schema = source.lookup(SCHEMA, false).expect("the schema");
-        gio::Settings::new_full(
-            &schema,
-            Some(&gio::memory_settings_backend_new()),
-            None::<&str>,
-        )
+        gio::Settings::new_full(&schema, Some(backend), None::<&str>)
     }
 
     /// A schedule that covers the whole day, so the answer does not depend on the hour.
