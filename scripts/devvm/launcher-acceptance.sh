@@ -544,13 +544,14 @@ stage_hostile() {
 # The properties of render.rs's decoder units, for the checks of what the decoder can reach
 # (the live units are compared with them below).
 decoder_args() { # decoder_args image|pdf: the -p arguments of systemd-run
-    local common=(ProtectHome=yes "InaccessiblePaths=-/var/home -/var/roothome" ProtectSystem=strict NoNewPrivileges=yes PrivateNetwork=yes PrivateIPC=yes
+    local common=(ProtectHome=yes "InaccessiblePaths=-/var/home -/var/roothome" ProtectSystem=strict ProtectControlGroups=yes PrivateDevices=yes
+        NoNewPrivileges=yes PrivateNetwork=yes PrivateIPC=yes
         TemporaryFileSystem=/tmp TemporaryFileSystem=/run RuntimeMaxSec=5 MemoryMax=512M MemorySwapMax=0 TimeoutStopSec=1 SystemCallArchitectures=native)
     local props
     case $1 in
     image) props=("${common[@]}" "RestrictAddressFamilies=AF_UNIX AF_NETLINK" "SystemCallFilter=@system-service @mount @privileged"
         "InaccessiblePaths=-/nix/var/nix/daemon-socket -/var/nix/var/nix/daemon-socket") ;;
-    pdf) props=("${common[@]}" "RestrictAddressFamilies=AF_UNIX" "SystemCallFilter=@system-service" "SystemCallFilter=~@network-io"
+    pdf) props=("${common[@]}" "RestrictAddressFamilies=AF_UNIX" "SystemCallFilter=@system-service" "SystemCallFilter=~@network-io" "SystemCallFilter=~@resources prlimit64"
         SystemCallErrorNumber=EPERM RestrictNamespaces=yes) ;;
     esac
     printf -- '-p %q ' "${props[@]}"
@@ -585,6 +586,34 @@ check_nix_unreachable() {
         image) [[ $got == ENOENT || $got == EACCES ]] || fail "the image decoder unit's connection to the nix daemon gave '$got', want ENOENT or EACCES from InaccessiblePaths" ;;
         esac
     done
+}
+
+# Prints what a program reaches: its control group's cgroup.procs opened for writing, the limits
+# of its parent (the user manager, for a unit) read, and whether /dev has the kernel log's node.
+REACH="import errno, os, resource
+def tried(call):
+    try:
+        call()
+        return 'done'
+    except OSError as error:
+        return errno.errorcode[error.errno]
+group = '/sys/fs/cgroup' + open('/proc/self/cgroup').read().strip()[3:] + '/cgroup.procs'
+print(tried(lambda: os.open(group, os.O_WRONLY)),
+    tried(lambda: resource.prlimit(os.getppid(), resource.RLIMIT_CPU)),
+    os.path.exists('/dev/kmsg'))"
+
+# From inside a decoder unit of either kind the control groups are read-only and /dev holds no
+# physical or kernel device, and from a PDF's no other process's limits are reached. An image's
+# loaders are in bubblewrap's own pid namespace, which names no process outside. The signals are
+# refused by the helper itself, which its unit tests cover.
+check_confined() {
+    local got
+    got=$(in_session python3 -c "\"$REACH\"")
+    [[ $got == "done done True" ]] || fail "outside the decoder the same program gave '$got', want 'done done True': no control for the check"
+    got=$(in_decoder_unit pdf "$REACH")
+    [[ $got == "EROFS EPERM False" ]] || fail "the pdf decoder unit reaches '$got', want 'EROFS EPERM False'"
+    got=$(in_decoder_unit image "$REACH")
+    [[ $got == "EROFS done False" ]] || fail "the image decoder unit reaches '$got', want 'EROFS done False'"
 }
 
 SAMPLER='$HOME/.cache/launcher-acceptance/sample.sh'
@@ -771,6 +800,7 @@ stage_decoder() {
     decode_one hostile-png hostile-png.png image
     check_live_units image
     check_nix_unreachable
+    check_confined
     # Preview cancel, end to end: an arrow key held over five slow PDFs, one selection every
     # 250 ms (longer than the preview's 100 ms delay), so each starts a decoder that the next
     # selection cancels while it still draws. One unit at a time; none left 6 s after the release.

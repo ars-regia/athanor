@@ -43,7 +43,7 @@ pub enum RenderError {
 
 /// The properties every decode has: nothing of the user's, nothing of /run (the system bus
 /// and every daemon socket live there; `$XDG_RUNTIME_DIR` too), no network, no swap.
-const COMMON: [&str; 14] = [
+const COMMON: [&str; 16] = [
     "ProtectHome=yes",
     // ProtectHome covers /home, /root and /run/user; on ostree /home and /root are symlinks
     // to /var/home and /var/roothome. systemd 258 hides those through the symlinks too
@@ -51,6 +51,11 @@ const COMMON: [&str; 14] = [
     // ProtectHome resolves them. `-`: a system without them still decodes.
     "InaccessiblePaths=-/var/home -/var/roothome",
     "ProtectSystem=strict",
+    // ProtectSystem=strict leaves /sys and /dev as they are. The user manager applies these two in
+    // the mount namespace of the lines below; TemporaryFileSystem= makes it fail the unit, not
+    // carry on, when it cannot set that namespace up (systemd 262, insist_on_sandboxing).
+    "ProtectControlGroups=yes",
+    "PrivateDevices=yes",
     "NoNewPrivileges=yes",
     "PrivateNetwork=yes",
     "PrivateIPC=yes",
@@ -71,8 +76,9 @@ const COMMON: [&str; 14] = [
 /// Images: glycin starts bubblewrap, which needs user namespaces, netlink and the mount
 /// calls, and its loaders run threads (the smallest working TasksMax measured on a 16-core
 /// machine is 44: rayon sizes its pool by core count, so the cap scales with it).
-/// PDFs: poppler runs in the helper itself, outside bubblewrap, so the unit alone confines
-/// it: no namespaces, no mount or privileged calls, a handful of tasks (2 measured).
+/// PDFs: poppler runs in the helper itself, outside bubblewrap, so the unit and the helper's own
+/// Landlock rules confine it: no namespaces, no mount or privileged calls, a handful of tasks
+/// (2 measured).
 fn properties(kind: Kind) -> Vec<String> {
     let mut properties: Vec<String> = COMMON
         .iter()
@@ -105,6 +111,11 @@ fn properties(kind: Kind) -> Vec<String> {
             properties.push("SystemCallFilter=@system-service".to_owned());
             // The PDF path opens no socket at all.
             properties.push("SystemCallFilter=~@network-io".to_owned());
+            // These set the priority, the CPUs and the limits of any process of the user, and
+            // RLIMIT_CPU ends one; Landlock's signal scope, which the helper applies, does not
+            // cover them. glibc also reads its own process's limits with prlimit64, and takes its
+            // defaults when refused.
+            properties.push("SystemCallFilter=~@resources prlimit64".to_owned());
             properties.push("SystemCallErrorNumber=EPERM".to_owned());
             properties.push("RestrictNamespaces=yes".to_owned());
             properties.push("TasksMax=8".to_owned());
@@ -380,6 +391,8 @@ mod tests {
                 "MemorySwapMax=0",
                 "MemoryMax=512M",
                 "RuntimeMaxSec=5",
+                "ProtectControlGroups=yes",
+                "PrivateDevices=yes",
                 "--unit=athanor-preview-1-0",
             ] {
                 assert!(argv.iter().any(|a| a == wanted), "{kind:?} lacks {wanted}");
@@ -443,6 +456,9 @@ mod tests {
         let pdf = argv(Kind::Pdf, 64, "u");
         assert!(pdf.iter().any(|a| a == "RestrictNamespaces=yes"));
         assert!(pdf.iter().any(|a| a == "SystemCallFilter=~@network-io"));
+        assert!(pdf
+            .iter()
+            .any(|a| a == "SystemCallFilter=~@resources prlimit64"));
         assert!(pdf.iter().any(|a| a == "SystemCallErrorNumber=EPERM"));
         assert!(pdf.iter().any(|a| a == "RestrictAddressFamilies=AF_UNIX"));
         for decoder in [&pdf, &argv(Kind::Image, 64, "u")] {
