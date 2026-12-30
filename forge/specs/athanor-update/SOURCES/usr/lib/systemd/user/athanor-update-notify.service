@@ -12,6 +12,7 @@ NoNewPrivileges=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
 RestrictNamespaces=yes
 SystemCallFilter=@system-service
 

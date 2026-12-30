@@ -294,20 +294,22 @@ impl State {
                     status,
                     location: pointer.current_location(),
                 });
-            let read = match &mut self.backend {
+            let copy = |pixels: &[u8]| copy_into(&frame.buffer(), width, height, pixels);
+            let copied = match &mut self.backend {
                 Backend::Headless(headless) => {
-                    headless.read_back(&target, &self.space, &marks, pointer)
+                    headless.read_back(&target, &self.space, &marks, pointer, copy)
                 }
-                Backend::Drm(drm) => drm.read_back(&target, &self.space, &marks, pointer),
-                Backend::Nested(nested) => read_back::<_, GlesTexture>(
+                Backend::Drm(drm) => drm.read_back(&target, &self.space, &marks, pointer, copy),
+                Backend::Nested(nested) => read_back::<_, GlesTexture, _>(
                     nested.backend.renderer(),
                     &target,
                     &self.space,
                     &marks,
                     pointer,
+                    copy,
                 ),
             };
-            match read.and_then(|pixels| copy_into(&frame.buffer(), width, height, &pixels)) {
+            match copied {
                 Ok(true) => {
                     frame.success(target.transform(), None, Duration::from(self.clock.now()))
                 }
@@ -324,18 +326,19 @@ impl State {
     }
 }
 
-/// Draws `what` off screen and reads its pixels back, `READ_FORMAT`, row by row from the top: a
+/// Draws `what` off screen and gives `take` its pixels, `READ_FORMAT`, row by row from the top: a
 /// window at scale 1, an output as it draws `space`, whole, with `pointer` when it is on that
 /// output, and without the magnifier and the colour filters, which are the user's view and not
 /// the screen's contents (AX10); a workspace as its output draws its windows and their marks,
 /// over transparency.
-pub fn read_back<R, T>(
+pub fn read_back<R, T, O>(
     renderer: &mut R,
     what: &Target,
     space: &Space<Window>,
     marks: &Marks,
     pointer: Option<Pointer<'_>>,
-) -> Result<Vec<u8>, Error>
+    take: impl FnOnce(&[u8]) -> Result<O, Error>,
+) -> Result<O, Error>
 where
     R: Filters + Blurs + ExportMem + Offscreen<T> + Bind<T>,
     R::TextureId: Send + Clone + Texture + 'static,
@@ -391,7 +394,7 @@ where
         }
     }
     let mapping = renderer.copy_framebuffer(&target, Rectangle::from_size(size), READ_FORMAT)?;
-    Ok(renderer.map_texture(&mapping)?.to_vec())
+    take(renderer.map_texture(&mapping)?)
 }
 
 /// Copies `pixels`, `width` by `height` in `READ_FORMAT`, into the client's wl_shm `buffer`,
@@ -403,12 +406,6 @@ fn copy_into(buffer: &WlBuffer, width: i32, height: i32, pixels: &[u8]) -> Resul
     if pixels.len() != row * rows {
         return Err("the window or the output was read back at another size".into());
     }
-    let swapped: Vec<u8> = pixels
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .flat_map(|&[r, g, b, a]| [b, g, r, a])
-        .collect();
     let copied = with_buffer_contents_mut(buffer, |ptr, len, data| {
         let fits = data.width == width
             && data.height == height
@@ -426,14 +423,16 @@ fn copy_into(buffer: &WlBuffer, width: i32, height: i32, pixels: &[u8]) -> Resul
         if !fits || stride < row || end.is_none_or(|end| end > len) {
             return false;
         }
-        for (y, line) in swapped.chunks_exact(row).enumerate() {
-            let at = offset + y * stride;
-            // SAFETY: `ptr` maps `len` bytes of the client's pool for the length of this
-            // callback, and `at + row` is within them (checked above). No reference into the
-            // pool is made, so the client writing it meanwhile cannot break aliasing; at worst
-            // it reads a torn frame of its own making. `line` is the compositor's own memory and
-            // does not overlap the pool.
-            unsafe { std::ptr::copy_nonoverlapping(line.as_ptr(), ptr.wrapping_add(at), row) };
+        for (y, line) in pixels.chunks_exact(row).enumerate() {
+            let at = ptr.wrapping_add(offset + y * stride).cast::<[u8; 4]>();
+            for (x, &[r, g, b, a]) in line.as_chunks::<4>().0.iter().enumerate() {
+                // SAFETY: `ptr` maps `len` bytes of the client's pool for the length of this
+                // callback, and the four of pixel `x` are within the row, which ends within them
+                // (checked above); an array of bytes needs no alignment. No reference into the
+                // pool is made, so the client writing it meanwhile cannot break aliasing; at
+                // worst it reads a torn frame of its own making.
+                unsafe { at.wrapping_add(x).write([b, g, r, a]) };
+            }
         }
         true
     })?;

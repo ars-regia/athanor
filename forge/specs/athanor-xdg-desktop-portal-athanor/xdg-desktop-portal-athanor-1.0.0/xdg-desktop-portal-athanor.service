@@ -45,3 +45,4 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 # The backend speaks only D-Bus and journald, both over Unix sockets.
 RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native

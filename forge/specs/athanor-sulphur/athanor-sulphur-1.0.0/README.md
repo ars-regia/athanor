@@ -60,7 +60,8 @@ athanor-sulphur --headless --render-node /dev/dri/renderD128 --output 1920x1080 
 
 A manual `--headless` run, like the shell rig's, also asks the session bus for the name
 `org.freedesktop.a11y.Manager`, which Orca's keyboard commands need; if the session already has an
-owner, the compositor logs it and runs without Orca's commands.
+owner, the compositor logs it, runs without Orca's commands and asks again, so that it takes the
+name if that owner leaves it.
 
 On a render node it draws through GBM and GLES and offers `linux-dmabuf` (version 4, with
 feedback naming the node) and, when the node can wait on a syncobj, `linux-drm-syncobj-v1`.
@@ -226,11 +227,12 @@ another unit. The allow-list, `/usr/share/athanor/sulphur/privileged-clients`
 (`data/privileged-clients`), has one grant per line, `<executable> <unit> <interface>...`; the
 executable is a path under `/usr`, the unit a service, a scope or a family of template units, `<prefix>*@.service`, each interface one of the
 privileged globals the compositor offers. A grant needs the executable's path, the unit, and
-the file: `stat` of `/proc/<pid>/exe` and `stat` of the allow-list's path in the compositor's
+the file: `statx` of `/proc/<pid>/exe` and `statx` of the allow-list's path in the compositor's
 mount namespace must name the same device and inode, since a sandbox whose own `/usr` holds a
-file at the bar's path reads back the bar's path. The `stat`s run only for a client whose path
-and unit match a line, and the pidfd's pid is read again after them: a `stat` reaches the
-client's own file system and blocks while a FUSE server stalls, and the compositor with it. A
+file at the bar's path reads back the bar's path. Both run only for a client whose path and unit
+match a line, and the pidfd's pid is read again after them. They pass `AT_STATX_DONT_SYNC`: the
+device and inode are those the kernel holds, and a FUSE server that stalls is not asked
+(`a_file_whose_server_stalls_is_read_at_once`). A
 bar still running after an update of its
 package runs a deleted file, and a connection it opens then is granted nothing until it
 restarts. A missing, unreadable or malformed allow-list grants
@@ -448,10 +450,6 @@ What the check does not cover, and what revision 2 of `doc_own_stack.md` decided
   nothing by `exec`ing the bar (`task5_exec_after_connect_keeps_the_connect_identity`). The
   same holds for a connection handed to another process. For programs under `/usr` revision 2
   accepts it, without a check at each bind (decision 17).
-- A client that names the bar's path and unit, from its own mount namespace with a stalled FUSE
-  mount at that path, still blocks the compositor in the `stat` of its executable. Revision 2
-  asks for `statx` with `AT_STATX_DONT_SYNC`, which reads the device and inode without asking the
-  FUSE server, and a test with a stalled FUSE server (decision 18).
 - **Unconfined code is out of scope** (OS4, first paragraph): a process running as the user can
   start a unit of any name with `systemd-run --user` and run the bar's executable in it.
 - Input-method, data control and the private interface are not offered yet; each joins the
@@ -502,8 +500,9 @@ requires (OS4), are served by `src/keyboard_monitor.rs` (#863):
   answered once it is admitted. The admission asks the bus, and reads the changes of names, on
   a second connection: zbus stops reading a connection while one of its queues is full, so the
   calls waiting on the first never block the answers the admission waits for. The signal goes to
-  its client alone. If the bus closes or the name's watch ends, every client is forgotten and
-  the monitor stops, logged: no stale grab outlives it.
+  its client alone. If the bus closes or the name's watch ends, every client is forgotten, logged:
+  no stale grab outlives it. The monitor then starts again on a new connection, after a pause that
+  grows to 5 seconds while the bus is away or the name has another owner.
 - Every call is admitted before it changes anything: its sender owns
   `org.gnome.Orca.KeyboardMonitor`, runs in the cgroup of `orca.service`, and runs an
   executable under `/usr` that is the very file at its path, read through the pidfd of

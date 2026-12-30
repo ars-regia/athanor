@@ -138,11 +138,33 @@ def press_again(lookup):
         found[0].do_action(0)
 
 
+def popover_open(app, Atspi, button):
+    """Whether the bar says that `button`'s popover is open. Its content does not say it: while
+    the bar replaces the popover, it is open and shows nothing."""
+    state = []
+
+    def read():
+        found = buttons(app, Atspi, button)
+        if found:
+            state.append(found[0].get_state_set().contains(Atspi.StateType.EXPANDED))
+        return bool(found)
+
+    if not wait_for(read, 5):
+        raise RuntimeError(f"cannot read whether the popover of {button} is open")
+    return state[-1]
+
+
 def open_popover(app, Atspi, button, content):
-    """Opens the module's popover unless `content` already shows."""
-    if not content():
+    """Opens the module's popover, or leaves it open: a press on its button would close it."""
+    if not popover_open(app, Atspi, button):
         press(app, Atspi, button)
     return wait_for(content, 5)
+
+
+def close_popover(app, Atspi, button):
+    """Closes the module's popover, or leaves it closed: a press on its button would open it."""
+    if popover_open(app, Atspi, button):
+        press(app, Atspi, button)
 
 
 def network(ctx):
@@ -253,12 +275,13 @@ def network(ctx):
 
     open_popover(app, Atspi, "Network", airplane)
     press_again(airplane)
-    check("airplane mode turns Wi-Fi and mobile broadband off", wait_for(
+    off = check("airplane mode turns Wi-Fi and mobile broadband off", wait_for(
         lambda: property_of(bus, fx.NM, NM_PATH, fx.NM, "WirelessEnabled") is False
         and property_of(bus, fx.NM, NM_PATH, fx.NM, "WwanEnabled") is False, 5))
     check("the airplane switch shows it on", wait_for(airplane_on, 5))
     press_again(airplane)
-    check("and back on", wait_for(lambda: property_of(bus, fx.NM, NM_PATH, fx.NM, "WirelessEnabled") is True, 5))
+    check("and back on", off and wait_for(
+        lambda: property_of(bus, fx.NM, NM_PATH, fx.NM, "WirelessEnabled") is True, 5))
 
     # The VPN switch activates the saved VPN profile. Wi-Fi back on brings its networks back,
     # and the page reopens its popover with them.
@@ -271,14 +294,16 @@ def network(ctx):
     check("the VPN switch asks NetworkManager to activate the VPN", wait_for(
         lambda: any(str(args[0]).startswith(fx.NM_SETTINGS) and args[1] == "/"
                     for args in mock_calls(bus, fx.NM, NM_PATH, "ActivateConnection")), 5))
-    press(app, Atspi, "Network")
+    close_popover(app, Atspi, "Network")
 
     # NetworkManager restarts: the module comes back, and the bar still registers no agent.
     for pid in mock_pids(fx.NM_TEMPLATE):
         os.kill(pid, signal.SIGTERM)
-    check("without NetworkManager the module hides", wait_for(lambda: not buttons(app, Atspi, "Network"), 10))
+    hidden = check("without NetworkManager the module hides", wait_for(
+        lambda: not buttons(app, Atspi, "Network"), 10))
     ctx.spawned.append(fx.networkmanager(bus))
-    check("NetworkManager back: the module shows again", wait_for(lambda: buttons(app, Atspi, "Network"), 10))
+    check("NetworkManager back: the module shows again", hidden and wait_for(
+        lambda: buttons(app, Atspi, "Network"), 10))
     check("and the bar registers no agent with it", not wait_for(lambda: registrations() > 0, 3))
 
 
@@ -343,8 +368,7 @@ def bluetooth(ctx):
 
     check("the bar leaves the adapter bondable, as bluetoothd made it", adapter("Pairable") is True)
 
-    if buttons(app, Atspi, "Headphones, connected"):
-        press(app, Atspi, "Bluetooth")
+    close_popover(app, Atspi, "Bluetooth")
     check("closing the popover stops discovery", wait_for(lambda: adapter("Discovering") is False, 5))
 
 

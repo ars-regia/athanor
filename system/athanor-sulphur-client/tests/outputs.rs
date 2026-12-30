@@ -28,6 +28,8 @@ enum Answer {
     Succeed,
     Fail,
     Cancel,
+    /// The apply is taken and never answered.
+    Silent,
 }
 
 /// What a configuration head was asked, as the fake records it.
@@ -221,6 +223,7 @@ impl Dispatch<ZwlrOutputConfigurationV1, ()> for Fake {
                     Answer::Succeed => configuration.succeeded(),
                     Answer::Fail => configuration.failed(),
                     Answer::Cancel => configuration.cancelled(),
+                    Answer::Silent => {}
                 }
             }
             _ => {}
@@ -445,6 +448,37 @@ fn apply_results() {
     assert!(applied[0][0].custom);
 }
 
+/// A compositor that does not answer ends the wait in time: the connection fails, and an apply,
+/// sent all the same, is told as unanswered and closes the connection.
+#[test]
+fn a_silent_compositor_ends_the_wait_in_time() {
+    let soon = |started: Instant| assert!(started.elapsed() < Duration::from_secs(10));
+
+    let (server, socket) = Server::start(Answer::Silent, true);
+    let mut outputs = Outputs::connect_to(socket).expect("connected");
+    let configuration = Configuration::of(outputs.list());
+    let started = Instant::now();
+    let outcome = outputs.apply(&configuration);
+    soon(started);
+    assert!(matches!(outcome, Ok(Outcome::Unanswered)), "{outcome:?}");
+    assert_eq!(server.applied().len(), 1, "sent");
+    assert!(outputs.dispatch().is_err(), "the connection is over");
+
+    let (silent, socket) = UnixStream::pair().expect("a socket pair");
+    let closes = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(12));
+        drop(silent);
+    });
+    let started = Instant::now();
+    let error = Outputs::connect_to(socket).err();
+    soon(started);
+    assert!(
+        matches!(&error, Some(Error::Connection(said)) if said.contains("did not answer")),
+        "{error:?}"
+    );
+    drop(closes);
+}
+
 /// The text keeps every value, for one to four heads, a disabled head and adaptive sync, and
 /// anything else is no configuration.
 #[test]
@@ -491,5 +525,16 @@ fn configuration_text() {
         "[{\"name\":\"a\",\"enabled\":true,\"mode\":[1,2,4294967296],\"position\":[0,0],\"scale\":1.0,\"transform\":0,\"adaptive-sync\":null}]",
     ] {
         assert_eq!(Configuration::parse(torn), None, "{torn}");
+    }
+    for (scale, taken) in [
+        ("0.5", true),
+        ("0.0", false),
+        ("-0.0", false),
+        ("-1.0", false),
+    ] {
+        let text = format!(
+            "[{{\"name\":\"a\",\"enabled\":true,\"mode\":null,\"position\":[0,0],\"scale\":{scale},\"transform\":0,\"adaptive-sync\":null}}]"
+        );
+        assert_eq!(Configuration::parse(&text).is_some(), taken, "{text}");
     }
 }

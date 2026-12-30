@@ -5,6 +5,7 @@
 //! what it connected as; unconfined code running as the user is out of scope (OS4).
 
 use crate::Error;
+use smithay::reexports::rustix::fs::{makedev, statx, AtFlags, StatxFlags, CWD};
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::path::{Component, Path, PathBuf};
@@ -162,10 +163,11 @@ pub trait Process {
     fn executable(&self, pid: i32) -> io::Result<PathBuf>;
     /// The contents of `/proc/<pid>/cgroup`.
     fn cgroup(&self, pid: i32) -> io::Result<String>;
-    /// The file `/proc/<pid>/exe` opens, whichever mount namespace it is in: a `stat`, which
-    /// reaches the file system the process runs from and blocks while a FUSE server stalls.
+    /// The file `/proc/<pid>/exe` opens, whichever mount namespace it is in.
     fn executable_file(&self, pid: i32) -> io::Result<FileId>;
-    /// The file at `path`, as the compositor sees it.
+    /// The file at `path`, as the compositor sees it: a `statx` with `AT_STATX_DONT_SYNC`, which
+    /// reads what the kernel holds. The process chooses the file system it runs from, and a FUSE
+    /// server that stalls would otherwise stop the compositor (OS4).
     fn file(&self, path: &Path) -> io::Result<FileId>;
 }
 
@@ -183,12 +185,11 @@ impl Process for Proc {
         std::fs::read_to_string(format!("/proc/{pid}/cgroup"))
     }
     fn file(&self, path: &Path) -> io::Result<FileId> {
-        use std::os::unix::fs::MetadataExt;
-        // `metadata` follows `/proc/<pid>/exe` to the file itself, across mount namespaces.
-        let metadata = std::fs::metadata(path)?;
+        // Follows `/proc/<pid>/exe` to the file itself, across mount namespaces.
+        let read = statx(CWD, path, AtFlags::STATX_DONT_SYNC, StatxFlags::INO)?;
         Ok(FileId {
-            dev: metadata.dev(),
-            ino: metadata.ino(),
+            dev: makedev(read.stx_dev_major, read.stx_dev_minor),
+            ino: read.stx_ino,
         })
     }
 }
@@ -453,8 +454,6 @@ impl AllowList {
         if named.is_empty() {
             return grants;
         }
-        // Only a client that names an allow-listed path and unit gets here: the stat can block
-        // on its own file system, and the compositor with it.
         let Ok(file) = process.executable_file(pid) else {
             return grants;
         };
@@ -519,6 +518,41 @@ mod tests {
                 Err(io::ErrorKind::NotFound.into())
             }
         }
+    }
+
+    /// A file on a FUSE file system whose server answers nothing is read at once. The mount is a
+    /// real one, in namespaces of its own, reached through the process's root as `/proc/<pid>/exe`
+    /// reaches a program there.
+    #[test]
+    fn a_file_whose_server_stalls_is_read_at_once() {
+        use std::io::BufRead;
+        use std::process::{Command, Stdio};
+        const MOUNT: &str = "exec 3<>/dev/fuse \
+             && mount -i -t fuse -o fd=3,rootmode=40000,user_id=0,group_id=0 stalled /tmp \
+             && echo mounted && exec sleep 60";
+        let mut server = Command::new("unshare")
+            .args(["--user", "--map-root-user", "--mount", "sh", "-c", MOUNT])
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("unshare on PATH");
+        let mut line = String::new();
+        io::BufReader::new(server.stdout.take().expect("its output"))
+            .read_line(&mut line)
+            .expect("its first line");
+        let path = format!("/proc/{}/root/tmp", server.id());
+        let (sent, read) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // The test may have given up waiting.
+            sent.send(Proc.file(Path::new(&path)).map(|file| file.ino))
+                .ok();
+        });
+        let read = read.recv_timeout(std::time::Duration::from_secs(5));
+        // Its end aborts the mount's requests, and with them a read still waiting.
+        server.kill().expect("the server is killed");
+        server.wait().expect("the server ended");
+        assert_eq!(line, "mounted\n", "the FUSE mount, which needs /dev/fuse");
+        let ino = read.expect("the read waits for the server");
+        assert_eq!(ino.expect("the file is read"), 1, "the mount's root");
     }
 
     #[test]

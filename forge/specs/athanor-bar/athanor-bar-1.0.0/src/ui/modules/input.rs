@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use athanor_bar::i18n::{tr, tr_with};
 use athanor_bar::keyboard;
-use athanor_sal::{Event, Ui, WidgetId};
+use athanor_sal::{Event, Theme, Ui, WidgetId};
 use athanor_sulphur_client::Client;
 
 use super::{Cx, Module, Reply, Start, ICON};
@@ -58,7 +58,7 @@ impl Module for Input {
         let layouts = self.client.keyboard_layouts();
         let group = self.client.keyboard_group();
         let title = name(&self.client).unwrap_or_else(|| tr("Input source"));
-        let (mut ui, frame) = look::popover(&title, cx.theme.clone(), cx.rtl, cx.top);
+        let (mut ui, frame) = sheet(&title, cx.theme.clone(), cx.rtl, cx.top);
         let labels = keyboard::labels(&layouts, |number| {
             tr_with("Layout {number}", "number", &number.to_string())
         });
@@ -90,5 +90,32 @@ impl Module for Input {
 
     fn closed(&mut self) {
         self.radios.clear();
+    }
+}
+
+/// The popover, named `title` after the active layout. The root's key is fixed: the title
+/// changes with the layout, and the same popover keeps the focus.
+fn sheet(title: &str, theme: Theme, rtl: bool, top: bool) -> (Ui, WidgetId) {
+    let (mut ui, frame) = look::popover(title, theme, rtl, top);
+    ui.set_key(Ui::ROOT, "input");
+    (ui, frame)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_active_layout_is_the_same_popover() {
+        let drawn = |title: &str| {
+            let (mut ui, frame) = sheet(title, Theme::default(), false, true);
+            let radio = ui.radio(frame, "Italian", true);
+            (ui, radio)
+        };
+        let (mut before, radio) = drawn("Input source: English");
+        before.set_focus(Some(radio));
+        let (mut after, radio) = drawn("Input source: Italian");
+        after.carry(&before);
+        assert_eq!(after.focus(), Some(radio), "the focus stays");
     }
 }

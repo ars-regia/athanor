@@ -30,10 +30,11 @@ pub fn ensure_single_threaded() -> Result<(), Box<dyn Error>> {
 }
 
 /// Read-only beneath each of `read` that is a directory, links followed, read-write beneath each
-/// directory `write` holds open, nothing else. A path of `read` that is missing gets no rule, nor
-/// does one that is something else, a file the user put there for example, which a warning names
-/// (#2151). A write grant is a `dirs::Checked` descriptor, not a path, so the directory granted
-/// is the one `dirs` checked, whatever the path names now.
+/// directory `write` holds open, nothing else: a file elsewhere is not truncated either (Landlock
+/// ABI 3). A path of `read` that is missing gets no rule, nor does one that is something else, a
+/// file the user put there for example, which a warning names (#2151). A write grant is a
+/// `dirs::Checked` descriptor, not a path, so the directory granted is the one `dirs` checked,
+/// whatever the path names now.
 /// A kernel that cannot enforce the ruleset is an error, not a best effort.
 pub fn restrict(read: &[&Path], write: &[Checked]) -> Result<(), Box<dyn Error>> {
     restrict_with_read_dirs(read, &[], write)
@@ -108,7 +109,10 @@ pub fn restrict_with_read_dirs(
     read_dirs: &[Checked],
     write: &[Checked],
 ) -> Result<(), Box<dyn Error>> {
-    let all = AccessFs::from_all(ABI::V1);
+    // ABI 1 leaves truncation by path open everywhere: `Truncate` needs ABI 3 (Linux 6.2), and an
+    // older kernel fails the start. `Refer` (ABI 2) is not taken: it alone is denied when it is not
+    // handled, and beneath `write` it would allow moves between the granted directories.
+    let all = AccessFs::from_all(ABI::V1) | AccessFs::Truncate;
     let mut ruleset = Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)
         .handle_access(all)?
@@ -257,6 +261,61 @@ mod tests {
                     .kind(),
                 std::io::ErrorKind::PermissionDenied
             );
+        })
+        .join()
+        .expect("sandboxed thread");
+        std::fs::remove_dir_all(base).expect("cleanup");
+    }
+
+    #[test]
+    fn a_file_is_truncated_only_beneath_the_write_directory() {
+        use nix::unistd::truncate;
+
+        let base =
+            std::env::temp_dir().join(format!("athanor-unit-truncate-{}", std::process::id()));
+        let (readable, writable, hidden) = (
+            base.join("readable"),
+            base.join("writable"),
+            base.join("hidden"),
+        );
+        for dir in [&readable, &writable, &hidden] {
+            std::fs::create_dir_all(dir).expect("mkdir");
+            std::fs::write(dir.join("file"), b"kept").expect("write");
+            std::fs::write(dir.join("open"), b"kept").expect("write");
+        }
+        let length = |dir: &Path, name: &str| {
+            std::fs::metadata(dir.join(name))
+                .expect("metadata is not mediated")
+                .len()
+        };
+        std::thread::spawn(move || {
+            let write = crate::dirs::owned_dir(&writable).expect("open");
+            let read = crate::dirs::owned_dir(&readable).expect("open");
+            let open = std::fs::OpenOptions::new()
+                .write(true)
+                .open(hidden.join("open"))
+                .expect("opened before the ruleset");
+            restrict_with_read_dirs(&[Path::new("/usr")], &[read], &[write])
+                .expect("Landlock must be enforced, not skipped");
+            for dir in [&readable, &hidden] {
+                let result = truncate(&dir.join("file"), 0);
+                assert_eq!(length(dir, "file"), 4, "{} is kept", dir.display());
+                assert_eq!(result, Err(nix::Error::EACCES), "{}", dir.display());
+            }
+            truncate(&writable.join("file"), 0).expect("truncated by path");
+            assert_eq!(length(&writable, "file"), 0);
+            std::fs::write(writable.join("open"), b"y").expect("opened with O_TRUNC");
+            assert_eq!(length(&writable, "open"), 1);
+            open.set_len(0)
+                .expect("a file opened before the ruleset keeps its rights");
+            // Shared memory for the compositor: a new file of the write directory, or a memfd.
+            let made = std::fs::File::create_new(writable.join("new")).expect("created");
+            made.set_len(8).expect("a new file is sized");
+            let flags = nix::sys::memfd::MFdFlags::MFD_CLOEXEC;
+            let memory = nix::sys::memfd::memfd_create("test", flags).expect("memfd");
+            std::fs::File::from(memory)
+                .set_len(8)
+                .expect("a memfd is sized");
         })
         .join()
         .expect("sandboxed thread");

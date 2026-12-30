@@ -368,7 +368,9 @@ fn write_keys<'a>(
             ));
         }
         let path = dir.join(key);
-        if fs::read_to_string(&path).is_ok_and(|current| current == text) {
+        // A longer file is another text, so no more of it is read.
+        let current = cosmic_config::read_limited(&path, text.len() as u64);
+        if current.is_ok_and(|current| current == text) {
             continue;
         }
         replace(&path, text)?;
@@ -390,6 +392,32 @@ mod tests {
         let _fresh = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("mkdir");
         dir
+    }
+
+    /// A key is compared with what is on disk only as far as its new text goes, and a FIFO in its
+    /// place, which would hold the writer until someone wrote into it, is replaced.
+    #[test]
+    fn a_key_that_is_no_short_file_is_replaced() {
+        let dir = cosmic_dir("odd-keys");
+        let (fifo, long) = (dir.join("fifo"), dir.join("long"));
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo");
+        assert!(made.success());
+        fs::write(&long, "true and more").expect("a longer key");
+        let (tell, told) = std::sync::mpsc::channel();
+        let of = dir.clone();
+        std::thread::spawn(move || {
+            let _ = tell.send(write_keys(&of, [("fifo", "true"), ("long", "true")]));
+        });
+        told.recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the write does not wait on the FIFO")
+            .expect("written");
+        for key in [fifo, long] {
+            assert!(fs::metadata(&key).expect("the key").is_file(), "{key:?}");
+            assert_eq!(fs::read_to_string(&key).expect("the key"), "true");
+        }
     }
 
     /// Two accents in both modes and contrasts; each theme names its variant.

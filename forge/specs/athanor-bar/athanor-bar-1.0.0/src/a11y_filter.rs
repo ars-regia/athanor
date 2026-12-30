@@ -3,6 +3,7 @@
 //! the quick menu and Settings write them, and the compositor keeps only the last it was sent.
 //! cosmic-comp's filter file is copied into them once, while `migrated` is false.
 
+use crate::magnifier::Unmet;
 use athanor_sulphur_client::accessibility::FilterError;
 use athanor_sulphur_client::ScreenFilter;
 use gio::prelude::*;
@@ -81,9 +82,16 @@ pub fn switch(
     inverted: bool,
     filter: ScreenFilter,
     send: impl FnOnce(bool, ScreenFilter) -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<(), Unmet> {
     let written = keys.map_or(Ok(()), |keys| write(keys, inverted, filter));
-    send(inverted, filter).and(written)
+    match (send(inverted, filter), written) {
+        (Ok(()), written) => written.map_err(Unmet::NotSaved),
+        (Err(refused), Ok(())) => Err(Unmet::Refused(refused)),
+        // The person is told of the refusal; the log keeps the lost write too.
+        (Err(refused), Err(lost)) => Err(Unmet::Refused(format!(
+            "{refused}; the setting was not saved either: {lost}"
+        ))),
+    }
 }
 
 /// Copies cosmic-comp's filter file into the keys once (ADR-0150 point 8, M3), while
@@ -298,6 +306,32 @@ mod tests {
         });
     }
 
+    /// The screen changed and the key did not: not the same as a change the compositor refused.
+    #[test]
+    fn a11y_filter_a_change_applied_and_not_written_is_not_saved() {
+        in_context(|_| {
+            let dir = Scratch::new("not-saved");
+            let keys = keys_with_the_filter_locked(&dir.0);
+            let unmet = switch(Some(&keys), false, ScreenFilter::Greyscale, |_, _| Ok(()));
+            assert!(matches!(unmet, Err(Unmet::NotSaved(_))), "{unmet:?}");
+        });
+    }
+
+    /// The log takes the refusal's words, so they carry the write that failed with it.
+    #[test]
+    fn a11y_filter_a_change_refused_and_not_written_keeps_both_errors() {
+        in_context(|_| {
+            let dir = Scratch::new("both");
+            let keys = keys_with_the_filter_locked(&dir.0);
+            let written = write(&keys, false, ScreenFilter::Greyscale).expect_err("locked");
+            let unmet = switch(Some(&keys), false, ScreenFilter::Greyscale, |_, _| {
+                Err("no compositor".into())
+            });
+            let both = format!("no compositor; the setting was not saved either: {written}");
+            assert_eq!(unmet, Err(Unmet::Refused(both)));
+        });
+    }
+
     #[test]
     fn a11y_filter_the_row_writes_the_keys_and_reaches_the_compositor() {
         in_context(|_| {
@@ -317,7 +351,7 @@ mod tests {
             let failed = switch(Some(&keys), false, ScreenFilter::Protanopia, |_, _| {
                 Err("no compositor".into())
             });
-            assert_eq!(failed, Err("no compositor".to_string()));
+            assert_eq!(failed, Err(Unmet::Refused("no compositor".into())));
             assert_eq!(
                 read(&keys),
                 (false, ScreenFilter::Protanopia),

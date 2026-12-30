@@ -92,9 +92,9 @@ use std::ffi::OsString;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::AtomicUsize;
-use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc::{error::TrySendError, Sender};
 
 /// A surface on no output, or shown on another one, still gets a frame callback this often.
 pub const FRAME_THROTTLE: Duration = Duration::from_secs(1);
@@ -134,8 +134,9 @@ pub struct State {
 
     pub space: Space<Window>,
     pub popups: PopupManager,
-    /// The last popup grab that took the keyboard: a popup destroyed under it hands the keyboard
-    /// to the grab's current popup (`popup_destroyed`).
+    /// The last popup grab: a popup destroyed under it hands the keyboard, if the grab took it,
+    /// to the grab's current popup (`popup_destroyed`), and the compositor closes its popups
+    /// where it ends the grab itself (`close_grabbed_popups`).
     pub popup_grab: Option<PopupGrab<Self>>,
     pub seat: Seat<Self>,
     /// The serial of the newest key or button event sent to a client.
@@ -164,6 +165,8 @@ pub struct State {
     pub kde_decoration: smithay::wayland::shell::kde::decoration::KdeDecorationState,
     /// The surfaces whose current content has a FIFO barrier not yet cleared (`pacing.rs`).
     pub fifo_surfaces: HashMap<ObjectId, WlSurface>,
+    /// How many rectangles each region has been sent (`handlers::region_refused`).
+    pub region_rects: HashMap<ObjectId, usize>,
     /// The touch points the seat was told of (`touch.rs`).
     pub touches: crate::touch::Touches,
     /// The barrel buttons each tablet tool holds pressed, as the seat knows them (`tablet.rs`).
@@ -336,7 +339,7 @@ pub struct State {
     pub process: Box<dyn Process>,
     /// The queue of the origin check (`origin.rs`), once the binary has started it: without
     /// it, as in the fixture, a client is granted its transient lines alone.
-    pub origin: Option<SyncSender<crate::origin::Job>>,
+    pub origin: Option<Sender<crate::origin::Job>>,
     /// The X11 display xwayland-satellite serves, when the compositor holds one.
     pub x11: Option<crate::xwayland::X11>,
     /// The greeter's mode, when the compositor runs in it (doc_own_stack.md OS21): it admits
@@ -519,6 +522,7 @@ impl State {
             decoration_owed: Vec::new(),
             kde_decoration,
             fifo_surfaces: HashMap::new(),
+            region_rects: HashMap::new(),
             touches: Default::default(),
             tool_pressed: Default::default(),
             lock_epoch: std::sync::Arc::default(),
@@ -685,12 +689,16 @@ impl State {
             self.insert(stream, data);
             return;
         }
-        let job = crate::origin::Job { stream, peer };
+        let job = crate::origin::Job {
+            stream,
+            peer,
+            connected: Instant::now(),
+        };
         let (job, why) = match &self.origin {
             Some(queue) => match queue.try_send(job) {
                 Ok(()) => return,
                 Err(TrySendError::Full(job)) => (job, "the origin check's queue is full"),
-                Err(TrySendError::Disconnected(job)) => (job, "the origin check has stopped"),
+                Err(TrySendError::Closed(job)) => (job, "the origin check has stopped"),
             },
             None => (job, "the origin check is not running"),
         };
@@ -703,7 +711,7 @@ impl State {
     /// Inserts a client the origin check answered for: granted every line it names when it was
     /// admitted, its transient lines alone when it was not.
     pub fn checked(&mut self, verdict: crate::origin::Verdict) {
-        let crate::origin::Job { stream, peer } = verdict.job;
+        let crate::origin::Job { stream, peer, .. } = verdict.job;
         let mut grants = peer.grants.exempt;
         match verdict.admitted {
             Ok(()) => grants.extend(peer.grants.by_origin),
