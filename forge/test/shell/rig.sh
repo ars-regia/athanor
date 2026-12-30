@@ -2268,6 +2268,7 @@ build-osd)
         -e CARGO_TARGET_DIR=/out/target -w /repo "$(build_image)" \
         bash -c 'cargo clippy --locked -p athanor-osd --all-targets -- -D warnings \
                  && cargo test --locked -p athanor-osd \
+                 && forge/test/shell/with-display.sh cargo test --locked -p athanor-osd -- --ignored --test-threads=1 \
                  && cargo build --release --locked -p athanor-osd \
                  && install -m 0755 /out/target/release/athanor-osd /out/bin/'
     ;;
