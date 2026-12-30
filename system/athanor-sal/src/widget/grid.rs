@@ -105,6 +105,7 @@ impl Ui {
         let wrap = Wrap {
             max_width_chars: NonZeroU32::new(TILE_CHARS),
             lines: NonZeroU32::new(TILE_LINES),
+            ..Wrap::default()
         };
         self.set_wrap(text, Some(wrap));
         tile

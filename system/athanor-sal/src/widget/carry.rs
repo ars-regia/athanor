@@ -497,6 +497,13 @@ impl Ui {
         self.take_nodes(&was.map, &HashSet::new());
     }
 
+    /// Whether a press of the primary button on a widget, or a held Space, waits for its release.
+    /// A view drawn again keeps the point the press was made at, so an application that would
+    /// move its controls under it can wait.
+    pub fn press_under_way(&self) -> bool {
+        self.press.is_some() || self.space_held.is_some()
+    }
+
     /// Widget `id`, to remember while the application may draw its view again.
     pub(crate) fn hold(&self, id: WidgetId) -> Held {
         Held {

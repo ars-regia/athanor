@@ -3,12 +3,12 @@
 
 use athanor_launcher::list::Line;
 use athanor_preview::themed;
-use athanor_sal::{Kind, TextStyle, Ui, WidgetId, Wrap};
+use athanor_sal::{Kind, TextStyle, Ui, WidgetId};
 use athanor_search::command::Refusal;
 use athanor_search::item::{Group, Hit};
 use athanor_style::sal::size;
 
-use super::preview::Icons;
+use super::preview::{wrap, Icons};
 use crate::i18n::tr;
 
 fn kind(group: Group) -> String {
@@ -55,7 +55,7 @@ const ROW_ICON: f32 = size::icon::LAUNCHER_ROW;
 /// the GTK rows' labels.
 pub(super) fn label(ui: &mut Ui, parent: WidgetId, text: &str) -> WidgetId {
     let label = ui.add(parent, Kind::Label(text.to_owned()));
-    let mut wrap = Wrap::default();
+    let mut wrap = wrap();
     wrap.lines = std::num::NonZeroU32::new(1);
     ui.set_wrap(label, Some(wrap));
     label
@@ -96,9 +96,13 @@ fn hit_row(
 
 fn passive(ui: &mut Ui, list: WidgetId, text: &str, title: bool) -> WidgetId {
     let heading = ui.list_heading(list, text);
+    let mut wrap = wrap();
     if title {
         ui.set_text_style(heading, caption());
+        // A provider's name takes no room from the rows under it.
+        wrap.lines = std::num::NonZeroU32::new(1);
     }
+    ui.set_wrap(heading, Some(wrap));
     heading
 }
 

@@ -2,7 +2,8 @@
 """cc_window.py N [maximized|fullscreen] - one GTK window with the app id
 org.athanor.CcWindowN and the title cc-window-N: a subject the compositor client can find, act
 on and close; maximized or fullscreen, it covers the output. SIGUSR1 retitles every window with
-the text of /tmp/cc-window-N.title."""
+the text of /tmp/cc-window-N.title; SIGUSR2 gives every window the app id of window 1, as an
+application that names itself late."""
 
 import signal
 import sys
@@ -36,6 +37,17 @@ def retitle():
     return GLib.SOURCE_CONTINUE
 
 
+def rename():
+    # Its methods are on the surface only once the library of the Wayland backend is loaded.
+    gi.require_version("GdkWayland", "4.0")
+    from gi.repository import GdkWayland  # noqa: F401
+
+    for window in app.get_windows():
+        window.get_surface().set_application_id("org.athanor.CcWindow1")
+    return GLib.SOURCE_CONTINUE
+
+
 GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, retitle)
+GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, rename)
 app.connect("activate", present)
 sys.exit(app.run([]))

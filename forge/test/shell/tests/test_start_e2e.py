@@ -11,6 +11,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import gi_stub
+
+gi_stub.install()
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import start_e2e  # noqa: E402
 
@@ -138,6 +142,60 @@ class StartTest(unittest.TestCase):
                 started.return_value.log.return_value = ""
                 start_e2e.granted("osd")
                 self.assertEqual(failures, wanted)
+
+    def dock_failures(self, pictures, ends_within_the_second=False):
+        """What fails when the screen is `pictures`, a letter each: three for each dock, the
+        first of which is drawn."""
+        failures = []
+        with (
+            mock.patch.object(start_e2e, "dock_start") as started,
+            mock.patch.object(start_e2e, "dock_layout"),
+            mock.patch.object(start_e2e, "picture", side_effect=pictures),
+            mock.patch.object(start_e2e, "until", lambda holds, _: holds()),
+            mock.patch.object(start_e2e.time, "sleep") as slept,
+            mock.patch.object(
+                start_e2e,
+                "expect",
+                lambda what, holds, *_: holds or failures.append(what),
+            ),
+        ):
+            poll = started.return_value.process.poll
+            poll.return_value = None
+            if ends_within_the_second:
+                slept.side_effect = lambda _: setattr(poll, "return_value", 1)
+            started.return_value.log.return_value = start_e2e.PROBE
+            start_e2e.dock_granted()
+        return failures
+
+    def test_a_dock_that_draws_once_it_is_ready_where_there_is_none_fails(self):
+        drew = [
+            "dock, float preset, dock none: nothing new on the screen",
+            "dock, bar preset, dock by the preset: nothing new on the screen",
+        ]
+        for pictures, wanted in (("aaa", []), ("aab", drew), ("aba", drew)):
+            with self.subTest(pictures):
+                self.assertEqual(self.dock_failures("abb" + pictures * 2), wanted)
+
+    def test_a_dock_that_is_not_on_the_screen_or_leaves_it_fails(self):
+        for pictures in ("aaa", "aba"):
+            with self.subTest(pictures):
+                self.assertEqual(
+                    self.dock_failures(pictures + "aaa" * 2),
+                    ["dock, float preset, dock visible: it stays on the screen"],
+                )
+
+    def test_a_dock_that_ends_a_moment_after_it_is_ready_fails(self):
+        self.assertEqual(
+            self.dock_failures("abb" + "aaa" * 2, ends_within_the_second=True),
+            [
+                "dock, float preset, dock visible: it asked for the probe of its permission and"
+                " still runs",
+                "dock, float preset, dock none: it asked for the probe of its permission and"
+                " still runs",
+                "dock, bar preset, dock by the preset: it asked for the probe of its permission"
+                " and still runs",
+            ],
+        )
 
 
 class CallsWithoutAnOutputTest(unittest.TestCase):

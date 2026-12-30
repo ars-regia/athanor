@@ -25,5 +25,9 @@ tracing = { workspace = true }
 wayland-client = { workspace = true }
 zbus = { workspace = true }
 
+[dev-dependencies]
+# The tests' logind answers the program over a socket, with no bus.
+zbus = { workspace = true, features = ["p2p"] }
+
 [lints]
 workspace = true

@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use athanor_apps::entries::{self, Apps, State};
-use athanor_apps::favorites::Store;
+use athanor_apps::favorites::{Failure, Store};
 use athanor_apps::i18n::tr;
 use athanor_apps::model;
 use athanor_apps::sal::{self as row, Icons, Press, Row};
@@ -25,9 +25,9 @@ use athanor_layout::loader::Source;
 use athanor_layout::placement::Output;
 use athanor_layout::preset::Layout;
 use athanor_sal::driver::{
-    Anchor as Edges, Application, LayerOptions, OutputInfo, Shell, SurfaceId,
+    Anchor as Edges, Application, Layer, LayerOptions, OutputInfo, Shell, SurfaceId,
 };
-use athanor_sal::{Curve, Event, Motion, Pose, Ui, WidgetId};
+use athanor_sal::{Curve, Event, LayerProbe, Motion, Pose, Ui, WidgetId};
 use athanor_style::appearance::{self, Appearance};
 use athanor_style::sal::motion;
 use athanor_sulphur_client::dock_overlap::athanor_dock_overlap_manager_v1::{
@@ -79,10 +79,10 @@ fn reads_icons_again(change: &Change) -> bool {
     matches!(change, Change::Appearance(_) | Change::Apps)
 }
 
-/// The size of `info`'s output in logical pixels: the compositor's, or its current mode at its
-/// scale; (0, 0) without either.
-fn logical_size(info: &OutputInfo) -> (i32, i32) {
-    info.logical_size.unwrap_or_else(|| {
+/// `info`'s output, of the size in logical pixels that the compositor gives it, or its current
+/// mode at its scale; (0, 0) without either.
+fn output_of(info: &OutputInfo) -> Output {
+    let (width, height) = info.logical_size.unwrap_or_else(|| {
         let scale = info.scale_factor.max(1);
         info.modes
             .iter()
@@ -90,7 +90,12 @@ fn logical_size(info: &OutputInfo) -> (i32, i32) {
             .map_or((0, 0), |mode| {
                 (mode.dimensions.0 / scale, mode.dimensions.1 / scale)
             })
-    })
+    });
+    Output {
+        connector: info.name.clone(),
+        width,
+        height,
+    }
 }
 
 /// Whether an output's change leaves its surface as it was built: the same placement, scale
@@ -254,7 +259,9 @@ type Act = Opener;
 
 /// One output's surface.
 struct Out {
-    info: OutputInfo,
+    output: Output,
+    scale: i32,
+    /// Where the surface was last drawn, which `build` alone decides.
     placement: Option<Placement>,
     island: Option<WidgetId>,
     acts: Vec<(WidgetId, Act)>,
@@ -265,9 +272,45 @@ struct Out {
     keyboard: bool,
     /// The pointer is on the surface; it says so only at its enter, so a new `Hide` is told.
     pointer: bool,
+    /// The output changed under a press: `refresh` draws the surface again after it.
+    redraw: bool,
 }
 
 impl Out {
+    fn new(output: Output, scale: i32) -> Out {
+        Out {
+            output,
+            scale,
+            placement: None,
+            island: None,
+            acts: Vec::new(),
+            row: Row::default(),
+            hide: None,
+            keyboard: false,
+            pointer: false,
+            redraw: false,
+        }
+    }
+
+    /// Takes its output's change, for which the dock's place is `placement`: whether the surface
+    /// is drawn again now. Under a press it is not, as the icons would move (see `Dock::turn`):
+    /// it keeps the placement on the screen, where that press opens its menu, until it is drawn.
+    fn change(
+        &mut self,
+        output: Output,
+        scale: i32,
+        placement: Option<Placement>,
+        held: bool,
+    ) -> bool {
+        let same = same_surface(
+            (self.placement, self.scale, self.output.height),
+            (placement, scale, output.height),
+        );
+        (self.output, self.scale) = (output, scale);
+        self.redraw |= !same && held;
+        !same && !held
+    }
+
     fn act(&self, widget: WidgetId) -> Option<Act> {
         self.acts
             .iter()
@@ -293,8 +336,9 @@ struct Menu {
 }
 
 pub struct Dock {
-    /// `None` without the privileged globals: no surface at all (SH1, BR2).
-    client: Option<Rc<Client>>,
+    client: Rc<Client>,
+    /// Whether the compositor grants the layer the dock draws on; READY waits for its answer.
+    probe: LayerProbe,
     source: Source,
     layout: Layout,
     favorites: Store,
@@ -322,22 +366,20 @@ pub struct Dock {
 }
 
 impl Dock {
-    pub fn new(source: Source, favorites_file: Option<PathBuf>, client: Option<Client>) -> Dock {
+    pub fn new(source: Source, favorites_file: Option<PathBuf>, client: Client) -> Dock {
         let queue: Queue = Rc::default();
-        let client = client.map(Rc::new);
-        if let Some(client) = &client {
-            let queue = queue.clone();
-            client.connect_events(move |_, event| {
-                if matches!(
-                    event,
-                    Compositor::WindowAdded(_)
-                        | Compositor::WindowChanged(_)
-                        | Compositor::WindowRemoved(_)
-                ) {
-                    queue.borrow_mut().push(Change::Windows);
-                }
-            });
-        }
+        let client = Rc::new(client);
+        let windows = queue.clone();
+        client.connect_events(move |_, event| {
+            if matches!(
+                event,
+                Compositor::WindowAdded(_)
+                    | Compositor::WindowChanged(_)
+                    | Compositor::WindowRemoved(_)
+            ) {
+                windows.borrow_mut().push(Change::Windows);
+            }
+        });
         // The layout's layers and the favourites file share these directories. Armed
         // before the layout and the favourites are read, so that a write while the dock
         // starts (the bar's first-session pick) is read or reported, never lost.
@@ -368,6 +410,7 @@ impl Dock {
         let look = look::look(&appearance);
         Dock {
             client,
+            probe: LayerProbe::new(Layer::Top, "athanor-dock-probe", || {}),
             source,
             layout,
             favorites: Store::load(favorites_file),
@@ -390,23 +433,13 @@ impl Dock {
         }
     }
 
-    fn place(&self, info: &OutputInfo) -> Option<Placement> {
-        self.client.as_ref()?;
-        let (width, height) = logical_size(info);
-        let output = Output {
-            connector: info.name.clone(),
-            width,
-            height,
-        };
-        placement::place(self.layout, &output, self.rtl)
+    fn place(&self, output: &Output) -> Option<Placement> {
+        placement::place(self.layout, output, self.rtl)
     }
 
     /// The entries now, each with its desktop entry.
     fn states(&mut self) -> Vec<State> {
-        let Some(client) = &self.client else {
-            return Vec::new();
-        };
-        let windows = entries::windows(client);
+        let windows = entries::windows(&self.client);
         let favorites = self.favorites.ids().unwrap_or_default();
         self.apps
             .get_or_insert_with(Apps::installed)
@@ -433,6 +466,7 @@ impl Dock {
                 let button = dock
                     .icons
                     .button(ui, island, icon, size, scale, &name, None);
+                ui.set_key(button, ("opener", icon));
                 acts.push((button, opener));
             };
         opener(self, ui, acts, Opener::Launcher);
@@ -443,14 +477,14 @@ impl Dock {
         (island, row)
     }
 
-    /// Draws `id` again from its placement and `states`. The focus stays where it was when
-    /// the surface keeps its place and its buttons (`model::same_shape`).
-    fn build(&mut self, shell: &mut Shell, id: SurfaceId, states: &[State], keep_focus: bool) {
+    /// Draws `id` again from its placement and `states`. The focus and a press under way stay
+    /// on the button of their application.
+    fn build(&mut self, shell: &mut Shell, id: SurfaceId, states: &[State]) {
         let Some(out) = self.outs.get(&id) else {
             return;
         };
-        let (placement, scale) = (out.placement, out.info.scale_factor.clamp(1, 16) as u16);
-        let icon = look::icon_size(logical_size(&out.info).1);
+        let (placement, scale) = (self.place(&out.output), out.scale.clamp(1, 16) as u16);
+        let icon = look::icon_size(out.output.height);
         let pose = shell.pose(id);
         // Where the compositor offers the overlap and the dock can tell it its rectangle.
         let hides = self.overlaps.is_some()
@@ -461,6 +495,7 @@ impl Dock {
         let shown = !hides || out.shown();
         let mut ui = Ui::new(&tr("Dock"), self.look.dock.clone(), self.rtl);
         ui.theme.button_min = icon;
+        ui.set_control_names(i18n::control_names());
         let mut acts = Vec::new();
         let (island, row) = match placement
             .map(|placement| self.island(&mut ui, placement, icon as u16, scale, states, &mut acts))
@@ -480,7 +515,7 @@ impl Dock {
         if let Err(err) = shell.set_layer(id, &options) {
             tracing::error!(error = %err, "cannot place the dock surface");
         }
-        let Some(current) = shell.ui_mut(id) else {
+        let Some(current) = shell.ui(id) else {
             return;
         };
         // Along a stretched axis the surface keeps the length the compositor configured.
@@ -490,16 +525,19 @@ impl Dock {
         if options.anchor.contains(Edges::TOP | Edges::BOTTOM) {
             ui.min_height = current.min_height;
         }
-        if keep_focus {
-            ui.carry_focus(current, current.focus());
+        // A window that gets the name of its application has another key.
+        if let (Some(was), Some(current)) = (self.outs.get(&id), shell.ui_mut(id)) {
+            row.follow(&was.row, current);
         }
-        *current = ui;
+        shell.replace_ui(id, ui);
         let Some(out) = self.outs.get_mut(&id) else {
             return;
         };
+        out.placement = placement;
         out.island = island;
         out.acts = acts;
         out.row = row;
+        out.redraw = false;
         // The overlap object, and with it the state, outlives a rebuild: the compositor sends
         // an answer only when it changes. Starting in auto-hide and switching to it both make
         // a new one here (ST6).
@@ -530,7 +568,7 @@ impl Dock {
         let states = self.states();
         let ids: Vec<SurfaceId> = self.outs.keys().copied().collect();
         for id in ids {
-            self.build(shell, id, &states, false);
+            self.build(shell, id, &states);
         }
         self.stale = false;
     }
@@ -539,27 +577,20 @@ impl Dock {
     fn refresh(&mut self, shell: &mut Shell) {
         self.stale = false;
         let states = self.states();
-        let entries = |states: &[State]| {
-            states
-                .iter()
-                .map(|(entry, _)| entry.clone())
-                .collect::<Vec<_>>()
-        };
-        let now = entries(&states);
-        let changed: Vec<(SurfaceId, bool)> = self
+        let changed: Vec<SurfaceId> = self
             .outs
             .iter_mut()
-            .filter(|(_, out)| out.placement.is_some())
+            .filter(|(_, out)| out.redraw || out.placement.is_some())
             .filter_map(|(id, out)| {
-                let same = model::same_shape(&entries(out.row.states()), &now);
-                let drawn = row::redraws(out.row.states(), &states)
+                let drawn = out.redraw
+                    || row::redraws(out.row.states(), &states)
                     || (out.row.states() != states.as_slice()
                         && !out.row.relabel(&states, shell.ui_unseen_mut(*id)));
-                drawn.then_some((*id, same))
+                drawn.then_some(*id)
             })
             .collect();
-        for (id, same) in changed {
-            self.build(shell, id, &states, same);
+        for id in changed {
+            self.build(shell, id, &states);
         }
     }
 
@@ -570,23 +601,12 @@ impl Dock {
             self.layout = layout;
         }
         self.favorites.reload();
-        let moved: Vec<SurfaceId> = self
-            .outs
-            .iter()
-            .filter(|(_, out)| self.place(&out.info) != out.placement)
-            .map(|(id, _)| *id)
-            .collect();
-        if moved.is_empty() {
+        let moved = |out: &Out| self.place(&out.output) != out.placement;
+        if self.outs.values().any(moved) {
+            self.rebuild_all(shell);
+        } else {
             self.stale = true;
-            return;
         }
-        for id in &moved {
-            let placement = self.outs.get(id).and_then(|out| self.place(&out.info));
-            if let Some(out) = self.outs.get_mut(id) {
-                out.placement = placement;
-            }
-        }
-        self.rebuild_all(shell);
     }
 
     /// Fades `id` to what intellihide says, from `from` (the pose now, when `None`). A hidden
@@ -696,7 +716,7 @@ impl Dock {
             let size = ((width.ceil() as i32).max(1), (height.ceil() as i32).max(1));
             let rect = intellihide::rectangle(
                 placement.anchor,
-                logical_size(&out.info),
+                (out.output.width, out.output.height),
                 size,
                 Rect { x, y, w, h },
             );
@@ -707,26 +727,24 @@ impl Dock {
         }
     }
 
-    /// READY=1 once (Type=notify): at the first frame a surface with the island committed
-    /// (`Application::drawn`, in the turn that drew it), as the GTK dock at its window's
-    /// `map`, or at once when no output gets one (no client, the knob off, the `bar` preset).
+    /// READY=1 once (Type=notify), once the permission is answered: at the first frame a
+    /// surface with the island committed (`Application::drawn`, in the turn that drew it), as
+    /// the GTK dock at its window's `map`, or at once when no output gets one (none there, the
+    /// knob off, the `bar` preset).
     fn notify_ready(&mut self, shell: &Shell) {
         if self.ready {
             return;
         }
-        let ready = match &self.client {
-            None => true,
-            Some(client) => {
-                client
-                    .outputs()
+        let ready = self.probe.answered()
+            && (self
+                .client
+                .outputs()
+                .iter()
+                .all(|output| placement::place(self.layout, output, self.rtl).is_none())
+                || self
+                    .outs
                     .iter()
-                    .all(|output| placement::place(self.layout, output, self.rtl).is_none())
-                    || self
-                        .outs
-                        .iter()
-                        .any(|(id, out)| out.placement.is_some() && shell.drawn(*id))
-            }
-        };
+                    .any(|(id, out)| out.placement.is_some() && shell.drawn(*id)));
         if !ready {
             return;
         }
@@ -737,32 +755,66 @@ impl Dock {
     }
 
     fn open(&self, opener: Opener) {
-        if let Some(client) = &self.client {
-            row::open(client, opener);
-        }
+        let client = self.client.clone();
+        glib::spawn_future_local(async move {
+            if !entries::open(&client, opener).await {
+                entries::notify_failure(APP, &entries::opener(opener).1).await;
+            }
+        });
+    }
+
+    /// Tells the person, once, that the favourites file could not be read or saved.
+    fn tell_failure(&self) {
+        let Some(failure) = self.favorites.take_failure() else {
+            return;
+        };
+        let (summary, body) = match failure {
+            Failure::Read => (
+                tr("The favourites could not be read"),
+                tr("The file is left as it is. The reason is in the system journal."),
+            ),
+            Failure::Write => (
+                tr("The favourites could not be saved"),
+                tr("The reason is in the system journal."),
+            ),
+        };
+        glib::spawn_future_local(async move {
+            entries::notify(APP, &summary, &body).await;
+        });
     }
 
     fn press(&mut self, shell: &mut Shell, surface: SurfaceId, button: WidgetId) {
-        let (Some(client), Some(state)) = (
-            self.client.clone(),
-            self.outs.get(&surface).and_then(|out| out.entry(button)),
-        ) else {
-            return;
-        };
-        if let Press::Menu = row::press(shell, &client, state, APP) {
-            self.open_menu(shell, surface, button);
-        }
-    }
-
-    fn open_menu(&mut self, shell: &mut Shell, surface: SurfaceId, button: WidgetId) {
+        let client = self.client.clone();
+        let states = self.states();
         let Some(out) = self.outs.get(&surface) else {
             return;
         };
-        let (Some(state), Some(placement)) = (out.entry(button).cloned(), out.placement) else {
+        let Some((old, info)) = out.entry(button).cloned() else {
             return;
         };
-        let scale = out.info.scale_factor.clamp(1, 16) as u16;
+        // The row is as it was at the press: the click acts on the entry as it is now.
+        let now = model::same_entry(&old, states.iter().map(|(entry, _)| entry))
+            .and_then(|at| states.get(at));
+        let info = now.map_or(info, |(_, info)| info.clone());
+        let Some(entry) = model::at_release(&old, now.map(|(entry, _)| entry.clone())) else {
+            return;
+        };
+        let state = (entry, info);
+        if let Press::Menu = row::press(shell, &client, &state, APP) {
+            self.open_menu(shell, surface, button, state);
+        }
+    }
+
+    fn open_menu(&mut self, shell: &mut Shell, surface: SurfaceId, button: WidgetId, state: State) {
+        let Some(out) = self.outs.get(&surface) else {
+            return;
+        };
+        let Some(placement) = out.placement else {
+            return;
+        };
+        let scale = out.scale.clamp(1, 16) as u16;
         let mut ui = Ui::new(&row::menu_title(&state), self.look.menu.clone(), self.rtl);
+        ui.set_control_names(i18n::control_names());
         let rows = row::menu(
             &mut ui,
             Ui::ROOT,
@@ -823,10 +875,8 @@ impl Dock {
     fn menu_act(&mut self, shell: &mut Shell, act: row::MenuAct) {
         // Before the menu closes: a launch's token names the press on it, which
         // Shell::last_input forgets once its surface is gone.
-        if let Some(client) = &self.client {
-            row::menu_act(shell, client, &self.favorites, act, APP);
-            self.stale = true;
-        }
+        row::menu_act(shell, &self.client, &self.favorites, act, APP);
+        self.stale = true;
         self.close_menu(shell);
     }
 
@@ -837,13 +887,12 @@ impl Dock {
 }
 
 impl Application for Dock {
-    /// Every output keeps a surface while the dock has a client; `output_changed`, which
-    /// follows at once, places it.
+    /// Every output keeps a surface; `output_changed`, which follows at once, places it.
     fn output(&mut self, _output: &OutputInfo) -> Option<(Ui, LayerOptions)> {
-        self.client.as_ref()?;
         let mut ui = Ui::new(&tr("Dock"), self.look.dock.clone(), self.rtl);
         ui.min_width = 1.0;
         ui.min_height = 1.0;
+        ui.set_control_names(i18n::control_names());
         Some((ui, edge::layer(None, 0, false, true)))
     }
 
@@ -852,35 +901,16 @@ impl Application for Dock {
             self.overlaps_asked = true;
             self.overlaps = Overlaps::bind(shell);
         }
-        let placement = self.place(output);
+        let (output, scale) = (output_of(output), output.scale_factor);
+        let placement = self.place(&output);
+        let held = shell.ui(surface).is_some_and(Ui::press_under_way);
         if let Some(out) = self.outs.get_mut(&surface) {
-            let same = same_surface(
-                (
-                    out.placement,
-                    out.info.scale_factor,
-                    logical_size(&out.info).1,
-                ),
-                (placement, output.scale_factor, logical_size(output).1),
-            );
-            out.info = output.clone();
-            if same {
+            if !out.change(output, scale, placement, held) {
+                self.stale |= out.redraw;
                 return;
             }
-            out.placement = placement;
         } else {
-            self.outs.insert(
-                surface,
-                Out {
-                    info: output.clone(),
-                    placement,
-                    island: None,
-                    acts: Vec::new(),
-                    row: Row::default(),
-                    hide: None,
-                    keyboard: false,
-                    pointer: false,
-                },
-            );
+            self.outs.insert(surface, Out::new(output, scale));
         }
         if self
             .menu
@@ -893,7 +923,7 @@ impl Application for Dock {
             self.drop_drag(shell);
         }
         let states = self.states();
-        self.build(shell, surface, &states, false);
+        self.build(shell, surface, &states);
     }
 
     fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event) {
@@ -914,8 +944,8 @@ impl Application for Dock {
                 None => self.press(shell, surface, button),
             },
             Event::ContextMenu(button) => {
-                if out.entry(button).is_some() {
-                    self.open_menu(shell, surface, button);
+                if let Some(state) = out.entry(button).cloned() {
+                    self.open_menu(shell, surface, button, state);
                 }
             }
             Event::DragStarted(button) => {
@@ -968,22 +998,28 @@ impl Application for Dock {
         }
     }
 
-    fn drawn(&mut self, shell: &mut Shell, _surface: SurfaceId) {
+    fn drawn(&mut self, shell: &mut Shell, surface: SurfaceId) {
+        self.probe.drawn(shell, surface);
         self.notify_ready(shell);
+    }
+
+    fn closed(&mut self, shell: &mut Shell, surface: SurfaceId) {
+        self.probe.closed(shell, surface);
+    }
+
+    fn output_left(&mut self, _shell: &mut Shell, _output: &OutputInfo) {
+        self.probe.output_left();
     }
 
     fn turn(&mut self, shell: &mut Shell) {
         // The client reads its own connection: once it stops, the window list freezes and
         // no launch can go through the security context. End as the GTK dock does when
         // its one connection closes, so that systemd sees the failure and restarts it.
-        if self
-            .client
-            .as_ref()
-            .is_some_and(|client| client.is_closed())
-        {
+        if self.client.is_closed() {
             shell.fail("the compositor client's connection closed".into());
             return;
         }
+        self.probe.turn(shell);
         self.outs.retain(|id, _| shell.ui(*id).is_some());
         if self.dragging.is_some_and(|id| !self.outs.contains_key(&id)) {
             self.drop_drag(shell);
@@ -999,7 +1035,18 @@ impl Application for Dock {
             }
         }
         shell.set_reduced_motion(!self.animations);
-        let changes = std::mem::take(&mut *self.queue.borrow_mut());
+        // A redraw carries a press with the point it was made at, while the centred island
+        // moves: the next motion would be a drag of another icon. Every change waits for the
+        // release or the leave, whose event brings the next turn.
+        let held = self
+            .outs
+            .keys()
+            .any(|id| shell.ui(*id).is_some_and(Ui::press_under_way));
+        let changes = if held {
+            Vec::new()
+        } else {
+            std::mem::take(&mut *self.queue.borrow_mut())
+        };
         for change in changes {
             if let Change::Appearance(current) = &change {
                 self.look = look::look(current);
@@ -1023,10 +1070,11 @@ impl Application for Dock {
                 Change::Reveal(id) => self.reveal(shell, id, autohide::Event::Timer),
             }
         }
-        if self.stale && self.menu.is_none() && self.dragging.is_none() {
+        if self.stale && !held && self.menu.is_none() && self.dragging.is_none() {
             self.refresh(shell);
         }
         self.follow_overlaps(shell);
+        self.tell_failure();
         self.notify_ready(shell);
     }
 }
@@ -1067,6 +1115,31 @@ mod tests {
             !same_surface((None, 1, 1080), (None, 2, 1080)),
             "the scale changes"
         );
+    }
+
+    /// A press held while its output is rotated opens its menu from where the dock is drawn.
+    #[test]
+    fn an_output_change_under_a_press_leaves_the_placement_that_is_drawn() {
+        use athanor_dock::placement::Anchor;
+        let at = |anchor| {
+            Some(Placement {
+                anchor,
+                auto_hide: false,
+            })
+        };
+        let (left, bottom) = (at(Anchor::Left), at(Anchor::Bottom));
+        let output = |width, height| Output {
+            connector: None,
+            width,
+            height,
+        };
+        let mut out = Out::new(output(1920, 1080), 1);
+        out.placement = left;
+        assert!(!out.change(output(1080, 1920), 1, bottom, true));
+        assert_eq!((out.placement, out.redraw), (left, true));
+        assert_eq!(out.output, output(1080, 1920), "for the next drawing");
+        // Another change of the output once the button is up does not wait.
+        assert!(out.change(output(1080, 1900), 1, bottom, false));
     }
 
     #[test]
