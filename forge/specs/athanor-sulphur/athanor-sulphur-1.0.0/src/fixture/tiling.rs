@@ -2892,20 +2892,27 @@ fn a_window_waiting_for_its_size_goes_with_its_workspace() {
 fn a_window_waiting_for_its_size_lands_where_its_output_shows_it() {
     // On the first output, which leaves its workspace to the smaller second.
     for (x, y) in [(900, 500), (540, 100)] {
-        for restored in [false, true] {
+        for (restored, minimised) in [(false, false), (false, true), (true, false), (true, true)] {
             let mut run = Running::start(None);
             without_the_fixture(&mut run);
             let (mut local, _, window) = floating_at(&mut run, (x, y, 200, 100));
             let id = run.state.workspace_of(&window).expect("on a workspace");
             let to = asks_a_size(&mut run, &mut local, &window, restored);
+            if minimised {
+                assert!(run.state.minimise(&window));
+            }
             let first = output_at(&run, 0);
             unplug(&mut run, &first);
             assert!(run.state.activate_workspace(id));
+            assert_eq!(run.state.unminimise(&window), minimised);
             answers(&mut run, &mut local);
             let area = run.state.home_area(&window).expect("an area");
             let middle = Rectangle::new(crate::state::centred(area, to.size), to.size);
             let stands = geometry(&run, &window);
-            assert_eq!(stands, middle, "at {x}, {y}, restored {restored}");
+            assert_eq!(
+                stands, middle,
+                "at {x}, {y}, restored {restored}, minimised {minimised}"
+            );
             run.stop();
         }
     }
