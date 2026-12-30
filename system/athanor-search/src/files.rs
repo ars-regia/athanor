@@ -528,6 +528,24 @@ mod tests {
             .expect("a fresh context is free");
     }
 
+    /// An in-memory store, opened by one test at a time: tinysparql 3.12 loads its parser module at
+    /// the first open without a lock, and two first opens at once can call a null pointer.
+    fn store() -> tracker::SparqlConnection {
+        static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _opening = OPENING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let ontology = tracker::functions::sparql_get_ontology_nepomuk()
+            .expect("the Nepomuk ontology ships with tinysparql");
+        tracker::SparqlConnection::new(
+            tracker::SparqlConnectionFlags::NONE,
+            None::<&gio::File>,
+            Some(&ontology),
+            None::<&gio::Cancellable>,
+        )
+        .expect("an in-memory store")
+    }
+
     #[test]
     fn a_cached_connection_is_dropped_when_localsearch_leaves() {
         // The rig cannot make a name leave a bus, but its session bus (or the lack of one)
@@ -536,17 +554,8 @@ mod tests {
         context
             .with_thread_default(|| {
                 context.block_on(async {
-                    let ontology =
-                        tracker::functions::sparql_get_ontology_nepomuk().expect("ontology");
-                    let connection = tracker::SparqlConnection::new(
-                        tracker::SparqlConnectionFlags::NONE,
-                        None::<&gio::File>,
-                        Some(&ontology),
-                        None::<&gio::Cancellable>,
-                    )
-                    .expect("an in-memory store");
                     let files = Files::new();
-                    files.connection.replace(Some(connection));
+                    files.connection.replace(Some(store()));
                     let started = std::time::Instant::now();
                     assert!(files.search("rel", &Usage::default(), 0).await.is_none());
                     assert!(files.connection.borrow().is_none());
@@ -584,15 +593,7 @@ mod tests {
 
     #[test]
     fn the_query_runs_against_a_nepomuk_store() {
-        let ontology = tracker::functions::sparql_get_ontology_nepomuk()
-            .expect("the Nepomuk ontology ships with tinysparql");
-        let connection = tracker::SparqlConnection::new(
-            tracker::SparqlConnectionFlags::NONE,
-            None::<&gio::File>,
-            Some(&ontology),
-            None::<&gio::Cancellable>,
-        )
-        .expect("an in-memory store");
+        let connection = store();
         let context = gio::glib::MainContext::new();
         context
             .with_thread_default(|| {
@@ -618,15 +619,7 @@ mod tests {
     /// file name into an error, and a name is found without its accents.
     #[test]
     fn a_name_is_found_as_it_is_typed() {
-        let ontology = tracker::functions::sparql_get_ontology_nepomuk()
-            .expect("the Nepomuk ontology ships with tinysparql");
-        let connection = tracker::SparqlConnection::new(
-            tracker::SparqlConnectionFlags::NONE,
-            None::<&gio::File>,
-            Some(&ontology),
-            None::<&gio::Cancellable>,
-        )
-        .expect("an in-memory store");
+        let connection = store();
         let context = gio::glib::MainContext::new();
         context
             .with_thread_default(|| {
