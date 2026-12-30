@@ -1095,14 +1095,18 @@ mod tests {
     /// large text.
     #[test]
     fn one_long_word_leaves_the_results_and_the_preview_their_places() {
-        let places = |row: &str, card: &Card| {
+        let places = |header: &str, row: &str, card: &Card| {
             let mut launcher = Answers::new();
             launcher.ui.theme.font_size = 22.0;
             let mut hit = line(Group::Files, row);
             if let Line::Hit(hit) = &mut hit {
                 hit.subtitle = row.to_owned();
             }
-            launcher.answer(&[hit]);
+            let header = Line::Header {
+                group: Group::Providers,
+                title: header.to_owned(),
+            };
+            launcher.answer(&[header, hit]);
             let (ui, panel) = (&mut launcher.ui, launcher.panel);
             preview::draw(ui, panel.pane, card, &mut launcher.icons, 1);
             let width = ui.layout().0;
@@ -1115,14 +1119,59 @@ mod tests {
             facts: facts.into(),
             ..Card::default()
         };
-        let short = places("a.txt", &card("a.txt", "text", "2 KB"));
+        let short = places("Web", "a.txt", &card("a.txt", "text", "2 KB"));
         assert_eq!(short.0, 1280.0);
-        for word in ["W".repeat(1000), "report_of_the_year_".repeat(12)] {
-            assert_eq!(places("a.txt", &card(&word, "", "")), short, "a title");
-            assert_eq!(places("a.txt", &card("", &word, "")), short, "a body");
-            assert_eq!(places("a.txt", &card("", "", &word)), short, "the facts");
-            assert_eq!(places(&word, &card("", "text", "")), short, "a row");
+        for word in [
+            "W".repeat(1000),
+            "report_of_the_year_".repeat(12),
+            "مستخدم".repeat(60),
+        ] {
+            let text = card("", "text", "");
+            assert_eq!(places("Web", "a", &card(&word, "", "")), short, "a title");
+            assert_eq!(places("Web", "a", &card("", &word, "")), short, "a body");
+            assert_eq!(places("Web", "a", &card("", "", &word)), short, "the facts");
+            assert_eq!(places("Web", &word, &text), short, "a row");
+            assert_eq!(places(&word, "a", &text), short, "a heading");
         }
+    }
+
+    /// The texts of the labels and the headings under `id`, which assistive technologies read.
+    fn texts(ui: &Ui, id: WidgetId) -> Vec<String> {
+        let widget = ui.widget(id);
+        let own = match &widget.kind {
+            Kind::Label(text) | Kind::ListHeading(text) => Some(text.clone()),
+            _ => None,
+        };
+        let below = widget.children.iter().flat_map(|&child| texts(ui, child));
+        own.into_iter().chain(below).collect()
+    }
+
+    /// A long word breaks where it is drawn, and the text a screen reader, a braille display or a
+    /// copy takes holds nothing the source did not.
+    #[test]
+    fn a_long_word_is_exposed_as_its_source_gave_it() {
+        let word = "report_of_the_year_".repeat(12);
+        let mut launcher = Answers::new();
+        let mut hit = line(Group::Files, &word);
+        if let Line::Hit(hit) = &mut hit {
+            hit.subtitle = word.clone();
+        }
+        let header = Line::Header {
+            group: Group::Providers,
+            title: word.clone(),
+        };
+        launcher.answer(&[header, hit]);
+        let (ui, panel) = (&mut launcher.ui, launcher.panel);
+        let card = Card {
+            title: word.clone(),
+            body: word.clone(),
+            facts: word.clone(),
+            ..Card::default()
+        };
+        preview::draw(ui, panel.pane, &card, &mut launcher.icons, 1);
+        ui.layout();
+        assert_eq!(texts(ui, panel.list), vec![word.clone(); 3]);
+        assert_eq!(texts(ui, panel.pane), vec![word; 3]);
     }
 
     /// The key a test's row was made with.
