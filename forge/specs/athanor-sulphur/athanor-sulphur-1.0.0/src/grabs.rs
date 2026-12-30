@@ -678,7 +678,7 @@ impl State {
             }
         };
         let mut to = stepped(from, by, size_limits(toplevel), area);
-        to.loc = self.kept_as_reachable(from, to.loc, to.size);
+        to.loc = self.kept_as_reachable(&window, from, to.loc, to.size);
         // Empty while the window waits for its first place.
         if from.is_empty() || to == from {
             return;
@@ -693,11 +693,12 @@ impl State {
         relocate_step(&window, Step { from: seen, to }, serial);
     }
 
-    /// Where a window goes when its client answers `step` with a draw of `size`, `at` being where
+    /// Where `window` goes when its client answers `step` with a draw of `size`, `at` being where
     /// the whole step takes it: between the two places in the share its client took of the step,
     /// so that an axis that kept its size keeps its place.
     pub(crate) fn landing(
         &self,
+        window: &Window,
         step: Step,
         at: Point<i32, Logical>,
         size: Size<i32, Logical>,
@@ -716,14 +717,16 @@ impl State {
         };
         let x = along(at.x, (from.loc.x, from.size.w), asked.w, size.w);
         let y = along(at.y, (from.loc.y, from.size.h), asked.h, size.h);
-        self.kept_as_reachable(from, (x, y).into(), size)
+        self.kept_as_reachable(window, from, (x, y).into(), size)
     }
 
-    /// `at`, where a window seen at `from` would go at `size`: along an axis it gets smaller on,
-    /// no side moves inwards past where `kept_reachable` keeps the window on the area it is seen
-    /// on, or past where the side is already, and the other side moves instead.
+    /// `at`, where `window`, seen at `from`, would go at `size`: along an axis it gets smaller on,
+    /// no side moves inwards past where `kept_reachable` keeps the window, or past where the side
+    /// is already, and the other side moves instead. It is kept on the area of its home output, or
+    /// of the output nearest to its middle when its home output does not show it.
     fn kept_as_reachable(
         &self,
+        window: &Window,
         from: Rectangle<i32, Logical>,
         at: Point<i32, Logical>,
         size: Size<i32, Logical>,
@@ -732,7 +735,12 @@ impl State {
             from.loc.x.saturating_add(from.size.w / 2),
             from.loc.y.saturating_add(from.size.h / 2),
         ));
-        let Some(area) = self.window_area_at(centre.to_f64()) else {
+        let area = if self.shown_at_home(window, from) {
+            self.home_area(window)
+        } else {
+            self.window_area_at(centre.to_f64())
+        };
+        let Some(area) = area else {
             return at;
         };
         let kept = kept_reachable(area, at, size);

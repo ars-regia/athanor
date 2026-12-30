@@ -1522,7 +1522,9 @@ impl State {
             });
             if let (Some(relocate), Some(to)) = (relocate, to) {
                 relocate.0.set(None);
-                let to = step.map_or(to, |step| self.landing(step, to, window.geometry().size));
+                let to = step.map_or(to, |step| {
+                    self.landing(window, step, to, window.geometry().size)
+                });
                 self.space.relocate_element(window, to);
                 landed = true;
             }
