@@ -303,25 +303,36 @@ async fn objects(connection: &Connection) -> zbus::Result<Option<Objects>> {
 }
 
 /// The adapters that airplane mode switches off, each with the command that does, or `None` when
-/// the kernel has no radio of its name among `radios`. They are the ones that are on, or that
-/// BlueZ is still switching on, but for those a keyboard or a mouse is connected through: the
-/// person may have no other to leave airplane mode with.
+/// the kernel has no radio of its name among `radios`. They are the ones that are on, that BlueZ is
+/// still switching on, or that it is about to, as it holds for blocked one that the kernel no
+/// longer blocks; but for those a keyboard or a mouse is connected through: the person may have no
+/// other to leave airplane mode with.
 fn to_block<'a>(
     objects: &'a Objects,
-    radios: &BTreeMap<String, u32>,
+    radios: &BTreeMap<String, Event>,
 ) -> Vec<(&'a str, Option<Event>)> {
+    let name = |path: &'a str| path.rsplit('/').next().unwrap_or(path);
+    let free = |path| {
+        radios
+            .get(name(path))
+            .is_some_and(|radio| !radio.soft && !radio.hard)
+    };
     objects
         .iter()
         .filter(|(path, interfaces)| {
             interfaces.get(ADAPTER).is_some_and(|adapter| {
                 props::get_bool(adapter, "Powered") == Some(true)
-                    || props::get_str(adapter, "PowerState") == Some("off-enabling")
+                    || match props::get_str(adapter, "PowerState") {
+                        Some("off-enabling") => true,
+                        Some("off-blocked") => free(path),
+                        _ => false,
+                    }
             }) && !has_input(objects, path)
         })
         .map(|(path, _)| {
-            let name = path.rsplit('/').next().unwrap_or(path);
-            let command = radios.get(name).map(|idx| Event {
-                idx: *idx,
+            let name = name(path);
+            let command = radios.get(name).map(|radio| Event {
+                idx: radio.idx,
                 kind: TYPE_BLUETOOTH,
                 op: OP_CHANGE,
                 soft: true,
@@ -333,12 +344,12 @@ fn to_block<'a>(
 }
 
 /// The Bluetooth radios among `radios`, by the names of their adapters.
-fn named(class: &Path, radios: &Radios) -> BTreeMap<String, u32> {
+fn named(class: &Path, radios: &Radios) -> BTreeMap<String, Event> {
     let mut names = BTreeMap::new();
     for radio in radios.of(TYPE_BLUETOOTH) {
         match name(class, radio.idx) {
             Ok(name) => {
-                names.insert(name, radio.idx);
+                names.insert(name, *radio);
             }
             // [`block`] says so of an adapter that it has to block.
             Err(error) => tracing::warn!(%error, idx = radio.idx, "a Bluetooth radio has no name"),
@@ -363,12 +374,8 @@ fn block(mut device: impl Read + Write, class: &Path, objects: &Objects) -> Resu
     }
     read(&mut device, &mut radios)?;
     let names = named(class, &radios);
-    let blocked = |idx: &u32| {
-        let mut radios = radios.of(TYPE_BLUETOOTH);
-        radios.any(|radio| radio.idx == *idx && radio.soft)
-    };
     for (adapter, command) in &commands {
-        if command.is_some() && !names.get(*adapter).is_some_and(blocked) {
+        if command.is_some() && !names.get(*adapter).is_some_and(|radio| radio.soft) {
             errors.push(format!("{adapter} is not blocked"));
         }
     }
@@ -938,11 +945,18 @@ mod tests {
         add(objects, path, ADAPTER, entries);
     }
 
-    /// The names of the kernel's Bluetooth radios.
-    fn named(names: &[(&str, u32)]) -> BTreeMap<String, u32> {
+    /// The kernel's Bluetooth radios by name, none of them blocked.
+    fn named(names: &[(&str, u32)]) -> BTreeMap<String, Event> {
+        let radio = |idx| Event {
+            idx,
+            kind: TYPE_BLUETOOTH,
+            op: OP_ADD,
+            soft: false,
+            hard: false,
+        };
         names
             .iter()
-            .map(|(name, idx)| ((*name).to_owned(), *idx))
+            .map(|(name, idx)| ((*name).to_owned(), radio(*idx)))
             .collect()
     }
 
@@ -962,12 +976,29 @@ mod tests {
         adapter(&mut objects, "/org/bluez/hci0", true, "on");
         adapter(&mut objects, "/org/bluez/hci1", false, "off");
         adapter(&mut objects, "/org/bluez/hci2", false, "off-enabling");
-        adapter(&mut objects, "/org/bluez/hci3", false, "off-blocked");
-        let radios = named(&[("hci0", 4), ("hci1", 1), ("hci2", 9), ("hci3", 2)]);
+        let radios = named(&[("hci0", 4), ("hci1", 1), ("hci2", 9)]);
         assert_eq!(
             to_block(&objects, &radios),
             [("hci0", soft_block(4)), ("hci2", soft_block(9))]
         );
+    }
+
+    /// Airplane mode asked for again right after it was left: BlueZ has not read yet that the
+    /// block went, and would then switch the adapter on.
+    #[test]
+    fn an_adapter_that_bluez_still_holds_for_blocked_is_blocked_once_the_kernel_freed_it() {
+        let mut objects = Objects::new();
+        adapter(&mut objects, "/org/bluez/hci0", false, "off-blocked");
+        for (soft, hard, taken) in [
+            (false, false, vec![("hci0", soft_block(2))]),
+            (true, false, vec![]),
+            (false, true, vec![]),
+        ] {
+            let mut radios = named(&[("hci0", 2)]);
+            let radio = radios.get_mut("hci0").expect("the radio");
+            (radio.soft, radio.hard) = (soft, hard);
+            assert_eq!(to_block(&objects, &radios), taken, "{soft} {hard}");
+        }
     }
 
     #[test]
