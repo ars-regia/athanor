@@ -22,6 +22,12 @@ pub struct Detached {
     pub audio_commands: mpsc::UnboundedReceiver<audio::AudioCommand>,
     /// Publishes the media model's state.
     pub media: watch::Sender<MediaState>,
+    /// Publishes the battery model's state.
+    pub battery: watch::Sender<BatteryState>,
+    /// Publishes the network model's state.
+    pub network: watch::Sender<Option<NetworkState>>,
+    /// Publishes the Bluetooth model's state.
+    pub bluetooth: watch::Sender<Option<BluetoothState>>,
 }
 
 /// Each model as its `spawn` returns it: the state it publishes and the queue of commands it
@@ -89,19 +95,19 @@ impl Services {
     }
 
     /// Models with no bus and no sound server, for the tests of a surface that shows the pages:
-    /// the test publishes the audio and media states, and reads the audio commands the pages
-    /// send. The other models are ended from the start.
+    /// the test publishes each model's state, and reads the audio commands the pages send. The
+    /// other models take no command.
     #[cfg(feature = "testing")]
     pub fn detached() -> Detached {
         let (audio, audio_rx) = watch::channel(audio::AudioState::default());
         let (audio_tx, audio_commands) = mpsc::unbounded_channel();
         let (media, media_rx) = watch::channel(MediaState::default());
         let (media_tx, _) = mpsc::unbounded_channel();
-        let (_, battery_rx) = watch::channel(BatteryState::default());
+        let (battery, battery_rx) = watch::channel(BatteryState::default());
         let (battery_tx, _) = mpsc::unbounded_channel();
-        let (_, network_rx) = watch::channel(None);
+        let (network, network_rx) = watch::channel(None);
         let (network_tx, _) = mpsc::unbounded_channel();
-        let (_, bluetooth_rx) = watch::channel(None);
+        let (bluetooth, bluetooth_rx) = watch::channel(None);
         let (bluetooth_tx, _) = mpsc::unbounded_channel();
         Detached {
             services: Services {
@@ -115,6 +121,9 @@ impl Services {
             audio,
             audio_commands,
             media,
+            battery,
+            network,
+            bluetooth,
         }
     }
 

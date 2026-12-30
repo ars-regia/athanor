@@ -14,7 +14,7 @@ delegate_noop!(Client: xdg_dialog_v1::XdgDialogV1);
 
 /// A toplevel of `Local::create`.
 pub(super) struct Created {
-    surface: wl_surface::WlSurface,
+    pub(super) surface: wl_surface::WlSurface,
     pub(super) toplevel: xdg_toplevel::XdgToplevel,
     _xdg: xdg_surface::XdgSurface,
 }
@@ -52,7 +52,7 @@ impl Local {
     }
 
     /// The handle of the exported toplevel `surface`.
-    fn export(&mut self, run: &mut Running, surface: &wl_surface::WlSurface) -> String {
+    pub(super) fn export(&mut self, run: &mut Running, surface: &wl_surface::WlSurface) -> String {
         let exporter: zxdg_exporter_v2::ZxdgExporterV2 = self.bind(1);
         self.client.devices.handle = None;
         let _exported = exporter.export_toplevel(surface, &self.queue.handle(), ());
@@ -61,7 +61,7 @@ impl Local {
     }
 
     /// Makes the exported toplevel `handle` the parent of `child`.
-    fn import_parent(
+    pub(super) fn import_parent(
         &mut self,
         run: &mut Running,
         handle: String,
@@ -457,7 +457,7 @@ fn a_revoked_handle_sets_no_parent() {
 }
 
 /// A child of `parent`, with the dialog object of xdg-dialog-v1, modal when `modal`.
-fn dialog_of(
+pub(super) fn dialog_of(
     run: &mut Running,
     owner: &mut Local,
     parent: &xdg_toplevel::XdgToplevel,

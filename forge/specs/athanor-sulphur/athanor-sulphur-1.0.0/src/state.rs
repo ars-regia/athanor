@@ -30,7 +30,6 @@ use smithay::backend::renderer::element::{
 };
 use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
 use smithay::backend::renderer::{ImportDma, Texture};
-use smithay::desktop::space::SpaceElement;
 use smithay::desktop::utils::{
     send_frames_surface_tree, surface_presentation_feedback_flags_from_states,
     surface_primary_scanout_output, update_surface_primary_scanout_output,
@@ -92,9 +91,9 @@ use std::ffi::OsString;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::AtomicUsize;
-use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc::{error::TrySendError, Sender};
 
 /// A surface on no output, or shown on another one, still gets a frame callback this often.
 pub const FRAME_THROTTLE: Duration = Duration::from_secs(1);
@@ -134,8 +133,9 @@ pub struct State {
 
     pub space: Space<Window>,
     pub popups: PopupManager,
-    /// The last popup grab that took the keyboard: a popup destroyed under it hands the keyboard
-    /// to the grab's current popup (`popup_destroyed`).
+    /// The last popup grab: a popup destroyed under it hands the keyboard, if the grab took it,
+    /// to the grab's current popup (`popup_destroyed`), and the compositor closes its popups
+    /// where it ends the grab itself (`close_grabbed_popups`).
     pub popup_grab: Option<PopupGrab<Self>>,
     pub seat: Seat<Self>,
     /// The serial of the newest key or button event sent to a client.
@@ -164,6 +164,8 @@ pub struct State {
     pub kde_decoration: smithay::wayland::shell::kde::decoration::KdeDecorationState,
     /// The surfaces whose current content has a FIFO barrier not yet cleared (`pacing.rs`).
     pub fifo_surfaces: HashMap<ObjectId, WlSurface>,
+    /// How many rectangles each region has been sent (`handlers::region_refused`).
+    pub region_rects: HashMap<ObjectId, usize>,
     /// The touch points the seat was told of (`touch.rs`).
     pub touches: crate::touch::Touches,
     /// The barrel buttons each tablet tool holds pressed, as the seat knows them (`tablet.rs`).
@@ -336,7 +338,7 @@ pub struct State {
     pub process: Box<dyn Process>,
     /// The queue of the origin check (`origin.rs`), once the binary has started it: without
     /// it, as in the fixture, a client is granted its transient lines alone.
-    pub origin: Option<SyncSender<crate::origin::Job>>,
+    pub origin: Option<Sender<crate::origin::Job>>,
     /// The X11 display xwayland-satellite serves, when the compositor holds one.
     pub x11: Option<crate::xwayland::X11>,
     /// The greeter's mode, when the compositor runs in it (doc_own_stack.md OS21): it admits
@@ -519,6 +521,7 @@ impl State {
             decoration_owed: Vec::new(),
             kde_decoration,
             fifo_surfaces: HashMap::new(),
+            region_rects: HashMap::new(),
             touches: Default::default(),
             tool_pressed: Default::default(),
             lock_epoch: std::sync::Arc::default(),
@@ -685,12 +688,16 @@ impl State {
             self.insert(stream, data);
             return;
         }
-        let job = crate::origin::Job { stream, peer };
+        let job = crate::origin::Job {
+            stream,
+            peer,
+            connected: Instant::now(),
+        };
         let (job, why) = match &self.origin {
             Some(queue) => match queue.try_send(job) {
                 Ok(()) => return,
                 Err(TrySendError::Full(job)) => (job, "the origin check's queue is full"),
-                Err(TrySendError::Disconnected(job)) => (job, "the origin check has stopped"),
+                Err(TrySendError::Closed(job)) => (job, "the origin check has stopped"),
             },
             None => (job, "the origin check is not running"),
         };
@@ -703,7 +710,7 @@ impl State {
     /// Inserts a client the origin check answered for: granted every line it names when it was
     /// admitted, its transient lines alone when it was not.
     pub fn checked(&mut self, verdict: crate::origin::Verdict) {
-        let crate::origin::Job { stream, peer } = verdict.job;
+        let crate::origin::Job { stream, peer, .. } = verdict.job;
         let mut grants = peer.grants.exempt;
         match verdict.admitted {
             Ok(()) => grants.extend(peer.grants.by_origin),
@@ -1689,7 +1696,7 @@ impl State {
             .filter(|window| !carried.contains(window));
         let above_top = lifted.and_then(|window| {
             let location = self.space.element_location(window)? - window.geometry().loc;
-            window.surface_under(pos - location.to_f64(), WindowSurfaceType::ALL)?;
+            crate::marks::surface_under(window, pos - location.to_f64())?;
             Some((Under::Window(window.clone()), location))
         });
         // The top surface of `layer` with input at `pos`: one whose input region leaves `pos`
@@ -1723,7 +1730,8 @@ impl State {
                     Point::from((at.x.checked_sub(offset.x)?, at.y.checked_sub(offset.y)?));
                 let relative =
                     Point::from((pos.x - f64::from(location.x), pos.y - f64::from(location.y)));
-                let inside = bbox.to_f64().contains(pos) && window.is_in_input_region(&relative);
+                let inside = bbox.to_f64().contains(pos)
+                    && crate::marks::surface_under(window, relative).is_some();
                 inside.then_some((window, location))
             });
         let black = self
@@ -1759,7 +1767,7 @@ impl State {
         let local = pos - origin.to_f64();
         let found = match &under {
             Under::Layer(layer) => layer.surface_under(local, WindowSurfaceType::ALL),
-            Under::Window(window) => window.surface_under(local, WindowSurfaceType::ALL),
+            Under::Window(window) => crate::marks::surface_under(window, local),
         };
         found.map(|(surface, at)| (surface, (at + origin).to_f64()))
     }
@@ -2066,7 +2074,7 @@ pub struct ClientState {
     identity: Option<Identity>,
     /// The application instance its security context names: the context's creator and its
     /// instance id. The clients that share it are one application, as a terminal and the
-    /// commands it runs are (`same_instance`).
+    /// commands it runs are (`Program`).
     instance: Option<(ClientId, String)>,
     /// The name of its application as its security context gives it, bounded for the reveal
     /// key's plate (`reveal::bounded`): never the client's own title.
@@ -2098,17 +2106,28 @@ pub fn unidentified(client: &Client) -> bool {
         .is_none_or(|data| !data.confined && data.identity.is_none())
 }
 
-/// Whether `a` and `b` connected through security contexts that name one application instance:
-/// the same creator, which is the launcher, and the same instance id. A context without an
-/// instance id names none, and neither does xwayland-satellite's socket.
-pub fn same_instance(a: &Client, b: &Client) -> bool {
-    let instance = |client: &Client| {
+/// The program a client is of, which stays known once the client is gone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Program {
+    /// The application instance its security context names: the context's creator, which is the
+    /// launcher, and the instance id. Every connection made through that context is of it.
+    Instance(ClientId, String),
+    /// The connection alone. A client outside a context names no instance, nor does a context
+    /// without an instance id or xwayland-satellite's socket.
+    Connection(ClientId),
+}
+
+impl Program {
+    /// The program of `client`.
+    pub fn of(client: &Client) -> Self {
         client
             .get_data::<ClientState>()
             .and_then(|data| data.instance.clone())
-    };
-    let first = instance(a);
-    first.is_some() && first == instance(b)
+            .map_or_else(
+                || Self::Connection(client.id()),
+                |(creator, instance)| Self::Instance(creator, instance),
+            )
+    }
 }
 
 /// Whether `client` was granted `privilege` when it connected.

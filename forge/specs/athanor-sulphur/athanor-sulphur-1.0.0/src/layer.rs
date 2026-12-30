@@ -189,15 +189,13 @@ impl State {
     }
 
     /// Gives the keyboard to `surface`, the exclusive layer. A popup grab that holds the
-    /// keyboard ends first: while it holds it, Smithay lets no other surface have the focus,
-    /// and at its end hands the focus to the popup's root.
+    /// keyboard ends first, and its popups close: while it holds it, Smithay lets no other
+    /// surface have the focus, and at its end hands the focus to the popup's root.
     pub fn focus_exclusive(&mut self, surface: WlSurface) {
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };
-        if keyboard.is_grabbed() {
-            keyboard.unset_grab(self);
-        }
+        self.end_keyboard_grab(&keyboard);
         self.set_keyboard_focus(Some(surface));
     }
 
@@ -254,9 +252,7 @@ impl State {
             }
         }
         if let Some(keyboard) = self.seat.get_keyboard() {
-            if keyboard.is_grabbed() {
-                keyboard.unset_grab(self);
-            }
+            self.end_keyboard_grab(&keyboard);
         }
         self.focus_top();
     }
@@ -320,6 +316,7 @@ impl State {
         if next.is_none() && on_layer.is_none() {
             return;
         }
+        self.keep_tokens_of(None);
         // The popup the keyboard leaves closes, with its grabs.
         if let Some(root) = &popup_root {
             self.dismiss_popups_of(root);

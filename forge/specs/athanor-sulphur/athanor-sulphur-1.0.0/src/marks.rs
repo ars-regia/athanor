@@ -10,6 +10,7 @@
 //! window at a fractional offset, they land a pixel apart (#918). The divider lies inside the
 //! window's geometry, where decision 31 places no mark, as the maintainer chose on 2026-11-04.
 
+use crate::background_effect::Origin;
 use crate::dnd::moved;
 use crate::focus_theme::{Edge, Outline};
 use crate::state::{context_name, full_screen_area, inset, laid_out, unconfined};
@@ -20,13 +21,16 @@ use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::surface::{
     render_elements_from_surface_tree, KindEvaluation, WaylandSurfaceRenderElement,
 };
+use smithay::backend::renderer::element::utils::CropRenderElement;
 use smithay::backend::renderer::element::{Element, Id, Kind, RenderElement, UnderlyingStorage};
 use smithay::backend::renderer::utils::{
     CommitCounter, DamageSet, OpaqueRegions, RendererSurfaceStateUserData,
 };
 use smithay::backend::renderer::{Color32F, ImportAll, ImportMem, Renderer, Texture};
-use smithay::desktop::utils::bbox_from_surface_tree;
-use smithay::desktop::{layer_map_for_output, LayerSurface, PopupManager, Space, Window};
+use smithay::desktop::utils::{bbox_from_surface_tree, under_from_surface_tree};
+use smithay::desktop::{
+    layer_map_for_output, LayerSurface, PopupKind, PopupManager, Space, Window, WindowSurfaceType,
+};
 use smithay::output::Output;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -43,8 +47,9 @@ const WINDOW_RADIUS: i32 = 15;
 /// How far a surface tree reaches past its geometry and is still taken for a shadow. An estimate
 /// (decision 31): beyond it, or beyond a quarter of the geometry, the border goes around the tree.
 const SHADOW_MARGIN: i32 = 64;
-/// Past every output: a client's tree can reach as far as an `i32` does, and a ring's sums must not.
-const FAR: i32 = 1 << 24;
+/// Past every output: a client's tree can reach as far as an `i32` does, and a ring's sums must not,
+/// nor a popup's (`handlers::bound_positioner`).
+pub const FAR: i32 = 1 << 24;
 /// The border's lines, outside first, each 1 px and each in its ring of a surface's `Rings`: the
 /// white one touches neither what lies around the window nor what the client paints.
 const BORDER: [(RingSlot, [f32; 4]); 3] = [
@@ -53,6 +58,10 @@ const BORDER: [(RingSlot, [f32; 4]); 3] = [
     (RingSlot::Inner, [0.0, 0.0, 0.0, 1.0]),
 ];
 const BORDER_WIDTH: i32 = BORDER.len() as i32;
+/// How far past its frame a confined window still takes input: the compositor has no grip of its
+/// own, and toolkits put theirs in the margin. GTK 4's `RESIZE_HANDLE_SIZE`; GTK 3, Qt's Adwaita
+/// decoration and Chromium take 10.
+const GRIP: i32 = 12;
 /// An unconfined window's outline and every window's divider, in a surface's `Indicators`.
 const OUTLINE: usize = 0;
 const DIVIDER: usize = 1;
@@ -63,6 +72,20 @@ smithay::backend::renderer::element::render_elements! {
     Line=SolidColorRenderElement,
     Corner=MemoryRenderBufferRenderElement<R>,
     Pixels=Pixels<R>,
+    CutSurface=CutSurface<R>,
+}
+
+impl<R> Origin for Stacked<R>
+where
+    R: Renderer + ImportAll + ImportMem,
+    Self: Element,
+{
+    fn origin(&self, scale: Scale<f64>) -> Point<i32, Physical> {
+        match self {
+            Stacked::CutSurface(cut) => cut.origin,
+            _ => self.geometry(scale).loc,
+        }
+    }
 }
 
 /// A bitmap drawn pixel for pixel on the output's pixels at `geometry`. Smithay's own element
@@ -206,6 +229,88 @@ where
     }
 }
 
+/// The part of a surface that shows in a frame, and where the whole surface is: Smithay's crop
+/// does not give back what it cut.
+pub struct CutSurface<R: Renderer> {
+    shown: CropRenderElement<SurfaceElement<R>>,
+    /// The whole surface's top left.
+    origin: Point<i32, Physical>,
+}
+
+impl<R: Renderer + ImportAll> CutSurface<R> {
+    /// `whole` cut to `frame`, or `None` when nothing of it is there.
+    fn new(whole: SurfaceElement<R>, scale: f64, frame: Rectangle<i32, Physical>) -> Option<Self> {
+        let origin = whole.geometry(scale.into()).loc;
+        let shown = CropRenderElement::from_element(whole, scale, frame)?;
+        Some(Self { shown, origin })
+    }
+}
+
+impl<R: Renderer + ImportAll> Element for CutSurface<R> {
+    fn id(&self) -> &Id {
+        self.shown.id()
+    }
+
+    fn current_commit(&self) -> CommitCounter {
+        self.shown.current_commit()
+    }
+
+    fn src(&self) -> Rectangle<f64, Buffer> {
+        self.shown.src()
+    }
+
+    fn transform(&self) -> Transform {
+        self.shown.transform()
+    }
+
+    fn geometry(&self, scale: Scale<f64>) -> Rectangle<i32, Physical> {
+        self.shown.geometry(scale)
+    }
+
+    fn damage_since(
+        &self,
+        scale: Scale<f64>,
+        commit: Option<CommitCounter>,
+    ) -> DamageSet<i32, Physical> {
+        self.shown.damage_since(scale, commit)
+    }
+
+    fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
+        self.shown.opaque_regions(scale)
+    }
+
+    fn alpha(&self) -> f32 {
+        self.shown.alpha()
+    }
+
+    fn kind(&self) -> Kind {
+        self.shown.kind()
+    }
+}
+
+impl<R> RenderElement<R> for CutSurface<R>
+where
+    R: Renderer + ImportAll,
+    R::TextureId: Texture + 'static,
+{
+    fn draw(
+        &self,
+        frame: &mut R::Frame<'_, '_>,
+        src: Rectangle<f64, Buffer>,
+        dst: Rectangle<i32, Physical>,
+        damage: &[Rectangle<i32, Physical>],
+        opaque_regions: &[Rectangle<i32, Physical>],
+        cache: Option<&UserDataMap>,
+    ) -> Result<(), R::Error> {
+        self.shown
+            .draw(frame, src, dst, damage, opaque_regions, cache)
+    }
+
+    fn underlying_storage(&self, renderer: &mut R) -> Option<UnderlyingStorage<'_>> {
+        self.shown.underlying_storage(renderer)
+    }
+}
+
 /// The pixels `region` covers whole when a surface of `view` logical pixels is stretched over
 /// `size` physical ones: its start rounded up, its end down, and nothing when no pixel is left.
 fn covered(
@@ -330,6 +435,83 @@ fn framed(
     } else {
         geometry
     }
+}
+
+/// What the border of `window` surrounds and its name plate starts in, with the window's
+/// geometry at `located`.
+fn window_frame(window: &Window, located: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
+    let bbox = window.bbox();
+    let drawn_at = less(located.loc, window.geometry().loc);
+    framed(
+        located,
+        Rectangle::new(moved(bbox.loc, drawn_at), bbox.size),
+    )
+}
+
+/// What the border of `popup` surrounds, with its tree's origin at `tree_at`; `None` for one with
+/// nothing mapped. As for a window, a client's geometry reaches no further than what it paints.
+fn popup_frame(popup: &PopupKind, tree_at: Point<i32, Logical>) -> Option<Rectangle<i32, Logical>> {
+    let tree = bbox_from_surface_tree(popup.wl_surface(), tree_at);
+    if tree.is_empty() {
+        return None;
+    }
+    let geometry = popup.geometry();
+    let declared = Rectangle::new(moved(tree_at, geometry.loc), geometry.size);
+    Some(framed(declared.intersection(tree).unwrap_or(tree), tree))
+}
+
+/// `popup_frame` for a popup of the window of `surface` that is drawn, and takes input, in it
+/// alone: a confined client's. `None` for any other, and for one with nothing mapped.
+fn popup_cut(
+    surface: &WlSurface,
+    popup: &PopupKind,
+    tree_at: Point<i32, Logical>,
+) -> Option<Rectangle<i32, Logical>> {
+    (confined(surface) || confined(popup.wl_surface()))
+        .then(|| popup_frame(popup, tree_at))
+        .flatten()
+}
+
+/// Where the tree of `root`, `window`'s surface or a popup's of it, takes input when its client is
+/// confined, in `root`'s coordinates: the frame it is drawn in and, for a window that is neither
+/// full screen nor maximised, the grips its toolkit may put around it. `None` for an unconfined
+/// client's, which takes input wherever its regions say.
+pub fn input_reach(window: &Window, root: &WlSurface) -> Option<Rectangle<i32, Logical>> {
+    let toplevel = window.toplevel()?;
+    let surface = toplevel.wl_surface();
+    if root != surface {
+        return PopupManager::popups_for_surface(surface)
+            .find(|(popup, _)| popup.wl_surface() == root)
+            .and_then(|(popup, _)| popup_cut(surface, &popup, Point::default()));
+    }
+    let grip = if marked(toplevel) { GRIP } else { 0 };
+    confined(surface).then(|| grown(window_frame(window, window.geometry()), grip))
+}
+
+/// `Window::surface_under` for `at` in the window's coordinates, with a confined client's trees
+/// cut as they are drawn, so that a click goes to what is seen there: each to its `input_reach`.
+pub fn surface_under(
+    window: &Window,
+    at: Point<f64, Logical>,
+) -> Option<(WlSurface, Point<i32, Logical>)> {
+    let surface = window.toplevel()?.wl_surface();
+    let inside = |frame: Rectangle<i32, Logical>| frame.to_f64().contains(at);
+    let all = WindowSurfaceType::ALL;
+    let origin = window.geometry().loc;
+    PopupManager::popups_for_surface(surface)
+        .find_map(|(popup, offset)| {
+            let tree_at = less(moved(origin, offset), popup.geometry().loc);
+            if !popup_cut(surface, &popup, tree_at).is_none_or(inside) {
+                return None;
+            }
+            under_from_surface_tree(popup.wl_surface(), at, tree_at, all)
+        })
+        .or_else(|| {
+            if !input_reach(window, surface).is_none_or(inside) {
+                return None;
+            }
+            under_from_surface_tree(surface, at, (0, 0), all)
+        })
 }
 
 /// `rectangle` grown by `by` on every side, saturating at the coordinate bounds as Smithay's
@@ -971,7 +1153,7 @@ fn border<R>(
     R::TextureId: Send + Clone + Texture + 'static,
 {
     let line = place.pixels(1);
-    let around = grown(place.physical(frame), BORDER_WIDTH * line);
+    let around = grown(place.physical(frame), BORDER_WIDTH.saturating_mul(line));
     let Some(shown) = around.intersection(place.physical(cut)) else {
         return;
     };
@@ -1097,7 +1279,8 @@ fn name_plate<R>(
     }
 }
 
-/// `window`'s plate, at its place in the space moved by `shift`, cut as its border is.
+/// `window`'s plate, at its place in the space moved by `shift`, in the rectangle its border
+/// surrounds and cut as the border is.
 fn window_plate<R>(
     renderer: &mut R,
     elements: &mut Vec<Stacked<R>>,
@@ -1123,23 +1306,26 @@ fn window_plate<R>(
         renderer,
         elements,
         toplevel.wl_surface(),
-        located,
+        window_frame(window, located),
         cut,
         place,
     );
 }
 
+/// `surface`'s tree with its top left at `at`, cut to `frame` if any.
 fn surface_tree<R>(
     renderer: &mut R,
     surface: &WlSurface,
     at: Point<i32, Logical>,
+    frame: Option<Rectangle<i32, Logical>>,
     place: &Place,
 ) -> Vec<Stacked<R>>
 where
     R: Renderer + ImportAll + ImportMem,
     R::TextureId: Send + Clone + Texture + 'static,
 {
-    surface_elements::<_, Stacked<R>>(
+    let frame = frame.map(|frame| place.physical(frame));
+    surface_elements::<_, SurfaceElement<R>>(
         renderer,
         surface,
         less(at, place.origin).to_physical_precise_round(place.scale),
@@ -1147,6 +1333,12 @@ where
         1.0,
         Kind::Unspecified,
     )
+    .into_iter()
+    .filter_map(|element| match frame {
+        Some(frame) => CutSurface::new(element, place.scale, frame).map(Stacked::CutSurface),
+        None => Some(Stacked::Surface(element)),
+    })
+    .collect()
 }
 
 /// Whether `toplevel` is full screen, and whether it is maximised, as its client last
@@ -1189,11 +1381,12 @@ fn icon_elements<R>(
     if confined(icon) && !tree.is_empty() {
         border(renderer, elements, icon, tree, place.output, place);
     }
-    elements.extend(surface_tree(renderer, icon, at, place));
+    elements.extend(surface_tree(renderer, icon, at, None, place));
 }
 
 /// `window` as it stands in the stack, front to back: its popups, each with a border when its
-/// client is confined, the window's own marks, and its surface tree.
+/// client is confined, the window's own marks, and its surface tree. A confined client's trees
+/// are cut to the frames their borders surround, so that they cover no mark past them.
 fn window_elements<R>(
     renderer: &mut R,
     elements: &mut Vec<Stacked<R>>,
@@ -1222,33 +1415,30 @@ fn window_elements<R>(
     };
     let is_confined = confined(surface);
     for (popup, at) in PopupManager::popups_for_surface(surface) {
-        let geometry = popup.geometry();
         let popup_surface = popup.wl_surface();
-        let corner = moved(located.loc, at);
-        let tree_at = less(corner, geometry.loc);
-        if is_confined || confined(popup_surface) {
-            let tree = bbox_from_surface_tree(popup_surface, tree_at);
-            // A popup with nothing mapped shows nothing to border.
-            if !tree.is_empty() {
-                // As for a window: a client's geometry reaches no further than what it paints.
-                let declared = Rectangle::new(corner, geometry.size);
-                let frame = framed(declared.intersection(tree).unwrap_or(tree), tree);
-                // Past the window area too, where a client can place a popup.
-                border(
-                    renderer,
-                    elements,
-                    popup_surface,
-                    frame,
-                    place.output,
-                    place,
-                );
-            }
+        let tree_at = less(moved(located.loc, at), popup.geometry().loc);
+        let within = popup_cut(surface, &popup, tree_at);
+        if let Some(frame) = within {
+            // Past the window area too, where a client can place a popup.
+            border(
+                renderer,
+                elements,
+                popup_surface,
+                frame,
+                place.output,
+                place,
+            );
         }
-        elements.extend(surface_tree(renderer, popup_surface, tree_at, place));
+        elements.extend(surface_tree(
+            renderer,
+            popup_surface,
+            tree_at,
+            within,
+            place,
+        ));
     }
-    let tree = Rectangle::new(moved(window.bbox().loc, drawn_at), window.bbox().size);
     let frame = if is_confined {
-        framed(located, tree)
+        window_frame(window, located)
     } else {
         located
     };
@@ -1311,7 +1501,8 @@ fn window_elements<R>(
             marks.edge.divider,
         );
     }
-    elements.extend(surface_tree(renderer, surface, drawn_at, place));
+    let within = is_confined.then_some(frame);
+    elements.extend(surface_tree(renderer, surface, drawn_at, within, place));
     if full_screen && full_screen_area(window) == Some(place.output) {
         // A client smaller than its output: nothing of the session shows below it.
         let id = with_states(surface, |states| {

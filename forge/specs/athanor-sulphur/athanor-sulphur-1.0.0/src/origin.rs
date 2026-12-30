@@ -5,48 +5,79 @@
 //! of `SO_PEERPIDFD`). Until then the client is not inserted: nothing of it is served.
 //!
 //! The event loop never waits on the bus: it hands the client to the `origin` thread through a
-//! queue of [`JOBS`], with `try_send`, and the thread asks on connections of its own, each
-//! question within `eis::ASK` and the whole check within [`CHECK`], then sends the verdict back
-//! through a calloop channel, where the loop inserts the client. A check cut short by a question
-//! left unanswered is asked once more; a refusal for any other reason, a second timeout, the
-//! ceiling, a full queue or a thread that is gone grant the client its transient lines alone.
+//! queue of [`JOBS`], with `try_send`. The thread checks up to [`JOBS`] clients at once, on
+//! connections of its own, each question within `eis::ASK`, and sends each verdict back through a
+//! calloop channel, where the loop inserts the client. While the buses leave a question without
+//! an answer the client waits and the check is asked again, until [`CHECK`] after the client
+//! connected or until it leaves: what it is granted is fixed for as long as it lives. A client
+//! still without an answer then, one the full queue gives back, one the answers refuse and one
+//! whose thread is gone are granted their transient lines alone.
 
 use crate::eis::ASK;
 use crate::identity::Peer;
 use crate::Error;
 use athanor_unit::bus_caller::{self, Credentials, Manager, OnBus, Questions, Service, Unit};
+use futures_util::{stream, StreamExt};
 use smithay::reexports::calloop::{channel, LoopHandle};
+use smithay::reexports::rustix::event::{poll, PollFd, PollFlags, Timespec};
 use std::future::Future;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
+use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{sync_channel, SyncSender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc::{self, Receiver, Sender};
 use zbus::connection::Builder;
 use zbus::fdo::DBusProxy;
 use zbus::{OwnedObjectPath, OwnedVariant};
 
-/// The clients the queue holds while one is checked: the shell's clients connect together when
-/// the session starts, and a few more wait behind them.
-const JOBS: usize = 16;
+/// The clients checked at once, and as many again that wait in the queue for a place: the
+/// shell's clients connect together when the session starts.
+pub const JOBS: usize = 16;
 
-/// The ceiling of one client's whole check, both attempts included (#1714). An attempt asks
-/// eleven questions, each within `ASK`: the handshakes of its two connections, then the nine
-/// calls of `bus_caller::admit_pidfd`, `GetNameOwner` and `GetConnectionCredentials` of the
-/// user's systemd on the session bus, `GetUnitByPIDFD` and the `MainPID` of its unit of the
-/// system's systemd, `GetUnitByPIDFD` of the user's systemd and the four properties of the
-/// unit it names; the session bus's proxy is made without waiting on a call. Five times `ASK`
-/// lets an attempt finish whose questions answer in about 0.9 s each, together far beyond
-/// `ASK`, as with a slow user manager at session start; it holds a silent bus's two attempts,
-/// each cut at its first question after `ASK`; and a bus that answers every question just
-/// inside `ASK` holds the thread no longer than this before the next queued client.
+/// How long a client waits for its verdict, from its connection on, every attempt included
+/// (#1714). An attempt asks eleven questions, each within `ASK`: the handshakes of its two
+/// connections, then the nine calls of `bus_caller::admit_pidfd`, `GetNameOwner` and
+/// `GetConnectionCredentials` of the user's systemd on the session bus, `GetUnitByPIDFD` and the
+/// `MainPID` of its unit of the system's systemd, `GetUnitByPIDFD` of the user's systemd and the
+/// four properties of the unit it names; the session bus's proxy is made without waiting on a
+/// call. Five times `ASK` lets an attempt finish whose questions answer in about 0.9 s each, as
+/// with a slow user manager at session start, and holds four attempts on a silent bus, each cut
+/// at its first question.
 const CHECK: Duration = ASK.saturating_mul(5);
+
+/// The bounds of a client's check.
+#[derive(Clone, Copy)]
+pub struct Limits {
+    /// From the client's connection to its verdict.
+    pub check: Duration,
+    /// Between an attempt left without an answer and the next.
+    pub pause: Duration,
+}
+
+/// The pause is an estimate, not a measure: long enough that a bus that refuses at once is asked
+/// about thirty times and no more, short beside a session's start.
+pub const LIMITS: Limits = Limits {
+    check: CHECK,
+    pause: Duration::from_millis(300),
+};
 
 /// A client waiting for its check: its connection, and what `identify` read of it.
 #[derive(Debug)]
 pub struct Job {
     pub stream: UnixStream,
     pub peer: Peer,
+    /// When it connected: `Limits::check` counts from here, the wait for a place included.
+    pub connected: Instant,
+}
+
+/// Why an attempt does not admit a client.
+#[derive(Debug, PartialEq)]
+pub enum Refused {
+    /// A question got no value, whatever the reason: asked again, the check may admit.
+    Unanswered(String),
+    /// The answers, or the client's own data, do not place it in its unit.
+    Final(String),
 }
 
 /// A checked job: `Ok` admits it, `Err` says why not.
@@ -55,13 +86,22 @@ pub struct Verdict {
     pub admitted: Result<(), String>,
 }
 
-/// Starts the `origin` thread, which runs `check` on each job, and returns its queue; `done`
-/// receives each verdict on the loop.
+/// Whether the client of `stream` has closed its end. A `poll` that fails, which one that does
+/// not wait has no reason to, leaves it to the check.
+fn gone(stream: &UnixStream) -> bool {
+    let mut end = [PollFd::new(stream, PollFlags::empty())];
+    let polled = poll(&mut end, Some(&Timespec::default()));
+    polled.is_ok() && end.iter().any(|end| end.revents().contains(PollFlags::HUP))
+}
+
+/// Starts the `origin` thread, which makes `attempt` on each job within `limits`, and returns its
+/// queue; `done` receives each verdict on the loop.
 pub fn start<D: 'static>(
     handle: &LoopHandle<'static, D>,
-    mut check: impl FnMut(&Job) -> Result<(), String> + Send + 'static,
+    limits: Limits,
+    attempt: impl AsyncFn(&Job) -> Result<(), Refused> + Send + 'static,
     mut done: impl FnMut(&mut D, Verdict) + 'static,
-) -> Result<SyncSender<Job>, Error> {
+) -> Result<Sender<Job>, Error> {
     let (verdicts, received) = channel::channel();
     handle
         .insert_source(received, move |event, _, data| {
@@ -70,101 +110,111 @@ pub fn start<D: 'static>(
             }
         })
         .map_err(|e| e.error)?;
-    let (jobs, queued) = sync_channel::<Job>(JOBS);
+    let (jobs, queued) = mpsc::channel::<Job>(JOBS);
     std::thread::Builder::new()
         .name("origin".into())
-        .spawn(move || {
-            for job in queued {
-                let admitted = check(&job);
-                if verdicts.send(Verdict { job, admitted }).is_err() {
-                    // The loop has ended, and the compositor with it.
-                    return;
-                }
-            }
-        })?;
+        .spawn(move || zbus::block_on(check(limits, attempt, queued, verdicts)))?;
     Ok(jobs)
 }
 
-/// Asks the buses whether the job's process is the main process of its unit of the image, on
-/// connections made for this one check.
-// ponytail: two connections per check, for the few clients that name a line; keep them across
-// checks if a session ever starts many.
-pub fn ask(job: &Job) -> Result<(), String> {
-    ask_on(|| (Builder::session(), bus_caller::system_bus()), job)
+/// Checks the jobs of `queued`, up to [`JOBS`] at once so that one whose questions hang holds up
+/// no other, and sends each verdict to `verdicts` as it comes, until the event loop ends.
+async fn check(
+    limits: Limits,
+    attempt: impl AsyncFn(&Job) -> Result<(), Refused>,
+    queued: Receiver<Job>,
+    verdicts: channel::Sender<Verdict>,
+) {
+    let jobs = stream::unfold(queued, async |mut queued| {
+        queued.recv().await.map(|job| (job, queued))
+    });
+    let mut settled = pin!(jobs
+        .map(|job| settle(limits, &attempt, job))
+        .buffer_unordered(JOBS));
+    while let Some(settled) = settled.next().await {
+        if settled.is_some_and(|verdict| verdicts.send(verdict).is_err()) {
+            // The loop has ended, and the compositor with it.
+            return;
+        }
+    }
 }
 
-/// `ask` on the session and system buses that each call of `buses` reaches, each attempt on
-/// new connections (`retried`).
-fn ask_on<'b>(
-    mut buses: impl FnMut() -> (Builder<'b>, Builder<'b>),
-    job: &Job,
-) -> Result<(), String> {
-    zbus::block_on(retried(job, || {
-        let (session, system) = buses();
-        attempt(session, system, job)
-    }))
-}
-
-/// Why an attempt refused the client: only one left without an answer is asked again.
-#[derive(Debug)]
-enum Refused {
-    Unanswered(String),
-    Final(String),
-}
-
-/// `attempt`, made once more when a question of its first run had no answer within `ASK`;
-/// every other refusal is final. Both runs end within [`CHECK`], or the client is refused: a
-/// bus or a systemd that does not answer refuses it in a few seconds, and the thread takes the
-/// next job.
-async fn retried<Fut>(job: &Job, mut attempt: impl FnMut() -> Fut) -> Result<(), String>
-where
-    Fut: Future<Output = Result<(), Refused>>,
-{
-    let check = async {
-        let second = match attempt().await {
-            Err(Refused::Unanswered(why)) => {
-                tracing::info!(
-                    pid = job.peer.pid,
-                    refused = why,
-                    "a question of the origin check went unanswered: the check is asked once more"
-                );
-                attempt().await
+/// The verdict of `job`: `attempt`, made again after each run left without an answer until
+/// `limits.check` after the client connected. There is none for a client that has gone, which
+/// frees its place: under a bus that does not answer, the programs systemd starts again and
+/// again would otherwise fill the places with connections nobody holds.
+async fn settle(
+    limits: Limits,
+    attempt: &impl AsyncFn(&Job) -> Result<(), Refused>,
+    job: Job,
+) -> Option<Verdict> {
+    let pid = job.peer.pid;
+    let mut unanswered = None;
+    let answer = async {
+        while !gone(&job.stream) {
+            match attempt(&job).await {
+                Ok(()) => return Some(Ok(())),
+                Err(Refused::Final(why)) => return Some(Err(why)),
+                Err(Refused::Unanswered(why)) => {
+                    if unanswered.is_none() {
+                        tracing::info!(pid, %why, "the origin check has no answer: asked again");
+                    }
+                    unanswered = Some(why);
+                }
             }
-            first => first,
-        };
-        second.map_err(|refused| match refused {
-            Refused::Unanswered(why) | Refused::Final(why) => why,
-        })
+            tokio::time::sleep(limits.pause).await;
+        }
+        None
     };
-    tokio::time::timeout(CHECK, check)
-        .await
-        .unwrap_or_else(|_| {
-            Err(format!(
-                "the buses did not answer the whole check within {CHECK:?}"
-            ))
-        })
+    let left = limits.check.saturating_sub(job.connected.elapsed());
+    let answer = tokio::time::timeout(left, answer).await;
+    let admitted = match answer {
+        Ok(Some(admitted)) => admitted,
+        Ok(None) => {
+            tracing::debug!(pid, "a client left before the verdict of its origin check");
+            return None;
+        }
+        Err(_) => Err(format!(
+            "the buses gave no answer within {:?} of its connection: {}",
+            limits.check,
+            unanswered.as_deref().unwrap_or("no attempt ended")
+        )),
+    };
+    Some(Verdict { job, admitted })
 }
 
-/// One attempt of the check, on new connections from `session` and `system`, each question
-/// within `ASK`.
-async fn attempt(session: Builder<'_>, system: Builder<'_>, job: &Job) -> Result<(), Refused> {
+/// Asks the buses whether the job's process is the main process of its unit of the image, on
+/// connections made for this one attempt.
+// ponytail: two connections per attempt, for the few clients that name a line; keep them across
+// checks if a session ever starts many.
+pub async fn ask(job: &Job) -> Result<(), Refused> {
+    ask_on(Builder::session(), bus_caller::system_bus(), ASK, job).await
+}
+
+/// `ask` on the buses `session` and `system` connect to, each question within `within`.
+async fn ask_on(
+    session: Builder<'_>,
+    system: Builder<'_>,
+    within: Duration,
+    job: &Job,
+) -> Result<(), Refused> {
     let unanswered = AtomicBool::new(false);
     let connected = async {
-        let session = answered(&unanswered, async {
+        let session = answered(within, &unanswered, async {
             session
                 .build()
                 .await
                 .map_err(|e| format!("the session bus: {e}"))
         })
         .await?;
-        let system = answered(&unanswered, async {
+        let system = answered(within, &unanswered, async {
             system
                 .build()
                 .await
                 .map_err(|e| format!("the system bus: {e}"))
         })
         .await?;
-        let bus = answered(&unanswered, async {
+        let bus = answered(within, &unanswered, async {
             DBusProxy::new(&session)
                 .await
                 .map_err(|e| format!("the session bus: {e}"))
@@ -179,14 +229,19 @@ async fn attempt(session: Builder<'_>, system: Builder<'_>, job: &Job) -> Result
         session: &session,
         system: &system,
     };
-    admit_within(&questions, job).await
+    admit_within(within, &questions, job).await
 }
 
-/// `admit` on `questions`, each question within `ASK` (`Bounded`).
-async fn admit_within(questions: &impl Property, job: &Job) -> Result<(), Refused> {
+/// `admit` on `questions`, each question within `within` (`Bounded`).
+async fn admit_within(
+    within: Duration,
+    questions: &impl Property,
+    job: &Job,
+) -> Result<(), Refused> {
     let unanswered = AtomicBool::new(false);
     let bounded = Bounded {
         questions,
+        within,
         unanswered: &unanswered,
     };
     admit(&bounded, job)
@@ -202,19 +257,21 @@ fn refusal(why: String, unanswered: &AtomicBool) -> Refused {
     }
 }
 
-/// `question`'s answer, or a refusal once it has none within `ASK`, which `unanswered` records.
+/// `question`'s value. `unanswered` records that it got none: by the bound `within`, an error the
+/// bus answered, as for a name with no owner yet, or a connection that failed.
 async fn answered<T>(
+    within: Duration,
     unanswered: &AtomicBool,
     question: impl Future<Output = Result<T, String>>,
 ) -> Result<T, String> {
-    tokio::time::timeout(ASK, question)
+    tokio::time::timeout(within, question)
         .await
         .unwrap_or_else(|_| {
-            unanswered.store(true, Ordering::Relaxed);
             Err(format!(
-                "the buses did not answer a question within {ASK:?}"
+                "the buses did not answer a question within {within:?}"
             ))
         })
+        .inspect_err(|_| unanswered.store(true, Ordering::Relaxed))
 }
 
 /// [`Questions`] whose unit's properties are asked one at a time, as [`OnBus`] asks them.
@@ -241,20 +298,27 @@ impl Property for OnBus<'_> {
     }
 }
 
-/// The questions of `questions`, each call with its answer within `ASK` (`answered`), as
+/// The questions of `questions`, each call with its answer within `within` (`answered`), as
 /// doc_own_stack.md OS4 says: the four properties of a unit are four questions.
 struct Bounded<'a, Q> {
     questions: &'a Q,
+    within: Duration,
     unanswered: &'a AtomicBool,
+}
+
+impl<Q> Bounded<'_, Q> {
+    async fn ask<T>(&self, question: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+        answered(self.within, self.unanswered, question).await
+    }
 }
 
 impl<Q: Property> Questions for Bounded<'_, Q> {
     async fn user_manager(&self) -> Result<String, String> {
-        answered(self.unanswered, self.questions.user_manager()).await
+        self.ask(self.questions.user_manager()).await
     }
 
     async fn credentials(&self, peer: &str) -> Result<Credentials, String> {
-        answered(self.unanswered, self.questions.credentials(peer)).await
+        self.ask(self.questions.credentials(peer)).await
     }
 
     async fn unit_by_pidfd(
@@ -262,23 +326,16 @@ impl<Q: Property> Questions for Bounded<'_, Q> {
         manager: Manager<'_>,
         pidfd: BorrowedFd<'_>,
     ) -> Result<(OwnedObjectPath, String), String> {
-        answered(
-            self.unanswered,
-            self.questions.unit_by_pidfd(manager, pidfd),
-        )
-        .await
+        self.ask(self.questions.unit_by_pidfd(manager, pidfd)).await
     }
 
     async fn main_pid(&self, manager: Manager<'_>, path: &OwnedObjectPath) -> Result<u32, String> {
-        answered(self.unanswered, self.questions.main_pid(manager, path)).await
+        self.ask(self.questions.main_pid(manager, path)).await
     }
 
     async fn unit(&self, manager: Manager<'_>, path: &OwnedObjectPath) -> Result<Unit, String> {
         bus_caller::unit_from(|interface, name| {
-            answered(
-                self.unanswered,
-                self.questions.property(manager, path, interface, name),
-            )
+            self.ask(self.questions.property(manager, path, interface, name))
         })
         .await
     }
@@ -310,10 +367,22 @@ mod tests {
     use crate::identity::{Grants, Identity, Privilege};
     use smithay::reexports::calloop::EventLoop;
     use std::sync::atomic::AtomicUsize;
-    use std::sync::mpsc::TrySendError;
-    use std::sync::{Arc, Barrier};
-    use std::time::{Duration, Instant};
-    use zbus::OwnedObjectPath;
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::mpsc::error::TrySendError;
+    use tokio::sync::Semaphore;
+
+    /// The bound of a question, in the tests.
+    const WITHIN: Duration = Duration::from_millis(20);
+    /// Limits no test reaches, with a short pause.
+    const LONG: Limits = Limits {
+        check: Duration::from_secs(3600),
+        pause: Duration::from_millis(5),
+    };
+    /// Limits every test that waits for them reaches.
+    const SHORT: Limits = Limits {
+        check: Duration::from_millis(500),
+        ..LONG
+    };
 
     /// A job for the test's own process at the other end of a socket pair.
     fn job(by_origin: Vec<Privilege>) -> (Job, UnixStream) {
@@ -339,99 +408,202 @@ mod tests {
             Job {
                 stream: server,
                 peer,
+                connected: Instant::now(),
             },
             client,
         )
     }
 
-    /// Dispatches `event_loop` until `verdicts` holds `count`, for thirty seconds at most.
-    fn wait(
-        event_loop: &mut EventLoop<'static, Vec<Verdict>>,
-        verdicts: &mut Vec<Verdict>,
-        count: usize,
-    ) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while verdicts.len() < count && Instant::now() < deadline {
-            event_loop
-                .dispatch(Some(Duration::from_millis(50)), verdicts)
-                .expect("dispatch");
+    /// The `origin` thread of `attempt`, and the loop its verdicts come to.
+    struct Thread {
+        event_loop: EventLoop<'static, Vec<Verdict>>,
+        jobs: Sender<Job>,
+        verdicts: Vec<Verdict>,
+    }
+
+    impl Thread {
+        fn start(
+            limits: Limits,
+            attempt: impl AsyncFn(&Job) -> Result<(), Refused> + Send + 'static,
+        ) -> Self {
+            let event_loop = EventLoop::try_new().expect("loop");
+            let done = |verdicts: &mut Vec<Verdict>, verdict| verdicts.push(verdict);
+            let jobs = start(&event_loop.handle(), limits, attempt, done).expect("origin thread");
+            Self {
+                event_loop,
+                jobs,
+                verdicts: Vec::new(),
+            }
         }
+
+        /// The first `count` verdicts, or those that came in thirty seconds.
+        fn wait(&mut self, count: usize) -> &[Verdict] {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while self.verdicts.len() < count && Instant::now() < deadline {
+                self.event_loop
+                    .dispatch(Some(Duration::from_millis(5)), &mut self.verdicts)
+                    .expect("dispatch");
+            }
+            &self.verdicts
+        }
+    }
+
+    /// Whether `job` is one of the clients a test sets apart from the others.
+    fn apart(job: &Job) -> bool {
+        job.peer.grants.by_origin == [Privilege::ToplevelList]
     }
 
     /// Each job comes back to the loop with the verdict of its check, its connection and grants
     /// with it; the loop never runs the check.
     #[test]
     fn each_job_comes_back_to_the_loop_with_its_verdict() {
-        let mut event_loop = EventLoop::try_new().expect("loop");
         let looping = std::thread::current().id();
-        let jobs = start(
-            &event_loop.handle(),
-            move |job: &Job| {
-                assert_ne!(std::thread::current().id(), looping);
-                if job.peer.grants.by_origin.contains(&Privilege::TopLayers) {
-                    Ok(())
-                } else {
-                    Err("refused".into())
-                }
-            },
-            |verdicts: &mut Vec<Verdict>, verdict| verdicts.push(verdict),
-        )
-        .expect("origin thread");
+        let mut thread = Thread::start(LONG, async move |job: &Job| {
+            assert_ne!(std::thread::current().id(), looping);
+            match apart(job) {
+                true => Err(Refused::Final("refused".into())),
+                false => Ok(()),
+            }
+        });
         let (admitted, _a) = job(vec![Privilege::TopLayers]);
         let (refused, _r) = job(vec![Privilege::ToplevelList]);
-        jobs.try_send(admitted).expect("queued");
-        jobs.try_send(refused).expect("queued");
-        let mut verdicts = Vec::new();
-        wait(&mut event_loop, &mut verdicts, 2);
+        thread.jobs.try_send(admitted).expect("queued");
+        thread.jobs.try_send(refused).expect("queued");
+        let verdicts = thread.wait(2);
         assert_eq!(verdicts.len(), 2);
-        assert_eq!(verdicts[0].admitted, Ok(()));
-        assert_eq!(
-            verdicts[0].job.peer.grants.by_origin,
-            [Privilege::TopLayers]
-        );
-        assert_eq!(verdicts[1].admitted, Err("refused".into()));
+        for verdict in verdicts {
+            let expected = match apart(&verdict.job) {
+                true => Err("refused".to_owned()),
+                false => Ok(()),
+            };
+            assert_eq!(verdict.admitted, expected);
+        }
     }
 
-    /// While a check hangs, the queue takes `JOBS` clients and gives the next one back at once:
-    /// the loop never waits for it.
+    /// While the checks hang, `JOBS` clients have a place, the queue takes `JOBS` more and gives
+    /// the next one back at once: the loop never waits for it. Once the checks answer, those that
+    /// waited for a place have their verdicts too.
     #[test]
     fn a_full_queue_gives_the_job_back_at_once() {
-        let mut event_loop = EventLoop::try_new().expect("loop");
-        let hold = Arc::new(Barrier::new(2));
+        let hold = Arc::new(Semaphore::new(0));
         let held = hold.clone();
-        let mut first = true;
-        let jobs = start(
-            &event_loop.handle(),
-            move |_: &Job| {
-                if std::mem::take(&mut first) {
-                    held.wait();
-                }
-                Ok(())
-            },
-            |verdicts: &mut Vec<Verdict>, verdict| verdicts.push(verdict),
-        )
-        .expect("origin thread");
+        let mut thread = Thread::start(LONG, async move |_: &Job| {
+            held.acquire().await.expect("the semaphore").forget();
+            Ok(())
+        });
         let mut clients = Vec::new();
-        // The first is taken by the thread, which then holds it; `JOBS` more fill the queue.
-        let mut queued = 0;
         let started = Instant::now();
         let overflow = loop {
             let (job, client) = job(vec![Privilege::TopLayers]);
-            clients.push(client);
-            match jobs.try_send(job) {
-                Ok(()) => queued += 1,
+            match thread.jobs.try_send(job) {
+                Ok(()) => clients.push(client),
                 Err(TrySendError::Full(job)) => break job,
-                Err(TrySendError::Disconnected(_)) => panic!("the thread is gone"),
+                Err(TrySendError::Closed(_)) => panic!("the thread is gone"),
             }
-            assert!(queued <= JOBS + 1, "the queue is not bounded");
+            assert!(clients.len() <= 2 * JOBS, "the queue is not bounded");
         };
         assert!(started.elapsed() < Duration::from_secs(1));
-        assert!(queued >= JOBS);
+        assert!(clients.len() >= JOBS);
         assert!(overflow.peer.pid > 0);
-        hold.wait();
-        let mut verdicts = Vec::new();
-        wait(&mut event_loop, &mut verdicts, queued);
-        assert_eq!(verdicts.len(), queued);
+        hold.add_permits(clients.len());
+        assert_eq!(thread.wait(clients.len()).len(), clients.len());
+    }
+
+    /// A client that has gone while it waited is not checked: under a bus that does not answer,
+    /// the clients systemd stopped and started again would otherwise fill the queue.
+    #[test]
+    fn a_client_that_has_gone_is_not_checked() {
+        let mut thread = Thread::start(LONG, async |job: &Job| {
+            assert!(apart(job), "a client that has gone is checked");
+            Ok(())
+        });
+        let (gone, mut client) = job(vec![Privilege::TopLayers]);
+        // What it sent before it went does not keep it.
+        std::io::Write::write_all(&mut client, b"request").expect("sent");
+        drop(client);
+        let (living, _client) = job(vec![Privilege::ToplevelList]);
+        thread.jobs.try_send(gone).expect("queued");
+        thread.jobs.try_send(living).expect("queued");
+        let first = thread.wait(1).first().expect("a verdict");
+        assert!(apart(&first.job));
+    }
+
+    /// A client whose check hangs holds up no other: the second one's verdict comes while the
+    /// first still waits for its own.
+    #[test]
+    fn a_check_that_hangs_holds_up_no_other_client() {
+        let mut thread = Thread::start(LONG, async |job: &Job| match apart(job) {
+            true => Ok(()),
+            false => std::future::pending().await,
+        });
+        let (hangs, _a) = job(vec![Privilege::TopLayers]);
+        let (answered, _b) = job(vec![Privilege::ToplevelList]);
+        thread.jobs.try_send(hangs).expect("queued");
+        thread.jobs.try_send(answered).expect("queued");
+        let first = thread.wait(1).first().expect("a verdict");
+        assert!(apart(&first.job));
+        assert_eq!(first.admitted, Ok(()));
+    }
+
+    /// The limit counts from the connection of a client that waited for a place too: with every
+    /// place held to the limit, the client behind them has its verdict at its own limit, not a
+    /// second limit later.
+    #[test]
+    fn the_limit_counts_from_the_connection() {
+        let mut thread = Thread::start(SHORT, async |_: &Job| std::future::pending().await);
+        let started = Instant::now();
+        let mut clients = Vec::new();
+        for _ in 0..=JOBS {
+            let (job, client) = job(vec![Privilege::TopLayers]);
+            clients.push(client);
+            // The thread may not have taken the first jobs from the queue yet.
+            zbus::block_on(thread.jobs.send(job)).expect("queued");
+        }
+        let verdicts = thread.wait(clients.len());
+        let elapsed = started.elapsed();
+        assert_eq!(verdicts.len(), clients.len());
+        assert!(verdicts.iter().all(|verdict| verdict.admitted.is_err()));
+        assert!(elapsed >= SHORT.check, "{elapsed:?}");
+        assert!(elapsed < SHORT.check * 2, "{elapsed:?}");
+    }
+
+    /// A client that leaves while its check is asked again is asked about no more, and frees its
+    /// place: with every place taken by such clients, one that waits behind them is admitted.
+    #[test]
+    fn a_client_that_leaves_while_asked_again_frees_its_place() {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let counted = attempts.clone();
+        let clients = Arc::new(Mutex::new(Vec::new()));
+        let leaving = clients.clone();
+        let mut thread = Thread::start(LONG, async move |job: &Job| {
+            if apart(job) {
+                return Ok(());
+            }
+            // The clients leave together, during the second attempt on the last of them.
+            if counted.fetch_add(1, Ordering::Relaxed) + 1 == 2 * JOBS {
+                leaving.lock().expect("clients").clear();
+            }
+            Err(Refused::Unanswered("no answer".into()))
+        });
+        let mut leaving = Vec::new();
+        for _ in 0..JOBS {
+            let (job, client) = job(vec![Privilege::TopLayers]);
+            clients.lock().expect("clients").push(client);
+            leaving.push(job);
+        }
+        for job in leaving {
+            thread.jobs.try_send(job).expect("queued");
+        }
+        let (waiting, _client) = job(vec![Privilege::ToplevelList]);
+        zbus::block_on(thread.jobs.send(waiting)).expect("queued");
+        let first = thread.wait(1).first().expect("a verdict");
+        assert!(apart(&first.job), "a client that left has a verdict");
+        assert_eq!(first.admitted, Ok(()));
+        // Each has at most the attempt that was under way when it left.
+        let made = attempts.load(Ordering::Relaxed);
+        assert!((2 * JOBS..=3 * JOBS).contains(&made), "{made} attempts");
+        std::thread::sleep(LONG.pause * 10);
+        assert_eq!(attempts.load(Ordering::Relaxed), made, "asked again");
     }
 
     /// A user's systemd that answers for the test's own process as the main process of
@@ -552,30 +724,45 @@ mod tests {
     }
 
     /// `Systemd`, whose question `hang` (a method of `Questions` or a property of the unit) has
-    /// no answer the first `hangs` times it is asked.
+    /// no value the first `hangs` times it is asked: the error `error`, or no answer at all.
     struct Slow {
         systemd: Systemd,
         hang: &'static str,
         hangs: usize,
+        error: Option<&'static str>,
         asked: AtomicUsize,
     }
 
     impl Slow {
-        async fn ask(&self, question: &str) {
-            if question == self.hang && self.asked.fetch_add(1, Ordering::Relaxed) < self.hangs {
-                std::future::pending::<()>().await;
+        fn new(job: &Job, hang: &'static str, hangs: usize, error: Option<&'static str>) -> Self {
+            Self {
+                systemd: systemd(job),
+                hang,
+                hangs,
+                error,
+                asked: AtomicUsize::new(0),
             }
+        }
+
+        async fn ask(&self, question: &str) -> Result<(), String> {
+            if question == self.hang && self.asked.fetch_add(1, Ordering::Relaxed) < self.hangs {
+                match self.error {
+                    Some(error) => return Err(error.into()),
+                    None => std::future::pending().await,
+                }
+            }
+            Ok(())
         }
     }
 
     impl Questions for Slow {
         async fn user_manager(&self) -> Result<String, String> {
-            self.ask("user_manager").await;
+            self.ask("user_manager").await?;
             self.systemd.user_manager().await
         }
 
         async fn credentials(&self, peer: &str) -> Result<Credentials, String> {
-            self.ask("credentials").await;
+            self.ask("credentials").await?;
             self.systemd.credentials(peer).await
         }
 
@@ -584,7 +771,7 @@ mod tests {
             manager: Manager<'_>,
             pidfd: BorrowedFd<'_>,
         ) -> Result<(OwnedObjectPath, String), String> {
-            self.ask("unit_by_pidfd").await;
+            self.ask("unit_by_pidfd").await?;
             self.systemd.unit_by_pidfd(manager, pidfd).await
         }
 
@@ -593,7 +780,7 @@ mod tests {
             manager: Manager<'_>,
             path: &OwnedObjectPath,
         ) -> Result<u32, String> {
-            self.ask("main_pid").await;
+            self.ask("main_pid").await?;
             self.systemd.main_pid(manager, path).await
         }
 
@@ -614,36 +801,60 @@ mod tests {
             interface: &'static str,
             name: &'static str,
         ) -> Result<OwnedVariant, String> {
-            self.ask(name).await;
+            self.ask(name).await?;
             self.systemd.property(manager, path, interface, name).await
         }
     }
 
-    /// The check of `job` on `questions`, as `ask_on` makes it on the buses.
-    fn checked(job: &Job, questions: &Slow) -> Result<(), String> {
-        zbus::block_on(retried(job, || admit_within(questions, job)))
+    /// The verdict on `job` of `questions`, asked as `ask` asks the buses.
+    fn settled(limits: Limits, job: Job, questions: &Slow) -> Result<(), String> {
+        let attempt = async |job: &Job| admit_within(WITHIN, questions, job).await;
+        let verdict = zbus::block_on(settle(limits, &attempt, job));
+        verdict.expect("the client has not gone").admitted
     }
 
-    /// An attempt cut by a question left unanswered is asked once more, and admits the client
-    /// when the second attempt has every answer (#1714).
+    /// Attempts cut by a question left unanswered are asked again, and the client is admitted
+    /// once one has every answer (#1714).
     #[test]
-    fn a_first_attempt_cut_by_a_timeout_is_asked_again_and_admits() {
+    fn attempts_cut_by_a_timeout_are_asked_again_until_one_admits() {
         let (job, _client) = job(vec![Privilege::TopLayers]);
-        let slow = Slow {
-            systemd: systemd(&job),
-            hang: "user_manager",
-            hangs: 1,
-            asked: AtomicUsize::new(0),
-        };
+        let slow = Slow::new(&job, "user_manager", 3, None);
         let started = Instant::now();
-        assert_eq!(checked(&job, &slow), Ok(()));
-        assert_eq!(slow.asked.load(Ordering::Relaxed), 2, "asked once more");
-        assert!(started.elapsed() >= ASK);
+        assert_eq!(settled(LONG, job, &slow), Ok(()));
+        assert_eq!(slow.asked.load(Ordering::Relaxed), 4);
+        assert!(started.elapsed() >= WITHIN * 3);
+    }
+
+    /// An error the bus answers at once is no answer to the question either: a user manager that
+    /// has no name on the bus yet has one a moment later.
+    #[test]
+    fn an_error_answered_at_once_is_asked_again() {
+        let (job, _client) = job(vec![Privilege::TopLayers]);
+        let error = "org.freedesktop.DBus.Error.NameHasNoOwner";
+        let slow = Slow::new(&job, "user_manager", 1, Some(error));
+        assert_eq!(settled(LONG, job, &slow), Ok(()));
+        assert_eq!(slow.asked.load(Ordering::Relaxed), 2);
+    }
+
+    /// Answers that place the client elsewhere refuse it at once, and are not asked again.
+    #[test]
+    fn a_refusal_is_not_asked_again() {
+        let (job, _client) = job(vec![Privilege::TopLayers]);
+        let mut slow = Slow::new(&job, "user_manager", 0, None);
+        slow.systemd.fragment = "/home/user/.config/systemd/user/athanor-bar.service".into();
+        let refused = settled(LONG, job, &slow);
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|why| why.contains("is defined by")),
+            "{refused:?}"
+        );
+        assert_eq!(slow.asked.load(Ordering::Relaxed), 1);
     }
 
     /// Every question has its own bound, a later one and each of a unit's four properties too:
-    /// one that hangs cuts its attempt after `ASK`, not the ceiling after `CHECK`, so the retry
-    /// admits; one that never answers refuses the client after the two attempts (OS4, #1714).
+    /// one that hangs, or fails, ends its attempt and not the check, so the next admits; one that
+    /// never has a value leaves the client without an answer at the limit (OS4, #1714).
     #[test]
     fn each_question_left_unanswered_is_cut_after_its_own_bound() {
         let questions = [
@@ -659,29 +870,24 @@ mod tests {
         std::thread::scope(|scope| {
             for hang in questions {
                 scope.spawn(move || {
-                    let (job, _client) = job(vec![Privilege::TopLayers]);
-                    let once = Slow {
-                        systemd: systemd(&job),
-                        hang,
-                        hangs: 1,
-                        asked: AtomicUsize::new(0),
-                    };
-                    assert_eq!(checked(&job, &once), Ok(()), "{hang}");
-                    // Asked again: GetUnitByPIDFD is asked of both systemds in an attempt.
-                    assert!(once.asked.load(Ordering::Relaxed) >= 2, "{hang}");
-                    let never = Slow {
-                        hangs: usize::MAX,
-                        asked: AtomicUsize::new(0),
-                        ..once
-                    };
-                    let refused = checked(&job, &never);
-                    assert!(
-                        refused
-                            .as_ref()
-                            .is_err_and(|why| why.contains("did not answer a question")),
-                        "{hang}: {refused:?}"
-                    );
-                    assert_eq!(never.asked.load(Ordering::Relaxed), 2, "{hang}");
+                    for (error, says) in [
+                        (None, "did not answer a question"),
+                        (Some("no such object"), "no such object"),
+                    ] {
+                        let (first, _a) = job(vec![Privilege::TopLayers]);
+                        let once = Slow::new(&first, hang, 1, error);
+                        assert_eq!(settled(LONG, first, &once), Ok(()), "{hang}");
+                        // Asked again: GetUnitByPIDFD is asked of both systemds in an attempt.
+                        assert!(once.asked.load(Ordering::Relaxed) >= 2, "{hang}");
+                        let (second, _b) = job(vec![Privilege::TopLayers]);
+                        let never = Slow::new(&second, hang, usize::MAX, error);
+                        let refused = settled(SHORT, second, &never);
+                        assert!(
+                            refused.as_ref().is_err_and(|why| why.contains(says)),
+                            "{hang}: {refused:?}"
+                        );
+                        assert!(never.asked.load(Ordering::Relaxed) > 2, "{hang}");
+                    }
                 });
             }
         });
@@ -722,93 +928,67 @@ mod tests {
     #[test]
     fn the_check_on_the_buses_refuses_a_process_outside_its_unit() {
         let (job, _client) = job(vec![Privilege::TopLayers]);
-        let asked = ask(&job);
+        let asked = zbus::block_on(ask(&job));
         eprintln!("the origin check of the test's process: {asked:?}");
         assert!(asked.is_err());
     }
 
-    /// A bus that takes the connection and never answers, not even the handshake, ends each
-    /// attempt at its first question after `eis::ASK`, and the check after its one retry with a
-    /// refusal, well inside `CHECK`; the thread then takes the next job: a silent bus never
-    /// holds the queue (OS4, #1560, #1714).
+    /// A bus that takes the connection and never answers, not even the handshake: six clients
+    /// that connect together, as the shell's do, are asked about again and again, and all have
+    /// their verdict at the limit, none of them admitted (OS4, #1560, #1714).
     #[test]
-    fn a_bus_that_never_answers_refuses_within_the_bound_and_frees_the_thread() {
-        let mut event_loop = EventLoop::try_new().expect("loop");
-        // The far ends stay open and silent for as long as the thread runs.
-        let mut silent = Vec::new();
+    fn a_bus_that_never_answers_gives_every_client_its_verdict_at_the_limit() {
         let attempts = Arc::new(AtomicUsize::new(0));
         let counted = attempts.clone();
-        let jobs = start(
-            &event_loop.handle(),
-            move |job: &Job| {
-                ask_on(
-                    || {
-                        counted.fetch_add(1, Ordering::Relaxed);
-                        let (session, session_end) = UnixStream::pair().expect("socket pair");
-                        let (system, system_end) = UnixStream::pair().expect("socket pair");
-                        silent.extend([session_end, system_end]);
-                        (Builder::unix_stream(session), Builder::unix_stream(system))
-                    },
-                    job,
-                )
-            },
-            |verdicts: &mut Vec<Verdict>, verdict| verdicts.push(verdict),
-        )
-        .expect("origin thread");
-        let (first, _a) = job(vec![Privilege::TopLayers]);
-        let (second, _b) = job(vec![Privilege::TopLayers]);
+        let mut thread = Thread::start(SHORT, async move |job: &Job| {
+            counted.fetch_add(1, Ordering::Relaxed);
+            // The far ends stay open and silent until the attempt ends.
+            let (session, _session_end) = UnixStream::pair().expect("socket pair");
+            let (system, _system_end) = UnixStream::pair().expect("socket pair");
+            let (session, system) = (Builder::unix_stream(session), Builder::unix_stream(system));
+            ask_on(session, system, WITHIN, job).await
+        });
         let started = Instant::now();
-        jobs.try_send(first).expect("queued");
-        jobs.try_send(second).expect("queued");
-        let mut verdicts = Vec::new();
-        wait(&mut event_loop, &mut verdicts, 2);
-        assert_eq!(verdicts.len(), 2, "a silent bus held the thread");
-        // Two jobs, each asked twice, each attempt cut after `ASK`: no timer fires early, and
-        // the ceiling ends each job's check by `CHECK`, however loaded the machine.
+        let mut clients = Vec::new();
+        for _ in 0..6 {
+            let (job, client) = job(vec![Privilege::TopLayers]);
+            clients.push(client);
+            thread.jobs.try_send(job).expect("queued");
+        }
+        let verdicts = thread.wait(6);
         let elapsed = started.elapsed();
-        assert!(elapsed >= ASK * 4, "{elapsed:?}");
-        assert!(elapsed < CHECK * 2, "{elapsed:?}");
-        assert_eq!(
-            attempts.load(Ordering::Relaxed),
-            4,
-            "each check is asked twice"
-        );
-        for verdict in &verdicts {
-            assert!(
-                verdict
-                    .admitted
-                    .as_ref()
-                    .is_err_and(|why| why.contains("did not answer")),
-                "{:?}",
-                verdict.admitted
-            );
+        assert_eq!(verdicts.len(), 6, "a silent bus held the thread");
+        assert!(elapsed >= SHORT.check, "{elapsed:?}");
+        assert!(elapsed < SHORT.check * 2, "{elapsed:?}");
+        assert!(attempts.load(Ordering::Relaxed) > 6 * 2, "asked again");
+        for verdict in verdicts {
+            assert!(verdict.admitted.is_err(), "{:?}", verdict.admitted);
         }
     }
 
-    /// A refusal that is not a timeout is final: a bus that closes the connection refuses the
-    /// client at once, and the check is not asked again (#1714).
+    /// A bus that closes the connection gave no answer: the check is asked again at once, not
+    /// after the bound of a question, until the limit (#1714).
     #[test]
-    fn a_refusal_other_than_a_timeout_is_not_asked_again() {
+    fn a_bus_that_closes_the_connection_is_asked_again() {
+        let attempts = AtomicUsize::new(0);
+        let attempt = async |job: &Job| {
+            attempts.fetch_add(1, Ordering::Relaxed);
+            // The far ends close at once: the handshake fails, it does not time out.
+            let (session, _) = UnixStream::pair().expect("socket pair");
+            let (system, _) = UnixStream::pair().expect("socket pair");
+            let (session, system) = (Builder::unix_stream(session), Builder::unix_stream(system));
+            ask_on(session, system, ASK, job).await
+        };
         let (job, _client) = job(vec![Privilege::TopLayers]);
-        let mut attempts = 0;
-        let started = Instant::now();
-        let refused = ask_on(
-            || {
-                attempts += 1;
-                // The far ends close at once: the handshake fails, it does not time out.
-                let (session, _) = UnixStream::pair().expect("socket pair");
-                let (system, _) = UnixStream::pair().expect("socket pair");
-                (Builder::unix_stream(session), Builder::unix_stream(system))
-            },
-            &job,
-        );
+        let verdict = zbus::block_on(settle(SHORT, &attempt, job)).expect("a verdict");
         assert!(
-            refused.as_ref().is_err_and(
-                |why| why.contains("the session bus") && !why.contains("did not answer")
-            ),
-            "{refused:?}"
+            verdict
+                .admitted
+                .as_ref()
+                .is_err_and(|why| why.contains("the session bus")),
+            "{:?}",
+            verdict.admitted
         );
-        assert_eq!(attempts, 1);
-        assert!(started.elapsed() < ASK);
+        assert!(attempts.load(Ordering::Relaxed) > 2);
     }
 }

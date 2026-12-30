@@ -17,6 +17,16 @@ pub fn follow(settings: &gio::Settings, send: impl Fn(bool) + 'static) {
     settings.connect_changed(Some(KEY), move |settings, _| send(settings.boolean(KEY)));
 }
 
+/// Why the change a row of the menu asked for did not go through.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unmet {
+    /// The compositor did not take it.
+    Refused(String),
+    /// The compositor took it, and the setting that keeps it was not written: the key is
+    /// locked. dconf writes to the disk later, and tells no failure there.
+    NotSaved(String),
+}
+
 /// The magnifier row, switched by the user: the state goes to the compositor whatever the key
 /// holds, and to the key. Super+= turns the magnifier on with the key false, and writing the
 /// value a key already holds is no change, so `send` is what turns it off then. A double send
@@ -25,11 +35,18 @@ pub fn switch(
     key: Option<&gio::Settings>,
     enabled: bool,
     send: impl FnOnce(bool) -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<(), Unmet> {
     let written = key.map_or(Ok(()), |key| {
         key.set_boolean(KEY, enabled).map_err(|err| err.to_string())
     });
-    send(enabled).and(written)
+    match (send(enabled), written) {
+        (Ok(()), written) => written.map_err(Unmet::NotSaved),
+        (Err(refused), Ok(())) => Err(Unmet::Refused(refused)),
+        // The person is told of the refusal; the log keeps the lost write too.
+        (Err(refused), Err(lost)) => Err(Unmet::Refused(format!(
+            "{refused}; the setting was not saved either: {lost}"
+        ))),
+    }
 }
 
 #[cfg(test)]
@@ -115,10 +132,24 @@ mod tests {
                 switch(None, false, send).expect("switched");
                 assert_eq!(*sent.borrow(), [false, true, false], "without the schema");
                 let refused = switch(Some(&settings), false, |_| Err("no compositor".into()));
-                assert_eq!(refused, Err("no compositor".to_string()));
+                assert_eq!(refused, Err(Unmet::Refused("no compositor".into())));
                 assert!(!settings.boolean(KEY), "the key is written all the same");
             })
             .expect("the context");
+    }
+
+    /// The log takes the refusal's words, so they carry the write that failed with it.
+    #[test]
+    fn a_row_refused_and_not_written_keeps_both_errors() {
+        let source =
+            gio::SettingsSchemaSource::from_directory(schemas(), None, false).expect("the source");
+        let schema = source.lookup(SCHEMA, false).expect("the schema");
+        let backend = gio::null_settings_backend_new();
+        let key = gio::Settings::new_full(&schema, Some(&backend), None::<&str>);
+        let written = key.set_boolean(KEY, true).expect_err("takes no write");
+        let unmet = switch(Some(&key), true, |_| Err("no compositor".into()));
+        let both = format!("no compositor; the setting was not saved either: {written}");
+        assert_eq!(unmet, Err(Unmet::Refused(both)));
     }
 
     #[test]

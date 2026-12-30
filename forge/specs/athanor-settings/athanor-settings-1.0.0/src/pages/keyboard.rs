@@ -153,8 +153,8 @@ pub struct Keyboard {
     /// Each row's action and keys, in the order first drawn: a reassignment moves a binding in
     /// the listing, and its row keeps its place among those of one action.
     rows: Vec<(String, String)>,
-    /// The controls drawn, what each does, and the last write refused, shown on its row until
-    /// the next write succeeds.
+    /// The controls drawn, what each does, and the last writes refused, each shown on its row
+    /// until a write succeeds or, once spoken, another is refused or the page is left.
     bound: Bound<Control>,
 }
 
@@ -757,11 +757,15 @@ impl Page for Keyboard {
     }
 
     fn leave(&mut self) {
-        self.bound.saved();
+        self.bound.left();
         let mut sent = self.sent.borrow_mut();
         if matches!(*sent, Sent::Refused(_, _, true)) {
             *sent = Sent::Idle;
         }
+    }
+
+    fn keeps_refusal(&self) -> bool {
+        true
     }
 
     fn event(&mut self, ctx: &Ctx, ui: &mut Ui, event: &Event) {
@@ -927,6 +931,23 @@ pub(crate) mod tests {
         assert_eq!(whole(5000.0, &REPEAT_DELAY), 3000);
         assert_eq!(whole(25.4, &REPEAT_RATE), 25);
         assert_eq!(whole(f64::NAN, &REPEAT_RATE), 1);
+    }
+
+    #[test]
+    fn leaving_keeps_a_refusal_not_yet_spoken() {
+        let mut page = Keyboard::new(None);
+        let keymap = || (String::new(), String::new(), String::new());
+        *page.sent.borrow_mut() = Sent::Refused(keymap(), "denied".to_owned(), false);
+        page.leave();
+        assert!(matches!(*page.sent.borrow(), Sent::Refused(..)));
+
+        page.bound
+            .refuse(Control::RemoveShortcut(0), "locked".to_owned());
+        page.leave();
+        assert_eq!(page.refusal(), Some(not_saved("locked")));
+        page.leave();
+        assert_eq!(page.bound.error(Control::RemoveShortcut(0)), None);
+        assert!(page.keeps_refusal(), "the window leaves it to the page");
     }
 
     #[test]

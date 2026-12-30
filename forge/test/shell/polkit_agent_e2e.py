@@ -498,7 +498,7 @@ def wifi_password(system, name, Atspi):
 
 def field_menu(system, helper, name, Atspi):
     """The field's own menu takes the keyboard and hands it back as it closes. Super+Escape
-    takes the keyboard from the menu, which stays open, and the dialog does not get it."""
+    takes the keyboard from the menu, which closes, and the dialog does not get it."""
     system.begin(name, "rig-cookie-5", {}, [0])
     until(
         "the fourth request's field is not focused", lambda: field(Atspi) == (True, 0)
@@ -524,15 +524,24 @@ def field_menu(system, helper, name, Atspi):
         "Super+Escape from the field's menu left the field focused",
         lambda: field(Atspi) == (False, 4),
     )
-    # With the keyboard still, the menu would take these for Show Text, and close.
-    press("-k", "End")
+    press("away")
     press("-k", "Return")
     time.sleep(1)
-    if not shown(app, Atspi, "Select All") or shown(app, Atspi, "Hide Text"):
-        fail("after Super+Escape the field's menu still takes the keys")
+    if shown(app, Atspi, "Select All"):
+        fail("after Super+Escape the field's menu is still open")
+    if shown(app, Atspi, "Hide Text"):
+        fail("after Super+Escape from the menu the text is still shown")
     if field(Atspi) != (False, 4):
         fail(f"after Super+Escape from the menu the field is {field(Atspi)}")
-    note("Super+Escape from the field's menu: no focus, no keys, the text hidden")
+    # The caret is not read: the field is not empty (`marks`).
+    if marks(Atspi)[0]:
+        fail("after Super+Escape from the menu the field is drawn with its ring")
+    if system.results["rig-cookie-5"] is not None:
+        fail("Super+Escape from the field's menu answered the request")
+    note(
+        "Super+Escape from the field's menu: the menu closed, no focus, no ring, no keys, the"
+        " text hidden"
+    )
     system.lock(True)
     until("the dialog is still open while locked", lambda: field(Atspi) is None)
     system.lock(False)

@@ -7,7 +7,7 @@
 //! at all while idle.
 
 use crate::a11y::Look;
-use crate::background_effect::Blurred;
+use crate::background_effect::{Blurred, Origin};
 use crate::capture::{Pointer, Target};
 use crate::cursor::{pointer_on, Cursor, PointerElement};
 use crate::drm_lease::{Ended, Held, Lease};
@@ -38,7 +38,7 @@ use smithay::backend::libinput::{
 };
 use smithay::backend::renderer::damage::Error as DamageError;
 use smithay::backend::renderer::element::utils::RescaleRenderElement;
-use smithay::backend::renderer::element::{Kind, RenderElementStates};
+use smithay::backend::renderer::element::{Element as _, Kind, RenderElementStates};
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::backend::renderer::multigpu::gbm::GbmGlesBackend;
 use smithay::backend::renderer::multigpu::GpuManager;
@@ -75,7 +75,7 @@ use smithay::reexports::input::{
 use smithay::reexports::rustix::fs::OFlags;
 use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
-use smithay::utils::{DeviceFd, Transform};
+use smithay::utils::{DeviceFd, Physical, Point, Scale, Transform};
 use smithay::wayland::dmabuf::DmabufFeedbackBuilder;
 use smithay::wayland::drm_lease::{
     DrmLease, DrmLeaseBuilder, DrmLeaseHandler, DrmLeaseRequest, DrmLeaseState, LeaseRejected,
@@ -104,6 +104,15 @@ smithay::backend::renderer::element::render_elements! {
     Space=Stacked<GlesRenderer>,
     Surface=SurfaceElement<GlesRenderer>,
     Pointer=PointerElement<GlesRenderer>,
+}
+
+impl Origin for Element {
+    fn origin(&self, scale: Scale<f64>) -> Point<i32, Physical> {
+        match self {
+            Element::Space(stacked) => stacked.origin(scale),
+            _ => self.geometry(scale).loc,
+        }
+    }
 }
 
 // The frame as the magnifier and the colour filters show it: the elements, with the blur under
@@ -577,7 +586,7 @@ pub fn start(
         state.session_calls = crate::session_calls::start(state.lock_epoch.clone());
     }
     if plan.contains(&crate::Part::KeyboardMonitor) {
-        state.keyboard_monitor.events = crate::keyboard_monitor::start(&event_loop.handle());
+        crate::keyboard_monitor::start(&event_loop.handle());
     }
     if plan.contains(&crate::Part::Eis) {
         crate::eis::start(&event_loop.handle());
@@ -671,20 +680,23 @@ impl Drm {
         Ok(())
     }
 
-    /// Draws what a capture source names off screen and reads it back (`capture::read_back`).
-    pub fn read_back(
+    /// Draws what a capture source names off screen and gives `take` its pixels
+    /// (`capture::read_back`).
+    pub fn read_back<O>(
         &mut self,
         what: &Target,
         space: &smithay::desktop::Space<Window>,
         marks: &Marks,
         pointer: Option<Pointer<'_>>,
-    ) -> Result<Vec<u8>, Error> {
-        crate::capture::read_back::<_, GlesTexture>(
+        take: impl FnOnce(&[u8]) -> Result<O, Error>,
+    ) -> Result<O, Error> {
+        crate::capture::read_back::<_, GlesTexture, _>(
             gles(&mut self.gpus, &self.render_node)?,
             what,
             space,
             marks,
             pointer,
+            take,
         )
     }
 }

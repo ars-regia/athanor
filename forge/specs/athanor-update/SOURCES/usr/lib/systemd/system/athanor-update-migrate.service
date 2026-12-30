@@ -29,6 +29,8 @@ MemoryDenyWriteExecute=yes
 UMask=0022
 SystemCallFilter=@system-service @mount
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# Not of spike U1: every program the unit starts is x86-64 (doc_threat_model.md, TM8).
+SystemCallArchitectures=native
 RestrictNamespaces=~user
 CapabilityBoundingSet=~CAP_SYS_MODULE CAP_SYS_BOOT CAP_SYS_RAWIO CAP_NET_ADMIN
 

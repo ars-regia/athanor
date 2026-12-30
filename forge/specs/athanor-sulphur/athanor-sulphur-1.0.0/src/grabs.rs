@@ -181,12 +181,13 @@ macro_rules! touch_passed_on {
 /// No client has the pointer meanwhile, nor that finger.
 pub struct MoveGrab<S = GrabStartData<State>> {
     start: S,
-    /// Where the pointer or the finger was at the press.
+    /// Where the pointer or the finger was at the press, or the pointer at the request, for a
+    /// menu's press.
     at: Point<f64, Logical>,
     /// Where the finger is now.
     now: Point<f64, Logical>,
     window: Window,
-    /// Where the window's geometry was when the pointer was at the press.
+    /// Where the window's geometry was then.
     from: Point<i32, Logical>,
     /// Whether the seat's touch was given an event since its last frame.
     unframed: bool,
@@ -324,11 +325,12 @@ impl TouchGrab<State> for MoveGrab<TouchStart> {
 /// edges where they were.
 pub struct ResizeGrab<S = GrabStartData<State>> {
     start: S,
-    /// Where the pointer or the finger was at the press.
+    /// Where the pointer or the finger was at the press, or the pointer at the request, for a
+    /// menu's press.
     at: Point<f64, Logical>,
     window: Window,
     edges: ResizeEdge,
-    /// The window's geometry at the press.
+    /// The window's geometry then.
     from: Rectangle<i32, Logical>,
     /// The size the last motion asked for.
     asked: Option<Size<i32, Logical>>,

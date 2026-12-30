@@ -227,11 +227,13 @@ impl Dispatch2<ZxdgImportedV2, State> for Imported {
             return;
         };
         let parent = export.surface.clone();
+        // A parent that would make a loop is refused, as `xdg_toplevel.set_parent` does. Checked
+        // before `with_states` holds the child's lock, which reading a parent's takes.
+        let valid = is_valid_parent(&child, &parent);
         // `Some(true)` when the parent changed, `None` when the child is no toplevel.
         let changed = with_states(&child, |states| {
             let data = states.data_map.get::<XdgToplevelSurfaceData>()?;
-            // A parent that would make a loop is refused, as `xdg_toplevel.set_parent` does.
-            if !is_valid_parent(&child, &parent) {
+            if !valid {
                 return None;
             }
             let mut role = data.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

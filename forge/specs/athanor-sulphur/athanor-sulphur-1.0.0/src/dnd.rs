@@ -144,6 +144,8 @@ impl WaylandDndGrabHandler for State {
                     return;
                 };
                 let grab = DnDGrab::new_pointer(&display, start, source, seat);
+                // The press may be one that opened a menu, whose grab this replaces.
+                self.close_grabbed_popups();
                 pointer.set_grab(self, grab, serial, Focus::Keep);
                 None
             }

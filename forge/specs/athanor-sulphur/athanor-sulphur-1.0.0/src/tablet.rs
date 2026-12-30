@@ -222,10 +222,17 @@ impl State {
                 if self.tool_refused(&handle) {
                     return;
                 }
-                if let Some(pointer) = self.seat.get_pointer() {
+                self.repoint_tool(&handle, time);
+                // Before the focus, which can change what is under the tool but not where the
+                // press goes.
+                self.tool_pressed_at(&handle);
+                // Where the tool is: a locked pointer does not follow it.
+                if let (Some(pointer), Some(at)) =
+                    (self.seat.get_pointer(), handle.current_location())
+                {
                     if !pointer.is_grabbed() {
                         self.a11y.set_pointing(true);
-                        self.click_focus(pointer.current_location());
+                        self.click_focus(at);
                         self.a11y.set_pointing(false);
                     }
                 }
@@ -259,6 +266,7 @@ impl State {
             if self.tool_refused(&handle) {
                 return;
             }
+            self.repoint_tool(&handle, time);
             let held = self.tool_pressed.entry(tool.clone()).or_default();
             if !held.contains(&button) {
                 held.push(button);
@@ -276,6 +284,7 @@ impl State {
         self.last_input_serial = Some(serial);
         if state == ButtonState::Pressed {
             self.grab_serials.press = Some(serial);
+            self.tool_pressed_at(&handle);
         }
         handle.button(
             self,
@@ -287,6 +296,45 @@ impl State {
             },
         );
         handle.frame(self, time);
+    }
+
+    /// Before a press of the tool of `handle`, gives it to the surface under it, which can have
+    /// changed without a motion (`State::repoint` does the same for the pointer). A tip held
+    /// down keeps the surface it went down on.
+    fn repoint_tool(
+        &mut self,
+        handle: &smithay::input::tablet::tool::TabletToolHandle<State>,
+        time: InputTime,
+    ) {
+        if handle.is_grabbed() {
+            return;
+        }
+        let Some(location) = handle.current_location() else {
+            return;
+        };
+        let under = self.surface_under(location);
+        let serial = SERIAL_COUNTER.next_serial();
+        handle.motion(
+            self,
+            under,
+            &MotionEvent {
+                location,
+                serial,
+                time,
+            },
+        );
+    }
+
+    /// `press_sent_to` for a press of the tool of `handle`, sent to the client under it, or to
+    /// the one its tip went down on until it is lifted.
+    fn tool_pressed_at(&mut self, handle: &smithay::input::tablet::tool::TabletToolHandle<State>) {
+        let focus = match handle.grab_start_data() {
+            Some(start) => start.focus,
+            None => handle
+                .current_location()
+                .and_then(|at| self.surface_under(at)),
+        };
+        self.press_sent_to(focus.as_ref().map(|(surface, _)| surface));
     }
 
     /// Whether a press of `tool` reaches no client: while the session is locked, unless the tool

@@ -10,13 +10,13 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use athanor_bar::i18n::tr;
+use athanor_bar::i18n::{tr, tr_with};
 use athanor_bar::logind::{self, Asked};
 use athanor_bar::power::Action;
 use athanor_sal::{Event, Kind, Theme, Ui, WidgetId, Wrap};
 
 use super::shield::Update;
-use super::{Cx, Module, Reply, Start, Wake, Wakeup, ICON};
+use super::{notify_failed, reported, Cx, Module, Reply, Start, Wake, Wakeup, ICON};
 
 /// A row of the menu: a logind action, or the update service's Apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,22 +97,32 @@ pub fn build(theme: Theme, rtl: bool, top: bool, page: Page, answers: Answers) -
                 if shown(action, &offered) {
                     let choice = Choice::Logind(action);
                     let (label, _) = texts(choice);
-                    acts.push((ui.add(list, Kind::Button(label)), Act::Ask(choice)));
+                    let button = ui.add(list, Kind::Button(label));
+                    ui.set_key(button, format!("{choice:?}"));
+                    acts.push((button, Act::Ask(choice)));
                 }
                 if action == Action::Reboot && update {
                     let (label, _) = texts(Choice::Update);
-                    acts.push((ui.add(list, Kind::Button(label)), Act::Ask(Choice::Update)));
+                    let button = ui.add(list, Kind::Button(label));
+                    ui.set_key(button, "Update");
+                    acts.push((button, Act::Ask(Choice::Update)));
                 }
             }
         }
         Page::Confirm(choice) => {
             let (label, question) = texts(choice);
+            // Another question than the actions: it starts with its own focus, so that a key
+            // held on them never answers it.
+            ui.set_key(Ui::ROOT, ("confirm", format!("{choice:?}")));
             let text = ui.add(frame, Kind::Label(question));
             ui.set_wrap(text, Some(Wrap::default()));
             let buttons = ui.add(frame, Kind::Row);
             let cancel = ui.add(buttons, Kind::Button(tr("Cancel")));
+            ui.set_key(cancel, "cancel");
             acts.push((cancel, Act::Cancel));
-            acts.push((ui.add(buttons, Kind::Button(label)), Act::Run(choice)));
+            let run = ui.add(buttons, Kind::Button(label));
+            ui.set_key(run, "run");
+            acts.push((run, Act::Run(choice)));
             // The safe answer under the keyboard: Return cancels.
             ui.set_focus(Some(cancel));
         }
@@ -262,11 +272,15 @@ impl Module for Power {
                 self.update.apply();
                 Reply::Close
             }
+            Some(Act::Run(Choice::Logind(Action::Lock))) => {
+                glib::spawn_future_local(logind::lock_or_tell());
+                Reply::Close
+            }
             Some(Act::Run(Choice::Logind(action))) => {
+                let label = texts(Choice::Logind(action)).0;
+                let summary = tr_with("“{action}” did not work", "action", &label);
                 glib::spawn_future_local(async move {
-                    if let Err(err) = logind::run(action).await {
-                        tracing::error!(error = %err, action = action.id(), "the power action failed");
-                    }
+                    reported(logind::run(action).await, summary, notify_failed);
                 });
                 Reply::Close
             }
@@ -379,6 +393,30 @@ mod tests {
         );
         assert!(menu.acts.iter().all(|(_, act)| matches!(act, Act::Ask(_))));
         assert_eq!(menu.acts.len(), Action::ALL.len());
+    }
+
+    /// The rows stay the same view when one comes or goes, and the question after a row is
+    /// another: the focus there starts on Cancel, never on the button the row's name gave it.
+    #[test]
+    fn the_menu_drawn_again_keeps_the_focus_and_the_question_starts_fresh() {
+        let page = |page, update| build(Theme::default(), false, true, page, ([true; 5], update));
+        let reboot = Choice::Logind(Action::Reboot);
+        let row = |menu: &Menu| {
+            let found = menu.acts.iter().find(|(_, act)| *act == Act::Ask(reboot));
+            found.map(|(row, _)| *row)
+        };
+        let (mut before, old) = page(Page::Actions, false);
+        before.set_key(Ui::ROOT, tr("Power"));
+        before.set_focus(row(&old));
+        let (mut after, new) = page(Page::Actions, true);
+        after.carry(&before);
+        assert_eq!(after.focus(), row(&new));
+
+        let (mut question, asked) = page(Page::Confirm(reboot), false);
+        let cancel = question.focus();
+        assert_eq!(cancel, asked.acts.first().map(|(cancel, _)| *cancel));
+        question.carry(&before);
+        assert_eq!(question.focus(), cancel);
     }
 
     #[test]

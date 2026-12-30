@@ -11,7 +11,6 @@ use athanor_sal::{Event, Ui, WidgetId};
 use athanor_services::battery::{self, Battery};
 
 use super::{controls, Cx, Module, Reply, Start, ICON};
-use crate::ui::look;
 
 struct BatteryModule {
     page: Page,
@@ -74,13 +73,9 @@ impl Module for BatteryModule {
     }
 
     fn open(&mut self, cx: &mut Cx) -> Option<Ui> {
-        let (mut ui, frame) =
-            look::popover(&tr("Battery"), controls::theme(cx.theme), cx.rtl, cx.top);
-        self.page.build(
-            &mut ui,
-            frame,
-            &controls::look(cx.icons, cx.scale, cx.rtl, cx.secondary),
-        );
+        let (mut ui, under, look) =
+            controls::popover(&tr("Battery"), controls::theme(cx.theme), cx);
+        self.page.build(&mut ui, under, &look);
         // The brightness keys change the backlight without a signal: read it again.
         self.page.opened(&mut ui);
         Some(ui)
@@ -118,7 +113,29 @@ impl Module for BatteryModule {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use athanor_services::battery::Charge;
+    use athanor_services::battery::{BatteryState, Charge, Profiles};
+    use athanor_services::Services;
+
+    #[test]
+    fn the_note_of_a_failure_moves_no_control() {
+        let models = Services::detached();
+        models.battery.send_replace(BatteryState {
+            battery: Some(Battery {
+                percent: 80.0,
+                charge: Charge::Discharging,
+                seconds: Some(7200),
+            }),
+            profiles: Some(Profiles {
+                offered: vec!["power-saver", "balanced", "performance"],
+                active: "balanced".to_owned(),
+            }),
+            ..BatteryState::default()
+        });
+        controls::tests::a_note_moves_no_control(|| BatteryModule {
+            page: Page::new(&models.services),
+            drawn: None,
+        });
+    }
 
     #[test]
     fn the_description_adds_the_time_left_to_the_charge() {

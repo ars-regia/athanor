@@ -1,6 +1,8 @@
 # Each case of `rig.sh golden-report` whose capture under athanor-sulphur differs from
 # cosmic-comp's golden by more than compare.py's tolerance. One entry per case and cause: the
-# cause and the issue that tracks it. A case with several causes has several entries. The
+# cause and the issue that tracks it. A case with several causes has several entries.
+# Where two causes move the same rows, as #136 and #2230 do in the control center, their entries
+# cannot be measured apart: each bounds what both move inside its regions. The
 # report fails on a difference without an entry and on an entry without a difference. An entry
 # bounds its difference by `regions`, rectangles [x, y, width, height] in capture pixels, and
 # `pixels`, the most differing pixels they hold (golden_report.py). The bounds of #1994 are the bounding box of the sheet's mask in the golden report
@@ -20,7 +22,7 @@
 #   #2131: under athanor-sulphur the auto-hidden dock of the bottom layout sits lower on the left edge than in cosmic-comp's golden; the difference lies within the left 72 pixels
 #   #136: the night light tile, offered only where the compositor runs night light (doc_control_center.md CC4), stands in the panel, and what follows it moves down; bounded as #1994 is, from the run of 2026-12-22 (#1602)
 #   #2244: in a right-to-left interface an English sentence ends with its full stop after the last word, as each text takes the direction of its first letter; cosmic-comp's golden was drawn when a text took the interface's direction, with the full stop before the first word; the frozen golden stays as it is, bounded per line of text from the CI run of 2026-12-26 with the margins above (#2242)
-#   #2230: the chooser draws its text at the shell's default size, 14.67 px, where cosmic-comp's golden holds 13 px, so its window and its buttons differ; bounded as #1994 is, from the run of 2026-12-28; on the chooser's cases its rectangle also covers the shadow (#737) and, at scale 1.5, the rounding (#918), which therefore have no entry of their own there
+#   #2230: the chooser draws its text at the shell's default size, 14.67 px, where cosmic-comp's golden holds 13 px, so its window and its buttons differ; bounded as #1994 is, from the run of 2026-12-28; on the chooser's cases its rectangle also covers the shadow (#737) and, at scale 1.5, the rounding (#918), which therefore have no entry of their own there; the control center's text is at the default 14.67 px and follows Large text (it was 13), and its panel, pages and controls grow with it; at scale 1.5 the test's screen, 533 px high, leaves the panel less room than it needs, so it scrolls; the rows of the network, Bluetooth and sound pages, and the list of networks in the bar's popover, stand 3 px further in for their focus ring, which is tracked here as the same pull request changes it; each case bounded by the box of its difference, 2 px wider on each side, and by its count of pixels plus compare.py's tolerance of 64, both measured on 2026-12-28 at 506511c16; two cases of #136 now hold more pixels in its regions and were measured again with it
 
 [[difference]]
 case = "chooser-light-1.0-en"
@@ -580,7 +582,7 @@ case = "control-center-light-1.0-de"
 cause = "the night light tile, offered only where the compositor runs night light (doc_control_center.md CC4), stands in the panel, and what follows it moves down"
 issue = 136
 regions = [[786, 110, 488, 394]]
-pixels = 60348
+pixels = 60671
 
 [[difference]]
 case = "control-center-light-1.0-rtl"
@@ -622,7 +624,7 @@ case = "control-center-dark-1.0-de"
 cause = "the night light tile, offered only where the compositor runs night light (doc_control_center.md CC4), stands in the panel, and what follows it moves down"
 issue = 136
 regions = [[787, 110, 487, 393]]
-pixels = 60976
+pixels = 61119
 
 [[difference]]
 case = "control-center-dark-1.0-rtl"
@@ -651,6 +653,510 @@ cause = "the night light tile, offered only where the compositor runs night ligh
 issue = 136
 regions = [[580, 167, 689, 587]]
 pixels = 129967
+
+[[difference]]
+case = "control-center-light-1.0-en"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the panel, its tiles, sliders and rows grow with it; at scale 1.5 the test's screen leaves it less room than that, so it scrolls and its last row shows in part"
+issue = 2230
+regions = [[792, 6, 482, 504]]
+pixels = 73026
+
+[[difference]]
+case = "control-center-light-1.0-de"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the panel, its tiles, sliders and rows grow with it; at scale 1.5 the test's screen leaves it less room than that, so it scrolls and its last row shows in part"
+issue = 2230
+regions = [[763, 6, 511, 504]]
+pixels = 78399
+
+[[difference]]
+case = "control-center-light-1.0-rtl"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the panel, its tiles, sliders and rows grow with it; at scale 1.5 the test's screen leaves it less room than that, so it scrolls and its last row shows in part"
+issue = 2230
+regions = [[792, 6, 482, 504]]
+pixels = 69891
+
+[[difference]]
+case = "control-center-light-1.5-en"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the panel, its tiles, sliders and rows grow with it; at scale 1.5 the test's screen leaves it less room than that, so it scrolls and its last row shows in part"
+issue = 2230
+regions = [[529, 10, 741, 730]]
+pixels = 166692
+
+[[difference]]
+case = "control-center-light-1.5-de"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the panel, its tiles, sliders and rows grow with it; at scale 1.5 the test's screen leaves it less room than that, so it scrolls and its last row shows in part"
+issue = 2230
+regions = [[486, 10, 784, 730]]
+pixels = 176901
+
+[[difference]]
+case = "control-center-light-1.5-rtl"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the panel, its tiles, sliders and rows grow with it; at scale 1.5 the test's screen leaves it less room than that, so it scrolls and its last row shows in part"
+issue = 2230
+regions = [[529, 10, 741, 730]]
+pixels = 161769
+
+[[difference]]
+case = "control-center-dark-1.0-en"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the panel, its tiles, sliders and rows grow with it; at scale 1.5 the test's screen leaves it less room than that, so it scrolls and its last row shows in part"
+issue = 2230
+regions = [[792, 6, 482, 503]]
+pixels = 73593
+
+[[difference]]
+case = "control-center-dark-1.0-de"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the panel, its tiles, sliders and rows grow with it; at scale 1.5 the test's screen leaves it less room than that, so it scrolls and its last row shows in part"
+issue = 2230
+regions = [[763, 6, 511, 503]]
+pixels = 79264
+
+[[difference]]
+case = "control-center-dark-1.0-rtl"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the panel, its tiles, sliders and rows grow with it; at scale 1.5 the test's screen leaves it less room than that, so it scrolls and its last row shows in part"
+issue = 2230
+regions = [[793, 6, 481, 503]]
+pixels = 70280
+
+[[difference]]
+case = "control-center-dark-1.5-en"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the panel, its tiles, sliders and rows grow with it; at scale 1.5 the test's screen leaves it less room than that, so it scrolls and its last row shows in part"
+issue = 2230
+regions = [[529, 10, 740, 730]]
+pixels = 169049
+
+[[difference]]
+case = "control-center-dark-1.5-de"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the panel, its tiles, sliders and rows grow with it; at scale 1.5 the test's screen leaves it less room than that, so it scrolls and its last row shows in part"
+issue = 2230
+regions = [[486, 10, 783, 730]]
+pixels = 179218
+
+[[difference]]
+case = "control-center-dark-1.5-rtl"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the panel, its tiles, sliders and rows grow with it; at scale 1.5 the test's screen leaves it less room than that, so it scrolls and its last row shows in part"
+issue = 2230
+regions = [[530, 10, 739, 730]]
+pixels = 162416
+
+[[difference]]
+case = "control-center-network-light-1.0-en"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[926, 21, 348, 347]]
+pixels = 16977
+
+[[difference]]
+case = "control-center-network-light-1.0-de"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[926, 21, 348, 347]]
+pixels = 17950
+
+[[difference]]
+case = "control-center-network-light-1.0-rtl"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[926, 21, 348, 347]]
+pixels = 17049
+
+[[difference]]
+case = "control-center-network-light-1.5-en"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[749, 34, 521, 517]]
+pixels = 35746
+
+[[difference]]
+case = "control-center-network-light-1.5-de"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[749, 34, 521, 517]]
+pixels = 37629
+
+[[difference]]
+case = "control-center-network-light-1.5-rtl"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[749, 34, 521, 517]]
+pixels = 35763
+
+[[difference]]
+case = "control-center-network-dark-1.0-en"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[926, 21, 348, 347]]
+pixels = 16721
+
+[[difference]]
+case = "control-center-network-dark-1.0-de"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[926, 21, 348, 347]]
+pixels = 17713
+
+[[difference]]
+case = "control-center-network-dark-1.0-rtl"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[926, 21, 348, 347]]
+pixels = 16816
+
+[[difference]]
+case = "control-center-network-dark-1.5-en"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[750, 34, 519, 517]]
+pixels = 35042
+
+[[difference]]
+case = "control-center-network-dark-1.5-de"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[750, 34, 519, 517]]
+pixels = 36914
+
+[[difference]]
+case = "control-center-network-dark-1.5-rtl"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[750, 34, 519, 517]]
+pixels = 35105
+
+[[difference]]
+case = "control-center-bluetooth-light-1.0-en"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[926, 21, 348, 177]]
+pixels = 8446
+
+[[difference]]
+case = "control-center-bluetooth-light-1.0-de"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[926, 21, 348, 177]]
+pixels = 8445
+
+[[difference]]
+case = "control-center-bluetooth-light-1.0-rtl"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[926, 21, 348, 177]]
+pixels = 8456
+
+[[difference]]
+case = "control-center-bluetooth-light-1.5-en"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[749, 34, 521, 262]]
+pixels = 17672
+
+[[difference]]
+case = "control-center-bluetooth-light-1.5-de"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[749, 34, 521, 262]]
+pixels = 17713
+
+[[difference]]
+case = "control-center-bluetooth-light-1.5-rtl"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[749, 34, 521, 262]]
+pixels = 17708
+
+[[difference]]
+case = "control-center-bluetooth-dark-1.0-en"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[926, 21, 348, 176]]
+pixels = 7807
+
+[[difference]]
+case = "control-center-bluetooth-dark-1.0-de"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[926, 21, 348, 176]]
+pixels = 7799
+
+[[difference]]
+case = "control-center-bluetooth-dark-1.0-rtl"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[926, 21, 348, 176]]
+pixels = 7822
+
+[[difference]]
+case = "control-center-bluetooth-dark-1.5-en"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[750, 34, 519, 261]]
+pixels = 16589
+
+[[difference]]
+case = "control-center-bluetooth-dark-1.5-de"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[750, 34, 519, 261]]
+pixels = 16632
+
+[[difference]]
+case = "control-center-bluetooth-dark-1.5-rtl"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[750, 34, 519, 261]]
+pixels = 16633
+
+[[difference]]
+case = "control-center-audio-light-1.0-en"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[926, 21, 348, 436]]
+pixels = 24383
+
+[[difference]]
+case = "control-center-audio-light-1.0-de"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[926, 21, 348, 436]]
+pixels = 26701
+
+[[difference]]
+case = "control-center-audio-light-1.0-rtl"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[926, 21, 348, 436]]
+pixels = 24456
+
+[[difference]]
+case = "control-center-audio-light-1.5-en"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[749, 34, 521, 651]]
+pixels = 54449
+
+[[difference]]
+case = "control-center-audio-light-1.5-de"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[749, 34, 521, 651]]
+pixels = 59015
+
+[[difference]]
+case = "control-center-audio-light-1.5-rtl"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[749, 34, 521, 651]]
+pixels = 54311
+
+[[difference]]
+case = "control-center-audio-dark-1.0-en"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[926, 21, 348, 436]]
+pixels = 24854
+
+[[difference]]
+case = "control-center-audio-dark-1.0-de"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[926, 21, 348, 436]]
+pixels = 27149
+
+[[difference]]
+case = "control-center-audio-dark-1.0-rtl"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[926, 21, 348, 436]]
+pixels = 24940
+
+[[difference]]
+case = "control-center-audio-dark-1.5-en"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[750, 34, 519, 650]]
+pixels = 54272
+
+[[difference]]
+case = "control-center-audio-dark-1.5-de"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[750, 34, 519, 650]]
+pixels = 58727
+
+[[difference]]
+case = "control-center-audio-dark-1.5-rtl"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's switches, sliders, rows and height grow with it; the rows stand 3 px further in, so nothing cuts their focus ring"
+issue = 2230
+regions = [[750, 34, 519, 650]]
+pixels = 54144
+
+[[difference]]
+case = "control-center-battery-light-1.0-en"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's buttons, slider and height grow with it"
+issue = 2230
+regions = [[926, 21, 348, 274]]
+pixels = 13006
+
+[[difference]]
+case = "control-center-battery-light-1.0-de"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's buttons, slider and height grow with it"
+issue = 2230
+regions = [[926, 21, 348, 274]]
+pixels = 13855
+
+[[difference]]
+case = "control-center-battery-light-1.0-rtl"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's buttons, slider and height grow with it"
+issue = 2230
+regions = [[926, 21, 348, 274]]
+pixels = 12954
+
+[[difference]]
+case = "control-center-battery-light-1.5-en"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's buttons, slider and height grow with it"
+issue = 2230
+regions = [[749, 34, 521, 416]]
+pixels = 33515
+
+[[difference]]
+case = "control-center-battery-light-1.5-de"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's buttons, slider and height grow with it"
+issue = 2230
+regions = [[749, 32, 521, 418]]
+pixels = 35381
+
+[[difference]]
+case = "control-center-battery-light-1.5-rtl"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's buttons, slider and height grow with it"
+issue = 2230
+regions = [[749, 34, 521, 416]]
+pixels = 33563
+
+[[difference]]
+case = "control-center-battery-dark-1.0-en"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's buttons, slider and height grow with it"
+issue = 2230
+regions = [[926, 21, 348, 273]]
+pixels = 12562
+
+[[difference]]
+case = "control-center-battery-dark-1.0-de"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's buttons, slider and height grow with it"
+issue = 2230
+regions = [[926, 21, 348, 273]]
+pixels = 13395
+
+[[difference]]
+case = "control-center-battery-dark-1.0-rtl"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's buttons, slider and height grow with it"
+issue = 2230
+regions = [[926, 21, 348, 273]]
+pixels = 12507
+
+[[difference]]
+case = "control-center-battery-dark-1.5-en"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's buttons, slider and height grow with it"
+issue = 2230
+regions = [[750, 34, 519, 415]]
+pixels = 33048
+
+[[difference]]
+case = "control-center-battery-dark-1.5-de"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's buttons, slider and height grow with it"
+issue = 2230
+regions = [[750, 32, 519, 417]]
+pixels = 34876
+
+[[difference]]
+case = "control-center-battery-dark-1.5-rtl"
+cause = "the control center's text is at the default 14.67 px and follows Large text (it was 13), and the page's buttons, slider and height grow with it"
+issue = 2230
+regions = [[750, 34, 519, 415]]
+pixels = 33106
+
+[[difference]]
+case = "bar-network-light-1.0-en"
+cause = "the popover's list of networks is 3 px further in on each side, so it does not cut its rows' focus ring; the popover is wider and taller by that room"
+issue = 2230
+regions = [[951, 48, 243, 354]]
+pixels = 14977
+
+[[difference]]
+case = "bar-network-light-1.0-de"
+cause = "the popover's list of networks is 3 px further in on each side, so it does not cut its rows' focus ring; the popover is wider and taller by that room"
+issue = 2230
+regions = [[923, 48, 298, 354]]
+pixels = 15677
+
+[[difference]]
+case = "bar-network-light-1.0-rtl"
+cause = "the popover's list of networks is 3 px further in on each side, so it does not cut its rows' focus ring; the popover is wider and taller by that room"
+issue = 2230
+regions = [[86, 48, 243, 354]]
+pixels = 15009
+
+[[difference]]
+case = "bar-network-light-1.5-en"
+cause = "the popover's list of networks is 3 px further in on each side, so it does not cut its rows' focus ring; the popover is wider and taller by that room"
+issue = 2230
+regions = [[787, 58, 362, 544]]
+pixels = 33189
+
+[[difference]]
+case = "bar-network-light-1.5-de"
+cause = "the popover's list of networks is 3 px further in on each side, so it does not cut its rows' focus ring; the popover is wider and taller by that room"
+issue = 2230
+regions = [[745, 58, 445, 544]]
+pixels = 35101
+
+[[difference]]
+case = "bar-network-light-1.5-rtl"
+cause = "the popover's list of networks is 3 px further in on each side, so it does not cut its rows' focus ring; the popover is wider and taller by that room"
+issue = 2230
+regions = [[130, 58, 362, 544]]
+pixels = 33332
+
+[[difference]]
+case = "bar-network-dark-1.0-en"
+cause = "the popover's list of networks is 3 px further in on each side, so it does not cut its rows' focus ring; the popover is wider and taller by that room"
+issue = 2230
+regions = [[951, 48, 243, 354]]
+pixels = 14884
+
+[[difference]]
+case = "bar-network-dark-1.0-de"
+cause = "the popover's list of networks is 3 px further in on each side, so it does not cut its rows' focus ring; the popover is wider and taller by that room"
+issue = 2230
+regions = [[923, 48, 298, 354]]
+pixels = 15589
+
+[[difference]]
+case = "bar-network-dark-1.0-rtl"
+cause = "the popover's list of networks is 3 px further in on each side, so it does not cut its rows' focus ring; the popover is wider and taller by that room"
+issue = 2230
+regions = [[86, 48, 243, 354]]
+pixels = 14929
+
+[[difference]]
+case = "bar-network-dark-1.5-en"
+cause = "the popover's list of networks is 3 px further in on each side, so it does not cut its rows' focus ring; the popover is wider and taller by that room"
+issue = 2230
+regions = [[787, 58, 362, 543]]
+pixels = 32443
+
+[[difference]]
+case = "bar-network-dark-1.5-de"
+cause = "the popover's list of networks is 3 px further in on each side, so it does not cut its rows' focus ring; the popover is wider and taller by that room"
+issue = 2230
+regions = [[745, 58, 445, 543]]
+pixels = 34286
+
+[[difference]]
+case = "bar-network-dark-1.5-rtl"
+cause = "the popover's list of networks is 3 px further in on each side, so it does not cut its rows' focus ring; the popover is wider and taller by that room"
+issue = 2230
+regions = [[130, 58, 362, 543]]
+pixels = 32621
 
 [[difference]]
 case = "bar-popups-light-1.0-rtl"

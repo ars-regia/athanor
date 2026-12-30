@@ -479,6 +479,7 @@ impl State {
             return true;
         }
         strip.active = index;
+        self.keep_tokens_of(None);
         if let Some(left) = left {
             let leaving: Vec<Window> = self
                 .space
@@ -558,12 +559,15 @@ impl State {
 
     /// The window with the keyboard focus, if a window or a popup of one has it.
     pub(crate) fn focused_window(&self) -> Option<Window> {
-        let surface = self.seat.get_keyboard()?.current_focus()?;
-        let root = match self.popups.find_popup(&surface) {
-            Some(popup) => find_popup_root_surface(&popup).ok()?,
-            None => surface,
-        };
-        self.window_for(&root)
+        self.window_over(&self.seat.get_keyboard()?.current_focus()?)
+    }
+
+    /// The mapped window whose toplevel, or a popup of which, is `surface`.
+    pub(crate) fn window_over(&self, surface: &WlSurface) -> Option<Window> {
+        match self.popups.find_popup(surface) {
+            Some(popup) => self.window_for(&find_popup_root_surface(&popup).ok()?),
+            None => self.window_for(surface),
+        }
     }
 
     /// The workspaces of the output the workspace keys act on: the focused window's, else the
@@ -683,11 +687,7 @@ impl State {
     /// `dismiss_popups` for the popups whose root is the surface `root`.
     pub(crate) fn dismiss_popups_of(&mut self, root: &WlSurface) {
         let root = root.clone();
-        for (popup, _) in PopupManager::popups_for_surface(&root) {
-            if let Err(error) = PopupManager::dismiss_popup(&root, &popup) {
-                tracing::warn!(?error, "a popup could not be dismissed");
-            }
-        }
+        // Before the popups close, as in `end_keyboard_grab`.
         if let Some(keyboard) = self.seat.get_keyboard() {
             let rooted =
                 keyboard.with_grab(|_, grab| grab.start_data().focus.as_ref() == Some(&root));
@@ -695,6 +695,19 @@ impl State {
                 keyboard.unset_grab(self);
                 self.set_keyboard_focus(None);
             }
+        }
+        for (popup, _) in PopupManager::popups_for_surface(&root) {
+            if let Err(error) = PopupManager::dismiss_popup(&root, &popup) {
+                tracing::warn!(?error, "a popup could not be dismissed");
+            }
+        }
+        // The last popup grab may be of another root, whose popups stay open.
+        let grabbed = self
+            .popup_grab
+            .as_ref()
+            .and_then(|grab| grab.keyboard_grab_start_data().focus.as_ref());
+        if grabbed == Some(&root) {
+            self.close_grabbed_popups();
         }
         if let Some(pointer) = self.seat.get_pointer() {
             let rooted = pointer.with_grab(|_, grab| {
@@ -1255,6 +1268,7 @@ impl State {
     /// Super with a direction key: the focus goes to the neighbouring tile that way.
     pub(crate) fn focus_toward(&mut self, to: Direction) {
         if let Some((_, next, _)) = self.neighbour_toward(to) {
+            self.keep_tokens_of(None);
             self.focus(&next);
         }
     }

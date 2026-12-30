@@ -2,15 +2,28 @@
 //! interactive authorisation, so polkit can ask. Logging out stops `graphical-session.target`
 //! on the user's systemd, which ends the session and returns to the greeter. Log out, restart and
 //! shut down are first asked of athanor-osd, whose dialog then makes the call (doc_osd.md OD18).
-//! Every call has a timeout: a logind that does not answer leaves the bar running and the action
-//! unoffered; an athanor-osd that does not answer may still open its dialog, so the menu does
-//! not ask in its place ([`Asked::Unknown`]).
+//! The questions have a timeout: a logind that does not answer leaves the bar running and the
+//! action unoffered; an athanor-osd that does not answer may still open its dialog, so the menu
+//! does not ask in its place ([`Asked::Unknown`]). So do Lock and Log Out, which ask nobody: a
+//! silence there is a failure. Suspend, Hibernate, Restart and Shut Down, where polkit may be
+//! asking, wait for their answer ([`NO_LIMIT`]).
 
+use crate::i18n::tr;
 use crate::power::{self, Action};
 use athanor_bus_api::osd1;
 use gio::prelude::*;
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::future::Future;
+use std::time::Duration;
 
-const TIMEOUT_MS: i32 = 5000;
+/// The limit of a call, its connection included: a bus that accepts the connection and stays
+/// silent never ends the handshake on its own.
+const LIMIT: Duration = Duration::from_secs(5);
+/// For the manager's calls that act: with interactive authorisation the reply comes once the person
+/// has answered polkit, so a limit would call a failure what is still being asked. The connection,
+/// which asks nobody, keeps [`LIMIT`].
+const NO_LIMIT: Option<Duration> = None;
 const LOGIN1: &str = "org.freedesktop.login1";
 const MANAGER_PATH: &str = "/org/freedesktop/login1";
 const MANAGER: &str = "org.freedesktop.login1.Manager";
@@ -28,20 +41,42 @@ async fn call(
     interface: &str,
     method: &str,
     args: Option<&glib::Variant>,
+    limit: Option<Duration>,
 ) -> Result<glib::Variant, glib::Error> {
-    let connection = gio::bus_get_future(bus).await?;
-    connection
-        .call_future(
-            Some(name),
-            path,
-            interface,
-            method,
-            args,
-            None,
-            gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
-            TIMEOUT_MS,
-        )
+    let answer = async {
+        within(LIMIT, gio::bus_get_future(bus))
+            .await?
+            .call_future(
+                Some(name),
+                path,
+                interface,
+                method,
+                args,
+                None,
+                gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
+                i32::MAX,
+            )
+            .await
+    };
+    match limit {
+        Some(limit) => within(limit, answer).await,
+        None => answer.await,
+    }
+}
+
+/// What `answer` gives, or an error when it takes longer than `limit`.
+async fn within<T>(
+    limit: Duration,
+    answer: impl Future<Output = Result<T, glib::Error>>,
+) -> Result<T, glib::Error> {
+    glib::future_with_timeout(limit, answer)
         .await
+        .unwrap_or_else(|_| {
+            Err(glib::Error::new(
+                gio::IOErrorEnum::TimedOut,
+                "no answer in time",
+            ))
+        })
 }
 
 /// Opens athanor-osd's dialog for `action`, which asks and then acts (doc_osd.md OD18); the
@@ -62,6 +97,7 @@ pub async fn ask_osd(action: Action) -> Asked {
         osd1::INTERFACE,
         method,
         None,
+        Some(LIMIT),
     )
     .await
     .map(|_| ());
@@ -128,6 +164,7 @@ pub async fn offered(action: Action) -> bool {
         MANAGER,
         method,
         None,
+        Some(LIMIT),
     )
     .await
     {
@@ -145,6 +182,7 @@ pub async fn offered(action: Action) -> bool {
     }
 }
 
+/// Carries `action` out.
 pub async fn run(action: Action) -> Result<(), glib::Error> {
     let reply = match (action, action.manager_method()) {
         (_, Some(method)) => {
@@ -156,6 +194,7 @@ pub async fn run(action: Action) -> Result<(), glib::Error> {
                 MANAGER,
                 method,
                 Some(&interactive),
+                NO_LIMIT,
             )
             .await
         }
@@ -168,6 +207,7 @@ pub async fn run(action: Action) -> Result<(), glib::Error> {
                 "org.freedesktop.systemd1.Manager",
                 "StopUnit",
                 Some(&args),
+                Some(LIMIT),
             )
             .await
         }
@@ -179,11 +219,69 @@ pub async fn run(action: Action) -> Result<(), glib::Error> {
                 SESSION,
                 "Lock",
                 None,
+                Some(LIMIT),
             )
             .await
         }
     };
     reply.map(|_| ())
+}
+
+thread_local! {
+    /// Whether a request to lock waits for logind: another press asks nothing more. The menus
+    /// all run on the main thread.
+    static LOCKING: Cell<bool> = const { Cell::new(false) };
+    /// The last notice of a failed lock, which the next one replaces; 0 before the first. `None`
+    /// while one is sent, to which another failure has nothing to add.
+    static NOTICE: Cell<Option<u32>> = const { Cell::new(Some(0)) };
+}
+
+/// Asks logind for the lock; a failure is logged and told to the person, who may be about to
+/// leave the PC. athanor-idle tells only of a lock logind was asked for and that did not come
+/// (doc_session_daemons.md SD4).
+pub async fn lock_or_tell() {
+    if LOCKING.replace(true) {
+        tracing::debug!("a lock request is in flight; not asked again");
+        return;
+    }
+    let done = run(Action::Lock).await;
+    LOCKING.set(false);
+    let Err(error) = done else {
+        return;
+    };
+    tracing::error!(%error, "logind did not take the lock request");
+    let Some(last) = NOTICE.take() else {
+        return;
+    };
+    // Critical: do not disturb does not hide it, and it stays until closed (doc_bar.md BR4).
+    let hints = HashMap::from([("urgency", 2u8.to_variant())]);
+    let notice = (
+        "Athanor",
+        last,
+        "",
+        tr("The screen did not lock"),
+        "",
+        Vec::<String>::new(),
+        hints,
+        -1i32,
+    );
+    let told = call(
+        gio::BusType::Session,
+        "org.freedesktop.Notifications",
+        "/org/freedesktop/Notifications",
+        "org.freedesktop.Notifications",
+        "Notify",
+        Some(&notice.to_variant()),
+        Some(LIMIT),
+    )
+    .await;
+    NOTICE.set(Some(match told {
+        Ok(reply) => reply.get::<(u32,)>().map_or(0, |(id,)| id),
+        Err(error) => {
+            tracing::error!(%error, "the failed lock could not be told");
+            last
+        }
+    }));
 }
 
 #[cfg(test)]

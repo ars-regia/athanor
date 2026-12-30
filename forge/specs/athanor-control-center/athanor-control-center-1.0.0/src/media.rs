@@ -60,6 +60,7 @@ impl Media {
     /// missing from the theme or the seek bar's range is broken.
     pub fn build(&mut self, ui: &mut Ui, parent: WidgetId, icons: &mut Icons) -> Option<WidgetId> {
         let group = ui.add(parent, Kind::Group(tr("Media")));
+        ui.set_key(group, "media");
         let top = ui.inline(group, [0.0; 2]);
         let cover = icons.get(FALLBACK_ICON, ART_SIZE)?;
         ui.image(top, cover, ART_SIZE, &tr("Cover"));
@@ -83,6 +84,8 @@ impl Media {
         );
         let faces = (icons.get(PLAY, size)?, icons.get(PAUSE, size)?);
         let play = ui.icon_button(controls, &tr("Play"), faces.0.clone(), size, None);
+        // Its name is what a press does now: play or pause.
+        ui.set_key(play, "play");
         let next = ui.icon_button(
             controls,
             &tr("Next track"),

@@ -35,6 +35,20 @@ impl Icons {
         }
     }
 
+    /// The icons of a theme that has none, not even its fallback.
+    #[cfg(test)]
+    pub(crate) fn missing(tint: Rgba) -> Icons {
+        Icons {
+            theme: IconTheme::new(Vec::new(), "none"),
+            ..Icons::new(tint)
+        }
+    }
+
+    /// A clear image, for a widget that needs one where the theme lacks its icon.
+    pub fn blank() -> Option<Image> {
+        Image::from_rgba8(1, 1, vec![0; 4]).ok()
+    }
+
     /// Draws the icons at `scale` in `tint`, for a right-to-left reading when `rtl`, from now on;
     /// what was read for another one is dropped.
     pub fn set(&mut self, scale: u16, tint: Rgba, rtl: bool) {
