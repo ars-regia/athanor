@@ -329,6 +329,22 @@ impl State {
         })
     }
 
+    /// Whether the surface that has the pointer, or the one it is a subsurface of, holds it
+    /// locked, whatever has come over it since. Not once the keyboard has left it: the lock then
+    /// only waits for `refresh_constraint` to end it.
+    pub(crate) fn pointer_locked(&self, pointer: &PointerHandle<Self>) -> bool {
+        pointer.current_focus().is_some_and(|focus| {
+            let root = root_of(focus, Point::default()).0;
+            self.has_keyboard(&root)
+                && with_pointer_constraint(&root, pointer, |constraint| {
+                    constraint.is_some_and(|constraint| {
+                        constraint.is_active()
+                            && matches!(&*constraint, PointerConstraint::Locked(_))
+                    })
+                })
+        })
+    }
+
     /// The surface the pointer at `at` goes to: under an active confinement, the surface it
     /// was made for wherever the confinement may hold the pointer, over that surface's
     /// subsurfaces too; else the surface under `at`. Smithay's `PointerTarget::leave` for
@@ -479,8 +495,8 @@ impl State {
             return Some(to);
         }
         // The area in the surface's coordinates, as rectangles: the surface's size, as smithay
-        // hit-tests it, cut to its input region and to `region`. A root's view has no offset,
-        // which is a subsurface's location.
+        // hit-tests it, cut to its input region, to `region` and to where a confined client's
+        // tree takes input. A root's view has no offset, which is a subsurface's location.
         let size = with_renderer_surface_state(root, |state| state.view())
             .flatten()?
             .dst;
@@ -493,6 +509,13 @@ impl State {
                 .clone()
         });
         let areas = area_of(size, [input.as_ref(), region].into_iter().flatten());
+        let reach = self
+            .window_over(root)
+            .and_then(|window| crate::marks::input_reach(&window, root));
+        let areas = areas.into_iter().filter_map(|area| match reach {
+            Some(reach) => area.intersection(reach),
+            None => Some(area),
+        });
         // ponytail: the nearest point of the area, so a motion past the middle of a hole
         // narrower than its step lands across the hole; clip the motion's segment to the area,
         // as Weston does, if that matters.
@@ -501,7 +524,6 @@ impl State {
             off.x * off.x + off.y * off.y
         };
         let mut stops: Vec<_> = areas
-            .into_iter()
             .map(|area| origin + crate::input::clamp_into(area, to - origin))
             .collect();
         stops.sort_by(|a, b| distance(a).total_cmp(&distance(b)));

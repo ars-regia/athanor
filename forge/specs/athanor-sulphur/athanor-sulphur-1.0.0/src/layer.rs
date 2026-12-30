@@ -316,6 +316,7 @@ impl State {
         if next.is_none() && on_layer.is_none() {
             return;
         }
+        self.keep_tokens_of(None);
         // The popup the keyboard leaves closes, with its grabs.
         if let Some(root) = &popup_root {
             self.dismiss_popups_of(root);

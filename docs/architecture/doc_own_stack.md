@@ -434,6 +434,18 @@ protocol's least is still `xdg_positioner.invalid_input`. A popup's parent is a 
 role of a window, of a layer surface or of another popup, and never the popup itself or one opened
 on it: any other ends the client with `xdg_wm_base.invalid_popup_parent`. A popup made without a
 parent waits for a layer surface to take it and become its parent.
+*Amended on 2026-12-29 (proposed, to be approved by the maintainer with the pull request that
+records it):* an `xdg_activation_v1` token lasts ten seconds. It ends earlier when a key other than
+a modifier, a button, a finger or a pen press goes to another program, or when the user moves the
+focus: to another workspace, to the tile beside, to a layer surface with Ctrl+Alt+Tab, or by
+activating, minimising or restoring a window from the shell. A focus that moves on its own ends no
+token, nor does a press that goes to no program. The activation of a window ends only those of the
+program that loses the keyboard to it, and none when that program made the token: of two programs
+started together, the last one ready has the keyboard, and the program in use before does not take it
+back. A dialog that takes the keyboard of its parent, another program's window, ends that program's
+too. A program is the application instance that its security context names, with all its connections,
+or one connection when there is no such name. The X11 applications, which reach the compositor through
+one connection (OS4), are one program here.
 
 **OS13. Key bindings.** The compositor binds by default the keys the approved documents name: Super
 for the launcher, except while sticky keys are on, when Super alone latches and shows nothing and
@@ -1349,6 +1361,19 @@ compositor and that the own compositor did not yet offer:
       and a popup's border follows the same rule from the popup's geometry, so a popup that covers
       its window's border carries its own. It is cut to the output alone, since a client can place
       a popup in a layer surface's zone, past the window area, where nothing need cover it.
+      *Amended on 2026-12-29 (proposed, to be approved by the maintainer with the pull request that
+      records it):* a confined window or popup is drawn in its frame alone, the rectangle its
+      border surrounds, so that nothing it paints past its frame covers the border or the outline
+      of another. It has no shadow until the compositor draws one: what its client paints in the
+      margin left for a shadow is not shown. Its input ends where its drawing ends, so a press in
+      that margin goes to what is seen there, except that a confined window neither full screen
+      nor maximised keeps the 12 px around its frame until the compositor has a resize grip of its
+      own (OS12): toolkits put theirs there, most of them within 12 px. An unconfined window
+      keeps the shadow it paints and the input it asks for. Confined here is every client in a
+      security context, so every application the shell starts but those BR2 excepts.
+      This replaces what this decision says above of a frame that a client paints out to that
+      margin, and the entry of its list of what is not taken that names the cut of a confined
+      window's tree to the frame.
     - **Together.** The outline stands outside the border, so a confined window with the focus
       shows the accent around the three lines and the agent's window shows the accent alone. The
       difference is one of shape, whatever the accent, and the two marks together are 3 px wider
@@ -1405,7 +1430,10 @@ compositor and that the own compositor did not yet offer:
       shows its own plate at its own corner. A client can draw text right beside a plate, so a
       plate's name is only what lies inside its rim; that residual is accepted, as no overlay
       without a frame the client cannot reach avoids it. A window too small for the plate's inset shows its
-      rim cut to what is visible. A window outside a security context shows none; a confined window whose context
+      rim cut to what is visible. *Amended on 2026-12-29
+      (proposed, to be approved by the maintainer with the pull request that records it):* the
+      corner is that of the part, shown by the output's window area, of the rectangle its border
+      surrounds. A window outside a security context shows none; a confined window whose context
       names nothing, an X11 window's included, shows the plate empty, as it does when the font
       cannot be read, so that no bordered window shows what the real prompt shows. The key's release, a switch to a text console or the
       session's lock ends it, and while the session is locked no plate is drawn, as no mark is. The text is drawn from one font file of the image, Adwaita Sans (VL6),

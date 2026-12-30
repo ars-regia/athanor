@@ -21,7 +21,7 @@ delegate_noop!(Client: wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1);
 
 /// The factory accent, which the outline takes before a theme is read, as wide as
 /// `focus_theme::FACTORY_WIDTH`.
-const ACCENT: [u8; 4] = [0x91, 0x41, 0xac, 255];
+pub(super) const ACCENT: [u8; 4] = [0x91, 0x41, 0xac, 255];
 const OUTLINE: i32 = 3;
 /// The divider of Calmo's light, normal-contrast theme, which the divider takes before a theme is read.
 const DIVIDER: [u8; 4] = [0xc3, 0xc5, 0xd1, 255];
@@ -920,7 +920,7 @@ fn a_window_s_alpha_leaves_its_marks_opaque() {
     assert!(own.alpha() < 1.0, "the client's alpha is applied");
     let drawn: Vec<f32> = elements
         .iter()
-        .filter(|element| !matches!(element, Stacked::Surface(_)))
+        .filter(|element| !matches!(element, Stacked::CutSurface(_)))
         .map(Element::alpha)
         .collect();
     assert!(!drawn.is_empty(), "the marks are drawn");

@@ -91,6 +91,12 @@ impl Radios {
     pub fn airplane(&self) -> bool {
         !self.0.is_empty() && self.0.values().all(|(soft, hard)| *soft || *hard)
     }
+
+    /// Whether a hardware switch blocks every radio: airplane mode then stays on whatever is
+    /// written.
+    pub fn held(&self) -> bool {
+        !self.0.is_empty() && self.0.values().all(|(_, hard)| *hard)
+    }
 }
 
 #[cfg(test)]

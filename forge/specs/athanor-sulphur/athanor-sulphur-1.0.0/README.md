@@ -102,11 +102,15 @@ active workspace; the windows of an inactive one leave the space, keeping their 
 back there when it is activated, at once; they are drawn sliding in with `EaseInOutCubic` for
 200 ms (`src/workspace/slide.rs`, doc_visual_language.md VL9), or shown at once under reduced motion. A window on an inactive workspace
 can still be captured, and activating it from the dock, or restoring it, activates its workspace
-first; an xdg-activation token switches no workspace. A client gets one for a serial of its
-own input since it took the keyboard, or, outside a security context, for a button press
+first; an xdg-activation token switches no workspace. A client gets one while it has the
+keyboard, for any serial from the one that gave it the keyboard to the latest input,
+or, outside a security context, for a button press
 delivered to its own surface while that press is the latest input, with no later key, button,
 finger or pen press and no keyboard focus change; no client gets one while the session is locked,
-when a token restores, raises and focuses nothing; leaving a workspace or minimising a window dismisses its popups, and a popup of a
+when a token restores, raises and focuses nothing. A token lasts ten seconds, and ends before them
+when a key other than a modifier, a button, finger or pen press goes to another program (an application instance with all its connections, or one connection outside a named instance), or when the user moves the focus: to another workspace, toward another window,
+to a layer surface with Ctrl+Alt+Tab, or by activating, minimising or restoring a window from the shell; a focus
+that moves on its own, as when a launcher closes, ends none, nor does a press that goes to no program, and the activation of a window ends only those of the program that loses the keyboard to it, unless that program made the token; a dialog that takes the keyboard of its parent, another program's window, ends that program's. Leaving a workspace or minimising a window dismisses its popups, and a popup of a
 window on an inactive workspace, minimised or drawing nothing grabs nothing. A window
 a move drops with its centre on another output joins that output's active workspace, and a
 window its output no longer shows after the outputs change is centred on that output, on the
