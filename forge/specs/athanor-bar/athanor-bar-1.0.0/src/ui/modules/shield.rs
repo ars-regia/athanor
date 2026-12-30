@@ -232,8 +232,9 @@ impl Trust {
     /// was open (Review Focus 1); refuses it in the sheet otherwise.
     fn send(self: &Rc<Self>, request: Request) {
         if self.offered(request) {
-            // The refusal shown is not of this request.
+            // The refusal shown is not of this request, and none is left to read.
             if self.refusal.take().is_some() {
+                self.unread.set(false);
                 (self.wake)(Wakeup::Changed);
             }
             send(self, request);
@@ -1016,11 +1017,20 @@ mod tests {
 
         let before = woken.get();
         // The request waits in a context that never runs: no bus is asked.
-        glib::MainContext::new()
-            .with_thread_default(|| trust.send(Request::SetAutomatic(true)))
-            .expect("the context");
+        let send = || {
+            glib::MainContext::new()
+                .with_thread_default(|| trust.send(Request::SetAutomatic(true)))
+                .expect("the context");
+        };
+        send();
         assert_eq!(trust.shown().refusal, None);
         assert_eq!(woken.get(), before + 1, "the open sheet is drawn again");
+
+        // Refused and asked again before the bar turned: nothing is left to read.
+        let mut ui = sheet.open(&mut cx).expect("a sheet");
+        trust.refused(refusal);
+        send();
+        assert_eq!(sheet.refresh(&mut cx, &mut ui), Reply::Stay);
     }
 
     fn acts(widgets: &Widgets) -> Vec<Act> {
