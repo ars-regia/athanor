@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::File;
+use std::future::Future;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -92,14 +93,15 @@ struct Airplane<O> {
     commands: mpsc::UnboundedSender<NetworkCommand>,
     open: O,
     class: PathBuf,
-    /// The work on the device, which nothing can cancel, also once its request ran out of time.
-    writing: Option<JoinHandle<Result<(), String>>>,
+    /// The last work on the device, which nothing can cancel, also once its request ran out of
+    /// time.
+    writing: Option<JoinHandle<()>>,
 }
 
 impl<O, D> Airplane<O>
 where
     O: Fn() -> io::Result<D> + Clone + Send + 'static,
-    D: Read + Write,
+    D: Read + Write + 'static,
 {
     async fn run(mut self, mut requests: mpsc::Receiver<Request>) {
         while let Some(((asked, switch), answer)) = requests.recv().await {
@@ -200,21 +202,33 @@ where
         no_answer(timeout(TIMEOUT, read).await).map_err(|error| format!("BlueZ: {error}"))
     }
 
-    /// Runs `work` on the device, off the runtime's thread: the kernel switches a radio before a
-    /// write returns. A computer without the device has no radio to switch.
-    async fn device(
+    /// Starts `work` on the device, off the runtime's thread: the kernel switches a radio before a
+    /// write returns. A computer without the device has no radio to switch. An outcome that no one
+    /// awaits any more goes to the log.
+    fn device(
         &mut self,
         work: impl FnOnce(D) -> Result<(), String> + Send + 'static,
-    ) -> Result<(), String> {
+    ) -> impl Future<Output = Result<(), String>> {
         let open = self.open.clone();
-        let writing = self.writing.insert(spawn_blocking(move || match open() {
-            Ok(device) => work(device),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(format!("{DEVICE}: {error}")),
+        let (answer, answered) = oneshot::channel();
+        self.writing = Some(spawn_blocking(move || {
+            let outcome = match open() {
+                Ok(device) => work(device),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(format!("{DEVICE}: {error}")),
+            };
+            match answer.send(outcome) {
+                Ok(()) => {}
+                Err(Ok(())) => tracing::info!("the radios were switched after its request ended"),
+                Err(Err(error)) => {
+                    tracing::warn!(%error, "the radios were not switched, after its request ended");
+                }
+            }
         }));
-        let outcome = writing.await;
-        self.writing = None;
-        outcome.map_err(|error| format!("{DEVICE}: {error}"))?
+        async {
+            let stopped = |_| Err(format!("{DEVICE}: the work on it stopped"));
+            answered.await.unwrap_or_else(stopped)
+        }
     }
 }
 
@@ -1226,6 +1240,11 @@ mod tests {
         Instant::now().checked_sub(waited).expect("a clock")
     }
 
+    /// Since when a request waits that has enough time to begin, and no more.
+    fn long_ago() -> Instant {
+        ago(LATEST - LEAST - Duration::from_millis(500))
+    }
+
     impl Played {
         async fn ask(&self, switch: Switch) -> oneshot::Receiver<Result<(), String>> {
             self.asked(Instant::now(), switch).await
@@ -1300,15 +1319,13 @@ mod tests {
     async fn a_late_write_ends_before_the_next_request_begins() {
         let mut played = played().await;
         let release = played.hold();
-        // Enough time to begin, and no more.
-        let short = LATEST - LEAST - Duration::from_millis(500);
-        let late = played.asked(ago(short), Switch::Airplane(true)).await;
+        let late = played.asked(long_ago(), Switch::Airplane(true)).await;
         played.done(true).await;
         played.held().await;
         assert!(answer(late).await.is_err(), "the write is not over");
 
         // One that waits as long is told so.
-        let waited = played.asked(ago(short), Switch::UnblockBluetooth).await;
+        let waited = played.asked(long_ago(), Switch::UnblockBluetooth).await;
         assert!(answer(waited).await.is_err());
         assert_eq!(played.radios.lock().unwrap().writes, 0);
 
