@@ -147,8 +147,9 @@ where
             let busy = "the radios were busy for too long";
             return Err(Failure::Refused(busy.to_owned()));
         }
-        self.carry_out(switch, tokio::time::Instant::now() + left())
-            .await
+        let now = tokio::time::Instant::now();
+        let end = now.checked_add(left()).unwrap_or(now);
+        self.carry_out(switch, end).await
     }
 
     /// Each radio has until `end`, so that one that does not answer is told from the others.
