@@ -1,9 +1,11 @@
 //! OS12: the automatic tiling of a workspace, from the toggle to the windows' places
 //! (`docs/superpowers/plans/2026-10-31-compositor-tiling.md`).
 
+use super::output_return::{plug_second, unplug};
 use super::*;
 use crate::workspace::WorkspaceId;
 use smithay::desktop::Window;
+use smithay::output::Output;
 use smithay::utils::Rectangle;
 
 /// The whole first output as one tile, and its two halves, the gaps taken off (D4).
@@ -2802,6 +2804,140 @@ fn a_window_waiting_for_its_size_lands_on_the_output_it_was_sent_to() {
     send(&mut run, 1);
     local.redraw(&mut run);
     assert_eq!(geometry(&run, &window), middle(there, (300, 200)));
+    run.stop();
+}
+
+/// Asks the floating `window` for a size its client is yet to answer: a restore from maximised, or
+/// a step of the resize keys. Where it goes, at that size.
+fn asks_a_size(
+    run: &mut Running,
+    local: &mut Local,
+    window: &Window,
+    restored: bool,
+) -> Rectangle<i32, Logical> {
+    local.roundtrip(run);
+    local.client.configure = None;
+    if restored {
+        run.state.maximise(window);
+        local.redraw(run);
+        run.state.restore(window);
+    } else {
+        run.state.focus(window);
+        fires(run, GROW);
+    }
+    let to = run.state.settled_geometry(window);
+    assert_ne!(geometry(run, window), to, "it waits for its client");
+    to
+}
+
+/// `local` answers the last configure it was sent, at the size it gives.
+fn answers(run: &mut Running, local: &mut Local) {
+    local.roundtrip(run);
+    local.redraw(run);
+}
+
+/// A window waiting for its size when its output leaves lands at the same place on the output its
+/// workspace went to, and where it was going on the monitor that comes back, whether its client
+/// answers before the window is shown again or after, minimised or not.
+#[test]
+fn a_window_waiting_for_its_size_goes_with_its_workspace() {
+    for case in 0..16 {
+        let [restored, minimised, returns, late] = [1, 2, 4, 8].map(|bit| case & bit != 0);
+        let mut run = Running::start(None);
+        without_the_fixture(&mut run);
+        let (mut local, _, window) = floating_at(&mut run, FLOAT);
+        let second = output_at(&run, 1);
+        let origin = |run: &Running, output: &Output| {
+            let area = run.state.space.output_geometry(output);
+            area.expect("placed").loc
+        };
+        let was = origin(&run, &second);
+        let place = (was.x + 100, was.y + 150, 200, 100);
+        put(&mut run, &mut local, &window, place);
+        run.state.settle(&window);
+        let id = run.state.workspace_of(&window).expect("on a workspace");
+        assert_eq!(run.state.output_of_workspace(id), Some(second.clone()));
+        let to = asks_a_size(&mut run, &mut local, &window, restored);
+        if minimised {
+            assert!(run.state.minimise(&window));
+        }
+
+        unplug(&mut run, &second);
+        if !late {
+            answers(&mut run, &mut local);
+        }
+        let output = if returns {
+            plug_second(&mut run)
+        } else {
+            output_at(&run, 0)
+        };
+        assert!(run.state.activate_workspace(id));
+        assert_eq!(run.state.unminimise(&window), minimised);
+        if late {
+            answers(&mut run, &mut local);
+        }
+        let lands = Rectangle::new(to.loc - was + origin(&run, &output), to.size);
+        assert_eq!(
+            geometry(&run, &window),
+            lands,
+            "restored {restored}, minimised {minimised}, returns {returns}, late {late}"
+        );
+        run.stop();
+    }
+}
+
+/// A window waiting for its size lands in the middle of its output when that output shows no
+/// more where it was going, or where a step of the resize keys began.
+#[test]
+fn a_window_waiting_for_its_size_lands_where_its_output_shows_it() {
+    // On the first output, which leaves its workspace to the smaller second.
+    for (x, y) in [(900, 500), (540, 100)] {
+        for restored in [false, true] {
+            let mut run = Running::start(None);
+            without_the_fixture(&mut run);
+            let (mut local, _, window) = floating_at(&mut run, (x, y, 200, 100));
+            let id = run.state.workspace_of(&window).expect("on a workspace");
+            let to = asks_a_size(&mut run, &mut local, &window, restored);
+            let first = output_at(&run, 0);
+            unplug(&mut run, &first);
+            assert!(run.state.activate_workspace(id));
+            answers(&mut run, &mut local);
+            let area = run.state.home_area(&window).expect("an area");
+            let middle = Rectangle::new(crate::state::centred(area, to.size), to.size);
+            let stands = geometry(&run, &window);
+            assert_eq!(stands, middle, "at {x}, {y}, restored {restored}");
+            run.stop();
+        }
+    }
+
+    // Of the first output's workspace, seen on the second, which leaves.
+    let mut run = Running::start(None);
+    without_the_fixture(&mut run);
+    let (mut local, _, window) = floating_at(&mut run, (1380, 150, 200, 100));
+    let to = asks_a_size(&mut run, &mut local, &window, false);
+    let second = output_at(&run, 1);
+    unplug(&mut run, &second);
+    answers(&mut run, &mut local);
+    let area = run.state.home_area(&window).expect("an area");
+    let middle = Rectangle::new(crate::state::centred(area, to.size), to.size);
+    assert_eq!(geometry(&run, &window), middle, "seen on the second");
+    run.stop();
+}
+
+/// Inwards a side of a window across two outputs, one above the other, moves by a step and stops
+/// at the edge of its workspace's output, though the middle of the window is on the other.
+#[test]
+fn a_window_across_stacked_outputs_shrinks_by_a_step() {
+    let mut run = Running::start(None);
+    without_the_fixture(&mut run);
+    let second = output_at(&run, 1);
+    run.state.place_output(&second, (0, 800).into());
+    run.state.fit_to_outputs();
+    let (mut local, _, window) = floating_at(&mut run, (100, 780, 300, 300));
+    for place in [(112, 792, 276, 276), (124, 799, 252, 252)] {
+        let stands = stepped(&mut run, &mut local, &window, SHRINK);
+        assert_eq!(stands, rect(place));
+    }
     run.stop();
 }
 
