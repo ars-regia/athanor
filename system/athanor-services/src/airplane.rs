@@ -574,10 +574,10 @@ mod tests {
         fn command(&mut self, command: Event) -> Vec<Event> {
             self.writes += 1;
             let mut changed = Vec::new();
-            for at in 0..KINDS.len() {
+            for (at, kind) in KINDS.into_iter().enumerate() {
                 let meant = match command.op {
-                    OP_CHANGE_ALL => command.kind == TYPE_ALL || command.kind == KINDS[at],
-                    OP_CHANGE => self.idx[at] == Some(command.idx) && command.kind == KINDS[at],
+                    OP_CHANGE_ALL => command.kind == TYPE_ALL || command.kind == kind,
+                    OP_CHANGE => self.idx[at] == Some(command.idx) && command.kind == kind,
                     op => panic!("the kernel takes no {op}"),
                 };
                 let there = self.idx[at].is_some() && self.stuck != Some(at);
