@@ -460,18 +460,36 @@ fn popup_frame(popup: &PopupKind, tree_at: Point<i32, Logical>) -> Option<Rectan
     Some(framed(declared.intersection(tree).unwrap_or(tree), tree))
 }
 
-/// Where a confined `window`'s own tree takes input, in its surface's coordinates: the frame it
-/// is drawn in and, unless it is full screen or maximised and so not resized, its grips. `None`
-/// for an unconfined one, which takes input wherever its regions say.
-pub fn input_reach(window: &Window) -> Option<Rectangle<i32, Logical>> {
+/// `popup_frame` for a popup of the window of `surface` that is drawn, and takes input, in it
+/// alone: a confined client's. `None` for any other, and for one with nothing mapped.
+fn popup_cut(
+    surface: &WlSurface,
+    popup: &PopupKind,
+    tree_at: Point<i32, Logical>,
+) -> Option<Rectangle<i32, Logical>> {
+    (confined(surface) || confined(popup.wl_surface()))
+        .then(|| popup_frame(popup, tree_at))
+        .flatten()
+}
+
+/// Where the tree of `root`, `window`'s surface or a popup's of it, takes input when its client is
+/// confined, in `root`'s coordinates: the frame it is drawn in and, for a window that is neither
+/// full screen nor maximised and so can be resized, its grips. `None` for an unconfined client's,
+/// which takes input wherever its regions say.
+pub fn input_reach(window: &Window, root: &WlSurface) -> Option<Rectangle<i32, Logical>> {
     let toplevel = window.toplevel()?;
+    let surface = toplevel.wl_surface();
+    if root != surface {
+        return PopupManager::popups_for_surface(surface)
+            .find(|(popup, _)| popup.wl_surface() == root)
+            .and_then(|(popup, _)| popup_cut(surface, &popup, Point::default()));
+    }
     let grip = if marked(toplevel) { GRIP } else { 0 };
-    confined(toplevel.wl_surface()).then(|| grown(window_frame(window, window.geometry()), grip))
+    confined(surface).then(|| grown(window_frame(window, window.geometry()), grip))
 }
 
 /// `Window::surface_under` for `at` in the window's coordinates, with a confined client's trees
-/// cut as they are drawn, so that a click goes to what is seen there: a popup to its frame, the
-/// window to its `input_reach`.
+/// cut as they are drawn, so that a click goes to what is seen there: each to its `input_reach`.
 pub fn surface_under(
     window: &Window,
     at: Point<f64, Logical>,
@@ -483,14 +501,13 @@ pub fn surface_under(
     PopupManager::popups_for_surface(surface)
         .find_map(|(popup, offset)| {
             let tree_at = less(moved(origin, offset), popup.geometry().loc);
-            let cut = confined(surface) || confined(popup.wl_surface());
-            if cut && !popup_frame(&popup, tree_at).is_some_and(inside) {
+            if !popup_cut(surface, &popup, tree_at).is_none_or(inside) {
                 return None;
             }
             under_from_surface_tree(popup.wl_surface(), at, tree_at, all)
         })
         .or_else(|| {
-            if !input_reach(window).is_none_or(inside) {
+            if !input_reach(window, surface).is_none_or(inside) {
                 return None;
             }
             under_from_surface_tree(surface, at, (0, 0), all)
@@ -1400,9 +1417,7 @@ fn window_elements<R>(
     for (popup, at) in PopupManager::popups_for_surface(surface) {
         let popup_surface = popup.wl_surface();
         let tree_at = less(moved(located.loc, at), popup.geometry().loc);
-        let within = (is_confined || confined(popup_surface))
-            .then(|| popup_frame(&popup, tree_at))
-            .flatten();
+        let within = popup_cut(surface, &popup, tree_at);
         if let Some(frame) = within {
             // Past the window area too, where a client can place a popup.
             border(

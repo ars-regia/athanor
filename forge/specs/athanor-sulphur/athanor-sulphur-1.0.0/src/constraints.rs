@@ -495,7 +495,7 @@ impl State {
             return Some(to);
         }
         // The area in the surface's coordinates, as rectangles: the surface's size, as smithay
-        // hit-tests it, cut to its input region, to `region` and to where a confined window
+        // hit-tests it, cut to its input region, to `region` and to where a confined client's
         // takes input. A root's view has no offset, which is a subsurface's location.
         let size = with_renderer_surface_state(root, |state| state.view())
             .flatten()?
@@ -510,8 +510,8 @@ impl State {
         });
         let areas = area_of(size, [input.as_ref(), region].into_iter().flatten());
         let reach = self
-            .window_for(root)
-            .and_then(|window| crate::marks::input_reach(&window));
+            .window_over(root)
+            .and_then(|window| crate::marks::input_reach(&window, root));
         let areas = areas.into_iter().filter_map(|area| match reach {
             Some(reach) => area.intersection(reach),
             None => Some(area),

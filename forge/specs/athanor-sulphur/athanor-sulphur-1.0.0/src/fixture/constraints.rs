@@ -1036,6 +1036,36 @@ fn a_confined_pointer_stops_where_a_sandboxed_window_s_input_ends() {
     run.stop();
 }
 
+/// Nor a sandboxed client's popup, which takes input in its frame alone: a motion into its margin
+/// stops at the frame's edge, and one into an unconfined client's stops where the margin ends.
+#[test]
+fn a_confined_pointer_stops_where_a_sandboxed_popup_s_input_ends() {
+    let (offset, side, margin) = (40, 80, 20);
+    for sandboxed in [true, false] {
+        let mut run = Running::start(None);
+        let context = sandboxed.then(|| sandbox(&run));
+        let mut game = Game::start_in(&mut run, context);
+        let corner = location_of(&run, game.local.id.as_ref().expect("an id"));
+        let menu =
+            super::confined_frames::menu(&mut run, &mut game.local, (offset, offset), side, margin);
+        let middle = corner + Point::from((offset + side / 2, offset + side / 2));
+        let popup = run.state.surface_under(middle.to_f64()).map(|(on, _)| on);
+        assert_ne!(popup, Some(game.server.clone()), "the popup is there");
+        let keyboard = run.state.seat.get_keyboard().expect("a keyboard");
+        keyboard.set_focus(&mut run.state, popup, SERIAL_COUNTER.next_serial());
+        run.state.pointer_to(middle.to_f64(), InputTime::now());
+        game.surface = menu;
+        let (_confined, log) = game.confine(None, Lifetime::Persistent);
+        game.wait(&mut run, &log, &["confined"], "confined");
+        Game::nudge(&mut run, (150.0, 3.0));
+        let shown = side + if sandboxed { 0 } else { margin };
+        let edge = Point::from((corner.x + offset + shown - 1, middle.y + 3)).to_f64();
+        assert_eq!(Game::location(&run), edge, "sandboxed: {sandboxed}");
+        assert_eq!(events(&log), ["confined"], "still confined");
+        run.stop();
+    }
+}
+
 /// A confined pointer stays out of a hole in its region: a motion into one stops at the
 /// hole's nearest edge.
 #[test]
