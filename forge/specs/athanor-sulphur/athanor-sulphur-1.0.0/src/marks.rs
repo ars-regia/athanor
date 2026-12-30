@@ -474,8 +474,8 @@ fn popup_cut(
 
 /// Where the tree of `root`, `window`'s surface or a popup's of it, takes input when its client is
 /// confined, in `root`'s coordinates: the frame it is drawn in and, for a window that is neither
-/// full screen nor maximised and so can be resized, its grips. `None` for an unconfined client's,
-/// which takes input wherever its regions say.
+/// full screen nor maximised, the grips its toolkit may put around it. `None` for an unconfined
+/// client's, which takes input wherever its regions say.
 pub fn input_reach(window: &Window, root: &WlSurface) -> Option<Rectangle<i32, Logical>> {
     let toplevel = window.toplevel()?;
     let surface = toplevel.wl_surface();

@@ -496,7 +496,7 @@ impl State {
         }
         // The area in the surface's coordinates, as rectangles: the surface's size, as smithay
         // hit-tests it, cut to its input region, to `region` and to where a confined client's
-        // takes input. A root's view has no offset, which is a subsurface's location.
+        // tree takes input. A root's view has no offset, which is a subsurface's location.
         let size = with_renderer_surface_state(root, |state| state.view())
             .flatten()?
             .dst;
