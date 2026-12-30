@@ -146,8 +146,9 @@ where
                     .await
             }
             Switch::Airplane(false) => {
-                let bluetooth = self.device(unblock).await;
-                let network = self.network(false).await;
+                // Together: a device that does not answer holds no other radio back.
+                let bluetooth = self.device(unblock);
+                let (bluetooth, network) = tokio::join!(bluetooth, self.network(false));
                 all([bluetooth, network].into_iter().filter_map(Result::err))
             }
             Switch::UnblockBluetooth => self.device(unblock).await,
@@ -1337,6 +1338,66 @@ mod tests {
         assert_eq!(played.powered(), [true, false]);
         assert_eq!(played.radios.lock().unwrap().blocked, [false; 4]);
         assert_eq!(played.radios.lock().unwrap().writes, 2);
+    }
+
+    /// The warnings of every test of this process.
+    static WARNINGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    struct Warnings;
+
+    impl tracing::Subscriber for Warnings {
+        fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+            *metadata.level() == tracing::Level::WARN
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut line = String::new();
+            event.record(
+                &mut |_: &tracing::field::Field, value: &dyn std::fmt::Debug| {
+                    line += &format!("{value:?} ");
+                },
+            );
+            WARNINGS.lock().unwrap().push(line);
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    /// Its request was answered before it ended, and no other may come.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_error_of_a_late_write_is_logged() {
+        tracing::subscriber::set_global_default(Warnings).expect("the only one");
+        let mut played = played().await;
+        played.radios.lock().unwrap().stuck = Some(BLUETOOTH);
+        let release = played.hold();
+        let late = played.asked(long_ago(), Switch::Airplane(true)).await;
+        played.done(true).await;
+        played.held().await;
+        assert!(answer(late).await.is_err(), "the write is not over");
+        release.send(()).expect("the write waits");
+        let logged = |line: &String| line.contains("after its request") && line.contains("hci0");
+        let logged = async {
+            while !WARNINGS.lock().unwrap().iter().any(logged) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        timeout(WAIT, logged).await.expect("the error is logged");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn wifi_comes_back_while_the_device_does_not_answer() {
+        let mut played = played().await;
+        played.states.send_replace(Some(network(true)));
+        let release = played.hold();
+        let answered = played.asked(long_ago(), Switch::Airplane(false)).await;
+        played.held().await;
+        played.done(false).await;
+        assert!(answer(answered).await.is_err(), "Bluetooth is not back");
+        release.send(()).expect("the write waits");
     }
 
     /// A state of before airplane mode comes after the request: it is not its end.
