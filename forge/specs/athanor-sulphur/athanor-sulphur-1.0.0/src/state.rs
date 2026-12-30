@@ -935,23 +935,27 @@ impl State {
         let changed = self.changed_outputs();
         let mut moved = !changed.is_empty();
         let windows: Vec<Window> = self.space.elements().cloned().collect();
-        for window in windows {
-            let (Some(area), Some(shown)) = (
-                self.home_area(&window),
-                self.space.element_geometry(&window),
-            ) else {
+        for window in &windows {
+            let (Some(area), Some(shown)) =
+                (self.home_area(window), self.space.element_geometry(window))
+            else {
                 continue;
             };
-            let place = Rectangle::new(self.stays_whole(&window, shown, &changed), shown.size);
-            let at = if self.shown_at_home(&window, place) {
+            let place = Rectangle::new(self.stays_whole(window, shown, &changed), shown.size);
+            let at = if self.shown_at_home(window, place) {
                 place.loc
             } else {
                 centred(area, shown.size)
             };
             moved |= at != shown.loc;
-            self.space.relocate_element(&window, at);
+            self.space.relocate_element(window, at);
         }
         self.fit_kept_places(&changed);
+        for window in &windows {
+            if let Some(at) = self.space.element_location(window) {
+                self.fit_moving(window, at);
+            }
+        }
         self.fit_maximised();
         // Last: the layout, not the fit, gives a tile its place.
         self.fit_tiles();
@@ -1421,6 +1425,7 @@ impl State {
         self.space.map_element(window.clone(), at, true);
         // A move answered while it was minimised applies now, and a maximised window takes the
         // area of now.
+        self.fit_moving(&window, at);
         self.relocated(&window);
         self.fit_maximised();
         self.focus(&window);
@@ -1480,6 +1485,21 @@ impl State {
             .and_then(|destination| destination.serial);
         relocate(window, to, serial);
         self.relocated(window);
+    }
+
+    /// `window` stands at `at` on its home output: a move on its way that this output does not
+    /// show, where it lands or where a step of the resize keys began, lands in the middle of its
+    /// `home_area` (`recentre`).
+    pub(crate) fn fit_moving(&self, window: &Window, at: Point<i32, Logical>) {
+        let to = self.settled_geometry(window);
+        let began = step_of(window).map_or(to, |step| step.start(to.loc));
+        // Empty while the window draws nothing: no size to put in the middle.
+        if to.is_empty() || [to, began].iter().all(|at| self.shown_at_home(window, *at)) {
+            return;
+        }
+        if let Some(area) = self.home_area(window) {
+            recentre(window, area, at);
+        }
     }
 
     /// Moves `window` where its `Relocate` asks, at a commit that answers the configure it
@@ -2248,9 +2268,21 @@ pub(crate) fn step_of(window: &Window) -> Option<Step> {
     window.user_data().get::<Relocate>()?.0.get()?.step
 }
 
-/// `window` was put at `at`, in the middle of `area`, on another output: a move on its way, a
-/// step of the resize keys or a window restored, lands in the middle of `area` too, at the size
-/// it asked for, and not where the output it left had it.
+/// `window`, out of the space, was carried `by` onto another output: a move on its way goes as far.
+pub(crate) fn carry(window: &Window, by: Point<i32, Logical>) {
+    if let Some(relocate) = window.user_data().get::<Relocate>() {
+        if let Some(moving @ Destination { to: Some(to), .. }) = relocate.0.get() {
+            relocate.0.set(Some(Destination {
+                to: Some(crate::dnd::moved(to, by)),
+                ..moving
+            }));
+        }
+    }
+}
+
+/// `window` was put at `at`, on the output of `area`, which does not show where a move on its way
+/// goes: that move, a step of the resize keys or a window restored, lands in the middle of `area`,
+/// at the size it asked for.
 pub(crate) fn recentre(window: &Window, area: Rectangle<i32, Logical>, at: Point<i32, Logical>) {
     let (Some(relocate), Some(toplevel)) =
         (window.user_data().get::<Relocate>(), window.toplevel())

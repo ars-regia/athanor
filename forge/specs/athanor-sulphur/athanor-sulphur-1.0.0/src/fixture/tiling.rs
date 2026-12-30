@@ -2924,6 +2924,23 @@ fn a_window_waiting_for_its_size_lands_where_its_output_shows_it() {
     run.stop();
 }
 
+/// A maximised window that hid draws again where it was, though the outputs were fitted meanwhile.
+#[test]
+fn a_window_that_hid_keeps_its_place_when_the_outputs_are_fitted() {
+    let mut run = Running::start(None);
+    without_the_fixture(&mut run);
+    let (mut local, _, window) = floating_at(&mut run, FLOAT);
+    local.roundtrip(&mut run);
+    local.client.configure = None;
+    run.state.maximise(&window);
+    local.redraw(&mut run);
+    local.hide(&mut run);
+    run.state.fit_to_outputs();
+    local.draw_at(&mut run, FLOAT.2, FLOAT.3);
+    assert_eq!(geometry(&run, &window), rect(FLOAT));
+    run.stop();
+}
+
 /// Inwards a side of a window across two outputs, one above the other, moves by a step and stops
 /// at the edge of its workspace's output, though the middle of the window is on the other.
 #[test]

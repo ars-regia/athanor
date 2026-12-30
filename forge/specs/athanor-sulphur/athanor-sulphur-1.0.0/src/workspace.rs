@@ -741,6 +741,7 @@ impl State {
             let at = self.reachable(&window, at);
             self.space.map_element(window.clone(), at, false);
             // A move answered while it was out applies now.
+            self.fit_moving(&window, at);
             self.relocated(&window);
             // One that hid and drew again while out takes its tile now.
             self.enter_tile(&window, false);

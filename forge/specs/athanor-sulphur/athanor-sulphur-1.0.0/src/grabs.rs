@@ -773,7 +773,7 @@ pub(crate) struct Step {
 
 impl Step {
     /// `from`, moved as far as `at` is from `to`: a window on its way follows its output.
-    fn start(&self, at: Point<i32, Logical>) -> Rectangle<i32, Logical> {
+    pub(crate) fn start(&self, at: Point<i32, Logical>) -> Rectangle<i32, Logical> {
         let along = |from: i32, to: i32, at: i32| from.saturating_add(at.saturating_sub(to));
         let x = along(self.from.loc.x, self.to.loc.x, at.x);
         let y = along(self.from.loc.y, self.to.loc.y, at.y);
