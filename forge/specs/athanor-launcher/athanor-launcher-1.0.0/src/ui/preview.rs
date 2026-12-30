@@ -106,7 +106,7 @@ fn breakable(text: &str) -> Cow<'_, str> {
             broken.push(ZERO_WIDTH_SPACE);
             (run, copied) = (0, at);
         }
-        run += 1;
+        run = run.saturating_add(1);
     }
     if broken.is_empty() {
         return Cow::Borrowed(text);
