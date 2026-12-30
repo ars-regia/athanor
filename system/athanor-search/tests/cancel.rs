@@ -9,9 +9,9 @@ use athanor_search::item::Group;
 mod common;
 use common::{live_qalc, wait_until};
 
-/// Puts a `qalc` ahead on PATH that outlives `DEADLINE` on `1+1` unless it is killed, and
-/// answers everything else at once with the line the real one prints for `2+2`: a loaded machine
-/// can take longer than `DEADLINE` to start the real one, which `sources.rs` tests.
+/// Puts a `qalc` ahead on PATH that outlives `DEADLINE` on `1+1` unless it is killed, answers
+/// `2+2` at once with the line the real one prints, and nothing else: a loaded machine can take
+/// longer than `DEADLINE` to start the real one, which `sources.rs` tests.
 struct SlowFirstQalc(std::ffi::OsString, std::path::PathBuf);
 
 impl SlowFirstQalc {
@@ -25,7 +25,7 @@ impl SlowFirstQalc {
         let sleep = gio::glib::find_program_in_path("sleep").expect("sleep is on PATH");
         std::os::unix::fs::symlink(sleep, &sleeper).expect("sleeper");
         let script = format!(
-            "#!/bin/sh\ncase \"$*\" in *1+1*) exec {} 30;; esac\necho '2 + 2 = 4'\n",
+            "#!/bin/sh\ncase \"$*\" in *1+1*) exec {} 30;; *'-- 2+2') echo '2 + 2 = 4';; esac\n",
             sleeper.display()
         );
         std::fs::write(&stub, script).expect("stub");
@@ -159,11 +159,9 @@ fn a_query_made_by_the_listener_aborts_the_outer_generation() {
                     wait_until(DEBOUNCE + 2 * DEADLINE, || answered.get()).await,
                     "the inner query is answered"
                 );
-                // The qalc of the outer query would sleep past this wait.
-                assert!(
-                    wait_until(DEADLINE / 2, || live_qalc().is_empty()).await,
-                    "only the inner generation ran qalc"
-                );
+                // The inner qalc was reaped before its answer. The outer one would still sleep, and
+                // a wait here could see `DEADLINE` kill it.
+                assert!(live_qalc().is_empty(), "only the inner generation ran qalc");
                 slot.replace(None);
             })
         })
