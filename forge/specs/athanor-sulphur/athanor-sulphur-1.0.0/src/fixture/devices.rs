@@ -47,8 +47,8 @@ pub(super) struct Seen {
     tool_entered: Option<ObjectId>,
     tool_motion: Vec<(f64, f64)>,
     /// The tip downs, button presses, pressure axes and proximity outs of a tool.
-    tool_downs: usize,
-    tool_buttons: usize,
+    pub(super) tool_downs: usize,
+    pub(super) tool_buttons: usize,
     tool_releases: usize,
     /// The tool's entries, exits and frames, in order.
     tool_order: Vec<&'static str>,

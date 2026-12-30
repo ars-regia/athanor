@@ -1,6 +1,7 @@
 src/center.rs
 src/media.rs
 src/panel.rs
+src/settings.rs
 ../../../../system/athanor-controls/src/labels.rs
 ../../../../system/athanor-controls/src/sal/audio.rs
 ../../../../system/athanor-controls/src/sal/battery.rs

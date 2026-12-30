@@ -137,8 +137,9 @@ impl State {
         self.last_input_serial = Some(serial);
         self.grab_serials.press = Some(serial);
         let to = under.as_ref().and_then(|(surface, _)| surface.client());
+        let to = to.map(|client| client.id());
         if first {
-            self.grab_serials.touch = to.map(|client| (serial, client.id()));
+            self.grab_serials.touch = to.map(|client| (serial, client));
         }
         self.touches.held.insert(key, (seat_slot, location));
         self.touches.unframed = true;
@@ -362,6 +363,7 @@ impl TouchGrab<State> for Fingers {
         focus: Option<(WlSurface, Point<f64, Logical>)>,
         event: &DownEvent,
     ) {
+        data.press_sent_to(focus.as_ref().map(|(surface, _)| surface));
         handle.down(data, focus, event);
     }
 

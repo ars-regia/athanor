@@ -123,17 +123,16 @@ pub(crate) fn pairing_prompts() -> Option<mpsc::Receiver<Request>> {
     Some(rx)
 }
 
-/// Applies the model's state now and after every change, on the main context, until the
-/// model ends.
+/// Applies the model's state now, before it returns, and after every change, on the main context,
+/// until the model ends.
 pub fn follow<T: Clone + 'static>(mut rx: watch::Receiver<T>, apply: impl Fn(&T) + 'static) {
+    // Cloned so no borrow of the channel is held while `apply` runs.
+    let state = rx.borrow_and_update().clone();
+    apply(&state);
     glib::spawn_future_local(async move {
-        loop {
-            // Cloned so no borrow of the channel is held while `apply` runs.
+        while rx.changed().await.is_ok() {
             let state = rx.borrow_and_update().clone();
             apply(&state);
-            if rx.changed().await.is_err() {
-                return;
-            }
         }
     });
 }
@@ -146,4 +145,33 @@ pub(crate) fn drain<T: 'static>(mut rx: mpsc::Receiver<T>, handle: impl Fn(T) + 
             handle(item);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use super::*;
+
+    /// What a page draws as it opens is what the model knows, not a turn later.
+    #[test]
+    fn a_state_is_applied_before_follow_returns_and_after_each_change() {
+        let context = glib::MainContext::new();
+        let run = || {
+            let (tx, rx) = watch::channel(1);
+            let applied = Rc::new(RefCell::new(Vec::new()));
+            let seen = applied.clone();
+            follow(rx, move |state: &i32| seen.borrow_mut().push(*state));
+            assert_eq!(*applied.borrow(), [1]);
+            tx.send_replace(2);
+            for _ in 0..50 {
+                while context.iteration(false) {}
+            }
+            assert_eq!(*applied.borrow(), [1, 2]);
+        };
+        context
+            .with_thread_default(run)
+            .expect("a new context is free to own");
+    }
 }

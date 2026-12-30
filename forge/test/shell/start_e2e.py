@@ -58,6 +58,7 @@ PROGRAMS = {
     "launcher": ("os.athanor.Launcher1", True),
     "library": ("os.athanor.Library1", True),
     "osd": ("os.athanor.Osd1", False),
+    "control-center": ("os.athanor.ControlCenter1", True),
     "dock": ("os.athanor.Dock", True),
 }
 REFUSED = "the compositor does not grant this program the top layers"

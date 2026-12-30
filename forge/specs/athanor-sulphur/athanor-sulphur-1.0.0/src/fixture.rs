@@ -5298,23 +5298,34 @@ fn task5_a_check_without_an_answer_at_the_limit_grants_nothing() {
 /// (OS4), while those before it still wait.
 #[test]
 fn task5_a_client_with_no_place_for_its_check_is_granted_nothing() {
-    use crate::origin::{start, Job, Limits};
+    use crate::origin::{start, Job, Limits, JOBS};
     let mut run = Running::start(None);
     let limits = Limits {
         check: Duration::from_secs(3600),
         pause: Duration::from_millis(5),
     };
-    let hang = async |_: &Job| std::future::pending().await;
+    let begun = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&begun);
+    let hang = async move |_: &Job| {
+        count.fetch_add(1, Ordering::Relaxed);
+        std::future::pending().await
+    };
     let handle = run.event_loop.handle();
     run.state.origin = Some(start(&handle, limits, hang, State::checked).expect("origin"));
-    // Twice the clients the check has places for.
-    let mut clients = Vec::new();
-    for _ in 0..64 {
+    let connect = |run: &mut Running| {
         let (server_end, client_end) = UnixStream::pair().expect("socket pair");
         run.state.connect(server_end);
-        clients.push(client_end);
+        client_end
+    };
+    // The clients checked at once, then, once the thread holds them all, those the queue keeps.
+    let mut clients: Vec<_> = (0..JOBS).map(|_| connect(&mut run)).collect();
+    let started = Instant::now();
+    while begun.load(Ordering::Relaxed) < JOBS {
+        assert!(started.elapsed() < TIMEOUT, "the checks have not begun");
+        std::thread::sleep(Duration::from_millis(5));
     }
-    let last = clients.pop().expect("a client");
+    clients.extend((0..JOBS).map(|_| connect(&mut run)));
+    let last = connect(&mut run);
     assert!(!Local::over(&mut run, last, None).privileged());
     run.stop();
 }
@@ -14915,6 +14926,14 @@ mod popup_grab;
 // LP11: a request for the password that comes back after the unlock.
 #[cfg(test)]
 mod escaped_prompt;
+
+// Decision 31: a confined client is drawn in its frame alone, where its name plate starts.
+#[cfg(test)]
+mod confined_frames;
+
+// What ends an activation token before its time (`State::keep_tokens_of`).
+#[cfg(test)]
+mod activation_tokens;
 
 /// Switching the layout group is a right of its own (doc_osd.md OD12, as amended at OD17 step
 /// 3): a client granted the manager without `keyboard-group-set`, as athanor-osd's line is,
