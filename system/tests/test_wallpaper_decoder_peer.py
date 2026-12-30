@@ -67,10 +67,11 @@ def image_properties():
     body = source.split("fn properties(")[1].split("\n}\n")[0]
     before, branches = body.split("Kind::Image =>")
     image, pdf = branches.split("Kind::Pdf =>")
-    assignment = r'"([A-Z]\w+=[^"]+)"'
+    # An empty assignment resets a list; the branch's starts_with("...=") is not one.
+    assignment = r'(?<!starts_with\()"([A-Z]\w+=[^"]*)"'
     props = re.findall(assignment, common)
     props.remove("RestrictAddressFamilies=AF_UNIX")
-    return props + [p for part in (before, image, pdf.split("\n    }\n")[1]) for p in re.findall(assignment, part)]
+    return props + [p for part in (before, image, *pdf.split("\n    }\n")[1:]) for p in re.findall(assignment, part)]
 
 
 def user_manager_runs():
