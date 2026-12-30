@@ -135,7 +135,12 @@ struct Game {
 
 impl Game {
     fn start(run: &mut Running) -> Self {
-        let mut local = Local::connect(run, None);
+        Self::start_in(run, None)
+    }
+
+    /// As `start`, of a client in `context`.
+    fn start_in(run: &mut Running, context: Option<SecurityContext>) -> Self {
+        let mut local = Local::connect(run, context);
         // A keyboard of its own, to read the keys the window is sent.
         let seat: wl_seat::WlSeat = local.bind(1);
         let _keyboard = seat.get_keyboard(&local.queue.handle(), ());
@@ -788,6 +793,120 @@ fn a_lock_holds_over_a_subsurface() {
     run.stop();
 }
 
+/// A subsurface that appears under a pointer locked on its window takes the pointer from the
+/// window at no click, which would end the lock.
+#[test]
+fn a_click_over_a_new_subsurface_keeps_a_lock() {
+    let mut run = Running::start(None);
+    let mut game = Game::start(&mut run);
+    let (_lock, log) = game.lock(Lifetime::Oneshot);
+    game.wait(&mut run, &log, &["locked"], "locked");
+    let (_subsurface, _child) =
+        game.subsurface(&mut run, (WIDTH / 2 - 20, HEIGHT / 2 - 20), (40, 40));
+    run.state
+        .button_input(BTN_LEFT, ButtonState::Pressed, InputTime::now());
+    release(&mut run);
+    game.settle(&mut run);
+    assert_eq!(events(&log), ["locked"], "the lock holds");
+    Game::nudge(&mut run, (7.0, 0.0));
+    assert_eq!(Game::location(&run), game.at, "the pointer stays");
+    run.stop();
+}
+
+/// A panel that comes over a pointer locked on a window takes neither the next click, nor the
+/// keyboard when it asks for it on demand, nor the lock.
+#[test]
+fn a_click_under_a_new_panel_keeps_a_lock() {
+    use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity};
+    for keyboard in [KeyboardInteractivity::None, KeyboardInteractivity::OnDemand] {
+        let mut run = Running::start(None);
+        let mut game = Game::start(&mut run);
+        let output = run.state.space.outputs().next().expect("an output").clone();
+        let area = run.state.space.output_geometry(&output).expect("its area");
+        let middle = area.loc + Point::from((area.size.w / 2, area.size.h / 2));
+        let at = middle - Point::from((WIDTH / 2, HEIGHT / 2));
+        run.state.space.map_element(game.window.clone(), at, true);
+        game.aim(&mut run);
+        let (_lock, log) = game.lock(Lifetime::Oneshot);
+        game.wait(&mut run, &log, &["locked"], "locked");
+        let (_panel, panel) =
+            top_surface(&mut run, "panel", Anchor::Left | Anchor::Right, keyboard);
+        assert_eq!(
+            run.state.surface_under(game.at).map(|(surface, _)| surface),
+            Some(panel),
+            "the panel is over the locked pointer"
+        );
+        let window = Some(game.server.clone());
+        assert_eq!(keyboard_focus(&run), window, "the panel took no keyboard");
+        run.state
+            .button_input(BTN_LEFT, ButtonState::Pressed, InputTime::now());
+        let pointer = run.state.seat.get_pointer().expect("a pointer");
+        assert_eq!(pointer.current_focus(), window, "the click is the window's");
+        assert_eq!(keyboard_focus(&run), window, "and so is the keyboard");
+        release(&mut run);
+        game.settle(&mut run);
+        assert_eq!(events(&log), ["locked"], "the lock holds");
+        run.stop();
+    }
+}
+
+/// A click that comes with the keyboard's move to another window, before the lock has ended,
+/// focuses the window it is sent to.
+#[test]
+fn a_click_right_after_the_keyboard_left_a_locked_window_focuses_it() {
+    let mut run = Running::start(None);
+    let (_typing, typed) = focused_window(&mut run);
+    let mut game = Game::start(&mut run);
+    run.state.space.map_element(typed.clone(), (700, 500), true);
+    game.aim(&mut run);
+    let (_lock, log) = game.lock(Lifetime::Persistent);
+    game.wait(&mut run, &log, &["locked"], "locked");
+    run.state.focus(&typed);
+    assert_eq!(keyboard_focus(&run), Some(surface_of(&typed)));
+    run.state
+        .button_input(BTN_LEFT, ButtonState::Pressed, InputTime::now());
+    let window = Some(game.server.clone());
+    let pointer = run.state.seat.get_pointer().expect("a pointer");
+    assert_eq!(pointer.current_focus(), window, "the click is the game's");
+    assert_eq!(keyboard_focus(&run), window, "and so is the keyboard");
+    release(&mut run);
+    run.stop();
+}
+
+/// A pen's tip focuses the window under the pen, not the one that holds the pointer locked.
+#[test]
+fn a_tip_down_under_a_lock_focuses_the_window_under_the_pen() {
+    let mut run = Running::start(None);
+    let mut other = Local::connect(&mut run, None);
+    other.toplevel(&mut run);
+    let id = other.id.clone().expect("an id");
+    let window = window_of(&run, &id);
+    let server = surface_of(&window);
+    let mut game = Game::start(&mut run);
+    let aside = Point::from((0, 0));
+    run.state.space.map_element(window, aside, false);
+    let away = Point::from((2 * WIDTH, 2 * HEIGHT));
+    run.state.space.map_element(game.window.clone(), away, true);
+    game.aim(&mut run);
+    let (_lock, log) = game.lock(Lifetime::Persistent);
+    game.wait(&mut run, &log, &["locked"], "locked");
+    let over = Point::from((WIDTH / 2, HEIGHT / 2)).to_f64();
+    let (_, tool, _) = super::devices::pen_at(&mut run, &mut other, over);
+    assert_eq!(
+        run.state.surface_under(over).map(|(surface, _)| surface),
+        Some(server.clone()),
+        "the pen is over the other window"
+    );
+    assert_eq!(Game::location(&run), game.at, "the pointer is still locked");
+    run.state.tool_tip(
+        &tool,
+        smithay::backend::input::TabletToolTipState::Down,
+        InputTime::now(),
+    );
+    assert_eq!(keyboard_focus(&run), Some(server), "the pen's window");
+    run.stop();
+}
+
 /// A confined pointer that moves from its window onto the window's subsurface, over the
 /// window, stays confined, a oneshot confinement as well: the confinement keeps the pointer's
 /// focus on the window's surface (`State::pointer_target`), which it was made for.
@@ -890,6 +1009,61 @@ fn a_confined_pointer_stops_at_its_input_region_edge() {
     );
     assert_eq!(events(&log), ["confined"], "still confined");
     run.stop();
+}
+
+/// Nor does it leave what a client in a security context takes input on, its frame and the grips
+/// around it (decision 31): a motion into the margin past them stops at their edge.
+#[test]
+fn a_confined_pointer_stops_where_a_sandboxed_window_s_input_ends() {
+    let mut run = Running::start(None);
+    let context = sandbox(&run);
+    let mut game = Game::start_in(&mut run, Some(context));
+    let (_, xdg) = game.local.window.clone().expect("a window");
+    let (across, down) = (20, 15);
+    xdg.set_window_geometry(across, down, WIDTH - 2 * across, HEIGHT - 2 * down);
+    game.surface.commit();
+    game.settle(&mut run);
+    let origin = game.origin(&run);
+    game.at = origin + Point::from((WIDTH / 2, HEIGHT / 2)).to_f64();
+    run.state.pointer_to(game.at, InputTime::now());
+    let (_confined, log) = game.confine(None, Lifetime::Persistent);
+    game.wait(&mut run, &log, &["confined"], "confined");
+    Game::nudge(&mut run, (150.0, 3.0));
+    let end = f64::from(WIDTH - across + 12 - 1);
+    let edge = Point::from((origin.x + end, game.at.y + 3.0));
+    assert_eq!(Game::location(&run), edge, "it stops where the input ends");
+    assert_eq!(events(&log), ["confined"], "still confined");
+    run.stop();
+}
+
+/// Nor a sandboxed client's popup, which takes input in its frame alone: a motion into its margin
+/// stops at the frame's edge, and one into an unconfined client's stops where the margin ends.
+#[test]
+fn a_confined_pointer_stops_where_a_sandboxed_popup_s_input_ends() {
+    let (offset, side, margin) = (40, 80, 20);
+    for sandboxed in [true, false] {
+        let mut run = Running::start(None);
+        let context = sandboxed.then(|| sandbox(&run));
+        let mut game = Game::start_in(&mut run, context);
+        let corner = location_of(&run, game.local.id.as_ref().expect("an id"));
+        let menu =
+            super::confined_frames::menu(&mut run, &mut game.local, (offset, offset), side, margin);
+        let middle = corner + Point::from((offset + side / 2, offset + side / 2));
+        let popup = run.state.surface_under(middle.to_f64()).map(|(on, _)| on);
+        assert_ne!(popup, Some(game.server.clone()), "the popup is there");
+        let keyboard = run.state.seat.get_keyboard().expect("a keyboard");
+        keyboard.set_focus(&mut run.state, popup, SERIAL_COUNTER.next_serial());
+        run.state.pointer_to(middle.to_f64(), InputTime::now());
+        game.surface = menu;
+        let (_confined, log) = game.confine(None, Lifetime::Persistent);
+        game.wait(&mut run, &log, &["confined"], "confined");
+        Game::nudge(&mut run, (150.0, 3.0));
+        let shown = side + if sandboxed { 0 } else { margin };
+        let edge = Point::from((corner.x + offset + shown - 1, middle.y + 3)).to_f64();
+        assert_eq!(Game::location(&run), edge, "sandboxed: {sandboxed}");
+        assert_eq!(events(&log), ["confined"], "still confined");
+        run.stop();
+    }
 }
 
 /// A confined pointer stays out of a hole in its region: a motion into one stops at the

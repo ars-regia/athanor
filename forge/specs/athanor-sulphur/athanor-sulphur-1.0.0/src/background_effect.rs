@@ -19,8 +19,8 @@
 //!   share no pixels, a capture's tracker (`capture.rs`) makes its own and frees them with it,
 //!   and a region that goes, or an output that drops below M2, lets them go at the tracker's
 //!   next frame. No region, no buffers.
-//! - Cost: a region is clipped to its surface and to the output, so that one blur is at most the
-//!   output's area, however large the region. An output blurs, front to back, at most
+//! - Cost: a region is clipped to what its surface shows and to the output, so that one blur is
+//!   at most the output's area, however large the region. An output blurs, front to back, at most
 //!   `MOST_BLURS` regions in a frame, of at most its own area together, which VL13's probe
 //!   measured before it gave the output M2: the regions past that are drawn as they are, and
 //!   said so in the journal at most once a minute. The bound is counted on the boxes before
@@ -45,7 +45,7 @@ use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{DisplayHandle, Resource};
 use smithay::utils::user_data::UserDataMap;
-use smithay::utils::{Buffer as BufferCoords, Logical, Physical, Rectangle, Scale, Size};
+use smithay::utils::{Buffer as BufferCoords, Logical, Physical, Point, Rectangle, Scale, Size};
 use smithay::wayland::background_effect::{BackgroundEffectState, ExtBackgroundEffectHandler};
 use smithay::wayland::compositor::{
     add_destruction_hook, with_states, Cacheable, RectangleKind, RegionAttributes,
@@ -334,21 +334,29 @@ pub fn shape_of(region: &RegionAttributes) -> Vec<Rectangle<i32, Logical>> {
 /// A region on an output: its bounding box, and its rectangles relative to it.
 type Placed = (Rectangle<i32, Physical>, Vec<Rectangle<i32, Physical>>);
 
-/// `rects`, of a surface whose element is at `geometry`, on the output's pixels: clipped to the
-/// surface and to `area`, the output, then made relative to their bounding box, which comes
-/// first.
+/// An element that may show a part of its surface only (`marks.rs` cuts a confined client's to
+/// their frame), while the surface's regions are relative to the whole.
+pub trait Origin: Element {
+    /// The top left of the whole surface; `geometry` is of the part that shows.
+    fn origin(&self, scale: Scale<f64>) -> Point<i32, Physical>;
+}
+
+/// `rects`, of a surface with its top left at `origin` that shows in `shown`, on the output's
+/// pixels: clipped to `shown` and to `area`, the output, then made relative to their bounding
+/// box, which comes first.
 pub fn on_output(
     rects: &[Rectangle<i32, Logical>],
-    geometry: Rectangle<i32, Physical>,
+    origin: Point<i32, Physical>,
+    shown: Rectangle<i32, Physical>,
     scale: Scale<f64>,
     area: Rectangle<i32, Physical>,
 ) -> Option<Placed> {
-    let clip = geometry.intersection(area)?;
+    let clip = shown.intersection(area)?;
     let mut rects: Vec<Rectangle<i32, Physical>> = rects
         .iter()
         .filter_map(|rect| {
             let mut rect = rect.to_f64().to_physical(scale).to_i32_round();
-            rect.loc += geometry.loc;
+            rect.loc += origin;
             rect.intersection(clip)
         })
         .collect();
@@ -371,11 +379,11 @@ pub struct BlurElement {
 }
 
 impl BlurElement {
-    /// The blur under `surface`'s region, its element at `geometry` on an output of `area`, if
-    /// the surface has a region there.
+    /// The blur under the region of `surface`, drawn by `element`, on an output of `area`, if
+    /// the surface has a region that shows there.
     fn of(
         surface: &WlSurface,
-        geometry: Rectangle<i32, Physical>,
+        element: &impl Origin,
         scale: Scale<f64>,
         area: Rectangle<i32, Physical>,
         shared: &Rc<Shared>,
@@ -402,7 +410,8 @@ impl BlurElement {
         })?;
         #[cfg(test)]
         shared.placed.set(shared.placed.get() + 1);
-        let (geometry, rects) = on_output(&rects, geometry, scale, area)?;
+        let (origin, shown) = (element.origin(scale), element.geometry(scale));
+        let (geometry, rects) = on_output(&rects, origin, shown, scale, area)?;
         Some(Self {
             id,
             commit,
@@ -451,7 +460,7 @@ pub fn behind<R, E>(
 ) -> Vec<Blurred<R, E>>
 where
     R: Blurs,
-    E: RenderElement<R>,
+    E: RenderElement<R> + Origin,
 {
     let kept = kept(output);
     let area = output
@@ -478,16 +487,14 @@ where
                 past += usize::from(has_region(surface));
                 None
             }
-            Some(surface) => {
-                match BlurElement::of(surface, element.geometry(scale), scale, area, &kept.shared) {
-                    Some(blur) if budget.takes(blur.geometry) => Some(blur),
-                    Some(_) => {
-                        past += 1;
-                        None
-                    }
-                    None => None,
+            Some(surface) => match BlurElement::of(surface, &element, scale, area, &kept.shared) {
+                Some(blur) if budget.takes(blur.geometry) => Some(blur),
+                Some(_) => {
+                    past += 1;
+                    None
                 }
-            }
+                None => None,
+            },
             None => None,
         };
         blurred.push(Blurred::Element(element));
@@ -870,8 +877,10 @@ mod tests {
         let geometry = rect(1200, 100, 200, 100);
         let output = rect(0, 0, 1280, 800);
         let huge = [rect(-1_000_000, -1_000_000, 2_000_000, 2_000_000)];
-        let (bounds, rects) =
-            on_output(&huge, geometry, Scale::from(1.0), output).expect("on the output");
+        let on_output = |rects: &[_], shown: Rectangle<_, _>, scale: f64| {
+            super::on_output(rects, shown.loc, shown, Scale::from(scale), output)
+        };
+        let (bounds, rects) = on_output(&huge, geometry, 1.0).expect("on the output");
         assert_eq!(
             bounds,
             rect(1200, 100, 80, 100),
@@ -881,15 +890,30 @@ mod tests {
         let (bounds, rects) = on_output(
             &[rect(10, 10, 20, 20), rect(40, 10, 20, 20)],
             rect(100, 100, 300, 150),
-            Scale::from(1.5),
-            output,
+            1.5,
         )
         .expect("on the output");
         assert_eq!(bounds, rect(115, 115, 75, 30));
         assert_eq!(rects, [rect(0, 0, 30, 30), rect(45, 0, 30, 30)]);
         assert!(
-            on_output(&huge, rect(2000, 0, 10, 10), Scale::from(1.0), output).is_none(),
+            on_output(&huge, rect(2000, 0, 10, 10), 1.0).is_none(),
             "off the output, no blur"
         );
+    }
+
+    /// The region of a surface that shows in part is placed from the whole surface's corner, at
+    /// a fractional scale too, and clipped to the part.
+    #[test]
+    fn d35_a_cut_surface_s_region_is_placed_from_the_whole() {
+        let (bounds, rects) = on_output(
+            &[rect(0, 0, 60, 60), rect(100, 60, 20, 20)],
+            (100, 100).into(),
+            rect(160, 160, 200, 200),
+            Scale::from(1.5),
+            rect(0, 0, 1280, 800),
+        )
+        .expect("on the output");
+        assert_eq!(bounds, rect(160, 160, 120, 60));
+        assert_eq!(rects, [rect(0, 0, 30, 30), rect(90, 30, 30, 30)]);
     }
 }

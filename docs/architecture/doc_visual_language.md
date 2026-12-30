@@ -183,7 +183,7 @@ The GTK shell stays until 1.0 and gets nothing new (decision of 2026-10-18), so 
 - **The GTK shell's surfaces are opaque:** no blur, no translucency. libadwaita's surfaces are opaque, and an opaque surface keeps contrast measurable on any wallpaper.
 - **The toolkit shell's bar stays opaque** (maintainer decision, 2026-10-19).
 - **The toolkit shell's overlay surfaces** (proposed, revision 3) take the materials of VL13, whose contrast VL11 checks composited.
-- **Three shadow levels,** Calmo's near, panel and float. The float shadow is reserved for what stands above windows: popovers, the control center, the notification center, the launcher, the on-screen display and the end-of-session dialogs (`doc_osd.md`), and the bar and the dock when they float. Windows carry libadwaita's own shadow.
+- **Three shadow levels,** Calmo's near, panel and float. The float shadow is reserved for what stands above windows: popovers, the control center, the notification center, the launcher, the on-screen display and the end-of-session dialogs (`doc_osd.md`), and the bar and the dock when they float. Windows carry libadwaita's own shadow. *Amended on 2026-12-30 (proposed, to be approved by the maintainer with the pull request that records it):* under Sulphur a window in a security context, and its menus and popovers, have no shadow until the compositor draws one (`doc_own_stack.md` decision 31).
 - **The edge of a translucent surface** (proposed, revision 3): in tiers M1 and M2 a 1 px inner highlight, `ink` at alpha 0.10 (`material.highlight`), replaces the `line` border. Tier M0 and high contrast keep `line`.
 
 **VL10. The tokens file after this document.** `tokens.toml` changes as follows; every other value stays.
