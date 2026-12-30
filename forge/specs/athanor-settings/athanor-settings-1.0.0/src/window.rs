@@ -492,11 +492,13 @@ impl Settings {
     }
 
     fn redraw(&mut self, ui: &mut Ui) {
+        let seen = ui.focus().is_some_and(|focus| in_view(ui, focus));
         self.nav = list(ui, self.holder, &self.look);
         self.refill_nav(ui);
         self.draw_page(ui);
         // The views may be lower than they were, and the layout gives the focus back where it was.
-        if let Some(focus) = ui.focus() {
+        // A person who had scrolled away from it keeps their place.
+        if let Some(focus) = ui.focus().filter(|_| seen) {
             ui.reveal(focus);
         }
     }
@@ -862,6 +864,15 @@ impl Settings {
             }
         }
     }
+}
+
+/// Whether any of `id` shows in the views that scroll it.
+fn in_view(ui: &Ui, id: WidgetId) -> bool {
+    let rect = ui.widget(id).rect;
+    std::iter::successors(ui.widget(id).parent, |&at| ui.widget(at).parent)
+        .map(|at| ui.widget(at))
+        .filter(|at| matches!(at.kind, Kind::Scroll { .. }))
+        .all(|view| rect.bottom() > view.rect.y && rect.y < view.rect.bottom())
 }
 
 #[cfg(test)]
@@ -1972,6 +1983,26 @@ mod tests {
             let seen = rect.y >= view.y - 0.5 && rect.bottom() <= view.bottom() + 0.5;
             assert!(seen, "control {at}: {rect:?} in {view:?}");
         }
+    }
+
+    /// The person who scrolled away from the focus stays where they are.
+    #[test]
+    fn another_appearance_leaves_the_person_where_they_scrolled() {
+        let (mut settings, mut ui) = sized_mouse("in-view", 600);
+        let all = under(&ui, settings.page).into_iter();
+        let first = all.into_iter().find(|&id| ui.widget(id).is_focusable());
+        ui.set_focus(first);
+        let focus = ui.focus().expect("a control has the focus");
+        let view = ui
+            .widget(view_of(&ui, focus).expect("the page scrolls"))
+            .rect;
+        let (x, y) = (view.x + view.w / 2.0, view.y + view.h / 2.0);
+        ui.pointer_axis(x, y, 10_000.0);
+        assert!(!in_view(&ui, focus), "scrolled away");
+        settings.appearance.set(Some(Appearance::default()));
+        settings.follow_appearance(&mut ui);
+        ui.layout();
+        assert!(!in_view(&ui, ui.focus().expect("the focus")), "left there");
     }
 
     /// A write refused during a drag ends it, or each step would be refused and told again.
