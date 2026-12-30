@@ -270,21 +270,28 @@ fn to_block<'a>(
         .collect()
 }
 
-/// Blocks the adapters of [`to_block`], and reads back whether each one is.
-fn block(mut device: impl Read + Write, class: &Path, objects: &Objects) -> Result<(), String> {
-    let mut radios = Radios::default();
-    read(&mut device, &mut radios)?;
+/// The Bluetooth radios among `radios`, by the names of their adapters.
+fn named(class: &Path, radios: &Radios) -> BTreeMap<String, u32> {
     let mut names = BTreeMap::new();
     for radio in radios.of(TYPE_BLUETOOTH) {
         match name(class, radio.idx) {
             Ok(name) => {
                 names.insert(name, radio.idx);
             }
-            // Its adapter is an error below, if it is on.
+            // [`block`] says so of an adapter that it has to block.
             Err(error) => tracing::warn!(%error, idx = radio.idx, "a Bluetooth radio has no name"),
         }
     }
-    let commands = to_block(objects, &names);
+    names
+}
+
+/// Blocks the adapters of [`to_block`], and reads back whether each one is, by its name: one that
+/// registered again meanwhile has another radio, without the block. So may one that is new.
+fn block(mut device: impl Read + Write, class: &Path, objects: &Objects) -> Result<(), String> {
+    let mut radios = Radios::default();
+    read(&mut device, &mut radios)?;
+    let before: Vec<u32> = radios.of(TYPE_BLUETOOTH).map(|radio| radio.idx).collect();
+    let commands = to_block(objects, &named(class, &radios));
     let mut errors = Vec::new();
     for (adapter, command) in &commands {
         match command {
@@ -293,11 +300,21 @@ fn block(mut device: impl Read + Write, class: &Path, objects: &Objects) -> Resu
         }
     }
     read(&mut device, &mut radios)?;
+    let names = named(class, &radios);
+    let blocked = |idx: &u32| {
+        let mut radios = radios.of(TYPE_BLUETOOTH);
+        radios.any(|radio| radio.idx == *idx && radio.soft)
+    };
     for (adapter, command) in &commands {
-        let on = |radio: &Event| command.is_some_and(|sent| sent.idx == radio.idx) && !radio.soft;
-        if radios.of(TYPE_BLUETOOTH).any(on) {
-            errors.push(format!("{adapter} is still on"));
+        if command.is_some() && !names.get(*adapter).is_some_and(blocked) {
+            errors.push(format!("{adapter} is not blocked"));
         }
+    }
+    let mut came = radios
+        .of(TYPE_BLUETOOTH)
+        .filter(|radio| !before.contains(&radio.idx));
+    if came.any(|radio| !radio.soft) {
+        errors.push("a Bluetooth adapter came meanwhile, and is not blocked".to_owned());
     }
     all(errors)
 }
@@ -379,7 +396,7 @@ mod tests {
     use crate::bluetooth::DEVICE as BLUEZ_DEVICE;
     use crate::network::{self, ConnectionInfo, NM, NM_PATH, NM_ROOT};
     use crate::props::Interfaces;
-    use crate::rfkill::{block_all, OP_ADD, TYPE_ALL};
+    use crate::rfkill::{block_all, OP_ADD, OP_DEL, TYPE_ALL};
     use crate::testbus::{TestBus, WAIT};
 
     const WIFI: usize = 0;
@@ -391,11 +408,15 @@ mod tests {
     const NAMES: [&str; 4] = ["phy0", "wwan0", "hci0", "hci1"];
     /// The index of the first radio: an index is not a place in a list.
     const FIRST: u32 = 7;
+    /// The index of a radio that left and came back: the kernel gives none twice.
+    const RENEWED: u32 = 20;
     const ADAPTERS: [&str; 2] = ["/org/bluez/hci0", "/org/bluez/hci1"];
 
     /// The radios of one computer, by the rules of the services that share them: the kernel
     /// blocks a radio, NetworkManager remembers what it was told, and BlueZ powers its adapters.
     struct Radios {
+        /// The index of each radio; `None` while it is away.
+        idx: [Option<u32>; 4],
         /// The kernel's soft block of each radio.
         blocked: [bool; 4],
         /// The hardware switch of Bluetooth.
@@ -408,6 +429,9 @@ mod tests {
         refuse: Option<&'static str>,
         /// The radio whose block a write does not change: the kernel says nothing of it.
         stuck: Option<usize>,
+        /// The radio that leaves just before the next write, and the soft block it has as it
+        /// comes back, if it does.
+        renew: Option<(usize, Option<bool>)>,
         /// Why the device does not open.
         closed: Option<io::ErrorKind>,
         /// The next write to the device lasts until this says so.
@@ -420,12 +444,14 @@ mod tests {
         /// Every radio on, but the second Bluetooth adapter, which the person switched off.
         fn on() -> Radios {
             Radios {
+                idx: [0, 1, 2, 3].map(|at| Some(FIRST + at)),
                 blocked: [false; 4],
                 hard: false,
                 wanted: [true; 2],
                 powered: [true, false],
                 refuse: None,
                 stuck: None,
+                renew: None,
                 closed: None,
                 hold: None,
                 writes: 0,
@@ -450,14 +476,26 @@ mod tests {
             }
         }
 
-        fn event(&self, at: usize, op: u8) -> Event {
-            Event {
-                idx: FIRST + u32::try_from(at).expect("a few radios"),
+        fn event(&self, at: usize, op: u8) -> Option<Event> {
+            Some(Event {
+                idx: self.idx[at]?,
                 kind: KINDS[at],
                 op,
                 soft: self.blocked[at],
                 hard: self.hard && KINDS[at] == TYPE_BLUETOOTH,
-            }
+            })
+        }
+
+        /// The radio of `renew` leaves, and may come back.
+        fn renewed(&mut self) -> Vec<Event> {
+            let Some((at, back)) = self.renew.take() else {
+                return Vec::new();
+            };
+            let mut events = Vec::from_iter(self.event(at, OP_DEL));
+            self.idx[at] = back.map(|_| RENEWED);
+            self.blocked[at] = back == Some(true);
+            events.extend(self.event(at, OP_ADD));
+            events
         }
 
         /// A write to the device (`rfkill_fop_write`, net/rfkill/core.c), and the events it
@@ -470,19 +508,18 @@ mod tests {
             for at in 0..KINDS.len() {
                 let meant = match command.op {
                     OP_CHANGE_ALL => command.kind == TYPE_ALL || command.kind == KINDS[at],
-                    OP_CHANGE => {
-                        command.idx == self.event(at, OP_CHANGE).idx && command.kind == KINDS[at]
-                    }
+                    OP_CHANGE => self.idx[at] == Some(command.idx) && command.kind == KINDS[at],
                     op => panic!("the kernel takes no {op}"),
                 };
-                if !meant || self.stuck == Some(at) || self.blocked[at] == command.soft {
+                let there = self.idx[at].is_some() && self.stuck != Some(at);
+                if !meant || !there || self.blocked[at] == command.soft {
                     continue;
                 }
                 self.blocked[at] = command.soft;
                 if at >= BLUETOOTH {
                     self.powered[at - BLUETOOTH] = !command.soft && !self.hard;
                 }
-                changed.push(self.event(at, OP_CHANGE));
+                changed.extend(self.event(at, OP_CHANGE));
             }
             changed
         }
@@ -514,7 +551,8 @@ mod tests {
             if let Some(kind) = known.closed {
                 return Err(kind.into());
             }
-            let events = (0..KINDS.len()).map(|at| known.event(at, OP_ADD)).collect();
+            let radios_there = (0..KINDS.len()).filter_map(|at| known.event(at, OP_ADD));
+            let events = radios_there.collect();
             Ok(FakeRfkill {
                 radios: radios.clone(),
                 events,
@@ -537,8 +575,9 @@ mod tests {
             if let Some(hold) = hold {
                 hold.recv().expect("the test releases it");
             }
-            let changed = self.radios.lock().unwrap().command(command);
-            self.events.extend(changed);
+            let mut radios = self.radios.lock().unwrap();
+            self.events.extend(radios.renewed());
+            self.events.extend(radios.command(command));
             Ok(bytes.len())
         }
 
@@ -636,10 +675,14 @@ mod tests {
             )));
             fs::create_dir_all(&class.0).expect("mkdir");
             for (idx, name) in (FIRST..).zip(NAMES) {
-                let device = format!("../../devices/pci0000:00/{name}/rfkill{idx}");
-                symlink(device, class.link(idx)).expect("a link");
+                class.add(idx, name);
             }
             class
+        }
+
+        fn add(&self, idx: u32, name: &str) {
+            let device = format!("../../devices/pci0000:00/{name}/rfkill{idx}");
+            symlink(device, self.link(idx)).expect("a link");
         }
 
         fn link(&self, idx: u32) -> PathBuf {
@@ -1003,6 +1046,28 @@ mod tests {
         assert_eq!(rig.blocked()[BLUETOOTH..], [false; 2]);
         assert_eq!(rig.switch(false).await, Ok(()));
         assert_eq!(rig.blocked(), [false; 4]);
+    }
+
+    /// An adapter that the kernel registers again has another radio, without the block.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_radio_that_came_while_the_adapters_were_blocked_is_read_back_too() {
+        for (radio, back, fine) in [
+            (BLUETOOTH, Some(false), false),
+            // systemd-rfkill had blocked it already.
+            (BLUETOOTH, Some(true), true),
+            // It may be back at any moment, and on.
+            (BLUETOOTH, None, false),
+            // The adapter that was off.
+            (BLUETOOTH + 1, Some(false), false),
+            (BLUETOOTH + 1, Some(true), true),
+            (BLUETOOTH + 1, None, true),
+        ] {
+            let rig = rig(Without::Nothing).await;
+            rig.class.add(RENEWED, NAMES[radio]);
+            rig.radios.lock().unwrap().renew = Some((radio, back));
+            let answer = rig.switch(true).await;
+            assert_eq!(answer.is_ok(), fine, "{radio} {back:?}: {answer:?}");
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]
