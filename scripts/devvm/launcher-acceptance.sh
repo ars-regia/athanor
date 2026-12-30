@@ -551,9 +551,10 @@ decoder_args() { # decoder_args image|pdf: the -p arguments of systemd-run
     case $1 in
     image) props=("${common[@]}" "RestrictAddressFamilies=AF_UNIX AF_NETLINK" "SystemCallFilter=@system-service @mount @privileged"
         "InaccessiblePaths=-/nix/var/nix/daemon-socket -/var/nix/var/nix/daemon-socket") ;;
-    pdf) props=("${common[@]}" "RestrictAddressFamilies=AF_UNIX" "SystemCallFilter=@system-service" "SystemCallFilter=~@network-io" "SystemCallFilter=~@resources prlimit64"
+    pdf) props=("${common[@]}" "RestrictAddressFamilies=AF_UNIX" "SystemCallFilter=@system-service" "SystemCallFilter=~@network-io"
         SystemCallErrorNumber=EPERM RestrictNamespaces=yes) ;;
     esac
+    props+=("SystemCallFilter=~@resources:EPERM prlimit64:EPERM")
     printf -- '-p %q ' "${props[@]}"
 }
 
@@ -589,7 +590,7 @@ check_nix_unreachable() {
 }
 
 # Prints what a program reaches: its control group's cgroup.procs opened for writing, the limits
-# of its parent (the user manager, for a unit) read, and whether /dev has the kernel log's node.
+# of its parent, the user manager, read, and whether /dev has the kernel log's node.
 REACH="import errno, os, resource
 def tried(call):
     try:
@@ -602,18 +603,19 @@ print(tried(lambda: os.open(group, os.O_WRONLY)),
     tried(lambda: resource.prlimit(os.getppid(), resource.RLIMIT_CPU)),
     os.path.exists('/dev/kmsg'))"
 
-# From inside a decoder unit of either kind the control groups are read-only and /dev holds no
-# physical or kernel device, and from a PDF's no other process's limits are reached. An image's
-# loaders are in bubblewrap's own pid namespace, which names no process outside. The signals are
-# refused by the helper itself, which its unit tests cover.
+# From inside a decoder unit of either kind the control groups are read-only, no other process's
+# limits are reached and /dev holds no physical or kernel device. The control is a unit with none
+# of those properties, not the SSH session: root owns the control group of a session's scope, and
+# the user that of a unit of their manager. The signals are refused by the helper itself, which its
+# own tests cover.
 check_confined() {
-    local got
-    got=$(in_session python3 -c "\"$REACH\"")
-    [[ $got == "done done True" ]] || fail "outside the decoder the same program gave '$got', want 'done done True': no control for the check"
-    got=$(in_decoder_unit pdf "$REACH")
-    [[ $got == "EROFS EPERM False" ]] || fail "the pdf decoder unit reaches '$got', want 'EROFS EPERM False'"
-    got=$(in_decoder_unit image "$REACH")
-    [[ $got == "EROFS done False" ]] || fail "the image decoder unit reaches '$got', want 'EROFS done False'"
+    local kind got
+    got=$(in_session systemd-run --user --pipe --wait --collect --quiet python3 -c "\"$REACH\"")
+    [[ $got == "done done True" ]] || fail "a unit without the decoder's properties gave '$got', want 'done done True': no control for the check"
+    for kind in image pdf; do
+        got=$(in_decoder_unit $kind "$REACH")
+        [[ $got == "EROFS EPERM False" ]] || fail "the $kind decoder unit reaches '$got', want 'EROFS EPERM False'"
+    done
 }
 
 SAMPLER='$HOME/.cache/launcher-acceptance/sample.sh'

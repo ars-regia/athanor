@@ -111,16 +111,16 @@ fn properties(kind: Kind) -> Vec<String> {
             properties.push("SystemCallFilter=@system-service".to_owned());
             // The PDF path opens no socket at all.
             properties.push("SystemCallFilter=~@network-io".to_owned());
-            // These set the priority, the CPUs and the limits of any process of the user, and
-            // RLIMIT_CPU ends one; Landlock's signal scope, which the helper applies, does not
-            // cover them. glibc also reads its own process's limits with prlimit64, and takes its
-            // defaults when refused.
-            properties.push("SystemCallFilter=~@resources prlimit64".to_owned());
             properties.push("SystemCallErrorNumber=EPERM".to_owned());
             properties.push("RestrictNamespaces=yes".to_owned());
             properties.push("TasksMax=8".to_owned());
         }
     }
+    // These set the priority, the CPUs and the limits of any process of the user, and RLIMIT_CPU
+    // ends one; Landlock's signal scope, which the helper applies, does not cover them. Refused,
+    // glibc takes its defaults, and glycin logs that a loader has no address-space limit of its
+    // own: MemoryMax= bounds it. Last, since the first filter makes the list one of allowed calls.
+    properties.push("SystemCallFilter=~@resources:EPERM prlimit64:EPERM".to_owned());
     properties
 }
 
@@ -456,15 +456,22 @@ mod tests {
         let pdf = argv(Kind::Pdf, 64, "u");
         assert!(pdf.iter().any(|a| a == "RestrictNamespaces=yes"));
         assert!(pdf.iter().any(|a| a == "SystemCallFilter=~@network-io"));
-        assert!(pdf
-            .iter()
-            .any(|a| a == "SystemCallFilter=~@resources prlimit64"));
         assert!(pdf.iter().any(|a| a == "SystemCallErrorNumber=EPERM"));
         assert!(pdf.iter().any(|a| a == "RestrictAddressFamilies=AF_UNIX"));
         for decoder in [&pdf, &argv(Kind::Image, 64, "u")] {
             assert!(decoder
                 .iter()
                 .any(|a| a == "SystemCallArchitectures=native"));
+            // After the allow-list: the first filter decides which kind of list it is.
+            let filters: Vec<_> = decoder
+                .iter()
+                .filter(|a| a.starts_with("SystemCallFilter="))
+                .collect();
+            assert!(filters[0].starts_with("SystemCallFilter=@system-service"));
+            assert_eq!(
+                filters[filters.len() - 1],
+                "SystemCallFilter=~@resources:EPERM prlimit64:EPERM"
+            );
         }
         assert!(pdf.iter().all(|a| !a.contains("@mount")
             && !a.contains("@privileged")
