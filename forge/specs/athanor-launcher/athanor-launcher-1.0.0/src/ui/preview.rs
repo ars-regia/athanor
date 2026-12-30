@@ -2,6 +2,7 @@
 //! column beside the results. Every text is set as plain text.
 
 use std::collections::HashMap;
+use std::num::NonZeroU32;
 use std::path::Path;
 
 use athanor_preview::Card;
@@ -84,23 +85,80 @@ pub(super) fn wrap() -> Wrap {
 }
 
 /// A label of the pane: plain text that wraps at the pane's width.
-fn label(ui: &mut Ui, pane: WidgetId, text: &str) {
+fn label(ui: &mut Ui, pane: WidgetId, text: &str) -> Option<WidgetId> {
     if text.is_empty() {
-        return;
+        return None;
     }
     let label = ui.add(pane, Kind::Label(text.to_owned()));
     ui.set_wrap(label, Some(wrap()));
+    Some(label)
+}
+
+/// Cuts `texts` of `pane` with an ellipsis when the pane is taller than `room`: one line each,
+/// then to the first of them, and to the next, the lines that the rest leaves.
+fn fit(ui: &mut Ui, pane: WidgetId, texts: &[WidgetId], room: f32) {
+    let spare = |ui: &mut Ui| {
+        ui.layout();
+        room - ui.widget(pane).rect.h
+    };
+    if spare(ui) >= 0.0 {
+        return;
+    }
+    let cut = |ui: &mut Ui, text: WidgetId, lines: u32| {
+        let mut wrap = wrap();
+        wrap.lines = NonZeroU32::new(lines);
+        ui.set_wrap(text, Some(wrap));
+    };
+    for &text in texts {
+        cut(ui, text, 1);
+    }
+    for &text in texts {
+        let more = spare(ui) / ui.widget(text).rect.h;
+        let mut lines = (more.max(0.0) as u32).saturating_add(1);
+        cut(ui, text, lines);
+        // A line in another script can be taller than the first.
+        while lines > 1 && spare(ui) < 0.0 {
+            lines = lines.saturating_sub(1);
+            cut(ui, text, lines);
+        }
+    }
 }
 
 /// Fills `pane` with `card`: the picture, or else the icon, then the title, the body and the
-/// facts, each only when it has something to show, as the GTK pane hides an empty label.
-pub fn draw(ui: &mut Ui, pane: WidgetId, card: &Card, icons: &mut Icons, scale: u16) {
+/// facts, each only when it has something to show, as the GTK pane hides an empty label. The
+/// texts are cut to keep the pane `room` tall, the body first, and the picture shrinks when a
+/// line of each is too much: what is under the pane keeps its place.
+pub fn draw(
+    ui: &mut Ui,
+    (pane, room): (WidgetId, f32),
+    card: &Card,
+    icons: &mut Icons,
+    scale: u16,
+) {
+    fill(ui, (pane, room), card, icons, scale, PICTURE);
+    ui.layout();
+    let over = ui.widget(pane).rect.h - room;
+    if over > 0.0 && card.picture.is_some() {
+        let side = (PICTURE - over).max(0.0);
+        fill(ui, (pane, room), card, icons, scale, side);
+    }
+}
+
+/// [`draw`], the picture in a square of `side`.
+fn fill(
+    ui: &mut Ui,
+    (pane, room): (WidgetId, f32),
+    card: &Card,
+    icons: &mut Icons,
+    scale: u16,
+    side: f32,
+) {
     ui.remove_children(pane);
     if let Some(picture) = &card.picture {
         match Image::from_premultiplied_rgba8(picture.width, picture.height, picture.rgba.to_vec())
         {
             Ok(image) => {
-                ui.image(pane, image, PICTURE, "");
+                ui.image(pane, image, side, "");
             }
             Err(err) => tracing::warn!(error = %err, "the preview's picture is not an image"),
         }
@@ -111,9 +169,11 @@ pub fn draw(ui: &mut Ui, pane: WidgetId, card: &Card, icons: &mut Icons, scale: 
     {
         ui.image(pane, image, f32::from(ICON), "");
     }
-    label(ui, pane, &card.title);
-    label(ui, pane, &card.body);
-    label(ui, pane, &card.facts);
+    let title = label(ui, pane, &card.title);
+    let body = label(ui, pane, &card.body);
+    let facts = label(ui, pane, &card.facts);
+    let texts: Vec<WidgetId> = [title, facts, body].into_iter().flatten().collect();
+    fit(ui, pane, &texts, room);
 }
 
 #[cfg(test)]
@@ -132,8 +192,8 @@ mod tests {
             facts: "2 KB".into(),
             ..Card::default()
         };
-        draw(&mut ui, pane, &card, &mut icons, 1);
-        draw(&mut ui, pane, &card, &mut icons, 1);
+        draw(&mut ui, (pane, 400.0), &card, &mut icons, 1);
+        draw(&mut ui, (pane, 400.0), &card, &mut icons, 1);
         let labels: Vec<String> = ui
             .widget(pane)
             .children

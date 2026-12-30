@@ -144,7 +144,8 @@ struct Panel {
     island: WidgetId,
     field: WidgetId,
     list: WidgetId,
-    pane: WidgetId,
+    /// The preview's column, and the height there is for it.
+    pane: (WidgetId, f32),
     size: (f32, f32),
 }
 
@@ -254,7 +255,7 @@ fn skeleton(look: &Look, rtl: bool, size: (f32, f32), height: f32, scroll: f32) 
         island,
         field,
         list,
-        pane,
+        pane: (pane, scroll),
         size,
     };
     (ui, panel)
@@ -1110,7 +1111,7 @@ mod tests {
             let (ui, panel) = (&mut launcher.ui, launcher.panel);
             preview::draw(ui, panel.pane, card, &mut launcher.icons, 1);
             let width = ui.layout().0;
-            let (list, pane) = (ui.widget(panel.list).rect, ui.widget(panel.pane).rect);
+            let (list, pane) = (ui.widget(panel.list).rect, ui.widget(panel.pane.0).rect);
             (width, (list.x, list.w), (pane.x, pane.w))
         };
         let card = |title: &str, body: &str, facts: &str| Card {
@@ -1133,6 +1134,51 @@ mod tests {
             assert_eq!(places("Web", &word, &text), short, "a row");
             assert_eq!(places(&word, "a", &text), short, "a heading");
         }
+    }
+
+    /// The panel keeps its height, and so its footer its place, whatever the preview's texts say.
+    #[test]
+    fn a_long_text_in_the_preview_leaves_the_footer_its_place() {
+        let mut pushed = Vec::new();
+        let texts = [
+            "a".to_owned(),
+            "W".repeat(2048),
+            "a few words ".repeat(170),
+            "line\n".repeat(400),
+            "a file مستخدم 漢字 \u{1F468} ".repeat(110),
+        ];
+        for (font, output) in [(15.0, 800), (15.0, 533), (22.0, 800), (22.0, 533)] {
+            for (text, picture) in texts.iter().flat_map(|t| [(t, false), (t, true)]) {
+                let mut look = look::look(&Appearance::default());
+                look.panel.font_size = font;
+                let height = place::panel_height(output) as f32;
+                let (mut ui, panel) = panel(&look, false, (1280.0, output as f32), height);
+                let part = |chars| text.chars().take(chars).collect::<String>();
+                let card = Card {
+                    picture: picture.then(|| {
+                        Rc::new(athanor_preview::Picture {
+                            width: 1,
+                            height: 1,
+                            rgba: glib::Bytes::from_static(&[0; 4]),
+                        })
+                    }),
+                    icon: Some(gio::ThemedIcon::new("text-x-generic").upcast()),
+                    title: part(256).replace('\n', " "),
+                    // As athanor-preview's cards: a picture stands in place of the content.
+                    body: part(if picture { 0 } else { 2048 }),
+                    facts: part(256).replace('\n', " "),
+                };
+                let mut icons = Icons::new(ICON_THEME, look.panel.text);
+                preview::draw(&mut ui, panel.pane, &card, &mut icons, 1);
+                ui.layout();
+                let tall = ui.island_fill(panel.island).map_or(0.0, |fill| fill.h);
+                if tall > height + 0.5 {
+                    let start = text.chars().take(6).collect::<String>();
+                    pushed.push((font, height, picture, start, tall));
+                }
+            }
+        }
+        assert!(pushed.is_empty(), "{pushed:#?}");
     }
 
     /// The texts of the labels and the headings under `id`, which assistive technologies read.
@@ -1171,7 +1217,7 @@ mod tests {
         preview::draw(ui, panel.pane, &card, &mut launcher.icons, 1);
         ui.layout();
         assert_eq!(texts(ui, panel.list), vec![word.clone(); 3]);
-        assert_eq!(texts(ui, panel.pane), vec![word; 3]);
+        assert_eq!(texts(ui, panel.pane.0), vec![word; 3]);
     }
 
     /// The key a test's row was made with.
