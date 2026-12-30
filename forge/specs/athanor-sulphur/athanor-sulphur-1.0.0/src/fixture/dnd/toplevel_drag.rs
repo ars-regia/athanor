@@ -4,6 +4,7 @@
 //! three errors are raised as it defines them (`toplevel_drag.rs`).
 
 use super::super::devices::protocol_error;
+use super::super::tiling::GROW;
 use super::*;
 use wayland_protocols::xdg::toplevel_drag::v1::client::{
     xdg_toplevel_drag_manager_v1::XdgToplevelDragManagerV1, xdg_toplevel_drag_v1::XdgToplevelDragV1,
@@ -110,6 +111,35 @@ fn an_attached_toplevel_follows_the_pointer() {
         from.local.connection.protocol_error().is_none(),
         "a drag object destroyed after its drag"
     );
+    run.stop();
+}
+
+/// The resize keys leave a window alone while a drag carries it, and resize it after the drop.
+#[test]
+fn the_resize_keys_leave_a_carried_toplevel() {
+    let mut run = Running::start(None);
+    park_the_fixture(&mut run);
+    let mut from = party(&mut run, (100, 100), None);
+    let serial = from.press(&mut run);
+    let carry = from.carry(&mut run);
+    carry.drag.attach(&from.toplevel, 20, 20);
+    from.start(&mut run, &carry.source, serial);
+    run.state
+        .pointer_to((600.0, 400.0).into(), InputTime::now());
+    from.local.roundtrip(&mut run);
+    from.local.client.configure = None;
+
+    assert_eq!(fires(&mut run, GROW).len(), 1, "bound");
+    from.local.roundtrip(&mut run);
+    assert!(from.local.client.configure.is_none(), "no size is asked");
+
+    release(&mut run);
+    from.local.roundtrip(&mut run);
+    from.local.client.configure = None;
+    fires(&mut run, GROW);
+    let (width, height, _) = from.local.redraw(&mut run);
+    assert_eq!((width, height), (WIDTH + 24, HEIGHT + 24));
+    assert_eq!(location_of(&run, &from.id), (568, 368).into());
     run.stop();
 }
 

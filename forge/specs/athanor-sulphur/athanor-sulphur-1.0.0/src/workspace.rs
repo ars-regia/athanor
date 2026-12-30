@@ -12,7 +12,9 @@
 use crate::bindings::Action;
 use crate::handlers::shown;
 use crate::identity::Privilege;
-use crate::state::{centred, granted, kept_before, place_again, relocate, set_kept_before, State};
+use crate::state::{
+    centred, granted, kept_before, place_again, recentre, relocate, set_kept_before, State,
+};
 use crate::tiling::{Direction, Tree};
 use smithay::backend::input::InputTime;
 use smithay::desktop::{find_popup_root_surface, PopupManager, Window};
@@ -521,10 +523,9 @@ impl State {
         crate::handlers::moved(window);
         on.0.set(id);
         if self.output_of_workspace(from).as_ref() != Some(&output) {
-            if let Some(at) = self
-                .window_area_on(&output)
-                .map(|area| centred(area, window.geometry().size))
-            {
+            if let Some(area) = self.window_area_on(&output) {
+                let at = centred(area, window.geometry().size);
+                recentre(window, area, at);
                 self.space.relocate_element(window, at);
                 for (kept, place) in self.minimised.iter_mut().chain(self.parked.iter_mut()) {
                     if kept == window {

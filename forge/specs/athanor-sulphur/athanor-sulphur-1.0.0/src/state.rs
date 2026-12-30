@@ -1502,7 +1502,7 @@ impl State {
             });
             if let (Some(relocate), Some(to)) = (relocate, to) {
                 relocate.0.set(None);
-                let to = step.map_or(to, |step| step.landing(to, window.geometry().size));
+                let to = step.map_or(to, |step| self.landing(step, to, window.geometry().size));
                 self.space.relocate_element(window, to);
                 landed = true;
             }
@@ -2230,7 +2230,7 @@ pub fn relocate(window: &Window, to: Point<i32, Logical>, serial: Option<Serial>
 }
 
 /// `relocate` for a `step` of the resize keys: the window lands by what its client then drew of
-/// it (`Step::landing`).
+/// it (`State::landing`).
 pub(crate) fn relocate_step(window: &Window, step: Step, serial: Serial) {
     window
         .user_data()
@@ -2241,6 +2241,37 @@ pub(crate) fn relocate_step(window: &Window, step: Step, serial: Serial) {
             serial: Some(serial),
             step: Some(step),
         }));
+}
+
+/// The step of the resize keys `window` has not answered, if any.
+pub(crate) fn step_of(window: &Window) -> Option<Step> {
+    window.user_data().get::<Relocate>()?.0.get()?.step
+}
+
+/// `window` was put at `at`, in the middle of `area`, on another output: a move on its way, a
+/// step of the resize keys or a window restored, lands in the middle of `area` too, at the size
+/// it asked for, and not where the output it left had it.
+pub(crate) fn recentre(window: &Window, area: Rectangle<i32, Logical>, at: Point<i32, Logical>) {
+    let (Some(relocate), Some(toplevel)) =
+        (window.user_data().get::<Relocate>(), window.toplevel())
+    else {
+        return;
+    };
+    let Some(moving @ Destination { to: Some(_), .. }) = relocate.0.get() else {
+        return;
+    };
+    let drawn = window.geometry().size;
+    let asked = toplevel.with_pending_state(|state| state.size);
+    let asked = asked.unwrap_or(drawn);
+    let to = centred(area, asked);
+    relocate.0.set(Some(Destination {
+        to: Some(to),
+        step: moving.step.map(|_| Step {
+            from: Rectangle::new(at, drawn),
+            to: Rectangle::new(to, asked),
+        }),
+        ..moving
+    }));
 }
 
 /// `relocate` to where `placed` puts the window at the size it then has.

@@ -2058,18 +2058,16 @@ fn a_float_whose_popup_holds_the_keyboard_stays_on_top() {
     run.stop();
 }
 
-/// An exclusive layer surface that takes the keyboard from the float on top and gives it back
-/// leaves the float on top, with the keyboard.
-#[test]
-fn a_float_stays_on_top_while_a_layer_surface_holds_the_keyboard() {
-    let mut run = Running::start(None);
-    let (_pair, float) = float_of_full_screen_app(&mut run);
-
-    let mut shell = Local::connect(&mut run, None);
+/// An exclusive layer surface of a new client, which records its keys, mapped and with the
+/// keyboard.
+fn launcher(run: &mut Running) -> (Local, wl_surface::WlSurface) {
+    let mut shell = Local::connect(run, None);
     let compositor: wl_compositor::WlCompositor = shell.bind(4);
     let shm: wl_shm::WlShm = shell.bind(1);
+    let seat: wl_seat::WlSeat = shell.bind(1);
     let layer_shell: zwlr_layer_shell_v1::ZwlrLayerShellV1 = shell.bind(4);
     let qh = shell.queue.handle();
+    let _keyboard = seat.get_keyboard(&qh, ());
     let surface = compositor.create_surface(&qh, ());
     let layer = layer_shell.get_layer_surface(
         &surface,
@@ -2081,22 +2079,30 @@ fn a_float_stays_on_top_while_a_layer_surface_holds_the_keyboard() {
     );
     layer.set_size(100, 100);
     layer.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
-    assert!(
-        shell.answer(&mut run, &surface),
-        "the surface is configured"
-    );
+    assert!(shell.answer(run, &surface), "the surface is configured");
     let (serial, width, height) = shell.client.layer_configure.expect("a configure");
     layer.ack_configure(serial);
     let (buffer, _) = shell.buffer(&shm, width as i32, height as i32, [0, 0, 0, 255]);
     surface.attach(Some(&buffer), 0, 0);
     surface.commit();
-    shell.roundtrip(&mut run);
+    shell.roundtrip(run);
     assert!(run.state.exclusive_layer().is_some(), "the layer is mapped");
     assert_eq!(
-        keyboard_focus(&run),
+        keyboard_focus(run),
         run.state.exclusive_layer(),
         "and holds the keyboard"
     );
+    (shell, surface)
+}
+
+/// An exclusive layer surface that takes the keyboard from the float on top and gives it back
+/// leaves the float on top, with the keyboard.
+#[test]
+fn a_float_stays_on_top_while_a_layer_surface_holds_the_keyboard() {
+    let mut run = Running::start(None);
+    let (_pair, float) = float_of_full_screen_app(&mut run);
+
+    let (mut shell, surface) = launcher(&mut run);
     assert_eq!(stack(&run).last(), Some(&float), "the float stays on top");
 
     surface.attach(None, 0, 0);
@@ -2391,7 +2397,7 @@ fn super_r_resizes_the_focused_tile_by_a_step() {
     run.stop();
 }
 
-const GROW: &[u32] = &[KEY_LEFTMETA, KEY_R];
+pub(super) const GROW: &[u32] = &[KEY_LEFTMETA, KEY_R];
 const SHRINK: &[u32] = &[KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_R];
 /// Where the tests of the resize keys put a floating window, and where a step outwards takes it.
 const FLOAT: (i32, i32, i32, i32) = (200, 200, 300, 200);
@@ -2655,6 +2661,8 @@ fn the_resize_keys_leave_a_maximised_or_full_screen_window() {
         local.client.configure = None;
         ask(true);
         local.roundtrip(&mut run);
+        // Inwards first: outwards the output's edges alone would hold the window.
+        assert_eq!(fires(&mut run, SHRINK).len(), 1);
         assert_eq!(fires(&mut run, GROW).len(), 1);
         let (width, height, _) = local.redraw(&mut run);
         assert_eq!((width, height), (OUTPUT.2, OUTPUT.3), "asked, not answered");
@@ -2702,6 +2710,153 @@ fn a_floating_window_moves_by_what_its_client_draws() {
         rect(GROWN),
         "asked for the same size again"
     );
+    run.stop();
+}
+
+/// However many presses one answer answers, a window that keeps its size keeps its place, at an
+/// edge and after a step back too, and one that takes the size goes where the steps lead.
+#[test]
+fn presses_before_one_answer_move_a_window_by_what_its_client_draws() {
+    let mut run = Running::start(None);
+    without_the_fixture(&mut run);
+    let (mut local, _, window) = floating_at(&mut run, FLOAT);
+    let edge = (0, 200, 300, 200);
+    let six = [GROW, GROW, GROW, GROW, GROW, SHRINK];
+    // Its width comes back to the one it has, and its left side does not.
+    let three = [GROW, GROW, SHRINK];
+    let mut answered = |presses: &[&[u32]], from: (i32, i32, i32, i32), takes: bool| {
+        put(&mut run, &mut local, &window, from);
+        local.roundtrip(&mut run);
+        local.client.configure = None;
+        for codes in presses {
+            fires(&mut run, codes);
+        }
+        if takes {
+            local.redraw(&mut run);
+        } else {
+            local.draw_at(&mut run, from.2, from.3);
+        }
+        geometry(&run, &window)
+    };
+    assert_eq!(answered(&six, edge, false), rect(edge), "at the edge");
+    assert_eq!(answered(&three, edge, false), rect(edge), "and back");
+    assert_eq!(answered(&six, FLOAT, false), rect(FLOAT), "off the edges");
+    assert_eq!(answered(&six, edge, true), rect((12, 152, 336, 296)));
+    run.stop();
+}
+
+/// A window sent to another output with a step, or its way back from its maximised size, not
+/// answered yet lands in the middle of that output, not where it stood on the one it left.
+#[test]
+fn a_window_waiting_for_its_size_lands_on_the_output_it_was_sent_to() {
+    let mut run = Running::start(None);
+    without_the_fixture(&mut run);
+    let (mut local, toplevel, window) = floating_at(&mut run, FLOAT);
+    let area = |run: &Running, index: usize| {
+        let output = output_at(run, index);
+        run.state.window_area_on(&output).expect("an area")
+    };
+    let send = |run: &mut Running, index: usize| {
+        let output = output_at(run, index);
+        let id = run.state.active_workspace(&output).expect("a workspace");
+        assert!(run.state.move_window_to(&window, id));
+        run.state.focus(&window);
+    };
+    let middle = |area: Rectangle<i32, Logical>, size: (i32, i32)| {
+        Rectangle::new(crate::state::centred(area, size.into()), size.into())
+    };
+
+    local.roundtrip(&mut run);
+    local.client.configure = None;
+    fires(&mut run, GROW);
+    send(&mut run, 1);
+    local.redraw(&mut run);
+    let there = area(&run, 1);
+    assert_eq!(geometry(&run, &window), middle(there, (324, 224)));
+
+    // At the left edge, where the step moves the other side alone.
+    put(
+        &mut run,
+        &mut local,
+        &window,
+        (there.loc.x, there.loc.y + 100, 200, 100),
+    );
+    local.client.configure = None;
+    fires(&mut run, GROW);
+    send(&mut run, 0);
+    local.draw_at(&mut run, 200, 100);
+    let here = area(&run, 0);
+    assert_eq!(
+        geometry(&run, &window),
+        middle(here, (200, 100)),
+        "it kept its size"
+    );
+
+    put(&mut run, &mut local, &window, FLOAT);
+    local.client.configure = None;
+    toplevel.set_maximized();
+    local.redraw(&mut run);
+    run.state.restore(&window);
+    send(&mut run, 1);
+    local.redraw(&mut run);
+    assert_eq!(geometry(&run, &window), middle(there, (300, 200)));
+    run.stop();
+}
+
+/// Inwards a side stops where less than 32 pixels of the window, or not its top edge, would
+/// stay in the window area it is shown on, whatever size its client draws.
+#[test]
+fn a_window_made_smaller_stays_reachable() {
+    let mut run = Running::start(None);
+    without_the_fixture(&mut run);
+    let (mut local, _, window) = floating_at(&mut run, FLOAT);
+    for (from, to, what) in [
+        (
+            (-968, 200, 1000, 200),
+            (-944, 212, 976, 176),
+            "off the left",
+        ),
+        ((200, 799, 300, 200), (212, 799, 276, 176), "off the bottom"),
+        // Its workspace is the first output's, and it is seen on the second.
+        (
+            (1782, 100, 1000, 200),
+            (1782, 112, 976, 176),
+            "off the right of the second",
+        ),
+    ] {
+        put(&mut run, &mut local, &window, from);
+        let stands = stepped(&mut run, &mut local, &window, SHRINK);
+        assert_eq!(stands, rect(to), "{what}");
+    }
+
+    // A terminal draws whole columns, fewer than it is asked for.
+    put(&mut run, &mut local, &window, (-968, 200, 1000, 600));
+    for _ in 0..8 {
+        local.roundtrip(&mut run);
+        local.client.configure = None;
+        fires(&mut run, SHRINK);
+        local.pump(&mut run, "the step", |client, _| client.configure.is_some());
+        let (width, height, _) = local.client.toplevel_configure.clone().expect("a size");
+        local.draw_at(&mut run, width / 10 * 10, height);
+        let stands = geometry(&run, &window);
+        assert_eq!(stands.loc.x + stands.size.w, 32, "its right side stays");
+    }
+    run.stop();
+}
+
+/// While a layer surface has the keyboard the resize keys are its own, whatever window is on top.
+#[test]
+fn the_resize_keys_reach_a_layer_surface_with_the_keyboard() {
+    let mut run = Running::start(None);
+    without_the_fixture(&mut run);
+    let (mut local, _, window) = floating_at(&mut run, FLOAT);
+    let (mut shell, _surface) = launcher(&mut run);
+    local.roundtrip(&mut run);
+    local.client.configure = None;
+    reaches(&mut shell, &mut run, GROW, "Super+R");
+    reaches(&mut shell, &mut run, SHRINK, "Super+Shift+R");
+    assert!(!configured(&mut run, &mut local), "the window is not asked");
+    assert_eq!(geometry(&run, &window), rect(FLOAT));
     run.stop();
 }
 

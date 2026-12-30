@@ -4,7 +4,7 @@
 //! the sizes it accepts.
 
 use crate::handlers::{moved, shown, size_limits, SizeLimits};
-use crate::state::{answered, kept_before, relocate_step, State};
+use crate::state::{answered, kept_before, relocate_step, step_of, State};
 use smithay::backend::input::InputTime;
 use smithay::desktop::Window;
 use smithay::input::pointer::{
@@ -652,21 +652,33 @@ impl State {
 
     /// Super+R and Super+Shift+R on the focused window when it floats (OS13): each of its sides
     /// moves `by` pixels, outward when positive, at the commit that answers. A maximised or
-    /// full-screen window keeps its size, and one a grab holds follows the pointer or the finger.
+    /// full-screen window keeps its size, and one a grab holds or a drag carries follows the
+    /// pointer or the finger.
     pub(crate) fn grow_floating(&mut self, by: i32) {
         let Some(window) = self.focused_window().filter(|window| {
             shown(window)
                 && !self.is_tile(window)
                 && kept_before(window).is_none()
                 && !is_held(window)
+                && !self.carried_windows().contains(window)
         }) else {
             return;
         };
         let (Some(toplevel), Some(area)) = (window.toplevel(), self.home_area(&window)) else {
             return;
         };
-        let from = ending(&window).unwrap_or_else(|| self.settled_geometry(&window));
-        let to = stepped(from, by, size_limits(toplevel), area);
+        // The step starts where the last one asked for leads, and the window lands by what its
+        // client takes of them all, from the geometry it was seen at.
+        let (from, seen) = match ending(&window) {
+            Some(end) => (end, self.space.element_geometry(&window).unwrap_or(end)),
+            None => {
+                let from = self.settled_geometry(&window);
+                let waiting = step_of(&window);
+                (from, waiting.map_or(from, |step| step.start(from.loc)))
+            }
+        };
+        let mut to = stepped(from, by, size_limits(toplevel), area);
+        to.loc = self.kept_as_reachable(from, to.loc, to.size);
         // Empty while the window waits for its first place.
         if from.is_empty() || to == from {
             return;
@@ -678,7 +690,65 @@ impl State {
         toplevel.with_pending_state(|state| state.size = Some(to.size));
         // Sent even when this size was the last one asked: the client may have left it since.
         let serial = toplevel.send_configure();
-        relocate_step(&window, Step { from, to }, serial);
+        relocate_step(&window, Step { from: seen, to }, serial);
+    }
+
+    /// Where a window goes when its client answers `step` with a draw of `size`, `at` being where
+    /// the whole step takes it: between the two places in the share its client took of the step,
+    /// so that an axis that kept its size keeps its place.
+    pub(crate) fn landing(
+        &self,
+        step: Step,
+        at: Point<i32, Logical>,
+        size: Size<i32, Logical>,
+    ) -> Point<i32, Logical> {
+        let from = step.start(at);
+        let asked = step.to.size;
+        let along = |at: i32, from: (i32, i32), asked: i32, size: i32| {
+            let back = from.0.saturating_sub(at);
+            let drawn = size.max(from.1.min(asked)).min(from.1.max(asked));
+            let share = asked
+                .saturating_sub(drawn)
+                .saturating_mul(back)
+                .checked_div(asked.saturating_sub(from.1));
+            // None when the steps lead back to the size it has.
+            at.saturating_add(share.unwrap_or(back))
+        };
+        let x = along(at.x, (from.loc.x, from.size.w), asked.w, size.w);
+        let y = along(at.y, (from.loc.y, from.size.h), asked.h, size.h);
+        self.kept_as_reachable(from, (x, y).into(), size)
+    }
+
+    /// `at`, where a window seen at `from` would go at `size`: along an axis it gets smaller on,
+    /// no side moves inwards past where `kept_reachable` keeps the window on the area it is seen
+    /// on, or past where the side is already, and the other side moves instead.
+    fn kept_as_reachable(
+        &self,
+        from: Rectangle<i32, Logical>,
+        at: Point<i32, Logical>,
+        size: Size<i32, Logical>,
+    ) -> Point<i32, Logical> {
+        let centre = Point::<i32, Logical>::from((
+            from.loc.x.saturating_add(from.size.w / 2),
+            from.loc.y.saturating_add(from.size.h / 2),
+        ));
+        let Some(area) = self.window_area_at(centre.to_f64()) else {
+            return at;
+        };
+        let kept = kept_reachable(area, at, size);
+        let along = |at: i32, kept: i32, (from, length): (i32, i32), size: i32| {
+            if size >= length {
+                at
+            } else if kept > at {
+                let end = from.saturating_add(length).saturating_sub(size);
+                kept.min(end).max(at)
+            } else {
+                kept.max(from).min(at)
+            }
+        };
+        let x = along(at.x, kept.x, (from.loc.x, from.size.w), size.w);
+        let y = along(at.y, kept.y, (from.loc.y, from.size.h), size.h);
+        (x, y).into()
     }
 }
 
@@ -693,44 +763,21 @@ fn ending(window: &Window) -> Option<Rectangle<i32, Logical>> {
     Some(Rectangle::new(at, size))
 }
 
-/// A step of the resize keys: the geometry the window had and the one it is asked for.
+/// The steps of the resize keys a client has not answered: the geometry the window is seen at
+/// and the one the last of them asks for.
 #[derive(Clone, Copy)]
 pub(crate) struct Step {
-    from: Rectangle<i32, Logical>,
+    pub(crate) from: Rectangle<i32, Logical>,
     pub(crate) to: Rectangle<i32, Logical>,
 }
 
 impl Step {
-    /// Where the window goes, `at` being where the whole step takes it, when its client drew
-    /// `size`: each side gives up its share of what the client did not take, so that a window
-    /// that kept its size keeps its place.
-    pub(crate) fn landing(
-        &self,
-        at: Point<i32, Logical>,
-        size: Size<i32, Logical>,
-    ) -> Point<i32, Logical> {
-        let (from, to) = (self.from, self.to);
-        let along = |at: i32, from: (i32, i32), to: (i32, i32), size: i32| {
-            let share =
-                to.1.saturating_sub(size)
-                    .saturating_mul(from.0.saturating_sub(to.0))
-                    .checked_div(to.1.saturating_sub(from.1));
-            // None when the axis did not move.
-            at.saturating_add(share.unwrap_or(0))
-        };
-        let x = along(
-            at.x,
-            (from.loc.x, from.size.w),
-            (to.loc.x, to.size.w),
-            size.w,
-        );
-        let y = along(
-            at.y,
-            (from.loc.y, from.size.h),
-            (to.loc.y, to.size.h),
-            size.h,
-        );
-        (x, y).into()
+    /// `from`, moved as far as `at` is from `to`: a window on its way follows its output.
+    fn start(&self, at: Point<i32, Logical>) -> Rectangle<i32, Logical> {
+        let along = |from: i32, to: i32, at: i32| from.saturating_add(at.saturating_sub(to));
+        let x = along(self.from.loc.x, self.to.loc.x, at.x);
+        let y = along(self.from.loc.y, self.to.loc.y, at.y);
+        Rectangle::new((x, y).into(), self.from.size)
     }
 }
 

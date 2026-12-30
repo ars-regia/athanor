@@ -538,8 +538,10 @@ impl State {
 }
 
 impl Action {
-    /// Whether the action is one of OS13's tiling keys, which `State::binds` binds only where they
-    /// act: elsewhere the key goes to the focused client as an unbound key does.
+    /// Whether the action is one of OS13's tiling keys, which are bound only where `State::binds`
+    /// says: elsewhere the key goes to the focused client as an unbound key does. Where one is
+    /// bound the client is never sent it, even when it finds nothing to do, as on a maximised
+    /// window or one at its size limit.
     pub(crate) fn tiling(&self) -> bool {
         matches!(
             self,
