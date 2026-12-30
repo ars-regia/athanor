@@ -61,7 +61,7 @@ use athanor_unit::{journal, sandbox};
 use tokio::sync::{mpsc, oneshot, watch};
 use wayland_client::Connection;
 
-use session::Session;
+use session::{Event, Session};
 use surface::{Input, Osd};
 
 /// What the core may hand the surfaces ahead of the main thread: past it, the core waits.
@@ -174,7 +174,8 @@ fn main() -> ExitCode {
             media,
             media_commands,
         };
-        let session = Session::new(Buses::new(handle.clone()));
+        let buses = Buses::new(handle.clone());
+        let session = Session::new(buses.clone(), logind::follow_locked(&handle, buses));
         let from_surface = FromSurface {
             compositor: compositor_rx,
             answers: answer_rx,
@@ -535,6 +536,13 @@ async fn drive(
                 }
                 Vec::new()
             }
+            event = session.event() => match event {
+                Event::Withdrawn(closed) => {
+                    to_surfaces = Some(closed);
+                    Vec::new()
+                }
+                Event::Failed(end) => core.not_ended(end, Instant::now()),
+            },
             () = tokio::time::sleep_until(tick.into()), if countdown.is_some() => {
                 to_surfaces = session.tick();
                 Vec::new()
@@ -624,7 +632,10 @@ mod tests {
                     answers,
                 },
                 models,
-                Session::new(Buses::new(tokio::runtime::Handle::current())),
+                Session::new(
+                    Buses::new(tokio::runtime::Handle::current()),
+                    watch::channel(None).1,
+                ),
                 &views,
             )
             .await;
