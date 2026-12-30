@@ -181,9 +181,13 @@ impl Channel {
             Direction::Input => (tr("Input"), tr("Input volume"), tr("Mute microphone")),
         };
         let section = column(ui, parent);
-        let label = ui.add(section, Kind::Label(heading));
+        let label = ui.add(section, Kind::Label(heading.clone()));
         ui.set_text_style(label, title());
         let slider = ui.slider(section, &slider, 0.0, 100.0, 1.0, 0.0);
+        if let Some(id) = slider {
+            // A drag goes on when the page is drawn again under it.
+            ui.set_key(id, ("volume", &heading));
+        }
         let mute = switch_row(ui, section, &mute, false);
         let shown = rows(direction.devices(state), direction.default(state), kept);
         let list = column(ui, section);
@@ -1227,6 +1231,21 @@ mod tests {
             }
             (ui, buttons)
         });
+    }
+
+    #[test]
+    fn a_drag_of_a_volume_goes_on_when_the_page_is_drawn_again() {
+        for output in [true, false] {
+            crate::sal::keeps_a_drag(|| {
+                let (mut page, _) = page();
+                let mut ui = Ui::new("Sound", Theme::default(), false);
+                page.build(&mut ui, Ui::ROOT, None, &Look::plain());
+                let ids = page.ids.expect("built");
+                let channel = if output { ids.output } else { ids.input };
+                ui.set_visible(channel.section, true);
+                (ui, channel.slider.expect("a slider"))
+            });
+        }
     }
 
     /// With no application playing, the streams' section is hidden and takes no room: the bar's

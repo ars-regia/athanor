@@ -191,6 +191,10 @@ impl Page {
             1.0,
             50.0,
         );
+        if let Some(id) = brightness {
+            // A drag goes on when the page is drawn again under it.
+            ui.set_key(id, "brightness");
+        }
         let failure = Failure::new(ui, page, look);
         if self.shown && self.service.failures.get() != self.seen.1 {
             self.noted |= failure.show(ui);
@@ -512,6 +516,18 @@ mod tests {
             page.build(&mut ui, Ui::ROOT, &Look::plain());
             let limit = page.ids.expect("built").limit;
             (ui, vec![limit])
+        });
+    }
+
+    #[test]
+    fn a_drag_of_the_brightness_goes_on_when_the_page_is_drawn_again() {
+        crate::sal::keeps_a_drag(|| {
+            let (mut page, _) = page();
+            publish(&page, laptop());
+            let mut ui = Ui::new("Battery", Theme::default(), false);
+            page.build(&mut ui, Ui::ROOT, &Look::plain());
+            let slider = page.ids.and_then(|ids| ids.brightness);
+            (ui, slider.expect("a slider"))
         });
     }
 

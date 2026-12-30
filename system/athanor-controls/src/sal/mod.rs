@@ -44,6 +44,23 @@ fn keeps_its_controls(build: impl Fn(bool) -> (athanor_sal::Ui, Vec<athanor_sal:
     }
 }
 
+/// That a drag begun on the slider `build` returns goes on in the page built again.
+#[cfg(test)]
+fn keeps_a_drag(build: impl Fn() -> (athanor_sal::Ui, athanor_sal::WidgetId)) {
+    let (mut before, was) = build();
+    before.layout();
+    let (x, y) = middle(&before, was);
+    let pressed = before.pointer_press(x, y, athanor_sal::PointerButton::Primary);
+    assert_eq!(pressed, Some(athanor_sal::Event::Changed(was)));
+    let (mut after, now) = build();
+    after.carry(&before);
+    after.layout();
+    let held = after.value(now);
+    let (x, y) = middle(&after, now);
+    after.pointer_motion(x + after.widget(now).rect.w * 0.4, y);
+    assert!(after.value(now) > held, "the drag goes on");
+}
+
 /// The middle of `id`, where a pointer presses it.
 #[cfg(test)]
 fn middle(ui: &athanor_sal::Ui, id: athanor_sal::WidgetId) -> (f32, f32) {

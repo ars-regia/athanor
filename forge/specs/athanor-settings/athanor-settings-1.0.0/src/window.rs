@@ -495,15 +495,21 @@ impl Settings {
         self.nav = list(ui, self.holder, &self.look);
         self.refill_nav(ui);
         self.draw_page(ui);
+        // The views may be lower than they were, and the layout gives the focus back where it was.
+        if let Some(focus) = ui.focus() {
+            ui.reveal(focus);
+        }
     }
 
     fn draw_page(&mut self, ui: &mut Ui) {
         ui.remove_children(self.page);
         self.page_links.clear();
         let column = self.page;
+        let mut refused = false;
         let drawn = self.on_page(|page, ctx| {
             page.draw(ctx, ui, column);
             if let Some(refusal) = pages::refusals(page) {
+                refused = true;
                 // Sal keeps the last one alone: that of the page just left may still wait.
                 let (said, priority) = match ui.announcement() {
                     Some((before, priority)) => (format!("{before} {refusal}"), priority),
@@ -516,6 +522,10 @@ impl Settings {
             self.landing(ui);
         }
         ui.layout();
+        if refused {
+            // A slider's drag would go on, and have a write refused and told at each step.
+            let _drag = ui.pointer_leave();
+        }
     }
 
     /// Runs `f` on the open page with what the window lends it; `false` when the window shows
@@ -1937,6 +1947,66 @@ mod tests {
         ui.pointer_motion(rect.x + rect.w * 0.9, middle);
         let id = slider(&settings, &ui).expect("still there");
         assert!(ui.value(id) > before, "the drag goes on");
+    }
+
+    /// A lower screen leaves the control with the focus in view, wherever it is in the page.
+    #[test]
+    fn another_screen_keeps_the_focus_in_view() {
+        let (settings, ui) = sized_mouse("in-view", 1080);
+        let controls = |settings: &Settings, ui: &Ui| {
+            let all = under(ui, settings.page).into_iter();
+            all.filter(|&id| ui.widget(id).is_focusable())
+                .collect::<Vec<_>>()
+        };
+        let count = controls(&settings, &ui).len();
+        assert!(count > 0, "the page has controls");
+        for at in 0..count {
+            let (mut settings, mut ui) = sized_mouse("in-view", 1080);
+            ui.set_focus(Some(controls(&settings, &ui)[at]));
+            settings.follow_screens(&mut ui, (1280.0, look::room(720)));
+            ui.layout();
+            let focus = ui.focus().expect("a control has the focus");
+            assert_eq!(focus, controls(&settings, &ui)[at]);
+            let view = view_of(&ui, focus).expect("the page scrolls");
+            let (view, rect) = (ui.widget(view).rect, ui.widget(focus).rect);
+            let seen = rect.y >= view.y - 0.5 && rect.bottom() <= view.bottom() + 0.5;
+            assert!(seen, "control {at}: {rect:?} in {view:?}");
+        }
+    }
+
+    /// A write refused during a drag ends it, or each step would be refused and told again.
+    #[test]
+    fn a_refused_write_ends_the_drag() {
+        struct Fake(Rc<Cell<Option<WidgetId>>>, Rc<Cell<bool>>);
+        impl pages::Page for Fake {
+            fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
+                let slider =
+                    crate::row::slider(ui, column, ctx.look, "Speed", None, 0.0, 9.0, 1.0, 4.0);
+                self.0.set(slider);
+            }
+            fn refusal(&mut self) -> Option<String> {
+                self.1.take().then(|| "refused".to_owned())
+            }
+            fn leave(&mut self) {}
+        }
+        for refused in [false, true] {
+            let (slider, refusal) = (Rc::new(Cell::new(None)), Rc::new(Cell::new(false)));
+            let mut settings = settings(Target::Landing);
+            let mut pages = settings.pages.iter_mut();
+            let page = pages.find(|(id, _)| *id == "power").expect("a page");
+            page.1 = Box::new(Fake(slider.clone(), refusal.clone()));
+            let mut ui = settings.ui.take().expect("the window's widgets");
+            settings.navigate(&mut ui, Target::Page("power"));
+            ui.layout();
+            let rect = ui.widget(slider.get().expect("a slider")).rect;
+            let (x, y) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+            ui.pointer_press(x, y, athanor_sal::PointerButton::Primary);
+            refusal.set(refused);
+            settings.draw_page(&mut ui);
+            ui.pointer_motion(rect.x + rect.w * 0.95, y);
+            let value = ui.value(slider.get().expect("a slider"));
+            assert_eq!(value == Some(4.0), refused, "{value:?}");
+        }
     }
 
     /// A search typed when the screen changes stays, with its hits in the list.
