@@ -37,10 +37,11 @@ RestartSec=100ms
 RestartSteps=5
 RestartMaxDelaySec=30s
 Slice=session.slice
-# LP15: a ceiling against a runaway, not a budget: a lock ended for memory can leave the person
-# locked out. The highest memory.peak measured is 246.5 MiB, on three 3840x2160 outputs in the
-# shell rig (2026-12-30). An exception to ADR-0068's measured value plus 15%, by the maintainer's
-# decision of 2026-12-30.
+# LP15: a ceiling on the RAM of a runaway, not a budget: past it the pages go to swap (zram), and
+# the OOM kill comes when swap runs out. It is high because a lock ended for memory can leave the
+# person locked out. The highest memory.peak measured is 519.4 MiB, on three 7680x4320 outputs in
+# the shell rig, and 246.5 MiB on three 3840x2160 (2026-12-30). An exception to ADR-0068's measured
+# value plus 15%, by the maintainer's decision of 2026-12-30.
 MemoryMax=1G
 
 # D43 (#1558): no line that makes the user manager create a user namespace. Under a per-user
