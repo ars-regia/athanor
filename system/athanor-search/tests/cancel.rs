@@ -46,7 +46,7 @@ impl Drop for SlowFirstQalc {
     }
 }
 
-/// Both tests start the stub and count the process's qalc children: they take turns.
+/// The tests start the stub and count the process's qalc children: they take turns.
 static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]
@@ -121,6 +121,50 @@ fn typing_cancels_the_previous_generation() {
                     wait_until(DEADLINE / 2, || live_qalc().is_empty()).await,
                     "no qalc is left"
                 );
+            })
+        })
+        .expect("a fresh context is free");
+}
+
+#[test]
+fn a_query_made_by_the_listener_aborts_the_outer_generation() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _slow = SlowFirstQalc::install();
+    let context = gio::glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            context.block_on(async {
+                let state = std::env::temp_dir().join(format!(
+                    "athanor-engine-reentrant-{}/usage.json",
+                    std::process::id()
+                ));
+                let slot: Rc<RefCell<Option<Engine>>> = Rc::default();
+                let again = slot.clone();
+                let asked = Rc::new(std::cell::Cell::new(false));
+                let answered = Rc::new(std::cell::Cell::new(false));
+                let shown = answered.clone();
+                let engine = Engine::new(state, None, Vec::new(), move |rows| {
+                    if rows.sections.iter().any(|s| s.group == Group::Calc) {
+                        shown.set(true);
+                    }
+                    if !asked.replace(true) {
+                        if let Some(engine) = again.borrow().clone() {
+                            engine.query("2+2");
+                        }
+                    }
+                });
+                slot.replace(Some(engine.clone()));
+                engine.query("1+1");
+                assert!(
+                    wait_until(DEBOUNCE + 2 * DEADLINE, || answered.get()).await,
+                    "the inner query is answered"
+                );
+                // The qalc of the outer query would sleep past this wait.
+                assert!(
+                    wait_until(DEADLINE / 2, || live_qalc().is_empty()).await,
+                    "only the inner generation ran qalc"
+                );
+                slot.replace(None);
             })
         })
         .expect("a fresh context is free");

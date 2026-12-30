@@ -1,4 +1,5 @@
-//! The life of a query on a real main loop, with the real `qalc` (the build image has it).
+//! The life of a query on a real main loop, up to where the calculator starts: `cancel.rs` goes on
+//! from there.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -8,12 +9,6 @@ use athanor_search::board::Rows;
 use athanor_search::command::Refusal;
 use athanor_search::engine::{Engine, DEBOUNCE};
 use athanor_search::item::Group;
-
-/// `live_qalc` counts the children of the whole process: the tests that start qalc take turns.
-static QALC: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-mod common;
-use common::live_qalc;
 
 #[test]
 fn in_memory_sources_answer_before_the_debounce() {
@@ -97,33 +92,6 @@ fn a_refused_command_reaches_no_other_source() {
                     );
                     assert_eq!(seen[0].refused, Some(why), "{query:?}");
                 }
-            })
-        })
-        .expect("a fresh context is free");
-}
-
-#[test]
-fn a_query_made_by_the_listener_aborts_the_outer_generation() {
-    let _turn = QALC.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let context = gio::glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            context.block_on(async {
-                let slot: Rc<RefCell<Option<Engine>>> = Rc::default();
-                let again = slot.clone();
-                let done = Rc::new(std::cell::Cell::new(false));
-                let engine = Engine::new(state("reentrant"), None, Vec::new(), move |_| {
-                    if !done.replace(true) {
-                        if let Some(engine) = again.borrow().clone() {
-                            engine.query("2+2");
-                        }
-                    }
-                });
-                slot.replace(Some(engine.clone()));
-                engine.query("1+1");
-                gio::glib::timeout_future(DEBOUNCE + Duration::from_millis(15)).await;
-                assert_eq!(live_qalc().len(), 1, "only the second generation runs qalc");
-                slot.replace(None);
             })
         })
         .expect("a fresh context is free");
