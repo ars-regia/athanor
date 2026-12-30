@@ -497,7 +497,8 @@ impl Settings {
         self.refill_nav(ui);
         self.draw_page(ui);
         // The views may be lower than they were, and the layout gives the focus back where it was.
-        // A person who had scrolled away from it keeps their place.
+        // A person who had scrolled the page away from it keeps their place there; the list of
+        // pages always shows its selected row.
         if let Some(focus) = ui.focus().filter(|_| seen) {
             ui.reveal(focus);
         }
