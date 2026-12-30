@@ -1754,7 +1754,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs a compositor: run it with forge/test/shell/with-display.sh"]
+    #[ignore = "needs a compositor: rig.sh build-osd runs it"]
     fn a_dialog_over_a_fading_overlay_stays_opaque() {
         let fade = Duration::from_millis(500);
         let (mut at, mut step) = (Instant::now(), 0);
@@ -1777,7 +1777,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs a compositor: run it with forge/test/shell/with-display.sh"]
+    #[ignore = "needs a compositor: rig.sh build-osd runs it"]
     fn a_surface_with_a_dialog_on_it_shows_something() {
         play(|osd, shell, id| {
             assert!(!osd.shows(id), "hidden");
@@ -1822,7 +1822,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs a compositor: run it with forge/test/shell/with-display.sh"]
+    #[ignore = "needs a compositor: rig.sh build-osd runs it"]
     fn a_session_that_did_not_end_is_said_once_there_is_an_output() {
         let mut turned = false;
         play(move |osd, shell, id| {
@@ -1841,7 +1841,7 @@ mod tests {
 
     /// The notice a dialog covers comes back, for its whole time.
     #[test]
-    #[ignore = "needs a compositor: run it with forge/test/shell/with-display.sh"]
+    #[ignore = "needs a compositor: rig.sh build-osd runs it"]
     fn a_dialog_over_a_session_that_did_not_end_only_delays_it() {
         let (mut at, mut step) = (Instant::now(), 0);
         play(move |osd, shell, id| {
@@ -1870,7 +1870,7 @@ mod tests {
     /// Only the last word of a session that did not end waits for the dialog, and it then stays
     /// its own two seconds, whatever the core asks of the notice it sent before.
     #[test]
-    #[ignore = "needs a compositor: run it with forge/test/shell/with-display.sh"]
+    #[ignore = "needs a compositor: rig.sh build-osd runs it"]
     fn a_session_that_did_not_end_is_said_once_the_dialog_closes() {
         let view = |osd: &Osd, view| osd.inputs.borrow_mut().push(Input::View(view));
         let (mut at, mut step) = (Instant::now(), 0);
