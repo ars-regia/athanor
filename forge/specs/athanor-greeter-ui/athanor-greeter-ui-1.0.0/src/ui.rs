@@ -277,6 +277,8 @@ struct Widgets {
     /// The failure on the list's page, where a power request can fail too.
     list_error: WidgetId,
     list_error_text: WidgetId,
+    /// The card, around the list's page and the entry's.
+    island: WidgetId,
     card_page: WidgetId,
     initial: WidgetId,
     name: WidgetId,
@@ -588,22 +590,8 @@ impl Greeter {
             })
     }
 
-    /// The card on a surface `self.size` large: every widget, then what the card shows. The card
-    /// is centred by the island's side margins, which leave it `CARD_WIDTH`; where its widgets
-    /// measure wider, the surface would grow past the output, so the card is built again with
-    /// the margins narrowed by what overflowed.
+    /// The card on a surface `self.size` large: every widget, then what the card shows.
     fn build(&mut self) -> Result<Ui, Error> {
-        let mut ui = self.build_trimmed(0.0)?;
-        let (width, _) = ui.layout();
-        let over = width - self.size.0;
-        if over > 0.0 {
-            ui = self.build_trimmed(over / 2.0)?;
-        }
-        Ok(ui)
-    }
-
-    /// `build`, with each side margin of the card's island `trim` narrower.
-    fn build_trimmed(&mut self, trim: f32) -> Result<Ui, Error> {
         let rtl = crate::i18n::is_rtl();
         let mut ui = Ui::new("Athanor", theme(self.variant), rtl);
         (ui.min_width, ui.min_height) = self.size;
@@ -633,10 +621,8 @@ impl Greeter {
         clock_ink.push(clock);
 
         // The card, centred in what the clock and the footer leave: an island takes the rest of
-        // its column and centres its children along it.
-        let inner = (self.size.0 - 2.0 * ui.theme.margin).max(0.0);
-        let side = ((inner - CARD_WIDTH) / 2.0 - ui.theme.island_padding - trim).max(0.0);
-        let island = ui.island(Ui::ROOT, true, [24.0, side, 24.0, side]);
+        // its column and centres its children along it. `fit_card` sets its margins.
+        let island = ui.island(Ui::ROOT, true, [0.0; 4]);
 
         // The list (doc_lock_and_prompts.md, LP19): one row per account, then "Other user".
         // Never built when it is hidden, so that no account name reaches the accessibility
@@ -743,6 +729,7 @@ impl Greeter {
             rows,
             list_error,
             list_error_text,
+            island,
             card_page,
             initial,
             name,
@@ -770,6 +757,25 @@ impl Greeter {
         ui.set_focus(focus);
         ui.layout();
         Ok(ui)
+    }
+
+    /// Lays the card out for what it shows now. It is centred by its island's side margins,
+    /// which leave it `CARD_WIDTH`; where its widgets measure wider, as with the "Cancel" of a
+    /// question of PAM's, the surface would grow past the output, so the margins give up what
+    /// overflows.
+    fn fit_card(&self, ui: &mut Ui) {
+        let Some(w) = &self.widgets else {
+            return;
+        };
+        let inner = self.size.0 - 2.0 * ui.theme.margin;
+        let side = (inner - CARD_WIDTH) / 2.0 - ui.theme.island_padding;
+        let margin = |side: f32| [24.0, side.max(0.0), 24.0, side.max(0.0)];
+        ui.set_island_margin(w.island, margin(side));
+        let over = ui.layout().0 - self.size.0;
+        if over > 0.0 {
+            ui.set_island_margin(w.island, margin(side - over / 2.0));
+            ui.layout();
+        }
     }
 
     /// The field row under `row` for what the card asks now: back, the field, sign in, and
@@ -878,7 +884,6 @@ impl Greeter {
         ui.set_sensitive(f.submit, !self.waiting);
         self.show_notices(ui);
         self.show_lines(ui);
-        ui.layout();
     }
 
     /// PAM's PAM_TEXT_INFO and PAM_ERROR_MSG lines, and cancel while its question is open.
@@ -894,7 +899,7 @@ impl Greeter {
         ui.set_text(w.pam_error_text, &error);
         ui.set_visible(w.pam_error, !error.is_empty());
         ui.set_visible(w.fields.cancel, self.notices.cancellable);
-        ui.layout();
+        self.fit_card(ui);
     }
 
     /// The greeter's own lines: its progress, or that greetd is slow, and the failure of a
@@ -913,7 +918,7 @@ impl Greeter {
             ui.set_text(text, error);
             ui.set_visible(alert, self.error.is_some());
         }
-        ui.layout();
+        self.fit_card(ui);
     }
 
     /// The keyboard layout, read from the seat; hidden when the seat names none: the chip never
@@ -2379,6 +2384,107 @@ mod tests {
         press_text(&mut greeter, &mut ui, "118");
         press(&mut greeter, &mut ui, Key::Enter);
         assert_eq!(answer.try_recv().expect("the answer").as_str(), "118");
+    }
+
+    /// `msgid` in the languages the greeter is seen in: English, the catalog it ships and the
+    /// test's German one.
+    fn wordings(msgid: &str) -> [String; 3] {
+        let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let translated = |catalog: &str| {
+            let catalog = std::fs::read_to_string(crate_dir.join(catalog)).expect("the catalog");
+            let wanted = format!("msgid \"{msgid}\"\nmsgstr \"");
+            let (_, after) = catalog.split_once(&wanted).expect("translated");
+            after.split_once('"').expect("a closing quote").0.to_owned()
+        };
+        [
+            msgid.to_owned(),
+            translated("po/it.po"),
+            translated("../../../test/shell/locale/de.po"),
+        ]
+    }
+
+    /// PAM's question brings "Cancel" onto a card laid out without it: the surface stays as wide
+    /// as its output, with "Shut down" and the seal whole on it.
+    #[test]
+    fn a_question_leaves_the_card_as_wide_as_its_output() {
+        // 1280x720, 1366x768 and 1920x1080, then the same at 200 %.
+        let outputs = [
+            (1280.0, 720.0),
+            (1366.0, 768.0),
+            (1920.0, 1080.0),
+            (640.0, 360.0),
+            (683.0, 384.0),
+            (960.0, 540.0),
+        ];
+        let words = wordings("Cancel")
+            .into_iter()
+            .zip(wordings("System image verified"));
+        let texts: Vec<_> = words
+            .flat_map(|text| [(text.clone(), false), (text, true)])
+            .collect();
+        let mut cut = Vec::new();
+        for output in outputs {
+            for ((cancel, seal), rtl) in &texts {
+                let (mut greeter, _runtime, _ping) = greeter();
+                greeter.size = output;
+                let mut ui = greeter.build().expect("the card");
+                ui.rtl = *rtl;
+                let w = greeter.widgets.as_ref().expect("the widgets");
+                ui.set_text(w.seal_words, seal);
+                greeter.layout_chip(&mut ui, Some((0, "English (US, intl.)".into())));
+                greeter.notices.info = vec!["You must change your password now.".into()];
+                let (reply, _answer) = oneshot::channel();
+                greeter.ask(&mut ui, Prompt::Secret("New password: ".into()), reply);
+                let w = greeter.widgets.as_ref().expect("the widgets");
+                ui.set_text(w.fields.cancel, cancel);
+                greeter.show_card(&mut ui);
+                press_text(&mut greeter, &mut ui, "hunter2");
+                greeter.show_card(&mut ui);
+                assert_eq!(password(&greeter, &ui), "hunter2");
+                let w = greeter.widgets.as_ref().expect("the widgets");
+                assert_eq!(ui.focus(), Some(w.fields.field));
+                let state = format!("{output:?}, {cancel}, right to left {rtl}");
+                if ui.size().0 != output.0 {
+                    cut.push(format!("{state}: the surface is {:?}", ui.size()));
+                }
+                for (name, id) in [
+                    ("the seal", w.seal_image),
+                    ("the seal's words", w.seal_words),
+                    ("the field", w.fields.field),
+                    ("Cancel", w.fields.cancel),
+                    ("the layout", w.layout),
+                    ("Shut down", w.shutdown),
+                ] {
+                    let r = ui.widget(id).rect;
+                    // Lower outputs cut the card at their bottom, with a question or without.
+                    let below = output.1 >= 540.0 && r.bottom() > output.1;
+                    if r.x < 0.0 || r.x + r.w > output.0 || r.y < 0.0 || below {
+                        cut.push(format!("{state}: {name} at {r:?}"));
+                    }
+                }
+            }
+        }
+        assert!(cut.is_empty(), "{} cut: {cut:#?}", cut.len());
+    }
+
+    /// The card is as wide as what it shows needs: wider while the question is open, and as
+    /// before once it ends; and a card laid out on the list fits the field its account opens.
+    #[test]
+    fn the_card_grows_and_shrinks_with_what_it_shows() {
+        let (mut greeter, _runtime, _ping) = greeter();
+        let mut ui = greeter.build().expect("the card");
+        let island = greeter.widgets.as_ref().expect("the widgets").island;
+        let width = |ui: &Ui| ui.island_fill(island).expect("a card").w;
+        let before = width(&ui);
+        let (reply, _answer) = oneshot::channel();
+        greeter.ask(&mut ui, Prompt::Secret("Code".into()), reply);
+        assert!(width(&ui) > before);
+        greeter.reset(&mut ui);
+        assert_eq!(width(&ui), before);
+        greeter.on_list = true;
+        let mut ui = greeter.build().expect("the card on the list");
+        greeter.open(&mut ui, Some(0));
+        assert_eq!(ui.size().0, greeter.size.0);
     }
 
     #[test]

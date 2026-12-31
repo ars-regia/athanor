@@ -1857,6 +1857,20 @@ impl Ui {
         self.add(parent, Kind::Island { vertical, margin })
     }
 
+    /// Sets the `margin` kept free around the fill of island `id`, as [`Ui::island`] takes it.
+    /// Whether it changed: `false` for a widget that is not an island. Call [`Ui::layout`]
+    /// afterwards.
+    pub fn set_island_margin(&mut self, id: WidgetId, margin: [f32; 4]) -> bool {
+        let margin = margin.map(length);
+        let Some(Kind::Island { margin: kept, .. }) = self.widgets.get_mut(id).map(|w| &mut w.kind)
+        else {
+            return false;
+        };
+        let changed = *kept != margin;
+        *kept = margin;
+        changed
+    }
+
     /// Marks `island` to point at the widget a popup of these widgets opens from, as GTK's
     /// popover arrow: once the compositor placed the popup, a triangle of the theme's
     /// `island_arrow` stands out of the island's edge that faces the widget, at the widget's
@@ -6010,6 +6024,11 @@ mod tests {
                 h: 74.0
             })
         );
+        assert!(ui.set_island_margin(island, [0.0, 10.0, 0.0, 9.0]));
+        assert!(!ui.set_island_margin(island, [0.0, 10.0, 0.0, 9.0]));
+        assert!(!ui.set_island_margin(Ui::ROOT, [0.0; 4]), "not an island");
+        assert_eq!(ui.layout().0, 56.0 + 19.0);
+        assert_eq!(ui.island_fill(island).map(|fill| fill.x), Some(9.0));
     }
 
     #[test]
