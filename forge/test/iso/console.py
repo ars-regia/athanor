@@ -377,10 +377,12 @@ ORIGIN_PROBE_WAIT = 10.0
 # Ask the guest whether the installer saved the language and the keyboard: the values are
 # the `lang` and `keyboard` of collaudo.ks. Anaconda writes the two files only with its
 # Localization module on (system/disk_config/iso.toml), and without them the desktop comes
-# up all the same. After MISSING come the files found.
+# up all the same. XKBLAYOUT, the line the login screen reads, comes from the kickstart's
+# %post. After MISSING come the files found.
 LOCALE_PROBE = (
     b"if grep -qxE 'LANG=\"?en_US[.]UTF-8\"?' /etc/locale.conf"
-    b" && grep -qxE 'KEYMAP=\"?us\"?' /etc/vconsole.conf;"
+    b" && grep -qxE 'KEYMAP=\"?us\"?' /etc/vconsole.conf"
+    b" && grep -qxE 'XKBLAYOUT=\"?us\"?' /etc/vconsole.conf;"
     b" then printf 'LOCALE_%s\\n' SAVED;"
     b" else printf 'LOCALE_%s\\n' MISSING; cat /etc/locale.conf /etc/vconsole.conf; fi"
 )

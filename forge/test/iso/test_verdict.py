@@ -1123,15 +1123,17 @@ def test_locale_probe_answers_from_the_guest(tmp: pathlib.Path) -> None:
         return proc.stdout.splitlines()
 
     # As Anaconda writes them, and as systemd-localed does.
-    keymap = 'KEYMAP="us"\nFONT="eurlatgr"\n'
+    keymap = 'KEYMAP="us"\nFONT="eurlatgr"\nXKBLAYOUT=us\n'
     assert answer('LANG="en_US.UTF-8"\n', keymap) == ["LOCALE_SAVED"]
-    assert answer("LANG=en_US.UTF-8\n", "KEYMAP=us\n") == ["LOCALE_SAVED"]
+    assert answer("LANG=en_US.UTF-8\n", "KEYMAP=us\nXKBLAYOUT=us\n") == ["LOCALE_SAVED"]
     # The files that were found follow the answer.
     assert answer(None, None) == ["LOCALE_MISSING"]
     assert answer(None, keymap) == ["LOCALE_MISSING", *keymap.splitlines()]
     assert answer('LANG="en_US.UTF-8"\n', None) == ["LOCALE_MISSING", 'LANG="en_US.UTF-8"']
     assert answer("LANG=C.UTF-8\n", keymap)[0] == "LOCALE_MISSING"
-    assert answer('LANG="en_US.UTF-8"\n', "KEYMAP=\n")[0] == "LOCALE_MISSING"
+    assert answer('LANG="en_US.UTF-8"\n', "KEYMAP=\nXKBLAYOUT=us\n")[0] == "LOCALE_MISSING"
+    # The login screen reads the XKB line, which Anaconda does not write.
+    assert answer('LANG="en_US.UTF-8"\n', "KEYMAP=us\n")[0] == "LOCALE_MISSING"
     # The console echoes the typed line, which must not pass for the answer.
     assert not [m for m, _ in console.MARKERS if m.startswith(b"LOCALE_") and m in console.LOCALE_PROBE]
     # The answers the probe looks for are the ones the unattended kickstart gives.
