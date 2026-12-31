@@ -83,6 +83,10 @@ MARKERS = (
     (b"ORIGIN_OK", "origin-stable-signed"),
     (b"ORIGIN_WRONG", "origin-wrong"),
     (b"ORIGIN_UNREADABLE", "origin-unreadable"),
+    # And to LOCALE_PROBE: whether the language and the keyboard of the installer are in the
+    # installed system.
+    (b"LOCALE_SAVED", "locale-saved"),
+    (b"LOCALE_MISSING", "locale-missing"),
     # The guest's own answer to GREETER_PROBE below: a greeter session that is still
     # there, with the shell inside it, after it has had time to die.
     (b"GREETER_ALIVE", "greeter-alive"),
@@ -369,6 +373,18 @@ def origin_probe(repository: str) -> bytes:
 
 # A cmdline read, a symlink and a file read under sudo.
 ORIGIN_PROBE_WAIT = 10.0
+
+# Ask the guest whether the installer saved the language and the keyboard: the values are
+# the `lang` and `keyboard` of collaudo.ks. Anaconda writes the two files only with its
+# Localization module on (system/disk_config/iso.toml), and without them the desktop comes
+# up all the same. After MISSING come the files found.
+LOCALE_PROBE = (
+    b"if grep -qxE 'LANG=\"?en_US[.]UTF-8\"?' /etc/locale.conf"
+    b" && grep -qxE 'KEYMAP=\"?us\"?' /etc/vconsole.conf;"
+    b" then printf 'LOCALE_%s\\n' SAVED;"
+    b" else printf 'LOCALE_%s\\n' MISSING; cat /etc/locale.conf /etc/vconsole.conf; fi"
+)
+LOCALE_PROBE_WAIT = 5.0
 
 # Ask the guest which image it booted (issue 402). The comparison is on the layers, not on
 # the manifest digest `bootc status` reports: the ISO builder re-serialises the manifest
@@ -824,6 +840,9 @@ def main() -> int:
         if not HOLD:
             ask(BOOTED_PROBE, BOOTED_PROBE_WAIT)
             note("booted-asked")
+            # Nor does it ask the published :stable, whose installer saved neither file.
+            ask(LOCALE_PROBE, LOCALE_PROBE_WAIT)
+            note("locale-asked")
         ask(GREETER_PROBE, GREETER_PROBE_WAIT)
         note("greeter-asked")
 
