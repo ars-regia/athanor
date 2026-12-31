@@ -336,10 +336,10 @@ class DiskSelection(unittest.TestCase):
     """What the %pre writes for Anaconda. `--drives=*` ignores every disk, and an ignored
     disk is shown on the storage screen, not selected; `--only-use` selects one."""
 
-    def choose(self, disks, medium=None, chain=None, cmdline="quiet", card="MMC", **env):
+    def choose(self, disks, medium=None, chain=None, cmdline="quiet", card="MMC", nvme="pcie", **env):
         """The file the script writes, for the disks of a machine, the device mounted as
-        the medium, the devices under it (`lsblk --inverse`) and the kind of card the
-        kernel gives for mmcblk0."""
+        the medium, the devices under it (`lsblk --inverse`), and what the kernel gives as
+        the kind of card of mmcblk0 and as the transport of nvme0n1."""
         with tempfile.TemporaryDirectory() as d:
             tmp = pathlib.Path(d)
             block = Block(DISKS, tmp)
@@ -352,9 +352,10 @@ class DiskSelection(unittest.TestCase):
                     for n, t, size, bus, *flags in disks
                 )
             )
-            if card:
-                (tmp / "block/mmcblk0/device").mkdir(parents=True)
-                (tmp / "block/mmcblk0/device/type").write_text(f"{card}\n")
+            for name, text in (("mmcblk0/device/type", card), ("nvme0n1/device/transport", nvme)):
+                (tmp / "block" / name).parent.mkdir(parents=True)
+                if text:
+                    (tmp / "block" / name).write_text(f"{text}\n")
             (tmp / "chain").write_text("".join(f"{n} {t}\n" for n, t in chain or ()))
             for name, body in (
                 (
@@ -389,9 +390,11 @@ class DiskSelection(unittest.TestCase):
         return self.choose([*disks, stick], f"/dev/{name}", [(name, "disk")], **kwargs)
 
     def test_the_only_disk_is_selected_and_never_the_stick(self):
-        emmc = ("mmcblk0", "disk", 64 * GB, "")
+        # The names of util-linux (get_transport, misc-utils/lsblk.c).
+        others = [("sda", "disk", 40 * GB, bus) for bus in ("ata", "sas", "spi")]
+        emmc = ("mmcblk0", "disk", 64 * GB, "mmc")
         virtio = ("vda", "disk", 40 * GB, "virtio")
-        for disk in (SATA, NVME, emmc, virtio):
+        for disk in (SATA, NVME, emmc, virtio, *others):
             self.assertEqual(
                 self.from_stick(disk, *NOT_DISKS),
                 f"ignoredisk --only-use={disk[0]}\n",
@@ -414,7 +417,7 @@ class DiskSelection(unittest.TestCase):
             )
 
     def test_with_more_disks_none_is_selected(self):
-        small = ("mmcblk0", "disk", 8 * GB, "")
+        small = ("mmcblk0", "disk", 8 * GB, "mmc")
         external = ("sdc", "disk", 2000 * GB, "usb")
         second_path = ("sdc", "disk", 500 * GB, "fc")
         for other in (SATA, small, external, second_path):
@@ -439,8 +442,18 @@ class DiskSelection(unittest.TestCase):
     def test_an_sd_card_is_not_taken_for_an_emmc(self):
         for card in ("SD", None):
             self.assertEqual(
-                self.from_stick(("mmcblk0", "disk", 64 * GB, ""), card=card), NONE_SELECTED, card
+                self.from_stick(("mmcblk0", "disk", 64 * GB, "mmc"), card=card), NONE_SELECTED, card
             )
+
+    def test_a_disk_on_the_network_is_not_selected(self):
+        for name, bus in (("sda", "fc"), ("sda", "fcoe"), ("sda", "iscsi"), ("nbd0", "")):
+            self.assertEqual(self.from_stick((name, "disk", 500 * GB, bus)), NONE_SELECTED, bus)
+        for transport in ("tcp", "rdma", "fc", None):
+            self.assertEqual(self.from_stick(NVME, nvme=transport), NONE_SELECTED, transport)
+
+    def test_a_disk_on_an_unknown_transport_is_not_selected(self):
+        for bus in ("", "new"):
+            self.assertEqual(self.from_stick(("sda", "disk", 500 * GB, bus)), NONE_SELECTED, bus)
 
     def test_an_empty_card_reader_does_not_count(self):
         self.assertEqual(

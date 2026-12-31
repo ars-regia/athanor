@@ -103,7 +103,7 @@ exit 1
 # writes the directive the %include above reads; it touches no disk.
 #
 # One disk is selected only when it is certain to be the only one: not the medium, neither
-# external nor removable, writable, and with no other disk beside it. Every doubt leaves all
+# external nor removable nor on the network, writable, and with no other disk beside it. Every doubt leaves all
 # of them ignored.
 #
 # shortcut: Anaconda turns the * into the names of the disks present as it reads this file,
@@ -142,7 +142,7 @@ if [ "$medium" = ' ' ]; then
     exit 0
 fi
 
-only='' state='' count=0
+only='' transport='' state='' count=0
 # --pairs keeps an empty value in its place: in columns, a disk of unknown size would show
 # its transport as the size.
 while read -r name type ro removable hotplug size bus; do
@@ -155,18 +155,22 @@ while read -r name type ro removable hotplug size bus; do
         *) continue ;;
     esac
     case $medium in *" $name "*) continue ;; esac
-    only=$name state="$ro $removable $hotplug $size $bus" count=$((count + 1))
+    only=$name transport=$bus state="$ro $removable $hotplug $size" count=$((count + 1))
 done <<< "$devices"
-# An SD card has the name of an eMMC, and the kernel tells them apart here.
-card=MMC
-case $only in
-    mmcblk*) card=$(cat "/sys/block/$only/device/type") || card=unknown ;;
+# The transports lsblk names for a disk inside the computer (get_transport,
+# misc-utils/lsblk.c); USB, FireWire, the network ones, none and any new one stay out. An SD
+# card shares its name with an eMMC, and an NVMe disk on the network with a local one: the
+# kernel tells them apart.
+where=unknown
+case $transport in
+    'TRAN="sata"' | 'TRAN="ata"' | 'TRAN="sas"' | 'TRAN="spi"' | 'TRAN="virtio"') where=inside ;;
+    'TRAN="mmc"') [ "$(cat "/sys/block/$only/device/type")" != MMC ] || where=inside ;;
+    'TRAN="nvme"') [ "$(cat "/sys/block/$only/device/transport")" != pcie ] || where=inside ;;
 esac
-# HOTPLUG is set behind a port the firmware calls external, such as Thunderbolt; sbp is
-# FireWire.
-case "$count $card $state" in
-    *' SIZE="" '* | *' TRAN="usb"' | *' TRAN="sbp"') ;;
-    '1 MMC RO="0" RM="0" HOTPLUG="0" '*) echo "ignoredisk --only-use=$only" > "$answer" ;;
+# HOTPLUG is set behind a port the firmware calls external, such as Thunderbolt.
+case "$count $where $state" in
+    *' SIZE=""') ;;
+    '1 inside RO="0" RM="0" HOTPLUG="0" '*) echo "ignoredisk --only-use=$only" > "$answer" ;;
 esac
 echo "athanor: $count disks besides the medium$medium: $(cat "$answer")"
 %end
