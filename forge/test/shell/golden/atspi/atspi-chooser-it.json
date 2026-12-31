@@ -405,7 +405,7 @@
  {
   "depth": 7,
   "role": "button",
-  "name": "Minimize",
+  "name": "Riduci a icona",
   "states": [
    "focusable",
    "sensitive",
@@ -417,7 +417,7 @@
  {
   "depth": 7,
   "role": "button",
-  "name": "Close",
+  "name": "Chiudi",
   "states": [
    "focusable",
    "sensitive",

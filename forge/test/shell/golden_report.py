@@ -68,7 +68,7 @@ LAYOUTS = {case.tag: case for case in cases.layout_cases()}
 # explanation in their order), and None when nothing measured them. own is the pixels that differ
 # from the case's reference in OWN, None when none was compared.
 Result = namedtuple("Result", "surface case differing allowed closed bounds own", defaults=(None, None))
-# The issues whose regions cover most of a panel (the audit of #2197).
+# The issues whose regions cover most of a panel or a window (the audit of #2197; #2230).
 OWN_ISSUES = (136, 1994, 2129, 2130, 2230)
 
 

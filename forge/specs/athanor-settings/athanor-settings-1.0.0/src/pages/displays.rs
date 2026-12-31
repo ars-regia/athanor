@@ -40,10 +40,6 @@ const ROTATIONS: [Transform; 4] = [
     Transform::Rotate180,
     Transform::Rotate270,
 ];
-/// The height of the page's viewport, as the Power page's.
-// shortcut: a fixed viewport, until Settings' window takes its height from the compositor
-// (SL3); a taller window still scrolls the page in 440 px.
-const VIEW_HEIGHT: f32 = 440.0;
 /// How long after a connection that failed the next is tried: each can hold the page for the two
 /// seconds a silent compositor is given.
 const AGAIN: Duration = Duration::from_secs(5);
@@ -1069,7 +1065,7 @@ impl Page for Displays {
             .map_or_else(|| tr("Displays"), |page| page.title.clone());
         let title = ui.add(column, Kind::Label(title));
         ctx.look.title(ui, title);
-        let view = ui.scroll(column, VIEW_HEIGHT);
+        let view = ui.scroll(column, ctx.look.view_height());
         let body = row::column(ui, view);
 
         let left = self.keeper.borrow().seconds_left();
@@ -1341,13 +1337,18 @@ fn countdown(seconds: u64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::VecDeque;
 
     use athanor_sulphur_client::outputs::Mode;
 
     use super::*;
     use crate::pages::test_harness::Harness;
+
+    /// The page with two outputs, so that it draws their arrangement too.
+    pub(crate) fn two_outputs(name: &str) -> Displays {
+        rig(name, vec![head("DP-1", 0), head("HDMI-A-1", 1920)], false).page
+    }
 
     fn mode(width: i32, height: i32, refresh: i32, preferred: bool) -> Mode {
         Mode {

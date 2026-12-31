@@ -8,11 +8,11 @@
 
 use athanor_sal::{Event, Kind, Ui, WidgetId};
 use athanor_settings_core::writes::{handle, Value, KEY_DELAY};
-use athanor_style::appearance;
 use athanor_sulphur_client::accessibility::{self as magnifier, Magnifier, Movement};
-use athanor_sulphur_client::{keyboard, theme};
+use athanor_sulphur_client::keyboard;
 use glib::variant::{FromVariant, StaticVariantType, ToVariant};
 
+use super::appearance::write_choice;
 use super::{Bind, Bound, Ctx, Page, RowSpec};
 use crate::gsettings::Store;
 use crate::i18n::tr;
@@ -45,12 +45,6 @@ pub const TEXT_SCALES: [f64; 3] = [1.0, 1.25, 1.5];
 pub const CURSOR_SIZES: [i32; 5] = [24, 32, 48, 64, 96];
 /// The step of the delay sliders, in milliseconds.
 const DELAY_STEP: f64 = 50.0;
-/// The height of the page's viewport, in logical pixels: with the title it keeps the window at
-/// its least height.
-// shortcut: a fixed viewport, until Settings' window takes its height from the compositor
-// (SL3); a taller window still scrolls the page in 440 px.
-const VIEW_HEIGHT: f32 = 440.0;
-
 /// A switch of the page and the key it writes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Switch {
@@ -206,7 +200,7 @@ impl Accessibility {
             return write_magnifier(|magnifier| magnifier.mouse_shortcuts = on);
         }
         if switch == Switch::Contrast {
-            return appearance::apply(|choice| choice.high_contrast = on, theme::write)
+            return write_choice(|choice| choice.high_contrast = on)
                 .map_err(|error| error.to_string());
         }
         self.set(schema, key, on != inverted)?;
@@ -355,7 +349,7 @@ impl Page for Accessibility {
             .map_or_else(|| tr("Accessibility"), |page| page.title.clone());
         let title = ui.add(column, Kind::Label(title));
         ctx.look.title(ui, title);
-        let view = ui.scroll(column, VIEW_HEIGHT);
+        let view = ui.scroll(column, ctx.look.view_height());
         let body = row::column(ui, view);
 
         self.switch(ui, body, Switch::Menu);
@@ -546,8 +540,42 @@ fn delay_ms(value: f64) -> i32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// The page with every schema it reads installed, so that it draws all its rows.
+    pub(crate) fn every_row(name: &str) -> (Accessibility, testing::Private) {
+        let gnome = [
+            "org.gnome.desktop.enums.xml",
+            "org.gnome.desktop.a11y.gschema.xml",
+            "org.gnome.desktop.a11y.applications.gschema.xml",
+            "org.gnome.desktop.a11y.interface.gschema.xml",
+            "org.gnome.desktop.a11y.magnifier.gschema.xml",
+            "org.gnome.desktop.interface.gschema.xml",
+        ]
+        .map(|file| (file, gnome_schema(file)));
+        let athanor = [
+            (
+                "org.athanor.desktop.a11y.gschema.xml",
+                include_str!("../../../../athanor-system-config/SOURCES/usr/share/glib-2.0/schemas/org.athanor.desktop.a11y.gschema.xml"),
+            ),
+            (
+                "org.athanor.desktop.audio.gschema.xml",
+                include_str!("../../../../athanor-sessiond/athanor-sessiond-1.0.0/data/org.athanor.desktop.audio.gschema.xml"),
+            ),
+        ];
+        let schemas: Vec<(&str, &str)> = gnome
+            .iter()
+            .map(|(file, text)| (*file, text.as_str()))
+            .chain(athanor)
+            .collect();
+        let private = testing::private(name, &schemas, "/");
+        let page = Accessibility {
+            store: private.store(),
+            bound: Bound::default(),
+        };
+        (page, private)
+    }
 
     #[test]
     fn a_stored_value_between_the_choices_shows_the_nearest() {

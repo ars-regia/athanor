@@ -16,9 +16,9 @@ athanor-unit = { path = "../../../../system/athanor-unit" }
 # The ping that wakes Sal's loop for a second launch; the toolkit's loop already links it.
 calloop = { workspace = true }
 tracing = { workspace = true }
-# The zbus the toolkit's AT-SPI bridge, accesskit_unix, already runs on its own executor, with
-# the blocking API: the workspace's zbus would bring a tokio runtime to this binary.
-zbus = { version = "5.19.2", default-features = false, features = ["async-io", "blocking-api"] }
+# The shell's zbus, which athanor-style already links. The multi-threaded runtime answers a
+# second launch after the `zbus::block_on` call that registered the chooser has returned.
+zbus = { workspace = true, features = ["tokio-multithread"] }
 
 [lints]
 workspace = true

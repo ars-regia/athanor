@@ -26,7 +26,6 @@ use crate::i18n::tr;
 use crate::row;
 
 const PAGE: &str = "wallpaper";
-const VIEW_HEIGHT: f32 = 440.0;
 const BACKGROUND: &str = "org.athanor.desktop.background";
 /// The images of the system's directory.
 pub const ROOT: &str = "/usr/share/backgrounds";
@@ -281,7 +280,7 @@ impl Page for Wallpaper {
         }
         let current = handle::<String>(PAGE, BACKGROUND, "picture")
             .and_then(|picture| self.store.read(&picture).ok());
-        let view = ui.scroll(column, VIEW_HEIGHT);
+        let view = ui.scroll(column, ctx.look.view_height());
         let body = row::column(ui, view);
         let name = tr("Wallpaper");
         let grid = ui.grid(body, &name);
@@ -386,7 +385,7 @@ impl Page for Wallpaper {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::gsettings::testing;
     use crate::pages::test_harness::Harness;
@@ -397,7 +396,7 @@ mod tests {
 <key name="same-on-all" type="b"><default>true</default><summary>s</summary></key>
 </schema></schemalist>"#;
 
-    fn tree(name: &str) -> (PathBuf, testing::Private) {
+    pub(crate) fn tree(name: &str) -> (PathBuf, testing::Private) {
         let private = testing::private(
             name,
             &[("org.athanor.desktop.background.gschema.xml", SCHEMA)],

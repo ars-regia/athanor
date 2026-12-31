@@ -14,11 +14,6 @@ use crate::row;
 
 const PAGE: &str = "power";
 const IDLE: &str = "org.athanor.desktop.idle";
-/// The height of the page's viewport, as the Accessibility page's.
-// shortcut: a fixed viewport, until Settings' window takes its height from the compositor
-// (SL3); a taller window still scrolls the page in 440 px.
-const VIEW_HEIGHT: f32 = 440.0;
-
 /// The blank timer's choices, in seconds; 0 is never (SE11).
 pub const BLANK: &[u32] = &[60, 120, 180, 300, 600, 900, 1800, 0];
 /// The suspend timers' choices, in seconds; 0 is never (SE11).
@@ -135,7 +130,7 @@ impl Page for Power {
             .map_or_else(|| tr("Power"), |page| page.title.clone());
         let title = ui.add(column, Kind::Label(title));
         ctx.look.title(ui, title);
-        let view = ui.scroll(column, VIEW_HEIGHT);
+        let view = ui.scroll(column, ctx.look.view_height());
         let body = row::column(ui, view);
         if let Some(services) = ctx.services {
             let look = ctx.controls_look(|_| None, 16.0);
@@ -253,7 +248,7 @@ fn nearest(choices: &[u32], stored: u32) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::gsettings::testing::{self, idle_schema, TempDir};
     use crate::pages::test_harness::{on_context, settle, Harness, Models};
@@ -262,7 +257,7 @@ mod tests {
 
     /// The page on a private store with Athanor's idle schema, whose keyfile writes beneath
     /// `root` alone.
-    fn page(name: &str, root: &str) -> (Power, PathBuf, TempDir) {
+    pub(crate) fn page(name: &str, root: &str) -> (Power, PathBuf, TempDir) {
         let schemas = [("org.athanor.desktop.idle.gschema.xml", idle_schema())];
         let (store, keyfile, dir) = testing::store(&format!("power-{name}"), &schemas, root);
         let page = Power {
@@ -285,7 +280,7 @@ mod tests {
             .collect()
     }
 
-    fn on_battery() -> BatteryState {
+    pub(crate) fn on_battery() -> BatteryState {
         BatteryState {
             battery: Some(Battery {
                 percent: 72.0,

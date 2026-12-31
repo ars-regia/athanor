@@ -23,11 +23,6 @@ use crate::row;
 
 const PAGE: &str = "desktop";
 const INTERFACE: &str = "org.gnome.desktop.interface";
-/// The height of the page's viewport, as the Accessibility page's.
-// shortcut: a fixed viewport, until Settings' window takes its height from the compositor
-// (SL3); a taller window still scrolls the page in 440 px.
-const VIEW_HEIGHT: f32 = 440.0;
-
 /// What a control of the page writes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Control {
@@ -209,7 +204,7 @@ impl Page for Desktop {
             .map_or_else(|| tr("Desktop"), |page| page.title.clone());
         let title = ui.add(column, Kind::Label(title));
         ctx.look.title(ui, title);
-        let view = ui.scroll(column, VIEW_HEIGHT);
+        let view = ui.scroll(column, ctx.look.view_height());
         let body = row::column(ui, view);
 
         match self.paths.clone() {
@@ -276,7 +271,7 @@ impl Page for Desktop {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -291,7 +286,7 @@ mod tests {
 
     /// A page on private stores in a directory of its own: the layout layers, the preference
     /// store and a keyfile of GSettings, which writes the keys beneath `root`.
-    fn page(name: &str, root: &str) -> (Desktop, PathBuf, testing::Private) {
+    pub(crate) fn page(name: &str, root: &str) -> (Desktop, PathBuf, testing::Private) {
         let private = testing::private(
             name,
             &[("org.gnome.desktop.interface.gschema.xml", HOT_CORNERS)],

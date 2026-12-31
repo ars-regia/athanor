@@ -51,7 +51,7 @@ class CompareTest(unittest.TestCase):
 
     def test_the_mask_takes_the_sidebar_settings_draws(self):
         # compare.py masks a fixed width: Settings' `frame` gives the sidebar its own, the width of
-        # its search field, and the page the rest (SL3). Any change to its code fails here, to be
+        # its search field or of a wider list, and the page the rest (SL3). Any change to its code fails here, to be
         # read against the mask.
         window = (Path(__file__).resolve().parents[4] / "forge/specs/athanor-settings"
                   / "athanor-settings-1.0.0/src/window.rs").read_text(encoding="utf-8")
@@ -60,17 +60,20 @@ class CompareTest(unittest.TestCase):
         code = [line.strip() for line in frame.splitlines()[2:] if line.strip() and not line.strip().startswith("//")]
         self.assertEqual(code, [
             'let mut ui = Ui::new(&tr("Settings"), look.theme.clone(), rtl);',
-            "ui.min_width = WIDTH;",
+            "ui.min_width = width(look);",
             "ui.min_height = 560.0;",
+            "ui.set_control_names(crate::i18n::control_names());",
             "let body = ui.inline(Ui::ROOT, [0.0, 0.0]);",
             "ui.set_spacing(body, Some(look.theme.section_gap));",
             "let side = ui.add(body, Kind::Column);",
             'let search = ui.field(side, &tr("Search settings"), "");',
             'ui.set_placeholder(search, &tr("Search settings"));',
-            'let nav = ui.list(side, &tr("Pages"));',
+            "ui.set_fill(search, true);",
+            "let holder = ui.add(side, Kind::Column);",
+            "ui.set_fill(holder, true);",
             "let page = ui.add(body, Kind::Column);",
             "ui.set_fill(page, true);",
-            "(ui, search, nav, page)",
+            "(ui, search, holder, page)",
         ])
 
     def test_only_settings_pages_but_the_landing_page_are_masked(self):

@@ -32,7 +32,7 @@ system is specified in `docs/architecture/doc_build_system.md` and package devel
 - **Rust crates under `specs/`** take the versions they share from `[workspace.dependencies]` in
   the root `Cargo.toml` (`name = { workspace = true }`); a crate not listed there may have
   its own version. `verify.py workspace-deps` fails on any other version of a listed one without an
-  `OWN_VERSIONS` entry, such as the zbus 5 of `athanor-layout-chooser`, which keeps tokio out.
+  `OWN_VERSIONS` entry.
 - **Stop and ask** before editing `forge/scripts/sign_attest.sh`, `forge/specs/polkit`,
   `forge/specs/athanor-lock`, `forge/specs/athanor-polkit-agent`, `forge/specs/athanor-unlockd`,
   `forge/specs/athanor-greeter-ui` (the login path), PAM or token validation (signing, polkit and
