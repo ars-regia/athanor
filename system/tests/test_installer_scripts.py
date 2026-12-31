@@ -391,7 +391,7 @@ class DiskSelection(unittest.TestCase):
 
     def test_the_only_disk_is_selected_and_never_the_stick(self):
         # The names of util-linux (get_transport, misc-utils/lsblk.c).
-        others = [("sda", "disk", 40 * GB, bus) for bus in ("ata", "sas", "spi")]
+        others = [("sda", "disk", 40 * GB, bus) for bus in ("ata", "spi")]
         emmc = ("mmcblk0", "disk", 64 * GB, "mmc")
         virtio = ("vda", "disk", 40 * GB, "virtio")
         for disk in (SATA, NVME, emmc, virtio, *others):
@@ -450,6 +450,10 @@ class DiskSelection(unittest.TestCase):
             self.assertEqual(self.from_stick((name, "disk", 500 * GB, bus)), NONE_SELECTED, bus)
         for transport in ("tcp", "rdma", "fc", None):
             self.assertEqual(self.from_stick(NVME, nvme=transport), NONE_SELECTED, transport)
+
+    def test_a_sas_disk_is_not_selected(self):
+        # It can be a volume of an external or shared array.
+        self.assertEqual(self.from_stick(("sda", "disk", 500 * GB, "sas")), NONE_SELECTED)
 
     def test_a_disk_on_an_unknown_transport_is_not_selected(self):
         for bus in ("", "new"):

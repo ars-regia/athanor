@@ -96,9 +96,9 @@ exit 1
 # disk stays on that screen, not selected, for the person to choose. This script only
 # writes the directive the %include above reads; it touches no disk.
 #
-# One disk is selected only when it is certain to be the only one: not the medium, neither
-# external nor removable nor on the network, writable, and with no other disk beside it. Every doubt leaves all
-# of them ignored.
+# One disk is selected only when it is the only one beside the medium, is writable, is on a
+# transport found inside a computer, and is not marked as removable or external. Every
+# doubt leaves all of them ignored.
 #
 # shortcut: Anaconda turns the * into the names of the disks present as it reads this file,
 # so a disk attached later is not ignored, and is selected. An --only-use of a device that
@@ -152,16 +152,18 @@ while read -r name type ro removable hotplug size bus; do
     only=$name transport=$bus state="$ro $removable $hotplug $size" count=$((count + 1))
 done <<< "$devices"
 # The transports lsblk names for a disk inside the computer (get_transport,
-# misc-utils/lsblk.c); USB, FireWire, the network ones, none and any new one stay out. An SD
-# card shares its name with an eMMC, and an NVMe disk on the network with a local one: the
-# kernel tells them apart.
+# misc-utils/lsblk.c); USB, FireWire, the network ones, none and any new one stay out, and
+# so does SAS, which also reaches external and shared arrays. An SD card shares its name
+# with an eMMC, and an NVMe disk on the network with a local one: the kernel tells them
+# apart, except for an NVMe disk with native multipath, which stays out.
 where=unknown
 case $transport in
-    'TRAN="sata"' | 'TRAN="ata"' | 'TRAN="sas"' | 'TRAN="spi"' | 'TRAN="virtio"') where=inside ;;
+    'TRAN="sata"' | 'TRAN="ata"' | 'TRAN="spi"' | 'TRAN="virtio"') where=inside ;;
     'TRAN="mmc"') [ "$(cat "/sys/block/$only/device/type")" != MMC ] || where=inside ;;
     'TRAN="nvme"') [ "$(cat "/sys/block/$only/device/transport")" != pcie ] || where=inside ;;
 esac
-# HOTPLUG is set behind a port the firmware calls external, such as Thunderbolt.
+# HOTPLUG is set behind a port the firmware marks as external, such as Thunderbolt; without
+# that mark such a disk looks internal.
 case "$count $where $state" in
     *' SIZE=""') ;;
     '1 inside RO="0" RM="0" HOTPLUG="0" '*) echo "ignoredisk --only-use=$only" > "$answer" ;;
