@@ -171,6 +171,46 @@ esac
 echo "athanor: $count disks besides the medium$medium: $(cat "$answer")"
 %end
 
+%post
+# Give the login screen the keyboard chosen in the installer. athanor-greeter-session reads
+# the XKB lines of /etc/vconsole.conf (doc_languages.md LN10), and Anaconda writes only
+# KEYMAP and FONT there, or no file when the console has no keymap for the layout. The
+# layout itself is in the file systemd-localed wrote for Anaconda, which Anaconda copied
+# here (pyanaconda/modules/localization/installation.py, branch fedora-45). localed cannot
+# be asked: it has no bus in this chroot.
+#
+# The values are copied as text and never run. A keyboard is no reason to end an
+# installation, so the section has no --erroronfail: Anaconda logs a failure and goes on.
+set -eu
+chosen=/etc/X11/xorg.conf.d/00-keyboard.conf
+vconsole=/etc/vconsole.conf
+if [ -f "$vconsole" ] && grep '^XKBLAYOUT=' "$vconsole"; then
+    echo "athanor: $vconsole has a keyboard layout already and stays as it is"
+    exit 0
+fi
+# The characters are the ones athanor-greeter-session accepts, and the + of pc105+inet.
+if ! xkb=$(awk -F'"' '
+    $1 ~ /^[[:space:]]*Option[[:space:]]+$/ && $2 ~ /^Xkb(Layout|Model|Variant|Options)$/ {
+        if (NF != 5 || $4 !~ /^[A-Za-z0-9_.@:,+-]+$/) exit 1
+        if ($2 == "XkbLayout") found = 1
+        print toupper($2) "=" $4
+    }
+    END { if (!found) exit 1 }' "$chosen"); then
+    echo "athanor: no keyboard layout can be read in $chosen: $vconsole stays as it is"
+    exit 0
+fi
+# Written aside and moved, so the file is never half written. It belongs to root, who runs
+# this, and Anaconda restores the SELinux labels of /etc after these scripts
+# (SetContextsTask, pyanaconda/modules/boss/installation.py).
+trap 'rm -f "$vconsole.athanor"' EXIT
+{
+    if [ -f "$vconsole" ]; then cat "$vconsole"; fi
+    echo "$xkb"
+} > "$vconsole.athanor"
+chmod 0644 "$vconsole.athanor"
+mv "$vconsole.athanor" "$vconsole"
+%end
+
 %post --erroronfail
 # Ask shim to enrol the Athanor Secure Boot certificate at the first boot
 # (doc_kernel_profile.md section 4, A2-35). mokutil records the request under the SHA-512

@@ -1,7 +1,8 @@
 """Runs the installer's own scripts: the %pre that refuses a machine without UEFI or
-x86-64-v3, the %pre that decides which disk is shown already selected, and the %post that
-requests the MOK enrolment (system/athanor-install.ks, doc_kernel_profile.md D3, D14 and
-section 4; doc_platform_experience.md section 1).
+x86-64-v3, the %pre that decides which disk is shown already selected, the %post that gives
+the login screen the keyboard and the %post that requests the MOK enrolment
+(system/athanor-install.ks, doc_kernel_profile.md D3, D14 and section 4;
+doc_platform_experience.md section 1; doc_languages.md LN10).
 
 Each block is taken from the kickstart as it ships and run with bash, with the paths it
 touches moved into a temporary directory and mokutil, chvt, fgconsole, mountpoint and
@@ -34,6 +35,7 @@ SECTIONS = verify.kickstart_sections(
 )
 PRE = next(s for s in SECTIONS if s.startswith("%pre"))
 DISKS = next((s for s in SECTIONS if "ignoredisk" in s), "")
+KEYBOARD = next((s for s in SECTIONS if "XKB" in s), "")
 MOK = next(s for s in SECTIONS if "mokutil --import" in s)
 ALPHABET = "bcdefghjknprstuvx"
 SECURE_BOOT_VARIABLE = "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
@@ -123,6 +125,8 @@ class Block:
             ("/usr/share/athanor/secureboot/athanor-secureboot.der", tmp / "cert.der"),
             ("/run/install/athanor-disks.ks", tmp / "disks.ks"),
             ("/proc/cmdline", tmp / "cmdline"),
+            ("/etc/X11/xorg.conf.d/00-keyboard.conf", tmp / "xorg.conf"),
+            ("/etc/vconsole.conf", tmp / "vconsole.conf"),
             ("/sys/block/", f"{tmp}/block/"),
             ("/dev/", f"{self.dev}/"),
         ):
@@ -493,6 +497,138 @@ class DiskSelection(unittest.TestCase):
                 words & {"clearpart", "zerombr", "autopart", "part", "partition"},
                 relative,
             )
+
+
+CONSOLE = 'KEYMAP="us"\nFONT="eurlatgr"\n'
+
+
+def xorg_conf(**values):
+    """00-keyboard.conf as systemd-localed writes it for Anaconda (x11_write_data,
+    src/locale/localed-util.c)."""
+    options = "".join(
+        f'        Option "Xkb{name.title()}" "{value}"\n' for name, value in values.items()
+    )
+    return (
+        "# Written by systemd-localed(8), read by systemd-localed and Xorg.\n"
+        'Section "InputClass"\n        Identifier "system-keyboard"\n'
+        f'        MatchIsKeyboard "on"\n{options}EndSection\n'
+    )
+
+
+@unittest.skipUnless(shutil.which("bash"), "the script is run with bash")
+class LoginKeyboard(unittest.TestCase):
+    """What the %post adds to vconsole.conf, which athanor-greeter-session reads."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.runs = 0
+
+    def install(self, xorg, vconsole=CONSOLE, broken=None):
+        """The vconsole.conf the script leaves, None for no file, and what it logs."""
+        self.runs += 1
+        tmp = pathlib.Path(self.dir.name) / str(self.runs)
+        tmp.mkdir()
+        block = Block(KEYBOARD, tmp)
+        for name, text in (("xorg.conf", xorg), ("vconsole.conf", vconsole)):
+            if text is not None:
+                (tmp / name).write_text(text)
+        if broken:
+            (tmp / "bin" / broken).write_text("#!/bin/sh\nexit 1\n")
+            (tmp / "bin" / broken).chmod(0o755)
+        proc = block.run()
+        self.status = proc.returncode
+        path = tmp / "vconsole.conf"
+        self.mode = path.stat().st_mode & 0o777 if path.exists() else None
+        self.assertEqual([p.name for p in tmp.glob("vconsole.conf?*")], [])
+        return block.read("vconsole.conf") if path.exists() else None, proc.stdout + proc.stderr
+
+    def test_the_layout_of_the_installer_is_added(self):
+        for values, lines in (
+            ({"layout": "it", "model": "pc105"}, "XKBLAYOUT=it\nXKBMODEL=pc105\n"),
+            (
+                {"layout": "us", "model": "pc105+inet", "variant": "intl"},
+                "XKBLAYOUT=us\nXKBMODEL=pc105+inet\nXKBVARIANT=intl\n",
+            ),
+            (
+                {"layout": "us,it", "variant": "intl,", "options": "grp:alt_shift_toggle"},
+                "XKBLAYOUT=us,it\nXKBVARIANT=intl,\nXKBOPTIONS=grp:alt_shift_toggle\n",
+            ),
+        ):
+            text, _ = self.install(xorg_conf(**values))
+            self.assertEqual((text, self.status), (CONSOLE + lines, 0))
+            self.assertEqual(self.mode, 0o644)
+
+    def test_a_layout_without_a_console_keymap_is_saved_alone(self):
+        # Anaconda writes no vconsole.conf then (KeyboardInstallationTask).
+        text, _ = self.install(xorg_conf(layout="ge"), vconsole=None)
+        self.assertEqual((text, self.mode, self.status), ("XKBLAYOUT=ge\n", 0o644, 0))
+
+    def test_the_file_stays_as_it_was_when_no_layout_can_be_read(self):
+        for xorg in (
+            None,
+            "",
+            "\0\xff not a configuration\n",
+            xorg_conf(model="pc105"),
+            xorg_conf(layout=""),
+            xorg_conf(layout="us", variant="a b"),
+            xorg_conf(layout='us" "it'),
+            '# Option "XkbLayout" "it"\n',
+            'Option "XkbLayout" "it\n',
+        ):
+            for vconsole in (CONSOLE, None):
+                text, output = self.install(xorg, vconsole)
+                self.assertEqual((text, self.status), (vconsole, 0), xorg)
+                self.assertIn("stays as it is", output)
+
+        # So does a file that cannot be read.
+        text, output = self.install(xorg_conf(layout="it"), broken="awk")
+        self.assertEqual((text, self.status), (CONSOLE, 0))
+        self.assertIn("stays as it is", output)
+
+    def test_a_value_is_never_run(self):
+        marker = pathlib.Path(self.dir.name) / "ran"
+        for value in (f"us;touch {marker}", f"$(touch {marker})", f"`touch {marker}`"):
+            for name in ("layout", "variant"):
+                text, _ = self.install(xorg_conf(**{"layout": "us", name: value}))
+                self.assertFalse(marker.exists(), value)
+                self.assertEqual(text, CONSOLE)
+
+    def test_a_layout_already_there_is_kept(self):
+        kept = CONSOLE + "XKBLAYOUT=de\n"
+        self.assertEqual(self.install(xorg_conf(layout="it"), kept)[0], kept)
+
+    def test_a_failed_write_leaves_the_file_whole(self):
+        for command in ("cat", "chmod", "mv"):
+            text, _ = self.install(xorg_conf(layout="it"), broken=command)
+            self.assertEqual(text, CONSOLE, command)
+            self.assertNotEqual(self.status, 0, command)
+        # Anaconda logs that status, and stops only for a section with this option.
+        self.assertNotIn("--erroronfail", KEYBOARD.splitlines()[0])
+
+    def test_the_login_screen_reads_the_layout(self):
+        path = ROOT / "forge/specs/athanor-system-config/tests/test_greeter_session.py"
+        spec = importlib.util.spec_from_file_location("greeter_session", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        greeter = module.GreeterSession("session_environment")
+        for values in (
+            {"layout": "it", "model": "pc105"},
+            {"layout": "us", "model": "pc105", "variant": "intl"},
+            {"layout": "us,it", "variant": "intl,", "options": "grp:alt_shift_toggle"},
+        ):
+            text, _ = self.install(xorg_conf(**values))
+            env = greeter.session_environment('LANG="it_IT.UTF-8"\n', text)
+            self.assertEqual(
+                {k: v for k, v in env.items() if k.startswith("XKB_DEFAULT_")},
+                {f"XKB_DEFAULT_{name.upper()}": value for name, value in values.items()},
+            )
+
+    def test_every_installing_kickstart_carries_the_block(self):
+        self.assertIn("XKB", KEYBOARD)
+        for relative in verify.INSTALLER_KICKSTARTS:
+            text = verify.kickstart_text(ROOT, relative)
+            self.assertTrue(KEYBOARD in verify.kickstart_sections(text), relative)
 
 
 if __name__ == "__main__":
