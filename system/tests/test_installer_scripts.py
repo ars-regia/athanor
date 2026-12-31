@@ -1,11 +1,14 @@
 """Runs the installer's own scripts: the %pre that refuses a machine without UEFI or
-x86-64-v3 and the %post that requests the MOK enrolment (system/athanor-install.ks,
-doc_kernel_profile.md D3, D14 and section 4).
+x86-64-v3, the %pre that decides which disk is shown already selected, the %post that gives
+the login screen the keyboard and the %post that requests the MOK enrolment
+(system/athanor-install.ks, doc_kernel_profile.md D3, D14 and section 4;
+doc_platform_experience.md section 1; doc_languages.md LN10).
 
 Each block is taken from the kickstart as it ships and run with bash, with the paths it
 touches moved into a temporary directory and mokutil, chvt, fgconsole, mountpoint and
-systemctl replaced by recording stubs. scripts/verify.py installer checks that the ISO's
-kickstart and the acceptance test's carry the same blocks.
+systemctl replaced by recording stubs; lsblk and findmnt answer from a list of invented
+disks, so no test reads the disks of the machine. scripts/verify.py installer checks that
+the ISO's kickstart and the acceptance test's carry the same machine check and MOK request.
 
 python3 -B -m unittest discover -s system/tests
 """
@@ -31,6 +34,8 @@ SECTIONS = verify.kickstart_sections(
     verify.kickstart_text(ROOT, "system/athanor-install.ks")
 )
 PRE = next(s for s in SECTIONS if s.startswith("%pre"))
+DISKS = next((s for s in SECTIONS if "ignoredisk" in s), "")
+KEYBOARD = next((s for s in SECTIONS if "XKB" in s), "")
 MOK = next(s for s in SECTIONS if "mokutil --import" in s)
 ALPHABET = "bcdefghjknprstuvx"
 SECURE_BOOT_VARIABLE = "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
@@ -118,6 +123,11 @@ class Block:
             ("/lib64/ld-linux-x86-64.so.2", tmp / "ld.so"),
             ("/boot/efi", tmp / "esp"),
             ("/usr/share/athanor/secureboot/athanor-secureboot.der", tmp / "cert.der"),
+            ("/run/install/athanor-disks.ks", tmp / "disks.ks"),
+            ("/proc/cmdline", tmp / "cmdline"),
+            ("/etc/X11/xorg.conf.d/00-keyboard.conf", tmp / "xorg.conf"),
+            ("/etc/vconsole.conf", tmp / "vconsole.conf"),
+            ("/sys/block/", f"{tmp}/block/"),
             ("/dev/", f"{self.dev}/"),
         ):
             body = body.replace(old, str(new))
@@ -304,6 +314,342 @@ class MokRequest(unittest.TestCase):
         proc = self.block.run()
         self.assertEqual(proc.returncode, 1)
         self.assertIn("could not draw a one-time password", proc.stderr)
+
+
+NONE_SELECTED = "ignoredisk --drives=*\n"
+GB = 10**9
+SATA = ("sda", "disk", 500 * GB, "sata")
+NVME = ("nvme0n1", "disk", 1000 * GB, "nvme")
+STICK = ("sdb", "disk", 16 * GB, "usb")
+DVD = ("sr0", "rom", 8 * GB, "sata")
+# Block devices of the installer itself, and the hardware partitions of an eMMC.
+NOT_DISKS = [
+    ("loop0", "loop", GB, ""),
+    ("zram0", "disk", 8 * GB, ""),
+    ("mmcblk0boot0", "disk", 4 * 2**20, ""),
+    ("mmcblk0rpmb", "disk", 4 * 2**20, ""),
+]
+
+
+@unittest.skipUnless(shutil.which("bash"), "the script is run with bash")
+class DiskSelection(unittest.TestCase):
+    """What the %pre writes for Anaconda. `--drives=*` ignores every disk, and an ignored
+    disk is shown on the storage screen, not selected; `--only-use` selects one."""
+
+    def choose(self, disks, medium=None, chain=None, cmdline="quiet", card="MMC", nvme="pcie", **env):
+        """The file the script writes, for the disks of a machine, the device mounted as
+        the medium, the devices under it (`lsblk --inverse`), and what the kernel gives as
+        the kind of card of mmcblk0 and as the transport of nvme0n1."""
+        with tempfile.TemporaryDirectory() as d:
+            tmp = pathlib.Path(d)
+            block = Block(DISKS, tmp)
+            (tmp / "cmdline").write_text(f"BOOT_IMAGE=/vmlinuz {cmdline}\n")
+            (tmp / "disks").write_text(
+                "".join(
+                    f'NAME="{n}" TYPE="{t}" '
+                    + " ".join(f'{f}="{int(f in flags)}"' for f in ("RO", "RM", "HOTPLUG"))
+                    + f' SIZE="{size}" TRAN="{bus}"\n'
+                    for n, t, size, bus, *flags in disks
+                )
+            )
+            for name, text in (("mmcblk0/device/type", card), ("nvme0n1/device/transport", nvme)):
+                (tmp / "block" / name).parent.mkdir(parents=True)
+                if text:
+                    (tmp / "block" / name).write_text(f"{text}\n")
+            (tmp / "chain").write_text("".join(f"{n} {t}\n" for n, t in chain or ()))
+            for name, body in (
+                (
+                    "udevadm",
+                    '[ "$*" = "settle --timeout=30" ] || exit 2\n'
+                    'exit "${UDEV_STATUS:-0}"\n',
+                ),
+                (
+                    "findmnt",
+                    f'[ "$*" = "--noheadings --output SOURCE --mountpoint /run/install/repo" ] || exit 2\n'
+                    f"echo {medium}\nexit {0 if medium else 1}\n",
+                ),
+                (
+                    "lsblk",
+                    f'case "$*" in\n'
+                    f'"--noheadings --list --inverse --output NAME,TYPE {medium}") cat {tmp}/chain; exit ${{CHAIN_STATUS:-0}} ;;\n'
+                    f'"--noheadings --nodeps --bytes --pairs --output NAME,TYPE,RO,RM,HOTPLUG,SIZE,TRAN") cat {tmp}/disks; exit ${{DISKS_STATUS:-0}} ;;\n'
+                    f"*) exit 2 ;;\nesac\n",
+                ),
+            ):
+                (tmp / "bin" / name).write_text(f"#!/bin/sh\n{body}")
+                (tmp / "bin" / name).chmod(0o755)
+            proc = block.run(**env)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            # A missing file would stop Anaconda at the %include.
+            self.assertTrue((tmp / "disks.ks").exists())
+            return block.read("disks.ks")
+
+    def from_stick(self, *disks, stick=STICK, **kwargs):
+        """The ISO written on a stick: the medium is mounted from the whole device."""
+        name = stick[0]
+        return self.choose([*disks, stick], f"/dev/{name}", [(name, "disk")], **kwargs)
+
+    def test_the_only_disk_is_selected_and_never_the_stick(self):
+        # The names of util-linux (get_transport, misc-utils/lsblk.c).
+        others = [("sda", "disk", 40 * GB, bus) for bus in ("ata", "spi")]
+        emmc = ("mmcblk0", "disk", 64 * GB, "mmc")
+        virtio = ("vda", "disk", 40 * GB, "virtio")
+        for disk in (SATA, NVME, emmc, virtio, *others):
+            self.assertEqual(
+                self.from_stick(disk, *NOT_DISKS),
+                f"ignoredisk --only-use={disk[0]}\n",
+            )
+
+    def test_a_dvd_drive_leaves_the_only_disk_selected(self):
+        self.assertEqual(
+            self.choose([NVME, DVD], "/dev/sr0", [("sr0", "rom")]),
+            "ignoredisk --only-use=nvme0n1\n",
+        )
+
+    def test_the_medium_is_found_under_a_partition_or_a_mapping(self):
+        for source, chain in (
+            ("/dev/sdb1", [("sdb1", "part"), ("sdb", "disk")]),
+            ("/dev/mapper/ventoy", [("ventoy", "dm"), ("sdb", "disk")]),
+        ):
+            self.assertEqual(
+                self.choose([NVME, STICK], source, chain),
+                "ignoredisk --only-use=nvme0n1\n",
+            )
+
+    def test_with_more_disks_none_is_selected(self):
+        small = ("mmcblk0", "disk", 8 * GB, "mmc")
+        external = ("sdc", "disk", 2000 * GB, "usb")
+        second_path = ("sdc", "disk", 500 * GB, "fc")
+        for other in (SATA, small, external, second_path):
+            self.assertEqual(self.from_stick(NVME, other), NONE_SELECTED, other)
+
+    def test_a_disk_of_unknown_size_counts(self):
+        self.assertEqual(
+            self.from_stick(NVME, ("sdc", "disk", "", "")), NONE_SELECTED
+        )
+
+    def test_the_only_disk_is_not_selected_when_it_is_in_doubt(self):
+        for disk in (
+            ("sdc", "disk", "", "usb"),
+            ("sdc", "disk", "", "sata"),
+            ("sdc", "disk", 500 * GB, "sata", "RO"),
+            ("sdc", "disk", 500 * GB, "sata", "RM"),  # an external SATA port
+            ("nvme0n1", "disk", 500 * GB, "nvme", "HOTPLUG"),  # Thunderbolt
+            ("sdc", "disk", 500 * GB, "sbp"),  # FireWire
+        ):
+            self.assertEqual(self.from_stick(disk), NONE_SELECTED, disk)
+
+    def test_an_sd_card_is_not_taken_for_an_emmc(self):
+        for card in ("SD", None):
+            self.assertEqual(
+                self.from_stick(("mmcblk0", "disk", 64 * GB, "mmc"), card=card), NONE_SELECTED, card
+            )
+
+    def test_a_disk_on_the_network_is_not_selected(self):
+        for name, bus in (("sda", "fc"), ("sda", "fcoe"), ("sda", "iscsi"), ("nbd0", "")):
+            self.assertEqual(self.from_stick((name, "disk", 500 * GB, bus)), NONE_SELECTED, bus)
+        for transport in ("tcp", "rdma", "fc", None):
+            self.assertEqual(self.from_stick(NVME, nvme=transport), NONE_SELECTED, transport)
+
+    def test_a_sas_disk_is_not_selected(self):
+        # It can be a volume of an external or shared array.
+        self.assertEqual(self.from_stick(("sda", "disk", 500 * GB, "sas")), NONE_SELECTED)
+
+    def test_a_disk_on_an_unknown_transport_is_not_selected(self):
+        for bus in ("", "new"):
+            self.assertEqual(self.from_stick(("sda", "disk", 500 * GB, bus)), NONE_SELECTED, bus)
+
+    def test_an_empty_card_reader_does_not_count(self):
+        self.assertEqual(
+            self.from_stick(NVME, ("sdc", "disk", 0, "usb")),
+            "ignoredisk --only-use=nvme0n1\n",
+        )
+
+    def test_a_usb_disk_is_never_selected(self):
+        # The internal disk can be out of sight (a controller in RAID mode).
+        self.assertEqual(
+            self.from_stick(("sdc", "disk", 2000 * GB, "usb")), NONE_SELECTED
+        )
+
+    def test_the_stick_alone_is_not_selected(self):
+        self.assertEqual(self.from_stick(), NONE_SELECTED)
+
+    def test_an_unknown_medium_selects_nothing(self):
+        # Started from the network, from an ISO file kept on a disk, or not mounted.
+        for disks in ([NVME], [NVME, STICK]):
+            self.assertEqual(self.choose(disks), NONE_SELECTED)
+            self.assertEqual(
+                self.choose(disks, "/dev/loop0", [("loop0", "loop")]), NONE_SELECTED
+            )
+
+    def test_a_failed_reading_selects_nothing(self):
+        for failure in ("UDEV_STATUS", "CHAIN_STATUS", "DISKS_STATUS"):
+            self.assertEqual(self.from_stick(NVME, **{failure: "1"}), NONE_SELECTED)
+
+    def test_the_rescue_entry_ignores_no_disk(self):
+        # Anaconda looks for the system to repair only on disks that are not ignored.
+        self.assertEqual(
+            self.from_stick(NVME, SATA, cmdline="inst.rescue quiet"),
+            "# rescue mode: no disk is ignored\n",
+        )
+
+    def test_both_install_kickstarts_decide_and_read_the_answer(self):
+        for relative in ("system/athanor-install.ks", "system/disk_config/iso.toml"):
+            text = verify.kickstart_text(ROOT, relative)
+            self.assertTrue(DISKS in verify.kickstart_sections(text), relative)
+            lines = text.splitlines()
+            self.assertEqual(
+                lines.count("%include /run/install/athanor-disks.ks"), 1, relative
+            )
+
+    def test_the_install_kickstarts_leave_the_disks_to_the_person(self):
+        # Any of these erases or lays out a disk without asking.
+        for relative in ("system/athanor-install.ks", "system/disk_config/iso.toml"):
+            words = {
+                line.split()[0]
+                for line in verify.kickstart_text(ROOT, relative).splitlines()
+                if line.strip()
+            }
+            self.assertFalse(
+                words & {"clearpart", "zerombr", "autopart", "part", "partition"},
+                relative,
+            )
+
+
+CONSOLE = 'KEYMAP="us"\nFONT="eurlatgr"\n'
+
+
+def xorg_conf(**values):
+    """00-keyboard.conf as systemd-localed writes it for Anaconda (x11_write_data,
+    src/locale/localed-util.c)."""
+    options = "".join(
+        f'        Option "Xkb{name.title()}" "{value}"\n' for name, value in values.items()
+    )
+    return (
+        "# Written by systemd-localed(8), read by systemd-localed and Xorg.\n"
+        'Section "InputClass"\n        Identifier "system-keyboard"\n'
+        f'        MatchIsKeyboard "on"\n{options}EndSection\n'
+    )
+
+
+@unittest.skipUnless(shutil.which("bash"), "the script is run with bash")
+class LoginKeyboard(unittest.TestCase):
+    """What the %post adds to vconsole.conf, which athanor-greeter-session reads."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.runs = 0
+
+    def install(self, xorg, vconsole=CONSOLE, broken=None):
+        """The vconsole.conf the script leaves, None for no file, and what it logs."""
+        self.runs += 1
+        tmp = pathlib.Path(self.dir.name) / str(self.runs)
+        tmp.mkdir()
+        block = Block(KEYBOARD, tmp)
+        for name, text in (("xorg.conf", xorg), ("vconsole.conf", vconsole)):
+            if text is not None:
+                (tmp / name).write_text(text)
+        if broken:
+            (tmp / "bin" / broken).write_text("#!/bin/sh\nexit 1\n")
+            (tmp / "bin" / broken).chmod(0o755)
+        proc = block.run()
+        self.status = proc.returncode
+        path = tmp / "vconsole.conf"
+        self.mode = path.stat().st_mode & 0o777 if path.exists() else None
+        self.assertEqual([p.name for p in tmp.glob("vconsole.conf?*")], [])
+        return block.read("vconsole.conf") if path.exists() else None, proc.stdout + proc.stderr
+
+    def test_the_layout_of_the_installer_is_added(self):
+        for values, lines in (
+            ({"layout": "it", "model": "pc105"}, "XKBLAYOUT=it\nXKBMODEL=pc105\n"),
+            (
+                {"layout": "us", "model": "pc105+inet", "variant": "intl"},
+                "XKBLAYOUT=us\nXKBMODEL=pc105+inet\nXKBVARIANT=intl\n",
+            ),
+            (
+                {"layout": "us,it", "variant": "intl,", "options": "grp:alt_shift_toggle"},
+                "XKBLAYOUT=us,it\nXKBVARIANT=intl,\nXKBOPTIONS=grp:alt_shift_toggle\n",
+            ),
+        ):
+            text, _ = self.install(xorg_conf(**values))
+            self.assertEqual((text, self.status), (CONSOLE + lines, 0))
+            self.assertEqual(self.mode, 0o644)
+
+    def test_a_layout_without_a_console_keymap_is_saved_alone(self):
+        # Anaconda writes no vconsole.conf then (KeyboardInstallationTask).
+        text, _ = self.install(xorg_conf(layout="ge"), vconsole=None)
+        self.assertEqual((text, self.mode, self.status), ("XKBLAYOUT=ge\n", 0o644, 0))
+
+    def test_the_file_stays_as_it_was_when_no_layout_can_be_read(self):
+        for xorg in (
+            None,
+            "",
+            "\0\xff not a configuration\n",
+            xorg_conf(model="pc105"),
+            xorg_conf(layout=""),
+            xorg_conf(layout="us", variant="a b"),
+            xorg_conf(layout='us" "it'),
+            '# Option "XkbLayout" "it"\n',
+            'Option "XkbLayout" "it\n',
+        ):
+            for vconsole in (CONSOLE, None):
+                text, output = self.install(xorg, vconsole)
+                self.assertEqual((text, self.status), (vconsole, 0), xorg)
+                self.assertIn("stays as it is", output)
+
+        # So does a file that cannot be read.
+        text, output = self.install(xorg_conf(layout="it"), broken="awk")
+        self.assertEqual((text, self.status), (CONSOLE, 0))
+        self.assertIn("stays as it is", output)
+
+    def test_a_value_is_never_run(self):
+        marker = pathlib.Path(self.dir.name) / "ran"
+        for value in (f"us;touch {marker}", f"$(touch {marker})", f"`touch {marker}`"):
+            for name in ("layout", "variant"):
+                text, _ = self.install(xorg_conf(**{"layout": "us", name: value}))
+                self.assertFalse(marker.exists(), value)
+                self.assertEqual(text, CONSOLE)
+
+    def test_a_file_without_a_last_newline_keeps_its_lines_apart(self):
+        text, _ = self.install(xorg_conf(layout="it"), CONSOLE.rstrip("\n"))
+        self.assertEqual(text, CONSOLE + "XKBLAYOUT=it\n")
+
+    def test_a_layout_already_there_is_kept(self):
+        kept = CONSOLE + "XKBLAYOUT=de\n"
+        self.assertEqual(self.install(xorg_conf(layout="it"), kept)[0], kept)
+
+    def test_a_failed_write_leaves_the_file_whole(self):
+        for command in ("chmod", "mv"):
+            text, _ = self.install(xorg_conf(layout="it"), broken=command)
+            self.assertEqual(text, CONSOLE, command)
+            self.assertNotEqual(self.status, 0, command)
+        # Anaconda logs that status, and stops only for a section with this option.
+        self.assertNotIn("--erroronfail", KEYBOARD.splitlines()[0])
+
+    def test_the_login_screen_reads_the_layout(self):
+        path = ROOT / "forge/specs/athanor-system-config/tests/test_greeter_session.py"
+        spec = importlib.util.spec_from_file_location("greeter_session", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        greeter = module.GreeterSession("session_environment")
+        for values in (
+            {"layout": "it", "model": "pc105"},
+            {"layout": "us", "model": "pc105", "variant": "intl"},
+            {"layout": "us,it", "variant": "intl,", "options": "grp:alt_shift_toggle"},
+        ):
+            text, _ = self.install(xorg_conf(**values))
+            env = greeter.session_environment('LANG="it_IT.UTF-8"\n', text)
+            self.assertEqual(
+                {k: v for k, v in env.items() if k.startswith("XKB_DEFAULT_")},
+                {f"XKB_DEFAULT_{name.upper()}": value for name, value in values.items()},
+            )
+
+    def test_every_installing_kickstart_carries_the_block(self):
+        self.assertIn("XKB", KEYBOARD)
+        for relative in verify.INSTALLER_KICKSTARTS:
+            text = verify.kickstart_text(ROOT, relative)
+            self.assertTrue(KEYBOARD in verify.kickstart_sections(text), relative)
 
 
 if __name__ == "__main__":

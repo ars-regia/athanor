@@ -1,4 +1,5 @@
-"""The installer package list exists for the release the image is built on
+"""The installer package list exists for the release the image is built on, and the
+installer keeps the module that writes the language and the keyboard
 (python3 -B -m unittest discover -s system/tests -v).
 
 bootc-image-builder looks for `defs/<ID>-<VERSION_ID>.yaml`; without it the ISO step has no
@@ -8,6 +9,7 @@ installer packages. Raising `ARG FEDORA_VERSION` in system/Containerfile must co
 
 import pathlib
 import re
+import tomllib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -36,6 +38,17 @@ class InstallerDefsTest(unittest.TestCase):
             cf.write_text("ARG FEDORA_VERSION=99\n")
             with self.assertRaises(AssertionError):
                 self.check(cf, ROOT / "system/disk_config/defs")
+
+
+class InstallerModulesTest(unittest.TestCase):
+    def test_the_language_and_the_keyboard_are_asked_and_written(self):
+        # Without this module Anaconda shows neither page and writes neither
+        # /etc/locale.conf nor /etc/vconsole.conf (doc_first_run.md, decision 1).
+        modules = tomllib.loads((ROOT / "system/disk_config/iso.toml").read_text())
+        modules = modules["customizations"]["installer"]["modules"]
+        name = "org.fedoraproject.Anaconda.Modules.Localization"
+        self.assertIn(name, modules["enable"])
+        self.assertNotIn(name, modules["disable"])
 
 
 if __name__ == "__main__":

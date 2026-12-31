@@ -7,7 +7,7 @@ Reads phases.txt, written by console.py, and the console log beside it. Prints a
 on stdout, writes the same report to OUTPUT_DIR/verdict.md for the job summary, and
 exits non-zero when the run did not reach a desktop session.
 
-Eight things have to be true for a pass, and they are checked separately so a failure
+Nine things have to be true for a pass, and they are checked separately so a failure
 says which part broke:
 
   installed        the ISO's own kickstart finished, so ostreecontainer wrote the image
@@ -19,6 +19,9 @@ says which part broke:
                    where the installer sets nothing and there is nothing to find
   origin           the installed system follows <repository>:stable with the signature
                    policy enforced, the reference every later update starts from (UD2)
+  locale           /etc/locale.conf and /etc/vconsole.conf hold the language and the
+                   keyboard the kickstart gave the installer (not asked with `upgrade`,
+                   whose ISO is the published :stable's)
   greeter          the installed system reports a greeter session alive and steady
   session          after the password is typed at that greeter, the account's own
                    desktop session is alive and steady, panel and wallpaper included
@@ -114,6 +117,8 @@ SENTINEL_SHARE = 0.10
 GRANTS_SIGNALS = ("grants-kept",)
 # Not anchored to a line start: a console with bracketed paste puts an escape before it.
 GRANTS_LOST = re.compile(rb"GRANTS_LOST (\d+)")
+# And LOCALE_SAVED, that the language and the keyboard of the installer were saved.
+LOCALE_SIGNALS = ("locale-saved",)
 # And the kernel profile: PROFILE_OK is the guest's report that athanor-profile-check found
 # every setting of its role combination's profile in force (doc_kernel_profile.md,
 # section 12 item 3). PROFILE_DRIFT fails the run by leaving this unset.
@@ -268,6 +273,7 @@ def main() -> int:
     lock_wrong = next((s for s in LOCK_WRONG_SIGNALS if s in phases), None)
     lock_unlocked = next((s for s in LOCK_UNLOCKED_SIGNALS if s in phases), None)
     grants = next((s for s in GRANTS_SIGNALS if s in phases), None)
+    locale = next((s for s in LOCALE_SIGNALS if s in phases), None)
     failures = [s for s in FAILURE_SIGNALS if s in phases]
     mok = next((s for s in MOK_SIGNALS if s in phases), None)
     secure_boot = next((s for s in SECUREBOOT_SIGNALS if s in phases), None)
@@ -328,6 +334,10 @@ def main() -> int:
             f"{lock_unlocked or ('NO (lock-unlock-failed)' if 'lock-unlock-failed' in phases else 'NO')}"
         )
     if not upgrade:
+        lines.append(
+            "- language and keyboard of the installer saved: "
+            f"{locale or ('NO (locale-missing)' if 'locale-missing' in phases else 'NO ANSWER')}"
+        )
         if grants:
             lines.append(f"- session services keep their Landlock grants: {grants}")
         elif "grants-lost" in phases:
@@ -387,6 +397,7 @@ def main() -> int:
     }
     if not upgrade:
         checks["session-grants"] = grants is not None
+        checks["locale"] = locale is not None
         if not lock_absent:
             checks["lock-locked"] = lock_locked is not None
             checks["lock-wrong-pam"] = lock_wrong is not None

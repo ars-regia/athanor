@@ -1100,7 +1100,7 @@ def installer_problems(root=None):
     reference = INSTALLER_KICKSTARTS[0]
     blocks = {
         "machine check": (
-            [s for s in sections.get(reference, []) if s.startswith("%pre")],
+            [s for s in sections.get(reference, []) if s.startswith("%pre") and "x86-64-v3" in s],
             "%pre --erroronfail",
             INSTALLER_CPU_NEEDS,
         ),

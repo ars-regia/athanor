@@ -40,6 +40,8 @@ services --disabled=sshd
 
 # Disk layout is the installer's choice: no clearpart/part/autopart here, so Anaconda
 # opens its partitioning screen. Accounts are classic: the image disables systemd-homed by preset.
+# The second %pre below writes this file: which disk that screen shows already selected.
+%include /run/install/athanor-disks.ks
 
 reboot
 
@@ -90,6 +92,130 @@ Nothing has been written to any disk. Press Enter to switch the computer off.
 read -r _ < /dev/tty8
 systemctl poweroff
 exit 1
+%end
+
+%pre --erroronfail --interpreter=/usr/bin/bash
+# Decide which disk the storage screen shows already selected (doc_platform_experience.md,
+# section 1). Given a kickstart, Anaconda selects every disk it is not told to ignore, the
+# medium it was started from included (select_default_disks,
+# pyanaconda/modules/storage/disk_selection/selection.py, branch fedora-45). An ignored
+# disk stays on that screen, not selected, for the person to choose. This script only
+# writes the directive the %include above reads; it touches no disk.
+#
+# One disk is selected only when it is the only one beside the medium, is writable, is on a
+# transport found inside a computer, and is not marked as removable or external. Every
+# doubt leaves all of them ignored.
+#
+# shortcut: Anaconda turns the * into the names of the disks present as it reads this file,
+# so a disk attached later is not ignored, and is selected. An --only-use of a device that
+# is no disk would cover it, but pressing Done with nothing selected drops that list
+# (reset_storage, pyanaconda/ui/lib/storage.py) and then selects every disk. To be replaced
+# when image-builder can start Anaconda without a kickstart, whose own rule selects one disk
+# or none.
+set -eu
+answer=/run/install/athanor-disks.ks
+
+# The rescue entry of the ISO's menu loads this kickstart too, and Anaconda looks for the
+# system to repair only on the disks that are not ignored.
+if grep -qw 'inst[.]rescue' /proc/cmdline; then
+    echo '# rescue mode: no disk is ignored' > "$answer"
+    exit 0
+fi
+echo 'ignoredisk --drives=*' > "$answer"
+
+if ! udevadm settle --timeout=30 ||
+    ! source=$(findmnt --noheadings --output SOURCE --mountpoint /run/install/repo) ||
+    ! under=$(lsblk --noheadings --list --inverse --output NAME,TYPE "$source") ||
+    ! devices=$(lsblk --noheadings --nodeps --bytes --pairs --output NAME,TYPE,RO,RM,HOTPLUG,SIZE,TRAN); then
+    echo "athanor: the installation medium or the disks cannot be read: no disk is selected"
+    exit 0
+fi
+
+# The disks the medium is on, or the drive that holds it. An ISO file on a disk shows only
+# its loop device here, which names neither.
+medium=' '
+while read -r name type; do
+    case $type in disk | rom) medium="$medium$name " ;; esac
+done <<< "$under"
+if [ "$medium" = ' ' ]; then
+    echo "athanor: $source names no disk or drive as the medium: no disk is selected"
+    exit 0
+fi
+
+only='' transport='' state='' count=0
+# --pairs keeps an empty value in its place: in columns, a disk of unknown size would show
+# its transport as the size.
+while read -r name type ro removable hotplug size bus; do
+    name=${name#NAME='"'} name=${name%'"'}
+    # A size of 0 is a card reader without a card. zram and the hardware partitions of an
+    # eMMC are the ones Anaconda leaves out too (modules/storage/initialization.py).
+    case "$type $size $name" in
+        *' SIZE="0" '* | *' zram'* | *' mmcblk'*boot* | *' mmcblk'*rpmb) continue ;;
+        'TYPE="disk" '*) ;;
+        *) continue ;;
+    esac
+    case $medium in *" $name "*) continue ;; esac
+    only=$name transport=$bus state="$ro $removable $hotplug $size" count=$((count + 1))
+done <<< "$devices"
+# The transports lsblk names for a disk inside the computer (get_transport,
+# misc-utils/lsblk.c); USB, FireWire, the network ones, none and any new one stay out, and
+# so does SAS, which also reaches external and shared arrays. An SD card shares its name
+# with an eMMC, and an NVMe disk on the network with a local one: the kernel tells them
+# apart, except for an NVMe disk with native multipath, which stays out.
+where=unknown
+case $transport in
+    'TRAN="sata"' | 'TRAN="ata"' | 'TRAN="spi"' | 'TRAN="virtio"') where=inside ;;
+    'TRAN="mmc"') [ "$(cat "/sys/block/$only/device/type")" != MMC ] || where=inside ;;
+    'TRAN="nvme"') [ "$(cat "/sys/block/$only/device/transport")" != pcie ] || where=inside ;;
+esac
+# HOTPLUG is set behind a port the firmware marks as external, such as Thunderbolt; without
+# that mark such a disk looks internal.
+case "$count $where $state" in
+    *' SIZE=""') ;;
+    '1 inside RO="0" RM="0" HOTPLUG="0" '*) echo "ignoredisk --only-use=$only" > "$answer" ;;
+esac
+echo "athanor: $count disks besides the medium$medium: $(cat "$answer")"
+%end
+
+%post
+# Give the login screen the keyboard chosen in the installer. athanor-greeter-session reads
+# the XKB lines of /etc/vconsole.conf (doc_languages.md LN10), and Anaconda writes only
+# KEYMAP and FONT there, or no file when the console has no keymap for the layout. The
+# layout itself is in the file systemd-localed wrote for Anaconda, which Anaconda copied
+# here (pyanaconda/modules/localization/installation.py, branch fedora-45). localed cannot
+# be asked: it has no bus in this chroot.
+#
+# The values are copied as text and never run. A keyboard is no reason to end an
+# installation, so the section has no --erroronfail: Anaconda logs a failure and goes on.
+set -eu
+chosen=/etc/X11/xorg.conf.d/00-keyboard.conf
+vconsole=/etc/vconsole.conf
+if [ -f "$vconsole" ] && grep '^XKBLAYOUT=' "$vconsole"; then
+    echo "athanor: $vconsole has a keyboard layout already and stays as it is"
+    exit 0
+fi
+# The characters are the ones athanor-greeter-session accepts, and the + of pc105+inet.
+if ! xkb=$(awk -F'"' '
+    $1 ~ /^[[:space:]]*Option[[:space:]]+$/ && $2 ~ /^Xkb(Layout|Model|Variant|Options)$/ {
+        if (NF != 5 || $4 !~ /^[A-Za-z0-9_.@:,+-]+$/) exit 1
+        if ($2 == "XkbLayout") found = 1
+        print toupper($2) "=" $4
+    }
+    END { if (!found) exit 1 }' "$chosen"); then
+    echo "athanor: no keyboard layout can be read in $chosen: $vconsole stays as it is"
+    exit 0
+fi
+# Written aside and moved, so the file is never half written. It belongs to root, who runs
+# this, and Anaconda restores the SELinux labels of /etc after these scripts
+# (SetContextsTask, pyanaconda/modules/boss/installation.py).
+trap 'rm -f "$vconsole.athanor"' EXIT
+{
+    # awk ends the last line, which cat would join to the next one.
+    if [ -f "$vconsole" ]; then awk 1 "$vconsole"; fi
+    echo "$xkb"
+} > "$vconsole.athanor"
+chmod 0644 "$vconsole.athanor"
+mv "$vconsole.athanor" "$vconsole"
 %end
 
 %post --erroronfail

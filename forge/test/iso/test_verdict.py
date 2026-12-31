@@ -83,6 +83,7 @@ def test_pass(tmp: pathlib.Path) -> None:
             ("profile-ok", 390),
             ("karg-compress-ok", 395),
             ("origin-stable-signed", 397),
+            ("locale-saved", 398),
             ("greeter-alive", 400),
             ("session-alive", 460),
             ("grants-kept", 461),
@@ -99,6 +100,7 @@ def test_pass(tmp: pathlib.Path) -> None:
     assert "kernel profile holds: profile-ok" in report, report
     assert "btrfs compression karg: karg-compress-ok" in report, report
     assert "follows :stable, signed: origin-stable-signed" in report, report
+    assert "language and keyboard of the installer saved: locale-saved" in report, report
     assert "first boot to greeter: 300s" in report, report
     assert "greeter to session: 60s" in report, report
     assert "session to settings: 40s" in report, report
@@ -112,6 +114,7 @@ COMPLETE = [
     ("profile-ok", 390),
     ("karg-compress-ok", 395),
     ("origin-stable-signed", 397),
+    ("locale-saved", 398),
     ("greeter-alive", 400),
     ("session-alive", 460),
     ("grants-kept", 461),
@@ -133,7 +136,7 @@ def test_verdict_json_on_pass(tmp: pathlib.Path) -> None:
     assert data["checks"] == {
         "installed": True, "kickstart-done": True, "profile": True, "karg": True,
         "origin": True, "greeter": True, "session": True, "settings": True, "no-guest-failure": True,
-        "session-grants": True, "lock-locked": True, "lock-wrong-pam": True, "lock-unlocked": True,
+        "session-grants": True, "locale": True, "lock-locked": True, "lock-wrong-pam": True, "lock-unlocked": True,
         "lock-sentinel": True,
     }, data
 
@@ -269,6 +272,7 @@ def test_karg_not_applicable_passes(tmp: pathlib.Path) -> None:
             ("profile-ok", 390),
             ("karg-compress-not-applicable", 395),
             ("origin-stable-signed", 397),
+            ("locale-saved", 398),
             ("greeter-alive", 400),
             ("session-alive", 460),
             ("grants-kept", 461),
@@ -720,6 +724,7 @@ def test_console_logs_in_opens_settings_and_stops(tmp: pathlib.Path) -> None:
         "profile-ok",
         "karg-compress-ok",
         "origin-stable-signed",
+        "locale-asked",
         "greeter-alive",
         "login-sent",
         "session-alive",
@@ -1084,6 +1089,56 @@ def test_grants_probe_answers_from_the_guest(tmp: pathlib.Path) -> None:
         input=b"GRANTS_LOST 1\r\n", capture_output=True,
     )
     assert re.fullmatch(r"p-grants-lost \d+\n", proc.stdout.decode()), proc
+
+
+def test_a_language_or_keyboard_not_saved_fails(tmp: pathlib.Path) -> None:
+    """An installer without Anaconda's Localization module leaves neither file, and every
+    other check passes. The upgrade case, whose ISO is the published :stable's, is not
+    asked."""
+    base = [p for p in COMPLETE if p[0] != "locale-saved"]
+    for extra, text in (([("locale-missing", 398)], "NO (locale-missing)"), ([], "NO ANSWER")):
+        code, report = verdict(tmp, base + extra)
+        assert code != 0 and "**FAIL**" in report, report
+        assert f"language and keyboard of the installer saved: {text}" in report, report
+        assert json.loads((tmp / "run" / "verdict.json").read_text())["checks"]["locale"] is False
+
+
+def test_locale_probe_answers_from_the_guest(tmp: pathlib.Path) -> None:
+    """The question the guest is asked, run as a shell command on files of the test."""
+    sys.path.insert(0, str(HERE))
+    import console
+
+    work = tmp / "locale-probe"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir()
+    probe = console.LOCALE_PROBE.replace(b"/etc/", str(work).encode() + b"/")
+    assert probe.count(str(work).encode()) >= 2, probe
+
+    def answer(locale: str | None, vconsole: str | None) -> list[str]:
+        for name, text in (("locale.conf", locale), ("vconsole.conf", vconsole)):
+            (work / name).unlink(missing_ok=True)
+            if text is not None:
+                (work / name).write_text(text)
+        proc = subprocess.run(["sh", "-c", probe], capture_output=True, text=True, timeout=60)
+        return proc.stdout.splitlines()
+
+    # As Anaconda writes them, and as systemd-localed does.
+    keymap = 'KEYMAP="us"\nFONT="eurlatgr"\nXKBLAYOUT=us\n'
+    assert answer('LANG="en_US.UTF-8"\n', keymap) == ["LOCALE_SAVED"]
+    assert answer("LANG=en_US.UTF-8\n", "KEYMAP=us\nXKBLAYOUT=us\n") == ["LOCALE_SAVED"]
+    # The files that were found follow the answer.
+    assert answer(None, None) == ["LOCALE_MISSING"]
+    assert answer(None, keymap) == ["LOCALE_MISSING", *keymap.splitlines()]
+    assert answer('LANG="en_US.UTF-8"\n', None) == ["LOCALE_MISSING", 'LANG="en_US.UTF-8"']
+    assert answer("LANG=C.UTF-8\n", keymap)[0] == "LOCALE_MISSING"
+    assert answer('LANG="en_US.UTF-8"\n', "KEYMAP=\nXKBLAYOUT=us\n")[0] == "LOCALE_MISSING"
+    # The login screen reads the XKB line, which Anaconda does not write.
+    assert answer('LANG="en_US.UTF-8"\n', "KEYMAP=us\n")[0] == "LOCALE_MISSING"
+    # The console echoes the typed line, which must not pass for the answer.
+    assert not [m for m, _ in console.MARKERS if m.startswith(b"LOCALE_") and m in console.LOCALE_PROBE]
+    # The answers the probe looks for are the ones the unattended kickstart gives.
+    kickstart = (HERE / "collaudo.ks").read_text().splitlines()
+    assert "lang en_US.UTF-8" in kickstart and "keyboard us" in kickstart
 
 
 def test_origin_missing_or_wrong_fails(tmp: pathlib.Path) -> None:
@@ -1957,6 +2012,8 @@ def main() -> int:
             test_session_diagnostics_lead_with_the_down_units,
             test_lost_grant_fails_the_verdict,
             test_grants_probe_answers_from_the_guest,
+            test_a_language_or_keyboard_not_saved_fails,
+            test_locale_probe_answers_from_the_guest,
             test_origin_missing_or_wrong_fails,
             test_origin_unreadable_is_not_wrong,
             test_origin_probe_answers_from_the_guest,

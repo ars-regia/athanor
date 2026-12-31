@@ -26,7 +26,18 @@ person may decline it.
 What the installer does today. The ISO is bootc-image-builder's Anaconda installer with the
 kickstart in `system/disk_config/iso.toml`; the manual build uses `system/athanor-install.ks`.
 Neither kickstart carries `clearpart`, `part` or `autopart`, so Anaconda opens its storage
-screen and leaves the disk layout and the encryption choice to the person. Anaconda's
+screen and leaves the disk layout and the encryption choice to the person. *Amended on
+2026-12-31 (proposed, to be approved by the maintainer with the pull request that records
+it):* the medium the installer was started from is never selected for the person. Of the
+disks present as the installer starts, one is already selected on that screen only when it
+is the only one beside the medium, is writable, is on a transport found inside a computer
+(SATA, ATA, SPI, virtio, eMMC, or NVMe on PCI Express) and is not marked as removable or
+external; with more disks, or when the medium or the kind of the disk cannot be recognised,
+none is, and the person selects it. An external disk on such a transport, as over
+Thunderbolt or external SATA, is recognised only when the firmware or the kernel marks its
+port. A disk attached after that can appear already selected, because Anaconda selects every disk
+its kickstart did not name. The other disks stay in the list, an external USB one included,
+and so does a second stick that holds an installer. Anaconda's
 encryption option is off until the person turns it on. When it is on, Anaconda asks for a
 passphrase and, with automatic partitioning, puts the btrfs file system that holds `/`,
 `/var` and `/home` in one LUKS2 volume; `/boot` and the EFI system partition stay
