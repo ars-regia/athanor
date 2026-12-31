@@ -594,12 +594,16 @@ class LoginKeyboard(unittest.TestCase):
                 self.assertFalse(marker.exists(), value)
                 self.assertEqual(text, CONSOLE)
 
+    def test_a_file_without_a_last_newline_keeps_its_lines_apart(self):
+        text, _ = self.install(xorg_conf(layout="it"), CONSOLE.rstrip("\n"))
+        self.assertEqual(text, CONSOLE + "XKBLAYOUT=it\n")
+
     def test_a_layout_already_there_is_kept(self):
         kept = CONSOLE + "XKBLAYOUT=de\n"
         self.assertEqual(self.install(xorg_conf(layout="it"), kept)[0], kept)
 
     def test_a_failed_write_leaves_the_file_whole(self):
-        for command in ("cat", "chmod", "mv"):
+        for command in ("chmod", "mv"):
             text, _ = self.install(xorg_conf(layout="it"), broken=command)
             self.assertEqual(text, CONSOLE, command)
             self.assertNotEqual(self.status, 0, command)

@@ -151,7 +151,8 @@ fi
 # (SetContextsTask, pyanaconda/modules/boss/installation.py).
 trap 'rm -f "$vconsole.athanor"' EXIT
 {
-    if [ -f "$vconsole" ]; then cat "$vconsole"; fi
+    # awk ends the last line, which cat would join to the next one.
+    if [ -f "$vconsole" ]; then awk 1 "$vconsole"; fi
     echo "$xkb"
 } > "$vconsole.athanor"
 chmod 0644 "$vconsole.athanor"
