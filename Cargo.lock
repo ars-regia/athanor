@@ -94,7 +94,7 @@ dependencies = [
  "ndk-context",
  "ndk-sys",
  "num_enum",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -368,9 +368,9 @@ checksum = "8b75356056920673b02621b35afd0f7dda9306d03c79a30f5c56c44cf256e3de"
 
 [[package]]
 name = "async-trait"
-version = "0.1.92"
+version = "0.1.95"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667"
+checksum = "1e479a42d1e9018dfd6bc42c7c719078ec5a9f697a53520cbdf076569af6fcf9"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -407,7 +407,7 @@ dependencies = [
 name = "athanor-auth"
 version = "1.0.0"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "zeroize",
 ]
 
@@ -508,7 +508,7 @@ dependencies = [
 name = "athanor-edid"
 version = "1.0.0"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -761,7 +761,7 @@ dependencies = [
  "gio-unix",
  "glib",
  "libc",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "tracing",
 ]
 
@@ -978,7 +978,7 @@ dependencies = [
  "libc",
  "nix 0.32.0",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "toml",
  "tracing",
  "wayland-client",
@@ -1886,7 +1886,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2299,7 +2299,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps 9.0.0",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2458,7 +2458,7 @@ dependencies = [
  "paste",
  "rmp-serde",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "zerocopy",
  "zvariant",
 ]
@@ -2495,7 +2495,7 @@ dependencies = [
  "moxcms",
  "nix 0.31.3",
  "static_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "tracing",
  "yeslogic-fontconfig-sys",
  "zbus 5.19.2",
@@ -2559,7 +2559,7 @@ dependencies = [
  "paste",
  "rayon",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "zbus 5.19.2",
  "zerocopy",
 ]
@@ -2585,7 +2585,7 @@ dependencies = [
  "hashbrown 0.16.1",
  "log",
  "presser",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -2623,7 +2623,7 @@ dependencies = [
  "gufo-webp",
  "gufo-xmp",
  "static_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -2634,7 +2634,7 @@ checksum = "d583cdde9eb6985dbb6e596d27677e5d353d5eee44763cbf7c7ead3147d337bf"
 dependencies = [
  "paste",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "zvariant",
 ]
 
@@ -2647,7 +2647,7 @@ dependencies = [
  "gufo-common",
  "indexmap",
  "ouroboros",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "tracing",
  "zerocopy",
 ]
@@ -2661,7 +2661,7 @@ dependencies = [
  "gufo-common",
  "indexmap",
  "jpeg-encoder",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "tracing",
  "zerocopy",
 ]
@@ -2677,7 +2677,7 @@ dependencies = [
  "gufo-common",
  "hex",
  "miniz_oxide 0.9.1",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -2687,7 +2687,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e9c77c38e7815b76e08b1943dc67517e02543504c14a29e071a4ddf9bee111ec"
 dependencies = [
  "gufo-common",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -2697,7 +2697,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04d6d3dc0ccd22a30619df68ce347c844d8adb49b822f42660d9a92e6ae14540"
 dependencies = [
  "gufo-common",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -2707,7 +2707,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "903aaa13213b860bbad3565e62f3fbd1087ca9404692ebe53728654653470561"
 dependencies = [
  "gufo-common",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "xml",
 ]
 
@@ -3144,7 +3144,7 @@ dependencies = [
  "jni-sys 0.4.1",
  "log",
  "simd_cesu8",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "walkdir",
  "windows-link 0.2.1",
 ]
@@ -3304,7 +3304,7 @@ checksum = "03795bb5dba9d001e861618f7301289e3ad0bb146d0a8192ff5fd8b06d069087"
 dependencies = [
  "enumflags2",
  "libc",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -3683,7 +3683,7 @@ dependencies = [
  "once_cell",
  "rustc-hash",
  "spirv",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "unicode-ident",
 ]
 
@@ -3696,7 +3696,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "indexmap",
  "rustc-hash",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -3766,7 +3766,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -4810,7 +4810,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5095,7 +5095,7 @@ dependencies = [
  "siphasher",
  "smallvec",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "tracing",
  "udev",
  "wayland-client",
@@ -5124,7 +5124,7 @@ dependencies = [
  "memmap2",
  "pkg-config",
  "rustix 1.1.5",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "wayland-client",
  "wayland-csd-frame",
  "wayland-cursor",
@@ -5314,7 +5314,7 @@ dependencies = [
  "getrandom",
  "once_cell",
  "rustix 1.1.5",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5323,7 +5323,7 @@ version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8c27177b12a6399ffc08b98f76f7c9a1f4fe9fc967c784c5a071fa8d93cf7e1"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5337,11 +5337,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "4dc5c747d4823c24c0773989248e657999da4f3e6eba09d54d797c5f3f74dced"
 dependencies = [
- "thiserror-impl 2.0.21",
+ "thiserror-impl 2.0.28",
 ]
 
 [[package]]
@@ -5357,13 +5357,14 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "285a655135c72c8fd80c76908cedb9aeff76faef0b3dc113efee16578a50aa0d"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+ "unicode-ident",
 ]
 
 [[package]]
@@ -5428,9 +5429,9 @@ dependencies = [
 
 [[package]]
 name = "tokio"
-version = "1.55.0"
+version = "1.55.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
+checksum = "a24fcb985fb3225094813ef0a31bf46ac93c9cae3c875f0930cf111b55c347ec"
 dependencies = [
  "bytes",
  "libc",
@@ -5717,7 +5718,7 @@ dependencies = [
  "peniko",
  "png",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -5745,7 +5746,7 @@ dependencies = [
  "glifo",
  "hashbrown 0.17.1",
  "log",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "vello_common",
  "vello_gpu_shaders",
  "wgpu",
@@ -6044,7 +6045,7 @@ dependencies = [
  "half",
  "itertools",
  "num-traits",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "wesl-macros",
  "wgsl-parse",
  "wgsl-types",
@@ -6115,7 +6116,7 @@ dependencies = [
  "raw-window-handle",
  "rustc-hash",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "wgpu-core-deps-emscripten",
  "wgpu-core-deps-windows-linux-android",
  "wgpu-hal",
@@ -6177,7 +6178,7 @@ dependencies = [
  "renderdoc-sys",
  "smallvec",
  "static_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "wasm-bindgen",
  "wayland-sys",
  "web-sys",
@@ -6226,7 +6227,7 @@ dependencies = [
  "lalrpop-util",
  "lexical",
  "logos",
- "thiserror 2.0.21",
+ "thiserror 2.0.28",
  "wgsl-types",
 ]
 
@@ -6263,7 +6264,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
