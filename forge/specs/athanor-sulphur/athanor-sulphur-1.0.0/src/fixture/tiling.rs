@@ -2931,6 +2931,28 @@ fn a_window_waiting_for_its_size_lands_where_its_output_shows_it() {
     run.stop();
 }
 
+/// A maximised window at the edge of its output that hid draws again where it was, though its
+/// workspace was shown again before that.
+#[test]
+fn a_window_that_hid_waits_for_its_size_to_be_placed() {
+    let mut run = Running::start(None);
+    without_the_fixture(&mut run);
+    let place = (0, 200, 300, 200);
+    let (mut local, _, window) = floating_at(&mut run, place);
+    local.roundtrip(&mut run);
+    local.client.configure = None;
+    run.state.maximise(&window);
+    local.redraw(&mut run);
+    local.hide(&mut run);
+    let list = workspaces_of(&run, 0);
+    for id in [list[1], list[0]] {
+        assert!(run.state.activate_workspace(id));
+    }
+    local.draw_at(&mut run, place.2, place.3);
+    assert_eq!(geometry(&run, &window), rect(place));
+    run.stop();
+}
+
 /// Inwards a side of a window across two outputs, one above the other, moves by a step and stops
 /// at the edge of its workspace's output, though the middle of the window is on the other.
 #[test]
