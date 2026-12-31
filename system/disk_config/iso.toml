@@ -304,7 +304,9 @@ enable = [
   "org.fedoraproject.Anaconda.Modules.Security",
   "org.fedoraproject.Anaconda.Modules.Services",
   "org.fedoraproject.Anaconda.Modules.Users",
-  "org.fedoraproject.Anaconda.Modules.Timezone"
+  "org.fedoraproject.Anaconda.Modules.Timezone",
+  # The language and keyboard pages, and /etc/locale.conf and /etc/vconsole.conf.
+  "org.fedoraproject.Anaconda.Modules.Localization"
 ]
 disable = [
   "org.fedoraproject.Anaconda.Modules.Subscription"
