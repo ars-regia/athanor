@@ -124,7 +124,7 @@ as published should a rustflags `-D unsafe_code` ever reach a path dependency ag
 
 ### Upstream
 
-Changes 1, 2, 4 and 5 are not proposed to wayland-rs; whether and when is the maintainer's decision.
+Changes 1, 2, 4, 5 and 6 are not proposed to wayland-rs; whether and when is the maintainer's decision.
 
 ## 4. One read per client per pass, one pass per dispatch
 
@@ -144,7 +144,8 @@ socket only while it is set, clearing it; past that it answers `WouldBlock` once
 holds no whole request. `src/rs/server_impl/common_poll.rs`: `dispatch_events_for` allows one
 read per call, and `dispatch_all_clients` makes one pass over the clients that epoll (or kqueue)
 reports and returns. A pass handles at most one buffer, 4096 bytes, of each client's requests,
-and leaves in the buffer at most part of a request, whose rest is still on the socket: the
+and, unless its time is up (change 6), leaves in the buffer at most part of a request, whose rest
+is still on the socket: the
 socket stays readable, its level-triggered registration reports it again at the next pass, and
 no whole request waits for a read that nothing would wake. A client still readable after its
 pass is at the tail of epoll's ready list, so the clients are served in turn.
@@ -317,10 +318,212 @@ holds the bound from the other side. One client's waiting files fit in the compo
 open files because Sulphur raises its soft limit to the hard one at start (`src/open_files.rs`):
 systemd's default for the hard limit is 524288.
 
+## 6. A pass over the clients serves requests for 4 ms at most
+
+### Why
+
+A pass served every request it had read, however long they took, and only then did the event loop
+go on to the other clients, the input and the frames.
+
+### The change
+
+`src/rs/server_impl/common_poll.rs`, on Linux: `dispatch_all_clients` serves requests until 4 ms
+have passed since it began and then returns, once the request under way ends. The clients it did
+not reach, and the one it was serving, wait in a queue for the next pass, which begins with them:
+
+- **Order and fairness.** A client is in the queue once. The one whose turn the time ended goes
+  behind the others, and a turn serves at least one request. The order of a client's own requests
+  does not change, and no client is ended for the time its requests take.
+- **Waking.** No socket wakes the event loop for requests already read. An eventfd that is always
+  readable is registered in the backend's epoll, and epoll reports it only while the queue holds a
+  client: the file descriptor the compositor polls then stays readable, and is quiet again when the
+  queue is empty.
+- **Memory and files.** A client's socket is read only when its buffer holds no whole request, so
+  what waits is at most the one buffer of change 4 and the files of change 5.
+- **A client that goes.** A client that closes its connection has the requests it sent served, in
+  its turns, before the end of its socket is read. One the compositor ends loses its place at its
+  next turn; an id names one connection only, never a later one.
+
+A turn that ends as the last request is served gives the client one turn more, which finds nothing
+and ends its wait. The 4 ms cover the requests, with the release of the objects they destroy. The
+queue is searched for each client epoll reports, at most 32 a pass, which costs little next to one
+request. On the systems with kqueue a pass has no bound. How many surfaces and popups a client may
+have is the compositor's rule (`CLIENT_SURFACES` and `CLIENT_POPUPS` in its `src/handlers.rs`).
+
+```diff
+--- a/src/rs/server_impl/common_poll.rs
++++ b/src/rs/server_impl/common_poll.rs
+@@ -1,6 +1,7 @@
+ use std::{
+     os::unix::io::{AsRawFd, BorrowedFd, OwnedFd},
+     sync::{Arc, Mutex},
++    time::Instant,
+ };
+ 
+ use super::{
+@@ -15,7 +16,9 @@ use crate::{
+ };
+ 
+ #[cfg(any(target_os = "linux", target_os = "android", target_os = "redox"))]
+-use rustix::event::{epoll, Timespec};
++use rustix::event::{epoll, eventfd, EventfdFlags, Timespec};
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "redox"))]
++use std::{collections::VecDeque, time::Duration};
+ 
+ #[cfg(any(
+     target_os = "dragonfly",
+@@ -27,9 +30,31 @@ use rustix::event::{epoll, Timespec};
+ use rustix::event::kqueue::*;
+ use smallvec::SmallVec;
+ 
++/// How long one pass over the clients serves requests. The request under way then ends, and the
++/// others wait for the next pass, after the event loop's other sources.
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "redox"))]
++const PASS: Duration = Duration::from_millis(4);
++
++/// What epoll reports for `Turns::wake`. No client has this id: its half is an index in a `Vec`.
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "redox"))]
++const WAKE: u64 = u64::MAX;
++
++/// The clients whose turn the last pass did not reach or did not end.
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "redox"))]
++#[derive(Debug)]
++struct Turns {
++    waiting: VecDeque<InnerClientId>,
++    /// Always readable. epoll reports it only while clients wait, so that the event loop comes
++    /// back for the requests already read, for which no socket wakes it.
++    wake: OwnedFd,
++    reported: bool,
++}
++
+ #[derive(Debug)]
+ pub struct InnerBackend<D: 'static> {
+     state: Arc<Mutex<State<D>>>,
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "redox"))]
++    turns: Mutex<Turns>,
+ }
+ 
+ impl<D> InnerBackend<D> {
+@@ -48,7 +73,22 @@ impl<D> InnerBackend<D> {
+         ))]
+         let poll_fd = kqueue().map_err(Into::into).map_err(InitError::Io)?;
+ 
+-        Ok(Self { state: Arc::new(Mutex::new(State::new(poll_fd))) })
++        #[cfg(any(target_os = "linux", target_os = "android", target_os = "redox"))]
++        let turns = {
++            let wake =
++                eventfd(1, EventfdFlags::CLOEXEC).map_err(Into::into).map_err(InitError::Io)?;
++            let data = epoll::EventData::new_u64(WAKE);
++            epoll::add(&poll_fd, &wake, data, epoll::EventFlags::empty())
++                .map_err(Into::into)
++                .map_err(InitError::Io)?;
++            Mutex::new(Turns { waiting: VecDeque::new(), wake, reported: false })
++        };
++
++        Ok(Self {
++            state: Arc::new(Mutex::new(State::new(poll_fd))),
++            #[cfg(any(target_os = "linux", target_os = "android", target_os = "redox"))]
++            turns,
++        })
+     }
+ 
+     pub fn flush(&self, client: Option<ClientId>) -> std::io::Result<()> {
+@@ -71,7 +111,7 @@ impl<D> InnerBackend<D> {
+         data: &mut D,
+         client_id: InnerClientId,
+     ) -> std::io::Result<usize> {
+-        let ret = self.dispatch_events_for(data, client_id);
++        let ret = self.dispatch_events_for(data, client_id, None);
+         let cleanup = self.state.lock().unwrap().cleanup();
+         cleanup(&self.handle(), data);
+         ret
+@@ -90,16 +130,43 @@ impl<D> InnerBackend<D> {
+         let buffer = rustix::buffer::spare_capacity(&mut events);
+         epoll::wait(poll_fd.as_fd(), buffer, Some(&Timespec::default()))?;
+ 
++        // The clients that wait since the last pass come first, then those epoll reports.
++        let deadline = Instant::now() + PASS;
++        let mut waiting = std::mem::take(&mut self.turns.lock().unwrap().waiting);
+         for event in events.drain(..) {
+-            let id = InnerClientId::from_u64(event.data.u64());
+-            // remove the cb while we call it, to gracefully handle reentrancy
+-            if let Ok(count) = self.dispatch_events_for(data, id) {
++            let key = event.data.u64();
++            let id = InnerClientId::from_u64(key);
++            if key != WAKE && !waiting.contains(&id) {
++                waiting.push_back(id);
++            }
++        }
++        while let Some(id) = waiting.pop_front() {
++            // An error ends the turn: the client has no whole request left, or it is gone.
++            let served = self.dispatch_events_for(data, id.clone(), Some(deadline));
++            let late = Instant::now() >= deadline;
++            if let Ok(count) = served {
+                 dispatched += count;
++                if late {
++                    // What it has sent and was not served keeps its place behind the others.
++                    waiting.push_back(id);
++                }
++            }
++            if late {
++                break;
+             }
+         }
+         let cleanup = self.state.lock().unwrap().cleanup();
+         cleanup(&self.handle(), data);
+ 
++        let mut turns = self.turns.lock().unwrap();
++        turns.waiting.append(&mut waiting);
++        let report = !turns.waiting.is_empty();
++        if report != turns.reported {
++            let flags = if report { epoll::EventFlags::IN } else { epoll::EventFlags::empty() };
++            epoll::modify(poll_fd, &turns.wake, epoll::EventData::new_u64(WAKE), flags)?;
++            turns.reported = report;
++        }
++
+         Ok(dispatched)
+     }
+ 
+@@ -123,7 +190,7 @@ impl<D> InnerBackend<D> {
+         for event in events.drain(..) {
+             let id = InnerClientId::from_u64(event.udata() as u64);
+             // remove the cb while we call it, to gracefully handle reentrancy
+-            if let Ok(count) = self.dispatch_events_for(data, id) {
++            if let Ok(count) = self.dispatch_events_for(data, id, None) {
+                 dispatched += count;
+             }
+         }
+@@ -137,6 +204,7 @@ impl<D> InnerBackend<D> {
+         &self,
+         data: &mut D,
+         client_id: InnerClientId,
++        deadline: Option<Instant>,
+     ) -> std::io::Result<usize> {
+         let mut dispatched = 0;
+         // The one read from the client's socket this pass allows.
+@@ -144,6 +212,10 @@ impl<D> InnerBackend<D> {
+         let handle = self.handle();
+         let mut state = self.state.lock().unwrap();
+         loop {
++            // A turn serves one request at least, so that every pass gets further.
++            if dispatched > 0 && deadline.is_some_and(|deadline| Instant::now() >= deadline) {
++                break;
++            }
+             let action = {
+                 let state = &mut *state;
+                 if let Ok(client) = state.clients.get_client_mut(client_id.clone()) {
+```
+
+Sulphur's tests `fixture::flood::a_long_burst_leaves_the_others_their_turn`,
+`fixture::flood::a_long_burst_is_served_to_its_end_and_the_loop_rests` and
+`fixture::flood::a_client_gone_with_requests_waiting_leaves_nothing_behind` fail without the
+change; the second also fails when the event loop is not woken for the requests that wait, and the
+third when a client that is gone keeps its place.
+
 ## When it goes
 
 With the first release of `wayland-backend` whose parser rejects these nulls, whose server
 tells a client its request was malformed and returns to its event loop after one read of each
-client, and which bounds the received files that wait: remove this
+client, which bounds the received files that wait and the time a pass takes: remove this
 directory, its `[patch.crates-io]` entry and `exclude` entry in the root `Cargo.toml` and its
 line in `VENDORED_CRATES` of `scripts/verify.py`, and update the lockfile with cargo.

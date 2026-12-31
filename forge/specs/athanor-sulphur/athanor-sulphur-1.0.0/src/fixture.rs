@@ -14887,6 +14887,10 @@ mod received_files;
 #[cfg(test)]
 mod client_bounds;
 
+// How deep and how large a tree of subsurfaces may grow.
+#[cfg(test)]
+mod subsurface_tree;
+
 // Popups' positions and parents, and imported parents.
 #[cfg(test)]
 mod surface_links;

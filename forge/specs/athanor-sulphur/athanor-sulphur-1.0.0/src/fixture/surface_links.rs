@@ -2,7 +2,9 @@
 //! parent and an imported parent. Whatever the numbers and the links, the compositor answers.
 
 use super::devices::protocol_error;
+use super::popup_grab::debug_capture;
 use super::*;
+use crate::handlers::{CLIENT_POPUPS, CLIENT_SURFACES, POPUP_LEVELS};
 use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
 use wayland_protocols::xdg::foreign::zv2::client::{
     zxdg_exporter_v2, zxdg_imported_v2, zxdg_importer_v2,
@@ -232,7 +234,7 @@ fn popups_far_from_their_parents_are_placed() {
             let root = root.toplevel().expect("a toplevel").wl_surface().clone();
             let maker = Maker::new(&local);
             let mut parent = window.xdg.clone();
-            for _ in 0..50 {
+            for _ in 0..POPUP_LEVELS {
                 let positioner = maker.wm_base.create_positioner(&maker.qh, ());
                 positioner.set_size(i32::MAX, i32::MAX);
                 positioner.set_anchor_rect(far, far, i32::MAX, i32::MAX);
@@ -246,10 +248,306 @@ fn popups_far_from_their_parents_are_placed() {
                 parent = tied.xdg;
             }
             local.frames(&mut run, 3);
-            assert_eq!(popups_on(&root), 50);
+            assert_eq!(popups_on(&root), POPUP_LEVELS);
         }
         run.stop();
     });
+}
+
+/// Popups opened one on the other, the first on `parent`, with their surfaces.
+fn nested(
+    maker: &Maker,
+    parent: &xdg_surface::XdgSurface,
+    count: usize,
+) -> Vec<(Tied, xdg_popup::XdgPopup)> {
+    let mut chain: Vec<(Tied, xdg_popup::XdgPopup)> = Vec::new();
+    for _ in 0..count {
+        let tied = maker.bare();
+        let parent = chain.last().map_or(parent, |(tied, _)| &tied.xdg);
+        let popup = maker.popup(&tied, Some(parent));
+        chain.push((tied, popup));
+    }
+    chain
+}
+
+/// The protocol ids of the popups `local` was told are dismissed.
+fn dismissed(local: &Local) -> Vec<u32> {
+    let log = local.client.menu_log.iter();
+    log.filter(|(what, _)| *what == "done")
+        .map(|(_, popup)| *popup)
+        .collect()
+}
+
+/// The popups past the bound are dismissed as they are made and take no grab, whatever their
+/// client then asks of them, and it stays connected with the others shown.
+#[test]
+fn a_popup_past_the_bound_is_dismissed_and_its_client_served() {
+    let mut run = Running::start(None);
+    let mut local = Local::connect(&mut run, None);
+    local.toplevel(&mut run);
+    let id = local.id.clone().expect("an id");
+    let root = window_of(&run, &id);
+    let root = root.toplevel().expect("a toplevel").wl_surface().clone();
+    let (_, window) = local.window.clone().expect("a window");
+    let seat = local.seat.clone().expect("a seat");
+    let at = location_of(&run, &id).to_f64() + Point::from((20.0, 10.0));
+    press(&mut run, at);
+    local.pump(&mut run, "the press", |client, _| client.button.is_some());
+    let serial = local.client.button.expect("a press");
+
+    let maker = Maker::new(&local);
+    let chain = nested(&maker, &window, POPUP_LEVELS + 2);
+    let past = &chain[POPUP_LEVELS..];
+    for (tied, popup) in past {
+        popup.grab(&seat, serial);
+        tied.surface.commit();
+        popup.reposition(&maker.positioner(), 1);
+    }
+    local.roundtrip(&mut run);
+    let ids: Vec<_> = past
+        .iter()
+        .map(|(_, popup)| popup.id().protocol_id())
+        .collect();
+    assert_eq!(dismissed(&local), ids);
+    assert!(run.state.popup_grab.is_none(), "a grab is taken");
+    assert_eq!(popups_on(&root), POPUP_LEVELS);
+    // The client puts them away, as it is told to, and opens another on the window.
+    for (tied, popup) in past.iter().rev() {
+        popup.destroy();
+        tied.xdg.destroy();
+        tied.surface.destroy();
+    }
+    local.client.configures.clear();
+    let other = maker.bare();
+    maker.popup(&other, Some(&window));
+    show(&mut local, &mut run, &other);
+    assert_eq!(popups_on(&root), POPUP_LEVELS + 1);
+    run.stop();
+}
+
+/// How many popups `surface`, one of them, stands on by its parents, itself included.
+fn levels_of(surface: &WlSurface) -> usize {
+    let above = |surface: &WlSurface| {
+        smithay::wayland::compositor::with_states(surface, |states| {
+            let role = states
+                .data_map
+                .get::<smithay::wayland::shell::xdg::XdgPopupSurfaceData>()?;
+            role.lock().expect("the popup's role").parent.clone()
+        })
+    };
+    std::iter::successors(above(surface), above).count()
+}
+
+/// However many popups a client opens one on the other, none stands on more than the bound, and
+/// the client goes on using the ones dismissed until it puts them away.
+#[test]
+fn a_dismissed_popup_adds_no_level() {
+    let mut run = Running::start(None);
+    let mut local = Local::connect(&mut run, None);
+    let window = local.another(&mut run, "parent");
+    let maker = Maker::new(&local);
+    let chain = nested(&maker, &window.xdg, POPUP_LEVELS * 2);
+    for (tied, popup) in &chain[POPUP_LEVELS..] {
+        popup.reposition(&maker.positioner(), 1);
+        tied.surface.commit();
+    }
+    local.roundtrip(&mut run);
+    let popups = run.state.xdg_shell_state.popup_surfaces();
+    let levels = popups.iter().map(|popup| levels_of(popup.wl_surface()));
+    assert_eq!(levels.max(), Some(POPUP_LEVELS));
+    assert_eq!(popups.len(), chain.len());
+    run.stop();
+}
+
+/// A surface is one popup at a time: making it another while its popup is there is xdg-shell's
+/// `already_constructed`, with or without a parent, and on a second xdg_surface too.
+#[test]
+fn a_surface_is_one_popup_at_a_time() {
+    let mut run = Running::start(None);
+    for (parented, anew) in [(true, false), (false, false), (true, true), (false, true)] {
+        let mut local = Local::connect(&mut run, None);
+        let window = local.another(&mut run, "parent");
+        let maker = Maker::new(&local);
+        let mut tied = maker.bare();
+        maker.popup(&tied, parented.then_some(&window.xdg));
+        if anew {
+            tied.xdg = maker.wm_base.get_xdg_surface(&tied.surface, &maker.qh, ());
+        }
+        maker.popup(&tied, Some(&window.xdg));
+        tied.surface.commit();
+        let error = protocol_error(&mut run, &mut local);
+        assert_eq!(error.object_interface, "xdg_surface");
+        assert_eq!(
+            error.code,
+            xdg_surface::Error::AlreadyConstructed as u32,
+            "{error:?}"
+        );
+    }
+    Local::connect(&mut run, None).roundtrip(&mut run);
+    run.stop();
+}
+
+/// A surface is one window at a time, in the same way.
+#[test]
+fn a_surface_is_one_window_at_a_time() {
+    let mut run = Running::start(None);
+    for anew in [false, true] {
+        let mut local = Local::connect(&mut run, None);
+        let mut window = local.another(&mut run, "window");
+        let maker = Maker::new(&local);
+        if anew {
+            window.xdg = maker
+                .wm_base
+                .get_xdg_surface(&window.surface, &maker.qh, ());
+        }
+        window.xdg.get_toplevel(&maker.qh, ());
+        let error = protocol_error(&mut run, &mut local);
+        assert_eq!(error.object_interface, "xdg_surface");
+        assert_eq!(
+            error.code,
+            xdg_surface::Error::AlreadyConstructed as u32,
+            "{error:?}"
+        );
+    }
+    Local::connect(&mut run, None).roundtrip(&mut run);
+    run.stop();
+}
+
+/// A surface whose window closed is made a window again, and is shown, whether or not the
+/// compositor answered in between.
+#[test]
+fn a_surface_whose_window_closed_is_a_window_again() {
+    let mut run = Running::start(None);
+    for answered in [true, false] {
+        let mut local = Local::connect(&mut run, None);
+        let Other {
+            surface,
+            xdg,
+            toplevel,
+        } = local.another(&mut run, "window");
+        let maker = Maker::new(&local);
+        let first = local.server_window(&run, &surface);
+        local.client.configures.clear();
+        toplevel.destroy();
+        surface.attach(None, 0, 0);
+        surface.commit();
+        if answered {
+            local.roundtrip(&mut run);
+            local.client.configures.clear();
+        }
+        xdg.get_toplevel(&maker.qh, ());
+        let again = Tied { surface, xdg };
+        show(&mut local, &mut run, &again);
+        let id = local.id.clone().expect("an id");
+        let windows = run.state.space.elements();
+        let windows: Vec<_> = windows.filter(|window| owned_by(window, &id)).collect();
+        assert_eq!(windows.len(), 1);
+        assert!(*windows[0] != first && crate::handlers::shown(windows[0]));
+    }
+    run.stop();
+}
+
+/// A surface is one layer surface at a time, and one again once the first is closed.
+#[test]
+fn a_surface_is_one_layer_surface_at_a_time() {
+    use zwlr_layer_shell_v1::Layer;
+    let mut run = Running::start(None);
+    let mut local = Local::connect(&mut run, None);
+    let (_, layer, surface) = local.layer_kept(&mut run, Layer::Top);
+    let shell: zwlr_layer_shell_v1::ZwlrLayerShellV1 = local.bind(4);
+    let qh = local.queue.handle();
+    layer.destroy();
+    let layer = shell.get_layer_surface(&surface, None, Layer::Top, "again".into(), &qh, ());
+    layer.set_size(100, 100);
+    assert!(local.answer(&mut run, &surface), "again");
+    shell.get_layer_surface(&surface, None, Layer::Top, "second".into(), &qh, ());
+    let error = protocol_error(&mut run, &mut local);
+    assert_eq!(error.object_interface, "zwlr_layer_shell_v1");
+    assert_eq!(
+        error.code,
+        zwlr_layer_shell_v1::Error::Role as u32,
+        "{error:?}"
+    );
+    Local::connect(&mut run, None).roundtrip(&mut run);
+    run.stop();
+}
+
+/// A surface is one popup of the input method at a time, and one again once the first is gone.
+#[test]
+fn a_surface_is_one_popup_of_the_input_method_at_a_time() {
+    let mut run = Running::start(None);
+    let (_window, _field, mut ime, method) = composing(&mut run);
+    let (surface, popup) = method.popup(&mut ime, &mut run);
+    let again = || {
+        method.method.create(
+            "get_input_popup_surface",
+            vec![
+                Argument::NewId(ObjectId::null()),
+                Argument::Object(surface.id()),
+            ],
+            &ZWP_INPUT_POPUP_SURFACE_V2_INTERFACE,
+        )
+    };
+    popup.send("destroy", Vec::new());
+    let _popup = again();
+    ime.roundtrip(&mut run);
+    again();
+    let error = protocol_error(&mut run, &mut ime);
+    assert_eq!(error.object_interface, "zwp_input_method_v2");
+    Local::connect(&mut run, None).roundtrip(&mut run);
+    run.stop();
+}
+
+/// The bound is of the popup a surface is now, not of one it was.
+#[test]
+fn a_reused_surface_has_the_level_of_its_new_popup() {
+    let mut run = Running::start(None);
+    let mut local = Local::connect(&mut run, None);
+    let window = local.another(&mut run, "parent");
+    let root = local.server_window(&run, &window.surface);
+    let root = root.toplevel().expect("a toplevel").wl_surface().clone();
+    let maker = Maker::new(&local);
+    let mut chain = nested(&maker, &window.xdg, POPUP_LEVELS);
+    local.roundtrip(&mut run);
+    for (_, popup) in chain.iter().rev() {
+        popup.destroy();
+    }
+    let (last, _) = chain.pop().expect("a popup");
+    maker.popup(&last, Some(&window.xdg));
+    nested(&maker, &last.xdg, POPUP_LEVELS - 1);
+    local.roundtrip(&mut run);
+    assert_eq!(popups_on(&root), POPUP_LEVELS);
+    run.stop();
+}
+
+/// The popups left on one that closed do not go on under the next popup of its surface: closing a
+/// popup that is not the topmost one ends the client, as soon as the surface is a popup again.
+#[test]
+fn a_reused_surface_does_not_keep_the_popups_of_the_one_that_closed() {
+    let mut run = Running::start(None);
+    let mut local = Local::connect(&mut run, None);
+    let window = local.another(&mut run, "parent");
+    let maker = Maker::new(&local);
+    let chain = nested(&maker, &window.xdg, 2);
+    local.frames(&mut run, 3);
+    let (menu, popup) = &chain[0];
+    popup.destroy();
+    maker.popup(menu, Some(&window.xdg));
+    local.connection.flush().expect("flush");
+    run.event_loop
+        .dispatch(Some(Duration::ZERO), &mut run.state)
+        .expect("dispatch");
+    let clients = run.state.display_handle.backend_handle();
+    let id = local.id.clone().expect("an id");
+    assert!(clients.get_client_data(id).is_err(), "still connected");
+    let error = protocol_error(&mut run, &mut local);
+    assert_eq!(error.object_interface, "wl_surface");
+    assert_eq!(
+        error.code,
+        xdg_wm_base::Error::NotTheTopmostPopup as u32,
+        "{error:?}"
+    );
+    run.stop();
 }
 
 /// The error a popup's refused parent ends its client with; the compositor serves the others.
@@ -280,19 +578,198 @@ fn a_popup_is_not_its_own_parent() {
     });
 }
 
-/// A popup's parent is not one of the popups opened on it.
+/// A popup whose way up to `window` became longer than the bound after it was made.
+fn far_from(maker: &Maker, window: &xdg_surface::XdgSurface) -> (Tied, xdg_popup::XdgPopup) {
+    let menu = maker.bare();
+    let popup = maker.popup(&menu, None);
+    let last = nested(maker, &menu.xdg, 2).pop().expect("a popup");
+    popup.destroy();
+    let chain = nested(maker, window, POPUP_LEVELS - 1);
+    let (above, _) = chain.last().expect("a popup");
+    maker.popup(&menu, Some(&above.xdg));
+    last
+}
+
+/// A popup too far from its window is no parent.
 #[test]
-fn a_popup_is_not_a_child_of_its_own_popup() {
+fn a_popup_too_far_from_its_window_is_no_parent() {
     refuses_the_parent(|run, local, maker| {
         let window = local.another(run, "parent");
-        let [menu, submenu] = [maker.bare(), maker.bare()];
-        maker.popup(&menu, Some(&window.xdg));
-        maker.popup(&submenu, Some(&menu.xdg));
-        maker.popup(&menu, Some(&submenu.xdg));
+        let (last, _) = far_from(maker, &window.xdg);
+        maker.popup(&maker.bare(), Some(&last.xdg));
     });
 }
 
-/// The same for a surface whose popup is gone and that is made a popup again.
+/// A popup too far from its window is left where its client asks and takes no grab, and the
+/// client stays connected.
+#[test]
+fn a_popup_too_far_from_its_window_is_not_kept_in_the_output_and_takes_no_grab() {
+    let log = Errors::default();
+    let _capture = debug_capture(&log);
+    let mut run = Running::start(None);
+    let mut local = Local::connect(&mut run, None);
+    local.toplevel(&mut run);
+    let id = local.id.clone().expect("an id");
+    let (_, window) = local.window.clone().expect("a window");
+    let seat = local.seat.clone().expect("a seat");
+    let at = location_of(&run, &id).to_f64() + Point::from((20.0, 10.0));
+    press(&mut run, at);
+    local.pump(&mut run, "the press", |client, _| client.button.is_some());
+    let serial = local.client.button.expect("a press");
+
+    let maker = Maker::new(&local);
+    let (last, popup) = far_from(&maker, &window);
+    let away = maker.positioner();
+    away.set_offset(100_000, 0);
+    away.set_constraint_adjustment(ConstraintAdjustment::all());
+    popup.reposition(&away, 1);
+    popup.grab(&seat, serial);
+    last.surface.commit();
+    local.roundtrip(&mut run);
+    let mut served = run.state.xdg_shell_state.popup_surfaces().iter();
+    let served = served
+        .find(|served| served.xdg_popup().id().protocol_id() == popup.id().protocol_id())
+        .expect("the popup");
+    let (placed, asked) =
+        served.with_pending_state(|state| (state.geometry, state.positioner.get_geometry()));
+    assert_eq!(placed, asked);
+    assert!(run.state.popup_grab.is_none(), "a grab is taken");
+    let said = log.text();
+    let mut refused = said.lines().filter(|line| line.contains("grab is refused"));
+    let refused = refused.next().expect("a refusal");
+    assert!(refused.contains("the popup has no root"), "{refused}");
+    run.stop();
+}
+
+/// A menu of a dock that holds the keyboard, and whose way up became longer than the bound after
+/// it was opened. The dock's client has a window too.
+struct Astray {
+    dock: Local,
+    dock_surface: WlSurface,
+    layer: zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+    dock_wl: ClientSurface,
+    window: smithay::desktop::Window,
+    popup: xdg_popup::XdgPopup,
+    served: WlSurface,
+}
+
+/// The `Astray` whose way up now ends at the client's window, or at the dock.
+fn astray(run: &mut Running, at_window: bool) -> Astray {
+    let (_, mut dock, dock_surface, layer, dock_wl) = keyboard_dock(run);
+    let window = dock.another(run, "window");
+    let maker = Maker::new(&dock);
+    let [menu, between] = [maker.bare(), maker.bare()];
+    let first = maker.popup(&menu, None);
+    maker.popup(&between, Some(&menu.xdg));
+    layer.get_popup(&first);
+    let key = dock_key(run, &dock_surface);
+    let parent = PopupParent::Popup(&between.xdg);
+    let (popup, _, _) = open_popup(run, &mut dock, parent, Some(key));
+    let served = keyboard_focus(run).expect("a focus");
+    assert!(
+        run.state.popups.find_popup(&served).is_some(),
+        "the menu has the keyboard"
+    );
+
+    first.destroy();
+    let bottom = maker.bare();
+    let opened = maker.popup(&bottom, at_window.then_some(&window.xdg));
+    if !at_window {
+        layer.get_popup(&opened);
+    }
+    let chain = nested(&maker, &bottom.xdg, POPUP_LEVELS - 2);
+    let (above, _) = chain.last().expect("a popup");
+    maker.popup(&menu, Some(&above.xdg));
+    dock.roundtrip(run);
+    assert_eq!(keyboard_focus(run).as_ref(), Some(&served));
+    let window = dock.server_window(run, &window.surface);
+    Astray {
+        dock,
+        dock_surface,
+        layer,
+        dock_wl,
+        window,
+        popup,
+        served,
+    }
+}
+
+/// A popup too far from a window is not one of that window's.
+#[test]
+fn a_popup_too_far_from_a_window_is_not_over_it() {
+    let mut run = Running::start(None);
+    let menu = astray(&mut run, true);
+    assert!(run.state.window_over(&menu.served).is_none());
+    run.stop();
+}
+
+/// A window that moves does not send the pointer again to a popup too far from it.
+#[test]
+fn a_window_that_moves_leaves_the_pointer_on_a_popup_too_far_from_it() {
+    let mut run = Running::start(None);
+    let mut menu = astray(&mut run, true);
+    let seat: wl_seat::WlSeat = menu.dock.bind(1);
+    seat.get_pointer(&menu.dock.queue.handle(), ());
+    menu.dock.roundtrip(&mut run);
+    let output = output_at(&run, 0);
+    let area = run.state.space.output_geometry(&output).expect("an output");
+    let places = (0..area.size.w)
+        .step_by(10)
+        .flat_map(|x| (0..area.size.h).step_by(10).map(move |y| (x, y)));
+    let at = places
+        .map(|place| (area.loc + Point::from(place)).to_f64())
+        .find(|at| {
+            let under = run.state.pointer_target(*at);
+            under.is_some_and(|(surface, _)| surface == menu.served)
+        })
+        .expect("the menu is shown");
+    run.state.pointer_to(at, InputTime::now());
+    menu.dock.roundtrip(&mut run);
+    let pointer = run.state.seat.get_pointer().expect("a pointer");
+    assert_eq!(pointer.current_focus().as_ref(), Some(&menu.served));
+    let before = menu.dock.client.pointer_motions;
+    run.state.repoint_moved(&menu.window);
+    menu.dock.roundtrip(&mut run);
+    assert_eq!(menu.dock.client.pointer_motions, before);
+    run.stop();
+}
+
+/// A popup too far from a window gives the keyboard back to the surface it was opened over.
+#[test]
+fn a_popup_too_far_from_a_window_gives_the_keyboard_back_to_its_dock() {
+    let mut run = Running::start(None);
+    let mut menu = astray(&mut run, true);
+    menu.popup.destroy();
+    menu.dock.roundtrip(&mut run);
+    assert_eq!(keyboard_focus(&run), Some(menu.dock_surface));
+    run.stop();
+}
+
+/// The keyboard's cycle goes from a popup too far from its dock to the dock, the first of the
+/// cycle.
+#[test]
+fn the_cycle_from_a_popup_too_far_from_its_dock_begins_again() {
+    let mut run = Running::start(None);
+    let menu = astray(&mut run, false);
+    chord(&mut run.state, &[KEY_LEFTCTRL, KEY_LEFTALT, KEY_TAB]);
+    assert_eq!(keyboard_focus(&run), Some(menu.dock_surface));
+    run.stop();
+}
+
+/// A dock that asks for the keyboard alone takes it from a popup too far from it.
+#[test]
+fn a_dock_takes_the_keyboard_from_a_popup_too_far_from_it() {
+    let mut run = Running::start(None);
+    let mut menu = astray(&mut run, false);
+    menu.layer
+        .set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
+    menu.dock_wl.commit();
+    menu.dock.roundtrip(&mut run);
+    assert_eq!(keyboard_focus(&run), Some(menu.dock_surface));
+    run.stop();
+}
+
+/// A popup's parent is not one opened on it, before the surface's last popup closed.
 #[test]
 fn a_reused_surface_is_not_a_child_of_its_own_popup() {
     refuses_the_parent(|run, local, maker| {
@@ -396,6 +873,182 @@ fn a_layer_surfaces_popup_and_its_submenu_are_shown() {
             assert_eq!(popups_on(&root), 2, "margin {margin}");
         }
         run.stop();
+    });
+}
+
+/// A client with a window makes twice `most` of a kind and puts each away, then keeps `most` with
+/// the `had` it has and is served, and is disconnected by one more, while another client goes on.
+/// `make` says how to put away what it makes. The reason recorded is `wl_display.no_memory`, and
+/// names `what` there are too many of.
+fn keeps_at_most(
+    most: usize,
+    what: &str,
+    had: usize,
+    make: impl Fn(&Maker, &xdg_surface::XdgSurface) -> Box<dyn FnOnce()>,
+) {
+    let log = Errors::default();
+    let _capture = debug_capture(&log);
+    let mut run = Running::start(None);
+    let mut other = Local::connect(&mut run, None);
+    let mut local = Local::connect(&mut run, None);
+    let window = local.another(&mut run, "window");
+    let maker = Maker::new(&local);
+    let turns = (0..most * 2).map(|_| true);
+    for (n, goes) in turns.chain((had..most).map(|_| false)).enumerate() {
+        let put_away = make(&maker, &window.xdg);
+        if goes {
+            put_away();
+        }
+        if n % 64 == 63 {
+            local.roundtrip(&mut run);
+        }
+    }
+    local.roundtrip(&mut run);
+
+    drop(make(&maker, &window.xdg));
+    disconnected(&mut run, &local, &log, most, what);
+    other.another(&mut run, "other");
+    other.roundtrip(&mut run);
+    run.stop();
+}
+
+/// `local` is disconnected for its request past `most` of `what`: the reason recorded is
+/// `wl_display.no_memory`.
+fn disconnected(run: &mut Running, local: &Local, log: &Errors, most: usize, what: &str) {
+    let id = local.id.clone().expect("an id");
+    let clients = run.state.display_handle.backend_handle();
+    local.connection.flush().expect("flush");
+    let started = Instant::now();
+    while clients.get_client_data(id.clone()).is_ok() {
+        assert!(started.elapsed() < TIMEOUT, "still connected");
+        run.event_loop
+            .dispatch(Some(Duration::from_millis(5)), &mut run.state)
+            .expect("dispatch");
+    }
+    let reason = format!("Protocol error 2 on object wl_display@1: more than {most} {what}");
+    assert!(log.text().contains(&reason), "{reason}");
+}
+
+/// A client has at most `CLIENT_SURFACES` windows and layer surfaces at a time, each counted until
+/// it goes itself, before its surface or after it, and leaves nothing behind.
+#[test]
+fn a_client_past_its_bound_of_windows_and_layer_surfaces_is_disconnected() {
+    use crate::state::ClientState;
+    use std::sync::atomic::Ordering;
+    use zwlr_layer_shell_v1::Layer;
+    let log = Errors::default();
+    let _capture = debug_capture(&log);
+    let mut run = Running::start(None);
+    let output = output_at(&run, 0);
+    let layers = || smithay::desktop::layer_map_for_output(&output).len();
+    for on_layer in [false, true] {
+        let mut local = Local::connect(&mut run, None);
+        let maker = Maker::new(&local);
+        let shell: zwlr_layer_shell_v1::ZwlrLayerShellV1 = local.bind(4);
+        let id = local.id.clone().expect("an id");
+        let clients = run.state.display_handle.backend_handle();
+        let data = clients.get_client_data(id).expect("a client");
+        let shells = &data.downcast_ref::<ClientState>().expect("its data").shells;
+        // Its surface goes at once; the window or the layer surface when told to.
+        let make = || -> Box<dyn FnOnce()> {
+            let surface = maker.compositor.create_surface(&maker.qh, ());
+            if on_layer {
+                let name = "kept".into();
+                let layer =
+                    shell.get_layer_surface(&surface, None, Layer::Top, name, &maker.qh, ());
+                surface.destroy();
+                Box::new(move || layer.destroy())
+            } else {
+                let xdg = maker.wm_base.get_xdg_surface(&surface, &maker.qh, ());
+                let toplevel = xdg.get_toplevel(&maker.qh, ());
+                surface.destroy();
+                Box::new(move || toplevel.destroy())
+            }
+        };
+        let (windows, mapped) = (run.state.space.elements().count(), layers());
+        let kept: Vec<_> = (0..8).map(|_| make()).collect();
+        local.roundtrip(&mut run);
+        assert_eq!(shells.load(Ordering::Relaxed), 8);
+        for put_away in kept {
+            put_away();
+        }
+        local.roundtrip(&mut run);
+        assert_eq!(shells.load(Ordering::Relaxed), 0);
+        assert_eq!(run.state.space.elements().count(), windows);
+        assert_eq!(layers(), mapped);
+
+        // As with all but one of them there.
+        shells.store(CLIENT_SURFACES - 1, Ordering::Relaxed);
+        drop(make());
+        local.roundtrip(&mut run);
+        drop(make());
+        let what = "windows and layer surfaces";
+        disconnected(&mut run, &local, &log, CLIENT_SURFACES, what);
+        assert_eq!(run.state.space.elements().count(), windows);
+        assert_eq!(layers(), mapped);
+    }
+    Local::connect(&mut run, None).roundtrip(&mut run);
+    run.stop();
+}
+
+/// An input method has at most `CLIENT_POPUPS` popups at a time, their surfaces there or not.
+#[test]
+fn an_input_method_past_its_bound_of_popups_is_disconnected() {
+    let log = Errors::default();
+    let _capture = debug_capture(&log);
+    let mut run = Running::start(None);
+    let (_window, _field, mut ime, method) = composing(&mut run);
+    let (surface, first) = method.popup(&mut ime, &mut run);
+    surface.destroy();
+    first.send("destroy", Vec::new());
+    for _ in 0..CLIENT_POPUPS {
+        let (surface, _popup) = method.popup(&mut ime, &mut run);
+        surface.destroy();
+    }
+    ime.roundtrip(&mut run);
+    let compositor: wl_compositor::WlCompositor = ime.bind(4);
+    let surface = compositor.create_surface(&ime.queue.handle(), ());
+    method.method.create(
+        "get_input_popup_surface",
+        vec![
+            Argument::NewId(ObjectId::null()),
+            Argument::Object(surface.id()),
+        ],
+        &ZWP_INPUT_POPUP_SURFACE_V2_INTERFACE,
+    );
+    let what = "popups of the input method";
+    disconnected(&mut run, &ime, &log, CLIENT_POPUPS, what);
+    Local::connect(&mut run, None).roundtrip(&mut run);
+    run.stop();
+}
+
+/// A client has at most `CLIENT_SURFACES` surfaces at a time.
+#[test]
+fn a_client_past_its_bound_of_surfaces_is_disconnected() {
+    keeps_at_most(CLIENT_SURFACES, "surfaces", 1, |maker, _| {
+        let surface = maker.compositor.create_surface(&maker.qh, ());
+        Box::new(move || surface.destroy())
+    });
+}
+
+/// A client has at most `CLIENT_POPUPS` popups at a time, whichever of a popup and its surface
+/// goes first.
+#[test]
+fn a_client_past_its_bound_of_popups_is_disconnected() {
+    keeps_at_most(CLIENT_POPUPS, "popups", 0, |maker, window| {
+        let tied = maker.bare();
+        let popup = maker.popup(&tied, Some(window));
+        let surface_first = popup.id().protocol_id() % 2 == 0;
+        Box::new(move || {
+            if surface_first {
+                tied.surface.destroy();
+            }
+            popup.destroy();
+            tied.xdg.destroy();
+            if !surface_first {
+                tied.surface.destroy();
+            }
+        })
     });
 }
 

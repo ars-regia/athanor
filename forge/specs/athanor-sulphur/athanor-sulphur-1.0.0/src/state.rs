@@ -755,6 +755,9 @@ impl State {
             compositor_state: CompositorClientState::default(),
             queued: Arc::default(),
             retained: Arc::default(),
+            surfaces: AtomicUsize::default(),
+            popups: AtomicUsize::default(),
+            shells: AtomicUsize::default(),
             gone: self.client_gone.clone(),
             confined: context.is_some(),
             greeter: false,
@@ -772,6 +775,9 @@ impl State {
             compositor_state: CompositorClientState::default(),
             queued: Arc::default(),
             retained: Arc::default(),
+            surfaces: AtomicUsize::default(),
+            popups: AtomicUsize::default(),
+            shells: AtomicUsize::default(),
             gone: self.client_gone.clone(),
             confined: false,
             greeter: true,
@@ -789,6 +795,9 @@ impl State {
             compositor_state: CompositorClientState::default(),
             queued: Arc::default(),
             retained: Arc::default(),
+            surfaces: AtomicUsize::default(),
+            popups: AtomicUsize::default(),
+            shells: AtomicUsize::default(),
             gone: self.client_gone.clone(),
             confined: true,
             greeter: false,
@@ -2087,6 +2096,13 @@ pub struct ClientState {
     pub queued: Arc<AtomicUsize>,
     /// How many commits its synchronised subsurfaces keep, all together (`State::queue_commit`).
     pub retained: Arc<AtomicUsize>,
+    /// How many of its surfaces are there (`handlers::CLIENT_SURFACES`).
+    pub surfaces: AtomicUsize,
+    /// How many of its popups are there (`handlers::CLIENT_POPUPS`).
+    pub popups: AtomicUsize,
+    /// How many of its windows and layer surfaces are there, their surfaces or not
+    /// (`handlers::CLIENT_SURFACES`).
+    pub shells: AtomicUsize,
     gone: channel::Sender<ClientId>,
     /// Whether it is confined: it connected through a security context, as a sandboxed
     /// application does, or through xwayland-satellite's socket.
