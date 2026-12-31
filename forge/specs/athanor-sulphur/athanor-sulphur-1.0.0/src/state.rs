@@ -1493,8 +1493,7 @@ impl State {
     pub(crate) fn fit_moving(&self, window: &Window, at: Point<i32, Logical>) {
         let to = self.settled_geometry(window);
         let began = step_of(window).map_or(to, |step| step.start(to.loc));
-        // Empty while the window draws nothing: no size to put in the middle.
-        if to.is_empty() || [to, began].iter().all(|at| self.shown_at_home(window, *at)) {
+        if [to, began].iter().all(|at| self.shown_at_home(window, *at)) {
             return;
         }
         if let Some(area) = self.home_area(window) {
