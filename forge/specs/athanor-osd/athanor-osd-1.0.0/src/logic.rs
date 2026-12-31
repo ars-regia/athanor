@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use athanor_services::airplane;
 use athanor_services::audio::{self, AudioCommand, AudioState, Device};
 use athanor_services::battery::{Backlight, BatteryCommand, BatteryState};
 use athanor_services::logind::SessionEnd;
@@ -209,8 +210,7 @@ pub enum View {
 pub enum Effect {
     Command(AudioCommand),
     Battery(BatteryCommand),
-    /// The network model's `NetworkCommand::Airplane`, which is neither `Clone` nor
-    /// `PartialEq`, as it carries a password in other variants.
+    /// Airplane mode, which [`athanor_services::airplane`] carries out.
     Airplane(bool),
     Media(MediaCommand),
     View(View),
@@ -297,10 +297,16 @@ pub struct Core {
     /// The network model's last state; `None` until NetworkManager is on the bus.
     network: Option<NetworkState>,
     /// The airplane mode the last key asked for, and when, while the model has not reported
-    /// it (OD6, "each key acts on the state it sees").
+    /// the change to it (OD6, "each key acts on the state it sees").
     airplane: Option<(bool, Instant)>,
-    /// The network model's count of refused commands when the airplane target was set.
+    /// The network model's count of refused commands when the airplane target was set: past a
+    /// refusal the key acts on the model's state.
     network_refused: u32,
+    /// An airplane state not yet announced, and when to show it if nothing else is to be
+    /// announced then.
+    outcome_at: Option<Instant>,
+    /// The airplane mode of the last key that Bluetooth did not follow, until it changes.
+    stayed: Option<bool>,
     /// The media model's last state.
     media: MediaState,
     /// The names of the seat's layouts, in group order.
@@ -546,13 +552,23 @@ impl Core {
             return vec![self.unavailable(AIRPLANE_OFF_ICON, text, now)];
         };
         let seen = match self.airplane {
-            Some((target, at)) if now.duration_since(at) < PENDING_FOR => target,
+            Some((target, at))
+                if now.duration_since(at) < PENDING_FOR
+                    && network.refused == self.network_refused =>
+            {
+                target
+            }
             _ => network.airplane,
         };
         self.airplane = Some((!seen, now));
         self.network_refused = network.refused;
-        let notice = airplane_notice(network);
-        vec![Effect::Airplane(!seen), self.notify(notice, now)]
+        self.outcome_at = None;
+        self.stayed = None;
+        let notice = airplane_notice(network, None);
+        let shown = self.notify(notice, now);
+        // The outcome is announced as it comes; this state only when none has come by then.
+        self.announce_at = now.checked_add(PENDING_FOR);
+        vec![Effect::Airplane(!seen), shown]
     }
 
     /// A media key on the current player, shown with the action and the player's name (OD5).
@@ -597,41 +613,90 @@ impl Core {
         vec![Effect::Media(command), self.notify(notice, now)]
     }
 
-    /// A new state of the network model. A change of the hardware switch shows (OD5); a
-    /// change made elsewhere does not, but the airplane state on screen follows the model.
+    /// A new state of the network model. A change of the hardware switch shows (OD5), and so
+    /// does the outcome of the airplane key, which a slow radio can bring after the overlay has
+    /// left; a change made elsewhere does not, but the airplane state on screen follows the
+    /// model.
     pub fn observe_network(&mut self, network: Option<&NetworkState>, now: Instant) -> Vec<Effect> {
         let before = std::mem::replace(&mut self.network, network.cloned());
         let Some(network) = network else {
             self.airplane = None;
+            self.outcome_at = None;
+            self.stayed = None;
             return Vec::new();
         };
-        if network.refused != self.network_refused
-            || self
-                .airplane
-                .is_some_and(|(target, _)| target == network.airplane)
-        {
-            self.network_refused = network.refused;
+        // Past its request's time a change is not the key's.
+        let asked = self
+            .airplane
+            .filter(|(_, at)| now.duration_since(*at) < airplane::LATEST);
+        let reached = asked.is_some_and(|(target, _)| target == network.airplane)
+            && before
+                .as_ref()
+                .is_some_and(|before| before.airplane != network.airplane);
+        // The first refusal since the key. It may be of an earlier request for airplane mode, which
+        // the count does not tell, so the change is still awaited.
+        let refused = asked.is_some()
+            && network.refused != self.network_refused
+            && before
+                .as_ref()
+                .is_some_and(|before| before.refused == self.network_refused);
+        if reached {
             self.airplane = None;
         }
+        let answered = reached || refused;
         let switched = before
             .as_ref()
             .is_some_and(|before| before.hardware_blocked != network.hardware_blocked);
-        let on_screen = matches!(
-            &self.shown,
-            Some(Showing::Notice(Notice {
-                topic: Topic::Airplane,
-                ..
-            }))
-        );
-        let notice = airplane_notice(network);
-        if switched {
-            vec![self.notify(notice, now)]
-        } else if on_screen {
+        self.stayed = self
+            .stayed
+            .filter(|on| *on == network.airplane && !switched);
+        let notice = airplane_notice(network, self.stayed);
+        if switched || answered {
+            self.outcome(notice, now)
+        } else if self.airplane_on_screen() {
             self.shown = Some(Showing::Notice(notice.clone()));
             vec![Effect::View(View::Notice(notice))]
         } else {
             Vec::new()
         }
+    }
+
+    /// Bluetooth did not follow the airplane mode `on` that the last key asked for. Shown with
+    /// that mode, which the network model may still have to report.
+    pub fn bluetooth_stayed(&mut self, on: bool, now: Instant) -> Vec<Effect> {
+        let Some(network) = &self.network else {
+            return Vec::new();
+        };
+        if network.airplane == on {
+            self.stayed = Some(on);
+            let notice = airplane_notice(network, self.stayed);
+            return self.outcome(notice, now);
+        }
+        // Another control may have changed the mode since.
+        if self.airplane.is_some_and(|(target, _)| target == on) {
+            self.stayed = Some(on);
+        }
+        Vec::new()
+    }
+
+    /// Shows the airplane state to announce, after the announcement of another overlay.
+    fn outcome(&mut self, notice: Notice, now: Instant) -> Vec<Effect> {
+        self.outcome_at = Some(now);
+        if !self.airplane_on_screen() && self.announce_at.is_some() {
+            // In its place now, the other overlay would never be announced.
+            return Vec::new();
+        }
+        vec![self.notify(notice, now)]
+    }
+
+    fn airplane_on_screen(&self) -> bool {
+        matches!(
+            &self.shown,
+            Some(Showing::Notice(Notice {
+                topic: Topic::Airplane,
+                ..
+            }))
+        )
     }
 
     /// The model of `part` ended: what it told is forgotten, a level of it leaves, and its
@@ -892,7 +957,8 @@ impl Core {
     pub fn deadline(&self) -> Option<Instant> {
         let hold = self.hold_until.filter(|_| !self.held.is_empty());
         let lights = self.lights_until.filter(|_| !self.held_lights.is_empty());
-        [self.hide_at, self.announce_at, hold, lights]
+        let outcome = self.outcome_at.filter(|_| self.announce_at.is_none());
+        [self.hide_at, self.announce_at, outcome, hold, lights]
             .into_iter()
             .flatten()
             .min()
@@ -925,11 +991,24 @@ impl Core {
             if let Some(text) = text {
                 effects.push(Effect::View(View::Announce(text)));
             }
+            // Another overlay was announced: the outcome shows later, as a notice in the same turn
+            // of the surface would drop that announcement.
+            let said = self.airplane_on_screen();
+            self.outcome_at = self
+                .outcome_at
+                .filter(|_| !said)
+                .and_then(|_| now.checked_add(ANNOUNCE_AFTER));
         }
         if self.hide_at.is_some_and(|at| at <= now) {
             self.hide_at = None;
             self.shown = None;
             effects.push(Effect::View(View::Hide));
+        }
+        if self.announce_at.is_none() && self.outcome_at.is_some_and(|at| at <= now) {
+            if let Some(network) = &self.network {
+                let notice = airplane_notice(network, self.stayed);
+                effects.push(self.notify(notice, now));
+            }
         }
         effects
     }
@@ -992,14 +1071,23 @@ fn display_notice(mode: Mode) -> Notice {
 }
 
 /// The airplane state on screen: on while both radios are off or a hardware switch blocks
-/// them, which shows as the same state (OD5, OD9).
-fn airplane_notice(network: &NetworkState) -> Notice {
+/// them, which shows as the same state (OD5, OD9). `stayed` is the mode that Bluetooth did not
+/// follow.
+fn airplane_notice(network: &NetworkState, stayed: Option<bool>) -> Notice {
     let (icon, text) = match (network.airplane, network.hardware_blocked) {
+        (true, _) if stayed == Some(true) => (
+            AIRPLANE_ICON,
+            tr("Airplane mode on, but Bluetooth did not turn off"),
+        ),
         (_, true) => (
             AIRPLANE_ICON,
             tr("Airplane mode on, by the hardware switch"),
         ),
         (true, false) => (AIRPLANE_ICON, tr("Airplane mode on")),
+        (false, false) if stayed == Some(false) => (
+            AIRPLANE_OFF_ICON,
+            tr("Airplane mode off, but Bluetooth did not turn back on"),
+        ),
         (false, false) => (AIRPLANE_OFF_ICON, tr("Airplane mode off")),
     };
     Notice {
@@ -1884,6 +1972,256 @@ mod tests {
             airplanes(&core.key(Key::ToggleAirplane, &audio, later)),
             [false]
         );
+    }
+
+    /// What the key announces is the outcome, however late, and not the state it was pressed in.
+    #[test]
+    fn the_airplane_key_announces_the_outcome() {
+        let audio = state(40.0, false);
+        let start = Instant::now();
+        let ms = |ms| start + Duration::from_millis(ms);
+        let refused = NetworkState {
+            refused: 1,
+            ..network(true, false)
+        };
+        let off = network(false, false);
+        // When the model answers, with what, and what is announced by then and after it.
+        for (at, answer, before, after) in [
+            (600, &off, None, Some("Airplane mode off")),
+            (600, &refused, None, Some("Airplane mode on")),
+            // The overlay has left, and is back for the outcome.
+            (
+                5000,
+                &off,
+                Some("Airplane mode on"),
+                Some("Airplane mode off"),
+            ),
+            // The key's request is over: this is the bar's switch.
+            (20_000, &off, Some("Airplane mode on"), None),
+        ] {
+            let mut core = Core::default();
+            core.observe_network(Some(&network(true, false)), start);
+            core.key(Key::ToggleAirplane, &audio, start);
+            let said = announced(&mut core, ms(at));
+            assert_eq!(said, Vec::from_iter(before), "before {at} ms");
+            let shows = core.observe_network(Some(answer), ms(at));
+            assert_eq!(notice(&shows).map(|n| n.2).as_deref(), after, "at {at} ms");
+            let said = announced(&mut core, ms(at + 5000));
+            assert_eq!(said, Vec::from_iter(after), "after {at} ms");
+        }
+    }
+
+    /// Runs the timers up to `until`: what was announced.
+    fn announced(core: &mut Core, until: Instant) -> Vec<String> {
+        let mut said = Vec::new();
+        while let Some(at) = core.deadline().filter(|at| *at < until) {
+            let effects = core.tick(&state(40.0, false), at);
+            said.extend(effects.into_iter().filter_map(|effect| match effect {
+                Effect::View(View::Announce(text)) => Some(text),
+                _ => None,
+            }));
+        }
+        said
+    }
+
+    /// The outcome is a change to what the last key asked for. Neither a state that was there
+    /// already nor the refusal of an earlier request, such as the bar's, ends the wait.
+    #[test]
+    fn only_the_change_the_airplane_key_asked_for_is_its_outcome() {
+        let audio = state(40.0, false);
+        let start = Instant::now();
+        let ms = |ms| start + Duration::from_millis(ms);
+
+        // Two presses before the radios answer the first.
+        let mut core = Core::default();
+        core.observe_network(Some(&network(false, false)), start);
+        core.key(Key::ToggleAirplane, &audio, start);
+        core.key(Key::ToggleAirplane, &audio, ms(100));
+        for (at, on) in [(200, false), (300, true), (5000, false)] {
+            announced(&mut core, ms(at));
+            core.observe_network(Some(&network(on, false)), ms(at));
+        }
+        assert_eq!(announced(&mut core, ms(9000)), ["Airplane mode off"]);
+
+        // An earlier request is refused, and the key's own is slow.
+        let refused = |airplane| NetworkState {
+            refused: 1,
+            ..network(airplane, false)
+        };
+        let mut core = Core::default();
+        core.observe_network(Some(&network(true, false)), start);
+        core.key(Key::ToggleAirplane, &audio, start);
+        core.observe_network(Some(&refused(true)), ms(200));
+        assert_eq!(announced(&mut core, ms(5000)), ["Airplane mode on"]);
+        core.observe_network(Some(&refused(false)), ms(5000));
+        assert_eq!(announced(&mut core, ms(9000)), ["Airplane mode off"]);
+
+        // After a refusal the key asks again, from the state it sees.
+        let mut core = Core::default();
+        core.observe_network(Some(&network(true, false)), start);
+        core.key(Key::ToggleAirplane, &audio, start);
+        core.observe_network(Some(&refused(true)), ms(200));
+        let effects = core.key(Key::ToggleAirplane, &audio, ms(400));
+        assert_eq!(airplanes(&effects), [false]);
+    }
+
+    /// The outcome of a slow radio leaves the volume its announcement, and follows it.
+    #[test]
+    fn the_airplane_outcome_waits_for_the_announcement_of_another_key() {
+        let audio = state(40.0, false);
+        let start = Instant::now();
+        let ms = |ms| start + Duration::from_millis(ms);
+        let mut core = Core::default();
+        core.observe(&audio, start);
+        core.observe_network(Some(&network(false, false)), start);
+        core.key(Key::ToggleAirplane, &audio, start);
+        core.key(Key::VolumeUp, &audio, ms(500));
+        let effects = core.observe_network(Some(&network(true, false)), ms(600));
+        assert!(notice(&effects).is_none(), "the volume is still to be said");
+        // Two times: a surface that takes both in one turn draws anew and drops the announcement.
+        let effects = core.tick(&audio, ms(800));
+        assert_eq!(effects.len(), 1, "{effects:?}");
+        assert!(matches!(&effects[0], Effect::View(View::Announce(_))));
+        assert_eq!(announced(&mut core, ms(5000)), ["Airplane mode on"]);
+
+        // Without another key in between it shows at once.
+        core.key(Key::ToggleAirplane, &audio, ms(6000));
+        let effects = core.observe_network(Some(&network(false, false)), ms(6100));
+        assert!(notice(&effects).is_some());
+
+        // The volume's device leaves while the outcome waits.
+        core.key(Key::ToggleAirplane, &audio, ms(12_000));
+        core.key(Key::VolumeUp, &audio, ms(12_500));
+        core.observe_network(Some(&network(true, false)), ms(12_600));
+        core.observe(&AudioState::default(), ms(12_700));
+        assert_eq!(announced(&mut core, ms(20_000)), ["Airplane mode on"]);
+
+        // The other key comes when the outcome is on screen and not yet said.
+        core.observe(&audio, ms(21_000));
+        core.key(Key::ToggleAirplane, &audio, ms(22_000));
+        core.observe_network(Some(&network(false, false)), ms(22_100));
+        core.key(Key::VolumeUp, &audio, ms(22_200));
+        let said = announced(&mut core, ms(30_000));
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert_eq!(said.last().map(String::as_str), Some("Airplane mode off"));
+        assert_eq!(core.deadline(), None);
+    }
+
+    const STAYED_ON: &str = "Airplane mode on, but Bluetooth did not turn off";
+    const STAYED_OFF: &str = "Airplane mode off, but Bluetooth did not turn back on";
+
+    /// The key's request ended with Bluetooth not where airplane mode is: the overlay and the
+    /// announcement say so, as it enters and as it leaves.
+    #[test]
+    fn the_airplane_key_says_that_bluetooth_did_not_follow() {
+        let audio = state(40.0, false);
+        let start = Instant::now();
+        let ms = |ms| start + Duration::from_millis(ms);
+        for (on, icon, plain, text) in [
+            (true, AIRPLANE_ICON, "Airplane mode on", STAYED_ON),
+            (false, AIRPLANE_OFF_ICON, "Airplane mode off", STAYED_OFF),
+        ] {
+            let pressed = || {
+                let mut core = Core::default();
+                core.observe_network(Some(&network(!on, false)), start);
+                core.key(Key::ToggleAirplane, &audio, start);
+                core
+            };
+            let said = Some((Topic::Airplane, icon, text.to_owned()));
+
+            // At once: the state without Bluetooth is not announced any more.
+            let mut core = pressed();
+            core.observe_network(Some(&network(on, false)), ms(100));
+            assert_eq!(notice(&core.bluetooth_stayed(on, ms(200))), said);
+            // Another change of the network leaves the text there.
+            let wifi = NetworkState {
+                wired: Some(true),
+                ..network(on, false)
+            };
+            let effects = core.observe_network(Some(&wifi), ms(300));
+            assert_eq!(notice(&effects), said);
+            assert_eq!(announced(&mut core, ms(9000)), [text]);
+
+            // The overlay had left.
+            let mut core = pressed();
+            core.observe_network(Some(&network(on, false)), ms(100));
+            assert_eq!(announced(&mut core, ms(9000)), [plain]);
+            assert_eq!(notice(&core.bluetooth_stayed(on, ms(9000))), said);
+            assert_eq!(announced(&mut core, ms(15_000)), [text]);
+
+            // The core hears it before the state of the network.
+            let mut core = pressed();
+            assert_eq!(notice(&core.bluetooth_stayed(on, ms(100))), None);
+            let effects = core.observe_network(Some(&network(on, false)), ms(100));
+            assert_eq!(notice(&effects), said);
+            assert_eq!(announced(&mut core, ms(9000)), [text]);
+
+            // The volume is announced first.
+            let mut core = pressed();
+            core.observe(&audio, start);
+            core.observe_network(Some(&network(on, false)), ms(100));
+            core.key(Key::VolumeUp, &audio, ms(200));
+            assert_eq!(notice(&core.bluetooth_stayed(on, ms(300))), None);
+            let said = announced(&mut core, ms(9000));
+            assert_eq!(said.len(), 2, "{said:?}");
+            assert_eq!(said.last().map(String::as_str), Some(text));
+        }
+    }
+
+    /// What Bluetooth did is of the airplane mode it did not follow, and of no other.
+    #[test]
+    fn what_bluetooth_did_ends_with_its_airplane_mode() {
+        let audio = state(40.0, false);
+        let start = Instant::now();
+        let ms = |ms| start + Duration::from_millis(ms);
+        let stayed = || {
+            let mut core = Core::default();
+            core.observe_network(Some(&network(false, false)), start);
+            core.key(Key::ToggleAirplane, &audio, start);
+            core.observe_network(Some(&network(true, false)), ms(100));
+            assert!(notice(&core.bluetooth_stayed(true, ms(200))).is_some());
+            core
+        };
+        let text = |effects: Vec<Effect>| notice(&effects).map(|(_, _, text)| text);
+
+        // The key is pressed again.
+        let mut core = stayed();
+        let shown = text(core.key(Key::ToggleAirplane, &audio, ms(300)));
+        assert_eq!(shown.as_deref(), Some("Airplane mode on"));
+        let shown = text(core.observe_network(Some(&network(false, false)), ms(400)));
+        assert_eq!(shown.as_deref(), Some("Airplane mode off"));
+
+        // Another control leaves airplane mode, and it is set again.
+        let mut core = stayed();
+        for (at, on, wanted) in [
+            (300, false, "Airplane mode off"),
+            (400, true, "Airplane mode on"),
+        ] {
+            let shown = text(core.observe_network(Some(&network(on, false)), ms(at)));
+            assert_eq!(shown.as_deref(), Some(wanted));
+        }
+
+        // The hardware switch turns every radio off.
+        let mut core = stayed();
+        let shown = text(core.observe_network(Some(&network(true, true)), ms(300)));
+        let wanted = "Airplane mode on, by the hardware switch";
+        assert_eq!(shown.as_deref(), Some(wanted));
+
+        // NetworkManager left.
+        let mut core = stayed();
+        core.observe_network(None, ms(300));
+        let shown = text(core.observe_network(Some(&network(true, false)), ms(400)));
+        assert_eq!(shown.as_deref(), Some("Airplane mode on"));
+
+        // An answer that comes once the other mode is on changes nothing.
+        let mut core = Core::default();
+        core.observe_network(Some(&network(false, false)), start);
+        core.key(Key::ToggleAirplane, &audio, start);
+        core.observe_network(Some(&network(true, false)), ms(100));
+        core.observe_network(Some(&network(false, false)), ms(200));
+        assert!(core.bluetooth_stayed(true, ms(300)).is_empty());
+        let shown = text(core.observe_network(Some(&network(true, false)), ms(400)));
+        assert_eq!(shown.as_deref(), Some("Airplane mode on"));
     }
 
     #[test]

@@ -11,7 +11,8 @@ use athanor_controls::sal::Turn;
 use athanor_controls::Services;
 use athanor_sal::driver::Role;
 use athanor_sal::{
-    Application, Event, Kind, Priority, Shell, SurfaceId, Ui, WidgetId, WindowButton,
+    Application, Event, Key, KeyModifiers, Kind, Priority, Shell, SurfaceId, Ui, WidgetId,
+    WindowButton,
 };
 use athanor_settings_core::registry::{Group, Page, Registry};
 use athanor_settings_core::target::{self, Target};
@@ -86,14 +87,24 @@ pub enum First {
 
 /// The window's width: the widest page's, which a window drawn at the size of its widgets would
 /// otherwise take when the page changes (#1930). A page that needs more is a test failure.
+/// It grows with the text, up to what a 1920-wide output holds at scale 1.5, or a narrower screen
+/// holds.
 const WIDTH: f32 = 1040.0;
+const WIDTH_MOST: f32 = 1280.0;
+
+/// The window's width at `look`'s text size.
+fn width(look: &Look) -> f32 {
+    let most = WIDTH_MOST.min(look.wide).max(WIDTH);
+    (WIDTH * look.grow).min(most)
+}
 
 /// The window's frame: the sidebar, with its search and its list of pages, and the page beside
-/// it, returned as the window, the search, the list and the page.
+/// it, returned as the window, the search, the list's holder and the page.
 fn frame(look: &Look, rtl: bool) -> (Ui, WidgetId, WidgetId, WidgetId) {
     let mut ui = Ui::new(&tr("Settings"), look.theme.clone(), rtl);
-    ui.min_width = WIDTH;
+    ui.min_width = width(look);
     ui.min_height = 560.0;
+    ui.set_control_names(crate::i18n::control_names());
     // SL3's split: the sidebar at its own width, the page taking the rest.
     // ponytail: no collapse into one column below 600 px, the window keeps its widgets' size.
     let body = ui.inline(Ui::ROOT, [0.0, 0.0]);
@@ -101,10 +112,24 @@ fn frame(look: &Look, rtl: bool) -> (Ui, WidgetId, WidgetId, WidgetId) {
     let side = ui.add(body, Kind::Column);
     let search = ui.field(side, &tr("Search settings"), "");
     ui.set_placeholder(search, &tr("Search settings"));
-    let nav = ui.list(side, &tr("Pages"));
+    // As wide as the list under it, which a large text can make wider than a field.
+    ui.set_fill(search, true);
+    let holder = ui.add(side, Kind::Column);
+    ui.set_fill(holder, true);
     let page = ui.add(body, Kind::Column);
     ui.set_fill(page, true);
-    (ui, search, nav, page)
+    (ui, search, holder, page)
+}
+
+/// The list of pages, empty, alone in `holder`: in a scrolling view where it may not fit.
+fn list(ui: &mut Ui, holder: WidgetId, look: &Look) -> WidgetId {
+    ui.remove_children(holder);
+    let mut parent = holder;
+    if let Some(most) = look.list_height() {
+        parent = ui.scroll(holder, most);
+        ui.set_natural_height(parent, true);
+    }
+    ui.list(parent, &tr("Pages"))
 }
 
 /// Settings' window and what it shows. The process outlives the window (SE5): a `Show` while
@@ -121,6 +146,8 @@ pub struct Settings {
     /// The token of the `Show` that opened the window, spent at its first turn.
     opening_token: Option<String>,
     search: WidgetId,
+    /// What holds the list of pages, or the view it scrolls in.
+    holder: WidgetId,
     nav: WidgetId,
     /// The search the sidebar was last filled with.
     query: String,
@@ -162,7 +189,8 @@ impl Settings {
         shows: Rc<RefCell<VecDeque<Show>>>,
         state_dir: Option<PathBuf>,
     ) -> Self {
-        let (mut ui, search, nav, page) = frame(&look, rtl);
+        let (mut ui, search, holder, page) = frame(&look, rtl);
+        let nav = list(&mut ui, holder, &look);
         let mut settings = Self {
             registry,
             look,
@@ -172,6 +200,7 @@ impl Settings {
             closed: false,
             opening_token: None,
             search,
+            holder,
             nav,
             query: String::new(),
             nav_rows: Vec::new(),
@@ -392,8 +421,13 @@ impl Settings {
     fn refill_nav(&mut self, ui: &mut Ui) {
         let query = ui.field_text(self.search).unwrap_or_default();
         self.fill_nav(ui, &query);
+        let focus = ui.focus();
         if let Some(row) = self.current_row() {
             let _changed = ui.select_row(row);
+        }
+        // `select_row` takes a focus in the list to the selected row; the user's row keeps it.
+        if ui.focus() != focus {
+            ui.set_focus(focus);
         }
     }
 
@@ -409,19 +443,76 @@ impl Settings {
         let Some(appearance) = self.appearance.take() else {
             return;
         };
+        let (room, wide) = (self.look.room, self.look.wide);
         self.look = look::look(&appearance);
+        (self.look.room, self.look.wide) = (room, wide);
         ui.theme = self.look.theme.clone();
+        ui.min_width = width(&self.look);
+        self.redraw(ui);
+    }
+
+    /// Draws the open window again when the screens leave it another width, `wide`, or its views
+    /// another height, `room`.
+    fn follow_screens(&mut self, ui: &mut Ui, (wide, room): (f32, f32)) {
+        let sizes = |look: &Look| {
+            let views = (look.view_height(), look.text_height());
+            (width(look), views, look.list_height())
+        };
+        let before = sizes(&self.look);
+        (self.look.wide, self.look.room) = (wide, room);
+        if sizes(&self.look) != before {
+            ui.min_width = width(&self.look);
+            self.redraw(ui);
+        }
+    }
+
+    /// Scrolls a page of text alone, which has no control for the focus to bring into view, by
+    /// most of a view up or down; false where nothing scrolls. The key is taken at the end too,
+    /// or the list of pages, which has the focus, would open another page.
+    fn scroll_page(&self, ui: &mut Ui, down: bool) -> bool {
+        let mut view = None;
+        let mut left = vec![self.page];
+        while let Some(id) = left.pop() {
+            let widget = ui.widget(id);
+            if widget.is_focusable() {
+                return false;
+            }
+            if let (Kind::Scroll { .. }, Some(&held)) = (&widget.kind, widget.children.first()) {
+                let held = ui.widget(held).rect.h;
+                view = Some(widget.rect).filter(|view| held > view.h + 0.5);
+            }
+            left.extend(&widget.children);
+        }
+        let Some(view) = view else {
+            return false;
+        };
+        let by = view.h * if down { 0.9 } else { -0.9 };
+        ui.pointer_axis(view.x + view.w / 2.0, view.y + view.h / 2.0, by);
+        true
+    }
+
+    fn redraw(&mut self, ui: &mut Ui) {
+        let seen = ui.focus().is_some_and(|focus| in_view(ui, focus));
+        self.nav = list(ui, self.holder, &self.look);
         self.refill_nav(ui);
         self.draw_page(ui);
+        // The views may be lower than they were, and the layout gives the focus back where it was.
+        // A person who had scrolled the page away from it keeps their place there; the list of
+        // pages always shows its selected row.
+        if let Some(focus) = ui.focus().filter(|_| seen) {
+            ui.reveal(focus);
+        }
     }
 
     fn draw_page(&mut self, ui: &mut Ui) {
         ui.remove_children(self.page);
         self.page_links.clear();
         let column = self.page;
+        let mut refused = false;
         let drawn = self.on_page(|page, ctx| {
             page.draw(ctx, ui, column);
             if let Some(refusal) = pages::refusals(page) {
+                refused = true;
                 // Sal keeps the last one alone: that of the page just left may still wait.
                 let (said, priority) = match ui.announcement() {
                     Some((before, priority)) => (format!("{before} {refusal}"), priority),
@@ -434,6 +525,10 @@ impl Settings {
             self.landing(ui);
         }
         ui.layout();
+        if refused {
+            // A slider's drag would go on, and have a write refused and told at each step.
+            let _drag = ui.pointer_leave();
+        }
     }
 
     /// Runs `f` on the open page with what the window lends it; `false` when the window shows
@@ -560,8 +655,9 @@ impl Settings {
     /// The next window, at `target`: its widgets built anew, the registry and what was read of
     /// the hardware kept from the first (SE5).
     fn window_at(&mut self, target: Target) -> Ui {
-        let (mut ui, search, nav, page) = frame(&self.look, self.rtl);
-        (self.search, self.nav, self.page) = (search, nav, page);
+        let (mut ui, search, holder, page) = frame(&self.look, self.rtl);
+        (self.search, self.holder, self.page) = (search, holder, page);
+        self.nav = list(&mut ui, holder, &self.look);
         self.closed = false;
         self.fill_nav(&mut ui, "");
         self.navigate(&mut ui, target);
@@ -650,6 +746,13 @@ impl Application for Settings {
     /// Opens the next window at the first `Show` since the last one closed, then applies the
     /// `Show` calls and the answers of the services that came since.
     fn turn(&mut self, shell: &mut Shell) {
+        // The narrowest and the lowest screen's: a window is not told which one it opens on. With
+        // no screen left, the last one's.
+        let sizes = || shell.outputs().filter_map(|output| output.logical_size);
+        let narrowest = sizes().map(|(width, _)| width).filter(|&w| w > 0).min();
+        let lowest = sizes().map(|(_, height)| height).filter(|&h| h > 0).min();
+        let wide = narrowest.map_or(self.look.wide, |width| width as f32);
+        let room = lowest.map_or(self.look.room, look::room);
         if self.closed {
             let Some((target, token)) = take_show(&self.registry, &self.shows) else {
                 return;
@@ -658,6 +761,7 @@ impl Application for Settings {
             // The last window's answers go first, so the new one never draws a trust state or a
             // name read before it, and shows "Not verified" until the service answers again.
             self.look = look::look(&Appearance::read());
+            (self.look.wide, self.look.room) = (wide, room);
             *self.info.borrow_mut() = Info::default();
             info::fetch(&self.info);
             let ui = self.window_at(target);
@@ -672,6 +776,11 @@ impl Application for Settings {
             }
         }
         let Some(window) = self.window else {
+            // The first window, not drawn yet: it takes its size before that.
+            let first = shell.surfaces().next();
+            if let Some(ui) = first.and_then(|first| shell.ui_mut(first)) {
+                self.follow_screens(ui, (wide, room));
+            }
             return;
         };
         if shell.ui(window).is_none() {
@@ -689,7 +798,20 @@ impl Application for Settings {
         };
         self.take_shows(ui, &shows);
         self.follow_appearance(ui);
+        self.follow_screens(ui, (wide, room));
         self.follow_presence(ui);
+    }
+
+    fn key(&mut self, shell: &mut Shell, surface: SurfaceId, key: &Key, _: KeyModifiers) -> bool {
+        let down = match key {
+            Key::PageDown => true,
+            Key::PageUp => false,
+            _ => return false,
+        };
+        let ui = shell
+            .ui_mut(surface)
+            .filter(|_| self.window == Some(surface));
+        ui.is_some_and(|ui| self.scroll_page(ui, down))
     }
 }
 
@@ -743,6 +865,15 @@ impl Settings {
             }
         }
     }
+}
+
+/// Whether any of `id` shows in the views that scroll it.
+fn in_view(ui: &Ui, id: WidgetId) -> bool {
+    let rect = ui.widget(id).rect;
+    std::iter::successors(ui.widget(id).parent, |&at| ui.widget(at).parent)
+        .map(|at| ui.widget(at))
+        .filter(|at| matches!(at.kind, Kind::Scroll { .. }))
+        .all(|view| rect.bottom() > view.rect.y && rect.y < view.rect.bottom())
 }
 
 #[cfg(test)]
@@ -1027,6 +1158,40 @@ mod tests {
             rows(&settings).is_empty(),
             "the search's hits follow the pages present"
         );
+    }
+
+    #[test]
+    fn the_sidebar_keeps_the_focus_when_it_is_filled_again() {
+        let (mut settings, present) = with_late_mouse(Target::Page("about"), false);
+        let mut ui = settings.ui.take().expect("not started");
+        settings.follow_presence(&mut ui);
+        ui.layout();
+        let focused = |settings: &Settings, ui: &Ui| {
+            ui.focus()
+                .and_then(|row| settings.nav_rows.iter().find(|(id, _)| *id == row))
+                .map(|(_, target)| *target)
+        };
+        let row = settings
+            .nav_rows
+            .iter()
+            .find(|(_, to)| *to == Target::Page("region"))
+            .map(|(row, _)| *row)
+            .expect("the Region row");
+        ui.set_focus(Some(row));
+
+        settings.follow()(Appearance {
+            font_size: 22.0,
+            ..Appearance::default()
+        });
+        settings.follow_appearance(&mut ui);
+        assert_eq!(focused(&settings, &ui), Some(Target::Page("region")));
+
+        // Mouse joins above Region, which moves down one row.
+        present.set(true);
+        settings.follow_presence(&mut ui);
+        ui.layout();
+        assert!(rows(&settings).contains(&Target::Page("mouse")));
+        assert_eq!(focused(&settings, &ui), Some(Target::Page("region")));
     }
 
     /// Settings with Mouse replaced by a [`Late`] page present while the returned flag is set.
@@ -1450,6 +1615,446 @@ mod tests {
         );
     }
 
+    /// Every widget under `id` and `id` itself.
+    fn under(ui: &Ui, id: WidgetId) -> Vec<WidgetId> {
+        let mut all = vec![id];
+        let mut at = 0;
+        while let Some(&id) = all.get(at) {
+            all.extend(&ui.widget(id).children);
+            at += 1;
+        }
+        all
+    }
+
+    /// With "Large text" at its largest (1.5, 22 px) the window keeps one width, fits a
+    /// 1080-high output at scale 1.5, and no page is cut at the side. Each page draws the
+    /// rows of a machine that has what it reads.
+    #[test]
+    fn large_text_fits_every_page() {
+        use crate::pages::test_harness::{on_context, settle, Models};
+
+        // Set to measure in another language; unset, the pages speak English.
+        if std::env::var_os(athanor_i18n::OVERRIDE_VARIABLE).is_some() {
+            crate::i18n::init();
+        }
+        // Region and Date and Time come from their own tests, with the fake bus's answers.
+        let (region, bus, _, _region) = pages::region::tests::ready("large");
+        let time = crate::gsettings::testing::private(
+            "large-time",
+            &[(
+                "datetime.gschema.xml",
+                pages::datetime::tests::INTERFACE_SCHEMA,
+            )],
+            "/",
+        );
+        let (datetime, _) = pages::datetime::tests::ready_on(&bus, &time);
+        let (backgrounds, wallpaper) = pages::wallpaper::tests::tree("large-wallpaper");
+        let (sound, _, _sound) = pages::sound::tests::page("large", "/", &["freedesktop"]);
+        let (power, _, _power) = pages::power::tests::page("large", "/");
+        let (accessibility, _a11y) = pages::accessibility::tests::every_row("large-a11y");
+        let (desktop, _, _desktop) = pages::desktop::tests::page("large-desktop", "/");
+        let drawn: Vec<(&str, Box<dyn pages::Page>)> = vec![
+            ("region", Box::new(region)),
+            ("datetime", Box::new(datetime)),
+            (
+                "wallpaper",
+                pages::wallpaper::on(backgrounds, wallpaper.store()),
+            ),
+            ("sound", Box::new(sound)),
+            ("power", Box::new(power)),
+            ("accessibility", Box::new(accessibility)),
+            ("desktop", Box::new(desktop)),
+            (
+                "displays",
+                Box::new(pages::displays::tests::two_outputs("large-displays")),
+            ),
+            ("mouse", Box::new(pages::mouse::tests::page("large-mouse"))),
+            (
+                "keyboard",
+                Box::new(pages::keyboard::tests::LongLayouts(
+                    pages::keyboard::tests::page_on("large-keyboard"),
+                )),
+            ),
+        ];
+        on_context(|context| {
+            let models = Models::new();
+            let mut settings =
+                settings(Target::Landing).with_services(Some(models.services.clone()));
+            let ids: Vec<&str> = drawn.iter().map(|(id, _)| *id).collect();
+            for (id, page) in drawn {
+                let at = settings.pages.iter_mut().find(|(at, _)| *at == id);
+                at.expect("a page of the registry").1 = page;
+            }
+            let mut ui = settings.ui.take().expect("not started");
+            settings.follow()(Appearance {
+                font_size: 22.0,
+                ..Appearance::default()
+            });
+            // The window draws its own title bar.
+            ui.add_title_bar();
+            settings.follow_appearance(&mut ui);
+            let mut failures = Vec::new();
+            // 1920 at the scale of 1.5, and of 1.75, and screens the list of pages just fits.
+            for (wide, high) in [(1280.0, 720), (1097.0, 720), (1280.0, 820), (1280.0, 880)] {
+                settings.follow_screens(&mut ui, (wide, look::room(high)));
+                settings.navigate(&mut ui, Target::Landing);
+                let (width, height) = ui.layout();
+                // Less the 56 of the bar and the 72 of the dock (look.rs, `BESIDE_VIEW`).
+                let most = high as f32 - 128.0;
+                if width > wide || height > most {
+                    failures.push(format!("landing: the window is {width} by {height}"));
+                }
+                for id in ids.iter().copied().chain(["about", "appearance"]) {
+                    // The models answer once the page has asked for them.
+                    settings.navigate(&mut ui, Target::Page(id));
+                    models.audio.send_replace(pages::sound::tests::state());
+                    models
+                        .battery
+                        .send_replace(pages::power::tests::on_battery());
+                    settle(context);
+                    settings.update(&mut ui, true);
+                    settings.navigate(&mut ui, Target::Page(id));
+                    let (page_width, height) = ui.layout();
+                    if page_width != width || height > most {
+                        failures.push(format!("{id}: the window is {page_width} by {height}"));
+                    }
+                    let cut = under(&ui, Ui::ROOT).into_iter().any(|widget| {
+                        let rect = ui.widget(widget).rect;
+                        rect.x < -0.5 || rect.x + rect.w > width + 0.5
+                    });
+                    if cut {
+                        failures.push(format!("{id}: cut at the side"));
+                    }
+                }
+            }
+            assert!(failures.is_empty(), "{failures:#?}");
+        });
+    }
+
+    /// The window at `font_size` on `target`, after its first turn on a screen `screen` logical
+    /// pixels high, or before it. About is long enough to scroll.
+    fn sized(target: Target, font_size: f32, screen: Option<i32>) -> (Settings, Ui) {
+        let mut settings = settings(target);
+        settings.about(info::Hardware {
+            processor: None,
+            memory: None,
+            graphics: vec!["GPU".into(); 12],
+            disk: None,
+        });
+        let mut ui = settings.ui.take().expect("not started");
+        ui.add_title_bar();
+        settings.follow()(Appearance {
+            font_size,
+            ..Appearance::default()
+        });
+        settings.follow_appearance(&mut ui);
+        if let Some(screen) = screen {
+            settings.follow_screens(&mut ui, (1280.0, look::room(screen)));
+        }
+        ui.layout();
+        (settings, ui)
+    }
+
+    /// The scrolling view that holds `id`, if any.
+    fn view_of(ui: &Ui, id: WidgetId) -> Option<WidgetId> {
+        std::iter::successors(Some(id), |&at| ui.widget(at).parent)
+            .find(|&at| matches!(ui.widget(at).kind, Kind::Scroll { .. }))
+    }
+
+    /// A screen that has the room changes nothing, at any text size, nor does a low one at the
+    /// default size: the same widgets keep their place.
+    #[test]
+    fn a_screen_with_room_changes_nothing() {
+        let normal = Appearance::default().font_size;
+        let normals = [480, 600, 720, 1080].map(|screen| (normal, screen));
+        let larges = [880, 1080, 1440].map(|screen| (22.0, screen));
+        for (size, screen) in normals.into_iter().chain(larges) {
+            let places = |(settings, ui): (Settings, Ui)| {
+                assert_eq!(view_of(&ui, settings.nav), None, "the list does not scroll");
+                let all = under(&ui, Ui::ROOT).into_iter();
+                all.map(|id| format!("{:?}", ui.widget(id).rect))
+                    .collect::<Vec<_>>()
+            };
+            // A low screen bounds About, which grows with its rows at any text size.
+            let target = if screen >= 820 {
+                Target::Page("about")
+            } else {
+                Target::Landing
+            };
+            assert_eq!(
+                places(sized(target, size, Some(screen))),
+                places(sized(target, size, None)),
+                "{size} px on {screen}"
+            );
+        }
+    }
+
+    /// About, with no control to scroll it, is as high as its rows where the screen has the room.
+    #[test]
+    fn about_shows_all_its_rows_where_they_fit() {
+        let mut most = 0.0_f32;
+        for rows in 0..24 {
+            let mut settings = settings_with_about(rows);
+            let mut ui = settings.ui.take().expect("not started");
+            settings.follow_screens(&mut ui, (1920.0, look::room(1080)));
+            ui.layout();
+            let all = under(&ui, settings.page);
+            let last = ui.widget(*all.last().expect("a line")).rect.bottom();
+            let view = view_of(&ui, *all.last().expect("a line")).expect("a view");
+            let view = ui.widget(view).rect;
+            if last - view.y <= 560.0 {
+                most = most.max(last - view.y);
+                assert!(last <= view.bottom() + 0.5, "{rows}: {last} in {view:?}");
+            }
+        }
+        assert!(most > 440.0, "{most} at most");
+    }
+
+    fn settings_with_about(rows: usize) -> Settings {
+        let mut settings = settings(Target::Landing);
+        settings.about(info::Hardware {
+            processor: None,
+            memory: None,
+            graphics: vec!["GPU".into(); rows],
+            disk: None,
+        });
+        let mut ui = settings.ui.take().expect("not started");
+        settings.navigate(&mut ui, Target::Page("about"));
+        settings.ui = Some(ui);
+        settings
+    }
+
+    /// The Mouse page at the largest text on a screen `screen` high.
+    fn sized_mouse(name: &str, screen: i32) -> (Settings, Ui) {
+        let (mut settings, mut ui) = sized(Target::Landing, 22.0, Some(screen));
+        let mut pages = settings.pages.iter_mut();
+        let mouse = pages.find(|(id, _)| *id == "mouse").expect("a page");
+        mouse.1 = Box::new(pages::mouse::tests::page(name));
+        settings.navigate(&mut ui, Target::Page("mouse"));
+        ui.layout();
+        (settings, ui)
+    }
+
+    /// On 720 with "Large text" the list of pages scrolls: Tab reaches it, End its last page,
+    /// which comes into view, and the list keeps its name and its rows.
+    #[test]
+    fn the_last_page_of_the_list_comes_into_view() {
+        // The first view selects no page: a selected one is brought into view.
+        let (settings, mut ui) = sized(Target::Landing, 22.0, Some(720));
+        let view = view_of(&ui, settings.nav).expect("the list scrolls");
+        let last = settings.nav_rows.last().expect("a page").0;
+        let bottom = |ui: &Ui, id| ui.widget(id).rect.bottom();
+        assert!(
+            bottom(&ui, last) > bottom(&ui, view),
+            "out of view at first"
+        );
+        ui.set_focus(Some(settings.search));
+        ui.key(athanor_sal::Key::Tab);
+        assert!(settings
+            .nav_rows
+            .iter()
+            .any(|(row, _)| ui.focus() == Some(*row)));
+        ui.key(athanor_sal::Key::End);
+        ui.layout();
+        assert_eq!(ui.focus(), Some(last));
+        assert!(bottom(&ui, last) <= bottom(&ui, view) + 0.5, "in view");
+        assert!(matches!(&ui.widget(settings.nav).kind, Kind::List { .. }));
+        assert_eq!(ui.widget(settings.nav).children.len(), {
+            let (settings, ui) = sized(Target::Landing, 22.0, None);
+            ui.widget(settings.nav).children.len()
+        });
+    }
+
+    /// A screen that comes or goes while the window is open keeps the focus, the selected row and
+    /// the page's place, and the window takes the new height.
+    #[test]
+    fn another_screen_keeps_the_place_in_the_list() {
+        let (mut settings, mut ui) = sized(Target::Page("about"), 22.0, Some(1080));
+        let last = settings.nav_rows.len() - 1;
+        ui.set_focus(Some(settings.nav_rows[last].0));
+        let tall = ui.layout().1;
+        let offset = |settings: &Settings, ui: &Ui| {
+            under(ui, settings.page)
+                .into_iter()
+                .find_map(|id| match ui.widget(id).kind {
+                    Kind::Scroll { offset, .. } => Some((id, offset)),
+                    _ => None,
+                })
+                .expect("the page scrolls")
+        };
+        let rect = ui.widget(offset(&settings, &ui).0).rect;
+        ui.pointer_axis(rect.x + 1.0, rect.y + 1.0, 20.0);
+        ui.layout();
+        let place = offset(&settings, &ui).1;
+        assert!(place > 0.0, "the page is scrolled");
+        let selected = settings.current_row();
+        assert_eq!(ui.selected(settings.nav), selected);
+        for (screen, low) in [(720, true), (1080, false)] {
+            settings.follow_screens(&mut ui, (1280.0, look::room(screen)));
+            assert_eq!(ui.layout().1 < tall, low, "{screen}");
+            assert_eq!(view_of(&ui, settings.nav).is_some(), low, "{screen}");
+            let row = settings.nav_rows[last].0;
+            assert_eq!(ui.focus(), Some(row), "{screen}");
+            assert_eq!(ui.selected(settings.nav), settings.current_row());
+            assert_eq!(offset(&settings, &ui).1, place, "{screen}");
+            if let Some(view) = view_of(&ui, row) {
+                let bottom = |id| ui.widget(id).rect.bottom();
+                assert!(bottom(row) <= bottom(view) + 0.5, "the row is in view");
+            }
+        }
+        assert_eq!(ui.layout().1, tall);
+    }
+
+    /// About has no control to focus: Page Down and Page Up scroll it to its last line and
+    /// back, wherever the focus is, and leave the other pages, and one that fits, their keys.
+    #[test]
+    fn a_page_of_text_scrolls_from_the_keyboard() {
+        let (settings, mut ui) = sized(Target::Page("about"), 22.0, Some(720));
+        let within = under(&ui, settings.page).into_iter();
+        let view = within
+            .clone()
+            .find(|&id| matches!(ui.widget(id).kind, Kind::Scroll { .. }))
+            .expect("it scrolls");
+        let last = within.last().expect("a line");
+        let bottom = |ui: &Ui, id| ui.widget(id).rect.bottom();
+        let first = bottom(&ui, last);
+        assert!(first > bottom(&ui, view), "out of view at first");
+        for _ in 0..20 {
+            let taken = settings.scroll_page(&mut ui, true);
+            assert!(taken, "the list of pages never takes the key");
+        }
+        assert!(bottom(&ui, last) <= bottom(&ui, view) + 0.5, "in view");
+        for _ in 0..20 {
+            settings.scroll_page(&mut ui, false);
+        }
+        assert_eq!(bottom(&ui, last), first);
+
+        let landing = sized(Target::Landing, 22.0, Some(720));
+        for (settings, mut ui) in [landing, sized_mouse("keys", 720)] {
+            assert!(!settings.scroll_page(&mut ui, true), "it has controls");
+        }
+        let mut settings = settings_with_about(0);
+        let mut ui = settings.ui.take().expect("not started");
+        ui.layout();
+        assert!(!settings.scroll_page(&mut ui, true), "it fits");
+    }
+
+    /// A slider dragged when the screen changes is still under the pointer.
+    #[test]
+    fn another_screen_keeps_a_slider_under_the_pointer() {
+        use athanor_sal::PointerButton::Primary;
+
+        let (mut settings, mut ui) = sized_mouse("dragged", 1080);
+        let slider = |settings: &Settings, ui: &Ui| {
+            let mut all = under(ui, settings.page).into_iter();
+            all.find(|&id| matches!(ui.widget(id).kind, Kind::Slider(_)))
+        };
+        let id = slider(&settings, &ui).expect("the pointer's speed");
+        let rect = ui.widget(id).rect;
+        let middle = rect.y + rect.h / 2.0;
+        ui.pointer_press(rect.x + rect.w / 2.0, middle, Primary);
+        let before = ui.value(id);
+        settings.follow_screens(&mut ui, (1280.0, look::room(720)));
+        ui.layout();
+        ui.pointer_motion(rect.x + rect.w * 0.9, middle);
+        let id = slider(&settings, &ui).expect("still there");
+        assert!(ui.value(id) > before, "the drag goes on");
+    }
+
+    /// A lower screen leaves the control with the focus in view, wherever it is in the page.
+    #[test]
+    fn another_screen_keeps_the_focus_in_view() {
+        let (settings, ui) = sized_mouse("in-view", 1080);
+        let controls = |settings: &Settings, ui: &Ui| {
+            let all = under(ui, settings.page).into_iter();
+            all.filter(|&id| ui.widget(id).is_focusable())
+                .collect::<Vec<_>>()
+        };
+        let count = controls(&settings, &ui).len();
+        assert!(count > 0, "the page has controls");
+        for at in 0..count {
+            let (mut settings, mut ui) = sized_mouse("in-view", 1080);
+            ui.set_focus(Some(controls(&settings, &ui)[at]));
+            settings.follow_screens(&mut ui, (1280.0, look::room(720)));
+            ui.layout();
+            let focus = ui.focus().expect("a control has the focus");
+            assert_eq!(focus, controls(&settings, &ui)[at]);
+            let view = view_of(&ui, focus).expect("the page scrolls");
+            let (view, rect) = (ui.widget(view).rect, ui.widget(focus).rect);
+            let seen = rect.y >= view.y - 0.5 && rect.bottom() <= view.bottom() + 0.5;
+            assert!(seen, "control {at}: {rect:?} in {view:?}");
+        }
+    }
+
+    /// The person who scrolled away from the focus stays where they are.
+    #[test]
+    fn another_appearance_leaves_the_person_where_they_scrolled() {
+        let (mut settings, mut ui) = sized_mouse("in-view", 600);
+        let all = under(&ui, settings.page).into_iter();
+        let first = all.into_iter().find(|&id| ui.widget(id).is_focusable());
+        ui.set_focus(first);
+        let focus = ui.focus().expect("a control has the focus");
+        let view = ui
+            .widget(view_of(&ui, focus).expect("the page scrolls"))
+            .rect;
+        let (x, y) = (view.x + view.w / 2.0, view.y + view.h / 2.0);
+        ui.pointer_axis(x, y, 10_000.0);
+        assert!(!in_view(&ui, focus), "scrolled away");
+        settings.appearance.set(Some(Appearance::default()));
+        settings.follow_appearance(&mut ui);
+        ui.layout();
+        assert!(!in_view(&ui, ui.focus().expect("the focus")), "left there");
+    }
+
+    /// A write refused during a drag ends it, or each step would be refused and told again.
+    #[test]
+    fn a_refused_write_ends_the_drag() {
+        struct Fake(Rc<Cell<Option<WidgetId>>>, Rc<Cell<bool>>);
+        impl pages::Page for Fake {
+            fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
+                let slider =
+                    crate::row::slider(ui, column, ctx.look, "Speed", None, 0.0, 9.0, 1.0, 4.0);
+                self.0.set(slider);
+            }
+            fn refusal(&mut self) -> Option<String> {
+                self.1.take().then(|| "refused".to_owned())
+            }
+            fn leave(&mut self) {}
+        }
+        for refused in [false, true] {
+            let (slider, refusal) = (Rc::new(Cell::new(None)), Rc::new(Cell::new(false)));
+            let mut settings = settings(Target::Landing);
+            let mut pages = settings.pages.iter_mut();
+            let page = pages.find(|(id, _)| *id == "power").expect("a page");
+            page.1 = Box::new(Fake(slider.clone(), refusal.clone()));
+            let mut ui = settings.ui.take().expect("the window's widgets");
+            settings.navigate(&mut ui, Target::Page("power"));
+            ui.layout();
+            let rect = ui.widget(slider.get().expect("a slider")).rect;
+            let (x, y) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+            ui.pointer_press(x, y, athanor_sal::PointerButton::Primary);
+            refusal.set(refused);
+            settings.draw_page(&mut ui);
+            ui.pointer_motion(rect.x + rect.w * 0.95, y);
+            let value = ui.value(slider.get().expect("a slider"));
+            assert_eq!(value == Some(4.0), refused, "{value:?}");
+        }
+    }
+
+    /// A search typed when the screen changes stays, with its hits in the list.
+    #[test]
+    fn another_screen_keeps_the_search() {
+        let (mut settings, mut ui) = sized(Target::Landing, 22.0, Some(1080));
+        ui.set_focus(Some(settings.search));
+        let _edited = ui.set_field_text(settings.search, "mouse");
+        settings.fill_nav(&mut ui, "mouse");
+        let hits = settings.nav_rows.len();
+        settings.follow_screens(&mut ui, (1280.0, look::room(720)));
+        assert_eq!(ui.field_text(settings.search).as_deref(), Some("mouse"));
+        assert_eq!(ui.focus(), Some(settings.search));
+        assert_eq!(settings.nav_rows.len(), hits);
+    }
+
     /// The widgets under `id`, one line each, indented by depth: what each is and shows, and
     /// its text's weight and scale. Rects are left out: they follow the fonts installed.
     fn outline(ui: &Ui, id: WidgetId, depth: usize, out: &mut String) {
@@ -1528,7 +2133,12 @@ Group(\"Hardware\") 400@1.000
         let mut ui = settings.ui.take().expect("not started");
         settings.navigate(&mut ui, Target::Page("about"));
         let mut drawn = String::new();
-        for &child in &ui.widget(settings.page).children {
+        // The title, then the groups, which scroll under it.
+        let [title, view] = ui.widget(settings.page).children[..] else {
+            panic!("a title and a view");
+        };
+        outline(&ui, title, 0, &mut drawn);
+        for &child in &ui.widget(ui.widget(view).children[0]).children {
             outline(&ui, child, 0, &mut drawn);
         }
         assert_eq!(drawn, ABOUT);
@@ -1828,6 +2438,24 @@ Group(\"Hardware\") 400@1.000
             let side = ui.widget(settings.nav).rect.w;
             let page = ui.widget(settings.page).rect.w;
             assert!(side < page / 2.0, "sidebar {side}, page {page}");
+        }
+    }
+
+    /// The search and the list under it end together, also where a larger text or a longer
+    /// language makes the list wider than a field.
+    #[test]
+    fn the_search_is_as_wide_as_the_list_of_pages() {
+        // Set to measure in another language; unset, the pages speak English.
+        if std::env::var_os(athanor_i18n::OVERRIDE_VARIABLE).is_some() {
+            crate::i18n::init();
+        }
+        let widths = [Appearance::default().font_size, 22.0].map(|size| {
+            let (settings, ui) = sized(Target::Landing, size, None);
+            [settings.search, settings.nav].map(|id| ui.widget(id).rect.w)
+        });
+        println!("search and list, default and largest text: {widths:?}");
+        for [search, list] in widths {
+            assert_eq!(search, list, "{widths:?}");
         }
     }
 }

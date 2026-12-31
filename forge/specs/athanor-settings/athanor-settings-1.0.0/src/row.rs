@@ -68,6 +68,20 @@ pub fn button(
     ui.add(row, Kind::Button(button_label.to_owned()))
 }
 
+/// The most characters of an item that fit beside a title in the largest text, in the narrowest
+/// window: a row gives its two parts equal widths.
+/// shortcut: characters stand for a width, until Sal can bound a drop-down's.
+const ITEM_BESIDE_TITLE: usize = 24;
+
+/// Where a drop-down of `items` goes in `row`, a [`row_frame`]: at its end, or in a larger text,
+/// with a long item, under the title, where it has the whole width.
+pub fn drop_down_cell(ui: &Ui, look: &Look, row: WidgetId, items: &[&str]) -> WidgetId {
+    let long = |item: &&str| item.chars().count() > ITEM_BESIDE_TITLE;
+    let under = look.grow > 1.0 && items.iter().any(long);
+    let text = ui.widget(row).children.first().copied();
+    text.filter(|_| under).unwrap_or(row)
+}
+
 /// A preference row with a trailing drop-down, returning the drop-down's id.
 pub fn drop_down(
     ui: &mut Ui,
@@ -79,7 +93,8 @@ pub fn drop_down(
     selected: usize,
 ) -> WidgetId {
     let row = row_frame(ui, parent, look, title, note);
-    ui.drop_down(row, title, items, selected)
+    let cell = drop_down_cell(ui, look, row, items);
+    ui.drop_down(cell, title, items, selected)
 }
 
 /// A preference row with a trailing slider, returning the slider's id when its bounds are valid.
@@ -98,7 +113,10 @@ pub fn slider(
 ) -> Option<WidgetId> {
     Slider::new(title, min, max, step, value)?;
     let row = row_frame(ui, parent, look, title, note);
-    ui.slider(row, title, min, max, step, value)
+    let slider = ui.slider(row, title, min, max, step, value)?;
+    // A drag goes on when the page is drawn again under it.
+    ui.set_key(slider, ("slider", title));
+    Some(slider)
 }
 
 /// A preference row with a trailing single-line text field, returning the field's id.
@@ -137,6 +155,33 @@ mod tests {
         let noted = row_frame(&mut ui, Ui::ROOT, &look, "Title", Some("Detail"));
         let noted_col = ui.widget(noted).children[0];
         assert_eq!(ui.widget(noted_col).children.len(), 2);
+    }
+
+    /// Under the title it is still inside its row, which a page brings in view with its note.
+    #[test]
+    fn a_long_drop_down_is_under_its_title_in_a_larger_text_alone() {
+        let long = "English (US, intl., with dead keys)";
+        for (font_size, item, under) in [
+            (22.0, long, true),
+            (22.0, "100%", false),
+            (0.0, long, false),
+        ] {
+            let mut appearance = Appearance::default();
+            appearance.font_size = appearance.font_size.max(font_size);
+            let look = crate::look::look(&appearance);
+            let mut ui = Ui::new("Settings", look.theme.clone(), false);
+            let drop = drop_down(&mut ui, Ui::ROOT, &look, "Layout 1", None, &[item], 0);
+            let parent = |id| ui.widget(id).parent.expect("a parent");
+            let row = if under {
+                parent(parent(drop))
+            } else {
+                parent(drop)
+            };
+            assert!(
+                matches!(ui.widget(row).kind, Kind::Row),
+                "{font_size} {item}"
+            );
+        }
     }
 
     #[test]

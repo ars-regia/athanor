@@ -459,8 +459,8 @@ pub fn deactivate(active: &str) -> Option<(ObjectPath<'_>,)> {
 pub enum NetworkCommand {
     /// The Wi-Fi radio.
     Wireless(bool),
-    /// Airplane mode: the Wi-Fi and the mobile radios together. Beyond the plan's commands,
-    /// since the bar's airplane switch sets both and its Wi-Fi switch only one.
+    /// Airplane mode: the Wi-Fi and the mobile radios together. Sent by `crate::airplane`,
+    /// which adds Bluetooth.
     Airplane(bool),
     /// Adds the network and activates it, on the Wi-Fi device of the last state. A secured
     /// network's password is asked by the session's secret agent, never carried here.
@@ -661,11 +661,13 @@ struct Context {
     device: Option<String>,
 }
 
-fn no_answer<T>(result: Result<zbus::Result<T>, tokio::time::error::Elapsed>) -> zbus::Result<T> {
+pub(crate) fn no_answer<T>(
+    result: Result<zbus::Result<T>, tokio::time::error::Elapsed>,
+) -> zbus::Result<T> {
     result.unwrap_or_else(|_| Err(zbus::Error::Failure("no answer in time".into())))
 }
 
-fn failure(why: &str) -> zbus::Error {
+pub(crate) fn failure(why: &str) -> zbus::Error {
     zbus::Error::Failure(why.to_owned())
 }
 

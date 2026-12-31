@@ -6,7 +6,7 @@ athanor-apps 34
 athanor-auth 30
 athanor-bar 168
 athanor-bus-api 3
-athanor-control-center 37
+athanor-control-center 27
 athanor-controls 10
 athanor-dock 27
 athanor-edid 0

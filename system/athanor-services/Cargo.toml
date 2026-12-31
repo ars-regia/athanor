@@ -7,6 +7,8 @@ description = "The shell's models of system services: D-Bus mirrors on zbus, off
 authors = ["Athanor Forge <forge@athanor.os>"]
 
 [dependencies]
+# athanor-osd's os.athanor.Osd1, which lifts the kernel's block of Bluetooth (bluetooth.rs).
+athanor-bus-api = { path = "../athanor-bus-api", optional = true }
 # dconf read and followed without GIO: the key that lets the output go above 100 % (audio.rs).
 athanor-style = { path = "../athanor-style", optional = true, default-features = false, features = ["dconf"] }
 # StreamExt over zbus's signal streams, as athanor-shelld uses it.
@@ -45,7 +47,7 @@ agents = ["dep:athanor-unit", "athanor-unit/bus-caller"]
 audio = ["dep:athanor-style", "dep:athanor-unit", "dep:libpulse-binding"]
 battery = []
 # BlueZ: the adapter, its devices and pairing. The pairing agent needs `agents` too.
-bluetooth = ["dep:athanor-unit"]
+bluetooth = ["dep:athanor-bus-api", "dep:athanor-unit"]
 # The session's end, its inhibitors and its `LockedHint` (the `logind` module, #2060).
 logind = ["dep:athanor-unit", "athanor-unit/logind"]
 media = ["dep:athanor-unit"]

@@ -11,12 +11,12 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use athanor_control_center::rfkill::{self, Event as RfkillEvent};
 use athanor_sal::{Key, PointerButton, Rgba, Theme};
 use athanor_services::audio::Device as Sink;
 use athanor_services::battery::{Backlight, Battery, Charge, Profiles};
 use athanor_services::media::{MediaCommand, Player, Track};
 use athanor_services::network::Wifi;
+use athanor_services::rfkill::{self, Event as RfkillEvent};
 use gio::prelude::SettingsExt;
 use tokio::sync::{mpsc, watch};
 
