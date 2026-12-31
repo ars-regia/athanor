@@ -43,7 +43,7 @@ pub enum RenderError {
 
 /// The properties every decode has: nothing of the user's, nothing of /run (the system bus
 /// and every daemon socket live there; `$XDG_RUNTIME_DIR` too), no network, no swap.
-const COMMON: [&str; 14] = [
+const COMMON: [&str; 17] = [
     "ProtectHome=yes",
     // ProtectHome covers /home, /root and /run/user; on ostree /home and /root are symlinks
     // to /var/home and /var/roothome. systemd 258 hides those through the symlinks too
@@ -51,6 +51,14 @@ const COMMON: [&str; 14] = [
     // ProtectHome resolves them. `-`: a system without them still decodes.
     "InaccessiblePaths=-/var/home -/var/roothome",
     "ProtectSystem=strict",
+    // ProtectSystem=strict leaves /sys and /dev as they are. The user manager applies these two in
+    // the mount namespace of the lines below; TemporaryFileSystem= makes it fail the unit, not
+    // carry on, when it cannot set that namespace up (systemd 262, insist_on_sandboxing).
+    "ProtectControlGroups=yes",
+    "PrivateDevices=yes",
+    // PrivateDevices= binds these two from the host. No decoder uses them: bubblewrap makes a /dev
+    // of its own for the loaders.
+    "InaccessiblePaths=/dev/shm /dev/pts",
     "NoNewPrivileges=yes",
     "PrivateNetwork=yes",
     "PrivateIPC=yes",
@@ -71,8 +79,9 @@ const COMMON: [&str; 14] = [
 /// Images: glycin starts bubblewrap, which needs user namespaces, netlink and the mount
 /// calls, and its loaders run threads (the smallest working TasksMax measured on a 16-core
 /// machine is 44: rayon sizes its pool by core count, so the cap scales with it).
-/// PDFs: poppler runs in the helper itself, outside bubblewrap, so the unit alone confines
-/// it: no namespaces, no mount or privileged calls, a handful of tasks (2 measured).
+/// PDFs: poppler runs in the helper itself, outside bubblewrap, so the unit and the helper's own
+/// Landlock rules confine it: no namespaces, no mount or privileged calls, a handful of tasks
+/// (2 measured).
 fn properties(kind: Kind) -> Vec<String> {
     let mut properties: Vec<String> = COMMON
         .iter()
@@ -110,6 +119,10 @@ fn properties(kind: Kind) -> Vec<String> {
             properties.push("TasksMax=8".to_owned());
         }
     }
+    // No call that sets scheduling or resource limits, which Landlock does not mediate. Refused,
+    // glibc takes its defaults, and glycin logs that a loader has no address-space limit of its
+    // own: MemoryMax= bounds it. Last, since the first filter makes the list one of allowed calls.
+    properties.push("SystemCallFilter=~@resources:EPERM prlimit64:EPERM".to_owned());
     properties
 }
 
@@ -380,6 +393,9 @@ mod tests {
                 "MemorySwapMax=0",
                 "MemoryMax=512M",
                 "RuntimeMaxSec=5",
+                "ProtectControlGroups=yes",
+                "PrivateDevices=yes",
+                "InaccessiblePaths=/dev/shm /dev/pts",
                 "--unit=athanor-preview-1-0",
             ] {
                 assert!(argv.iter().any(|a| a == wanted), "{kind:?} lacks {wanted}");
@@ -449,6 +465,16 @@ mod tests {
             assert!(decoder
                 .iter()
                 .any(|a| a == "SystemCallArchitectures=native"));
+            // After the allow-list: the first filter decides which kind of list it is.
+            let filters: Vec<_> = decoder
+                .iter()
+                .filter(|a| a.starts_with("SystemCallFilter="))
+                .collect();
+            assert!(filters[0].starts_with("SystemCallFilter=@system-service"));
+            assert_eq!(
+                filters[filters.len() - 1],
+                "SystemCallFilter=~@resources:EPERM prlimit64:EPERM"
+            );
         }
         assert!(pdf.iter().all(|a| !a.contains("@mount")
             && !a.contains("@privileged")

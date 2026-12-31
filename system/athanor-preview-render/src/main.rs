@@ -16,6 +16,7 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use athanor_unit::sandbox;
 use athanor_wallpaper::protocol::{self, REQUEST_LEN};
 
 mod scm;
@@ -68,8 +69,25 @@ struct Picture {
     rgba: Vec<u8>,
 }
 
+/// Landlock, beneath the unit's own confinement and before any untrusted byte: neither this
+/// process nor one it starts signals a process outside. poppler decodes a PDF in this process,
+/// so that kind also opens no file for writing, a control group or a device included. An image
+/// has no such rule: Landlock would then refuse the mounts of bubblewrap, which holds its loaders.
+fn confine(is_pdf: bool) -> Result<(), Box<dyn std::error::Error>> {
+    sandbox::deny_signals()?;
+    if is_pdf {
+        sandbox::restrict_writes(&[], &[])?;
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     athanor_unit::panic::install();
+    let is_pdf = std::env::args_os().nth(1).is_some_and(|kind| kind == "pdf");
+    if let Err(err) = sandbox::ensure_single_threaded().and_then(|()| confine(is_pdf)) {
+        eprintln!("the decoder cannot confine itself: {err}");
+        return ExitCode::FAILURE;
+    }
     if std::env::args_os()
         .map(|arg| arg.to_string_lossy().into_owned())
         .skip(1)
@@ -450,6 +468,45 @@ mod tests {
         let picture = pdf(PAGE.to_vec(), 64).expect("rendered");
         assert_eq!((picture.width, picture.height), (64, 32));
         assert!(picture.rgba.chunks(4).all(|px| px == [255, 255, 255, 255]));
+    }
+
+    #[test]
+    fn a_confined_decoder_signals_nothing_outside_and_a_pdf_writes_nothing() {
+        let file = std::env::temp_dir().join(format!("athanor-render-{}", std::process::id()));
+        for kind in ["image", "pdf"] {
+            std::fs::write(&file, b"kept").expect("written before the confinement");
+            let mut outside = std::process::Command::new("sleep")
+                .arg("60")
+                .spawn()
+                .expect("started before the confinement");
+            let path = file.clone();
+            // Landlock confines the calling thread: the test binary stays free.
+            let (mut outside, signalled, opened, rendered) = std::thread::spawn(move || {
+                confine(kind == "pdf").expect("Landlock must be enforced, not skipped");
+                let signalled = outside.kill();
+                let opened = File::options().write(true).open(path).map(drop);
+                (outside, signalled, opened, pdf(PAGE.to_vec(), 64))
+            })
+            .join()
+            .expect("confined thread");
+            outside.kill().expect("signalled from outside");
+            outside.wait().expect("reaped");
+            let denied = Err(io::ErrorKind::PermissionDenied);
+            assert_eq!(
+                signalled.map_err(|err| err.kind()),
+                denied,
+                "{kind}: a signal"
+            );
+            let opened = opened.map_err(|err| err.kind());
+            assert_eq!(
+                opened,
+                if kind == "pdf" { denied } else { Ok(()) },
+                "{kind}: a write"
+            );
+            let picture = rendered.expect("a page is still rendered");
+            assert_eq!((picture.width, picture.height), (64, 32), "{kind}");
+        }
+        std::fs::remove_file(file).expect("cleanup");
     }
 
     #[test]

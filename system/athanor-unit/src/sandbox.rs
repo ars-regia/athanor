@@ -4,7 +4,8 @@
 //! fonts, the GL driver, glycin's loaders), so it restricts writes only (`restrict_writes`), by
 //! descriptor as well. The descriptors come from `dirs`, which checks each one it opens.
 //! Connecting to a bus socket is not a filesystem access Landlock mediates.
-//! A program that has no business on the network also calls `deny_tcp` and `deny_abstract_unix_sockets`.
+//! A program that has no business on the network also calls `deny_tcp` and
+//! `deny_abstract_unix_sockets`, and one that decodes an untrusted file `deny_signals`.
 
 use std::error::Error;
 use std::os::fd::AsFd;
@@ -162,6 +163,20 @@ pub fn deny_abstract_unix_sockets() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Denies signalling a process outside the calling thread's Landlock domain, by its pid, its
+/// pidfd or as the owner of a file, to the calling thread and every thread and process it starts
+/// afterwards (Landlock ABI 6). Its own children are signalled as before, and it still receives
+/// signals from outside. Landlock does not mediate the calls that set scheduling and resource
+/// limits: a unit's `SystemCallFilter=` refuses them.
+pub fn deny_signals() -> Result<(), Box<dyn Error>> {
+    Ruleset::default()
+        .set_compatibility(CompatLevel::HardRequirement)
+        .scope(Scope::Signal)?
+        .create()?
+        .restrict_self()?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,6 +242,30 @@ mod tests {
         .expect("sandboxed thread");
         drop((outside, unix));
         std::fs::remove_file(socket).expect("cleanup");
+    }
+
+    #[test]
+    fn deny_signals_refuses_a_process_outside_and_keeps_the_children() {
+        let sleeper = || std::process::Command::new("sleep").arg("60").spawn();
+        let mut outside = sleeper().expect("started before the scope");
+        let (mut outside, refused) = std::thread::spawn(move || {
+            deny_signals().expect("Landlock ABI 6 must be enforced, not skipped");
+            let mut inside = sleeper().expect("a process is still started");
+            inside.kill().expect("a child is signalled");
+            inside.wait().expect("reaped");
+            let refused = outside.kill();
+            (outside, refused)
+        })
+        .join()
+        .expect("sandboxed thread");
+        let still_runs = outside.try_wait().expect("asked");
+        outside.kill().expect("signalled from outside the domain");
+        outside.wait().expect("reaped");
+        assert_eq!(
+            refused.expect_err("a process outside is refused").kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(still_runs, None, "the process outside still runs");
     }
 
     #[test]
