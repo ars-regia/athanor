@@ -33,6 +33,9 @@ msgstr "Passwort für {name}"
 msgid "Sign in"
 msgstr "Anmelden"
 
+msgid "Cancel"
+msgstr "Abbrechen"
+
 msgid "Signing in…"
 msgstr "Anmeldung läuft…"
 
