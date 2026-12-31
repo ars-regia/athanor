@@ -20,7 +20,10 @@
 //!   (fontconfig's cache), and beneath `$XDG_RUNTIME_DIR/dconf`, whose shared-memory flag
 //!   dconf's client opens for writing to learn of a change. Each is granted only when it passes
 //!   `dirs::private_dir` (not a link, a directory of the user, mode 0700), by the descriptor
-//!   that check opened, so a link swapped in for either path afterwards widens nothing.
+//!   that check opened, so a link swapped in for either path afterwards widens nothing;
+//! - read and write `/dev/rfkill`, the kernel's block of the radios, for airplane mode (OD6). A
+//!   node missing at start is not granted, so a radio driver that brings it later is commanded
+//!   from the next start.
 //!
 //! Nothing beneath `/proc` (maintainer decision, 2026-11-07): Landlock cannot narrow it to one
 //! process, and it would expose the environment of every process of the user.
@@ -33,7 +36,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use athanor_services::battery::{self, Backlight};
-use athanor_unit::dirs::{self, Checked, Dirs};
+use athanor_unit::dirs::{self, Checked, CheckedNode, Dirs};
 use athanor_unit::sandbox;
 
 /// What the overlay reads and the directories it writes, held open.
@@ -41,12 +44,15 @@ use athanor_unit::sandbox;
 pub struct Grants {
     pub read: Vec<PathBuf>,
     pub write: Vec<Checked>,
+    /// The kernel's radios, when there is a device of them.
+    pub nodes: Vec<CheckedNode>,
 }
 
 /// The overlay's grants: the cache and dconf's runtime directory, each when it passes
 /// `dirs::private_dir`, which creates it if missing. One that fails is not granted, and says so;
 /// the cache is granted only as a directory named `athanor-osd`, never the shared `~/.cache`.
-pub fn overlay(dirs: &Dirs, var: impl Fn(&str) -> Option<OsString>) -> Grants {
+/// `rfkill` is the device of the kernel's radios.
+pub fn overlay(dirs: &Dirs, rfkill: &Path, var: impl Fn(&str) -> Option<OsString>) -> Grants {
     let mut write = Vec::new();
     // The unit sets `XDG_CACHE_HOME` to its own `athanor-osd` directory. Anywhere else the
     // cache is the user's `~/.cache`, which is not granted whole.
@@ -72,7 +78,10 @@ pub fn overlay(dirs: &Dirs, var: impl Fn(&str) -> Option<OsString>) -> Grants {
         let error = dirs::not_granted(&pulse, std::io::ErrorKind::NotFound.into());
         tracing::warn!(%error, "libpulse's runtime directory is missing; the volume and microphone keys stay off until the next start");
     }
-    Grants::new(write, var)
+    Grants {
+        nodes: dirs::existing(&[rfkill], dirs::owned_node),
+        ..Grants::new(write, var)
+    }
 }
 
 /// The backlights the battery model reads, and the grants that reading them needs.
@@ -119,6 +128,7 @@ impl Grants {
         Grants {
             read: dirs::beside_system(read),
             write,
+            nodes: Vec::new(),
         }
     }
 
@@ -126,7 +136,7 @@ impl Grants {
     /// caller has proved the process single-threaded (`sandbox::ensure_single_threaded`).
     pub fn apply(&self) -> Result<(), Box<dyn Error>> {
         let read: Vec<&Path> = self.read.iter().map(PathBuf::as_path).collect();
-        sandbox::restrict(&read, &self.write)?;
+        sandbox::restrict_with_nodes(&read, &self.write, &self.nodes)?;
         sandbox::deny_tcp()
     }
 }
@@ -202,7 +212,7 @@ mod tests {
                 cache: base.join(cache),
                 runtime: base.join("runtime"),
             };
-            overlay(&dirs, env(&[])).write.len()
+            overlay(&dirs, &base.join("rfkill"), env(&[])).write.len()
         };
         // dconf's directory alone, created private, then the cache too.
         let found = [

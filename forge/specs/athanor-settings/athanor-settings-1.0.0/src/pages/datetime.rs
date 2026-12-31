@@ -30,11 +30,6 @@ const CALENDAR: &str = "org.gnome.desktop.calendar";
 const FORMATS: [&str; 2] = ["24h", "12h"];
 /// The icon theme of Athanor's surfaces, which has the calendar's arrows.
 const ICON_THEME: &str = "Adwaita";
-/// The height of the page's viewport, as the Accessibility page's.
-// shortcut: a fixed viewport, until Settings' window takes its height from the compositor
-// (SL3); a taller window still scrolls the page in 440 px.
-const VIEW_HEIGHT: f32 = 440.0;
-
 /// What a control of the page does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Control {
@@ -446,7 +441,7 @@ impl Page for DateTime {
             .map_or_else(|| tr("Date and Time"), |page| page.title.clone());
         let title = ui.add(column, Kind::Label(title));
         ctx.look.title(ui, title);
-        let view = ui.scroll(column, VIEW_HEIGHT);
+        let view = ui.scroll(column, ctx.look.view_height());
         let body = row::column(ui, view);
         let failed = unread
             .map(|error| tr("The time settings cannot be read: {}").replacen("{}", &error, 1));
@@ -602,20 +597,26 @@ impl Page for DateTime {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::gsettings::testing;
     use crate::pages::sysbus::fake::{pump, start, Fake};
     use crate::pages::test_harness::Harness;
 
-    const INTERFACE_SCHEMA: &str = r#"<schemalist><schema id="org.gnome.desktop.interface" path="/org/gnome/desktop/interface/">
+    pub(crate) const INTERFACE_SCHEMA: &str = r#"<schemalist><schema id="org.gnome.desktop.interface" path="/org/gnome/desktop/interface/">
 <key name="clock-format" type="s"><default>'24h'</default><summary>s</summary></key></schema>
 <schema id="org.gnome.desktop.calendar" path="/org/gnome/desktop/calendar/">
 <key name="show-weekdate" type="b"><default>false</default><summary>s</summary></key></schema></schemalist>"#;
 
-    fn ready(name: &str) -> (DateTime, Fake, Harness, testing::Private) {
+    pub(crate) fn ready(name: &str) -> (DateTime, Fake, Harness, testing::Private) {
         let private = testing::private(name, &[("datetime.gschema.xml", INTERFACE_SCHEMA)], "/");
         let fake = start(name);
+        let (page, harness) = ready_on(&fake, &private);
+        (page, fake, harness, private)
+    }
+
+    /// The same on a fake the caller holds: one thread can hold only one.
+    pub(crate) fn ready_on(fake: &Fake, private: &testing::Private) -> (DateTime, Harness) {
         let mut page = DateTime::new(Some(fake.client.clone()), private.store());
         let mut harness = Harness::new();
         harness.draw(&mut page);
@@ -625,7 +626,7 @@ mod tests {
             state.ntp.is_some() && state.timezone.is_some() && !state.zones.is_empty()
         });
         harness.draw(&mut page);
-        (page, fake, harness, private)
+        (page, harness)
     }
 
     fn calls(fake: &Fake, method: &str) -> Vec<(String, bool)> {

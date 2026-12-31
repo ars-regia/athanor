@@ -5,7 +5,9 @@
 //! OD18, `AskLogOut`, `AskRestart` and `AskPowerOff`, and those of OD19's monitor
 //! identification, `IdentifyOutputs` and `DismissOutputIdentifiers`, and its headset dialog,
 //! `ConfirmHeadset`, which only athanor-sessiond.service may call, since the dialog takes the
-//! keyboard ([`sessiond`]). Any other method is open to any peer on
+//! keyboard ([`sessiond`]), and `SetAirplane`, which the bar's switch calls, and
+//! `UnblockBluetooth`, which athanor-services' Bluetooth model calls when a person switches
+//! Bluetooth on: both answer once the radios have. Any other method is open to any peer on
 //! the session bus; more than
 //! [`logic::RATE_LIMIT`] calls a second from one sender are dropped, and each caller is logged
 //! once by its unique name and user. A key's method only hands its key
@@ -23,6 +25,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use athanor_services::agents::{self, Admit as AdmitUnit, Units};
+use athanor_services::airplane::{self, Switch};
 use athanor_unit::bus_caller::Service;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{error::TrySendError, Sender};
@@ -44,11 +47,12 @@ const ASK: Duration = Duration::from_secs(2);
 const CHECKED: usize = 256;
 /// The keys queued for the core at most.
 pub const KEYS: usize = 16;
-/// The dialogs asked of the core at most, while it is behind.
+/// The dialogs asked of the core at most, while it is behind, and so for `SetAirplane` and
+/// `UnblockBluetooth` together.
 pub const ASKS: usize = 4;
 
-/// What the core answers a dialog's call: `Ok` once the dialog is open, or for
-/// `ConfirmHeadset` once the surfaces have the question, else why it is not.
+/// What the core answers a dialog's call: `Ok` once the dialog is open, and for `ConfirmHeadset`
+/// once the surfaces have the question; else why it is not.
 pub type Opened = Result<(), String>;
 /// A dialog asked of the core, and where the core answers it.
 pub type Asked = (Ask, oneshot::Sender<Opened>);
@@ -61,6 +65,7 @@ struct Osd {
     keys: Sender<Key>,
     asks: Sender<Asked>,
     headsets: Sender<Headset>,
+    airplanes: Sender<airplane::Request>,
     /// Who calls `ConfirmHeadset`, asked on `query`.
     units: Units,
     admission: Mutex<Admission>,
@@ -171,6 +176,19 @@ impl Osd {
         let answer = offer(&self.headsets, card)?;
         reply(answer.await)
     }
+
+    /// Airplane mode as the key sets it, with no overlay. Answers once the radios have, with an
+    /// error if one refused.
+    async fn set_airplane(&self, on: bool, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
+        self.radios(Switch::Airplane(on), &header).await
+    }
+
+    /// Lifts the kernel's soft block of Bluetooth, which airplane mode sets, and leaves airplane
+    /// mode as it is: a person switched Bluetooth on, and BlueZ cannot while the block is there.
+    /// Answers as `SetAirplane` does.
+    async fn unblock_bluetooth(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
+        self.radios(Switch::UnblockBluetooth, &header).await
+    }
 }
 
 impl Osd {
@@ -231,6 +249,13 @@ impl Osd {
         let answer = offer(&self.asks, ask)?;
         reply(answer.await)
     }
+
+    /// Asks airplane mode for `switch` and answers once the radios have.
+    async fn radios(&self, switch: Switch, header: &Header<'_>) -> fdo::Result<()> {
+        self.admit(header)?;
+        let answer = offer(&self.airplanes, (Instant::now(), switch))?;
+        reply(answer.await)
+    }
 }
 
 /// Admits `sender` only as the main process of athanor-sessiond.service (OD19,
@@ -253,10 +278,10 @@ async fn sessiond(units: &impl AdmitUnit, sender: Option<&str>) -> fdo::Result<(
 
 /// Hands `ask` to the core without waiting: a full queue or a stopped core is an error the
 /// caller sees, never a call dropped in silence.
-fn offer<T: Debug>(
-    asks: &Sender<(T, oneshot::Sender<Opened>)>,
+fn offer<T: Debug, A>(
+    asks: &Sender<(T, oneshot::Sender<A>)>,
     ask: T,
-) -> fdo::Result<oneshot::Receiver<Opened>> {
+) -> fdo::Result<oneshot::Receiver<A>> {
     let (answer, answered) = oneshot::channel();
     match asks.try_send((ask, answer)) {
         Ok(()) => Ok(answered),
@@ -264,27 +289,24 @@ fn offer<T: Debug>(
             tracing::warn!(
                 ?ask,
                 limit = ASKS,
-                "the core is behind; the dialog's call is refused"
+                "the core is behind; the call is refused"
             );
             Err(fdo::Error::LimitsExceeded(
-                "the overlay is behind; the dialog was not asked".into(),
+                "the overlay is behind; the call was not taken".into(),
             ))
         }
         Err(TrySendError::Closed((ask, _))) => {
-            tracing::error!(
-                ?ask,
-                "the overlay's core stopped; the dialog's call is refused"
-            );
+            tracing::error!(?ask, "the overlay's core stopped; the call is refused");
             Err(fdo::Error::Failed("the overlay's core stopped".into()))
         }
     }
 }
 
 /// The method's reply to the core's answer.
-fn reply(answer: Result<Opened, oneshot::error::RecvError>) -> fdo::Result<()> {
+fn reply(answer: Result<Result<(), impl ToString>, oneshot::error::RecvError>) -> fdo::Result<()> {
     match answer {
         Ok(Ok(())) => Ok(()),
-        Ok(Err(why)) => Err(fdo::Error::Failed(why)),
+        Ok(Err(why)) => Err(fdo::Error::Failed(why.to_string())),
         Err(_) => Err(fdo::Error::Failed(
             "the overlay's core stopped before it answered".into(),
         )),
@@ -350,12 +372,14 @@ pub async fn serve(
     keys: Sender<Key>,
     asks: Sender<Asked>,
     headsets: Sender<Headset>,
+    airplanes: Sender<airplane::Request>,
 ) -> zbus::Result<(Connection, Connection)> {
     let query = connection::Builder::session().build().await?;
     let osd = Osd {
         keys,
         asks,
         headsets,
+        airplanes,
         units: Units::new(&query).await?,
         admission: Mutex::new(Admission::default()),
         query: query.clone(),
@@ -404,7 +428,7 @@ mod tests {
     /// a stopped core's; none is dropped without a reply (OD18, BR3).
     #[test]
     fn a_dialogs_call_is_answered_whatever_becomes_of_it() {
-        let (asks, mut rx) = tokio::sync::mpsc::channel(1);
+        let (asks, mut rx) = tokio::sync::mpsc::channel::<Asked>(1);
         let answered = offer(&asks, Ask::PowerOff);
         assert!(answered.is_ok());
         assert!(matches!(

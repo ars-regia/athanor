@@ -11,15 +11,18 @@ use athanor_style::sal;
 /// Calmo's font, `[font] family` in athanor-style's `calmo/tokens.toml`, which the GTK surfaces
 /// set through `window.athanor-surface`.
 const FONT_FAMILY: &str = "Inter";
-/// Calmo's `size.body`, the GTK surfaces' text size.
+/// Calmo's `size.body` and `size.small`, which set the proportion of the headings, the notes
+/// and the status line: the body's size is the appearance's, as the dock's, so that it follows
+/// "Large text".
 const BODY: f32 = 13.0;
-/// Calmo's `size.small`: the headings, the notes and the status line.
 const SMALL: f32 = 11.5;
 
 /// The chooser's theme and the inks of its secondary text.
 #[derive(Clone)]
 pub struct Look {
     pub theme: Theme,
+    /// The text size over the default's, never under 1: what a width that holds text grows by.
+    pub grow: f32,
     /// The headings', notes' and status line's ink: Calmo's `ink2`.
     secondary: Rgba,
 }
@@ -37,7 +40,7 @@ pub fn look(appearance: &Appearance) -> Look {
     theme.title_bar = Rgba(palette.bar);
     theme.focus = Rgba(palette.acc_fg);
     theme.font_family = Some(FONT_FAMILY.into());
-    theme.font_size = BODY;
+    theme.font_size = appearance.font_size;
     theme.title_bar_style = TitleBarStyle::Bare;
     // The height of the GTK chooser's title bar in its goldens: 39 px at scale 1 from the top
     // of the window to its bottom border, which it includes.
@@ -54,18 +57,19 @@ pub fn look(appearance: &Appearance) -> Look {
     theme.gap = 8.0;
     Look {
         theme,
+        grow: (appearance.font_size / Appearance::default().font_size).max(1.0),
         secondary: Rgba(palette.ink2),
     }
 }
 
 impl Look {
-    /// A group's heading: `.layout-group-title`, 11.5 px semi-bold in `ink2`.
+    /// A group's heading: `.layout-group-title`, the small size, semi-bold in `ink2`.
     pub fn heading(&self, ui: &mut Ui, label: WidgetId) {
         self.small(ui, label, 600);
     }
 
-    /// A note under a group, or the status line: `.layout-note` and `.layout-status`, 11.5 px
-    /// in `ink2`.
+    /// A note under a group, or the status line: `.layout-note` and `.layout-status`, the
+    /// small size in `ink2`.
     pub fn note(&self, ui: &mut Ui, label: WidgetId) {
         self.small(ui, label, 400);
     }
@@ -107,5 +111,17 @@ mod tests {
         assert_eq!(dark.background, Rgba(sal::DARK.surf));
         assert_ne!(light.text, dark.text);
         assert_eq!(light.accent, Rgba(sal::palette(&Appearance::default()).acc));
+    }
+
+    #[test]
+    fn the_text_is_the_appearances_size() {
+        for font_size in [Appearance::default().font_size, 22.0] {
+            let theme = look(&Appearance {
+                font_size,
+                ..Appearance::default()
+            })
+            .theme;
+            assert_eq!(theme.font_size, font_size);
+        }
     }
 }

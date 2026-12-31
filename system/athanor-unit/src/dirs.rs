@@ -30,8 +30,9 @@ impl AsFd for Checked {
     }
 }
 
-/// A node `owned_node` opened, whose owner it does not check: what a `WriteFile` grant names
-/// (`sandbox::restrict_writes`), never a directory grant, so it cannot widen one:
+/// A node `owned_node` opened, whose owner it does not check: what a grant of one node
+/// names (`sandbox::restrict_writes`, `sandbox::restrict_with_nodes`), never a directory grant,
+/// so it cannot widen one:
 ///
 /// ```compile_fail
 /// fn grant(node: athanor_unit::dirs::CheckedNode) {
@@ -110,7 +111,7 @@ fn checked_dir(path: &Path, root_ok: bool) -> io::Result<Checked> {
     Ok(Checked(opened.into()))
 }
 
-/// `path`, a node of the system's that a `WriteFile` grant names (`/dev/dri`, `/dev/null`):
+/// `path`, a node of the system's that a grant names (`/dev/dri`, `/dev/null`, `/dev/rfkill`):
 /// opened as `owned_dir` opens a directory, of any kind other than a link. Its owner is not
 /// checked: no user can put anything at those paths, and in a user namespace that does not map
 /// root (the shell rig's container, the greeter's sandbox) their owner reads as the overflow id.

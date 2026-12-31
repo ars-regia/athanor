@@ -21,10 +21,6 @@ use crate::row;
 
 const PAGE: &str = "sound";
 const SOUND: &str = "org.gnome.desktop.sound";
-/// The height of the page's viewport, as the Accessibility page's.
-// shortcut: a fixed viewport, until Settings' window takes its height from the compositor
-// (SL3); a taller window still scrolls the page in 440 px.
-const VIEW_HEIGHT: f32 = 440.0;
 /// The step of a balance slider, over -100 (all to the left) to 100 (all to the right).
 const BALANCE_STEP: f64 = 5.0;
 
@@ -352,7 +348,7 @@ impl Page for Sound {
             .map_or_else(|| tr("Sound"), |page| page.title.clone());
         let title = ui.add(column, Kind::Label(title));
         ctx.look.title(ui, title);
-        let view = ui.scroll(column, VIEW_HEIGHT);
+        let view = ui.scroll(column, ctx.look.view_height());
         let body = row::column(ui, view);
         if let Some(services) = ctx.services {
             let look = ctx.controls_look(|_| None, 16.0);
@@ -503,7 +499,7 @@ fn themes(dirs: &[PathBuf]) -> Vec<(String, String)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::gsettings::testing::{self, gnome_schema, TempDir};
     use crate::pages::test_harness::{on_context, settle, Harness, Models};
@@ -521,7 +517,7 @@ mod tests {
     }
 
     /// Stereo speakers and a mono HDMI output, a microphone on the speakers' card.
-    fn state() -> AudioState {
+    pub(crate) fn state() -> AudioState {
         AudioState {
             outputs: vec![
                 device("speakers", Some(0.0), Some(1)),
@@ -554,7 +550,7 @@ mod tests {
 
     /// The page on a private store with GNOME's sound schema, whose keyfile writes beneath
     /// `root` alone, and with `themes` installed.
-    fn page(name: &str, root: &str, themes: &[&str]) -> (Sound, PathBuf, TempDir) {
+    pub(crate) fn page(name: &str, root: &str, themes: &[&str]) -> (Sound, PathBuf, TempDir) {
         let schemas = [(
             "org.gnome.desktop.sound.gschema.xml",
             gnome_schema("org.gnome.desktop.sound.gschema.xml"),

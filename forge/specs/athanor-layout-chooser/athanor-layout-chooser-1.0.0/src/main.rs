@@ -13,11 +13,10 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use athanor_layout::loader::Paths;
-use athanor_style::appearance::Appearance;
+use athanor_style::appearance::{self, Appearance, Watch};
 use calloop::ping::{make_ping, Ping};
-use zbus::blocking::Connection;
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
-use zbus::zvariant::{OwnedValue, Str, Value};
+use zbus::{Connection, OwnedVariant, Str, Variant};
 
 /// Where the first chooser answers `Activate`, as GApplication's path for the name.
 const PATH: &str = "/os/athanor/Layout";
@@ -54,7 +53,9 @@ fn main() -> ExitCode {
     let raise = Raise { sender, ping };
     let token = std::env::var("XDG_ACTIVATION_TOKEN").ok();
     // Held until the window closes: the bus releases the name with the connection.
-    let _bus = match claim(raise, token.as_deref()) {
+    // Its calls are answered on the runtime's worker threads (`tokio-multithread`), which
+    // inherit the sandbox applied above.
+    let _bus = match zbus::block_on(claim(raise, token.as_deref())) {
         Ok(Claim::First(bus)) => bus,
         Ok(Claim::Taken) => {
             tracing::info!("a layout chooser is already open: asked to show itself");
@@ -67,7 +68,10 @@ fn main() -> ExitCode {
     };
     let look = look::look(&Appearance::read());
     let chooser = ui::Chooser::new(paths, look, i18n::is_rtl(), activations);
-    match athanor_sal::driver::run_with(chooser, pinged) {
+    // The thread's appearance watch, made before `appearance::watch` is called.
+    let watch = Watch::new();
+    appearance::watch(chooser.follow());
+    match athanor_sal::driver::run_with_both(chooser, pinged, watch) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!(error = %err, "the layout chooser stopped");
@@ -85,7 +89,7 @@ struct Raise {
 
 #[zbus::interface(name = "org.freedesktop.Application")]
 impl Raise {
-    fn activate(&self, platform_data: HashMap<String, OwnedValue>) {
+    fn activate(&self, platform_data: HashMap<String, OwnedVariant>) {
         let token = platform_data
             .get(TOKEN)
             .and_then(|value| <&str>::try_from(value).ok())
@@ -108,41 +112,44 @@ enum Claim {
 /// Owns [`ui::APP_ID`] on the session bus, as GTK's GApplication registered the GTK chooser,
 /// so that a second chooser finds the first and leaves: two would both write the layout
 /// document. Without a session bus the chooser runs alone, as GApplication does.
-fn claim(raise: Raise, token: Option<&str>) -> zbus::Result<Claim> {
-    let bus = match session(raise) {
+async fn claim(raise: Raise, token: Option<&str>) -> zbus::Result<Claim> {
+    let bus = match session(raise).await {
         Ok(bus) => bus,
         Err(err) => {
             tracing::warn!(error = %err, "no session bus: another layout chooser may be open");
             return Ok(Claim::First(None));
         }
     };
-    claim_on(bus, token)
+    claim_on(bus, token).await
 }
 
 /// The session bus, each call bounded: a first chooser that hangs does not hang the next.
 /// `raise` is served from the connection's start, so that no call finds the name without the
 /// object, or before the connection listens for it.
-fn session(raise: Raise) -> zbus::Result<Connection> {
-    zbus::blocking::connection::Builder::session()?
-        .serve_at(PATH, raise)?
+async fn session(raise: Raise) -> zbus::Result<Connection> {
+    zbus::connection::Builder::session()
+        .serve_at(PATH, raise)
         .method_timeout(Duration::from_secs(10))
         .build()
+        .await
 }
 
-fn claim_on(bus: Connection, token: Option<&str>) -> zbus::Result<Claim> {
+async fn claim_on(bus: Connection, token: Option<&str>) -> zbus::Result<Claim> {
     // zbus answers a name another connection owns with NameTaken, not with Exists.
-    match bus.request_name_with_flags(ui::APP_ID, RequestNameFlags::DoNotQueue.into()) {
+    let flags = RequestNameFlags::DO_NOT_QUEUE;
+    match bus.request_name_with_flags(ui::APP_ID, flags).await {
         Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => {
             Ok(Claim::First(Some(bus)))
         }
         Ok(RequestNameReply::InQueue | RequestNameReply::Exists) | Err(zbus::Error::NameTaken) => {
             // The first raises its window with this launch's token.
-            let data: HashMap<&str, Value<'_>> = token
-                .map(|token| (TOKEN, Value::from(Str::from(token))))
+            let data: HashMap<&str, Variant<'_>> = token
+                .map(|token| (TOKEN, Variant::from(Str::from(token))))
                 .into_iter()
                 .collect();
             let interface = Some("org.freedesktop.Application");
-            bus.call_method(Some(ui::APP_ID), PATH, interface, "Activate", &(data,))?;
+            bus.call_method(Some(ui::APP_ID), PATH, interface, "Activate", &(data,))
+                .await?;
             Ok(Claim::Taken)
         }
         Err(err) => Err(err),
@@ -160,22 +167,60 @@ mod tests {
     }
 
     fn first(raise: Raise) -> zbus::Result<Claim> {
-        claim_on(session(raise)?, None)
+        zbus::block_on(async { claim_on(session(raise).await?, None).await })
     }
 
     fn second(token: Option<&str>) -> zbus::Result<Claim> {
-        claim_on(session(raise().0)?, token)
+        zbus::block_on(async { claim_on(session(raise().0).await?, token).await })
     }
 
-    // It needs a session bus of its own: `dbus-run-session -- cargo test -p
+    /// The bus tests run one at a time: one test's `block_on` would serve another's calls.
+    fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+        static BUS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        BUS.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    // A second launch is another process: nothing in this one calls `block_on` while it waits.
+    // On zbus's default current-thread runtime the call got no answer in 10 s, while the test
+    // below, whose two choosers share one runtime, passed.
+    #[test]
+    #[ignore = "needs a session bus"]
+    fn another_process_is_answered_after_the_start_returns() -> zbus::Result<()> {
+        let _turn = one_at_a_time();
+        let (raise, activations) = raise();
+        let bus = zbus::block_on(session(raise))?;
+        let name = bus.unique_name().expect("a unique name").to_string();
+        let mut child = std::process::Command::new("gdbus")
+            .args(["call", "--session", "--timeout", "10", "--dest", &name])
+            .args(["--object-path", PATH, "--method"])
+            .arg("org.freedesktop.Application.Activate")
+            .arg("{'activation-token': <'token'>}")
+            .spawn()?;
+        let asked = activations.recv_timeout(Duration::from_secs(10));
+        if asked.is_err() {
+            // Still waiting for its answer, or failed on its own: say which.
+            let exited = child.try_wait()?;
+            child.kill()?;
+            child.wait()?;
+            panic!("no activation within 10 s ({asked:?}), gdbus exit: {exited:?}");
+        }
+        assert_eq!(asked, Ok(Some("token".to_owned())));
+        let status = child.wait()?;
+        assert!(status.success(), "gdbus: {status}");
+        Ok(())
+    }
+
+    // These need a session bus of their own: `dbus-run-session -- cargo test -p
     // athanor-layout-chooser -- --ignored`.
     #[test]
     #[ignore = "needs a session bus"]
     fn a_second_chooser_finds_the_name_taken_until_the_first_leaves() -> zbus::Result<()> {
+        let _turn = one_at_a_time();
         // A first chooser that hangs: it owns the name and serves no object, so that no call
         // to it is answered.
-        let hung = Connection::session()?;
-        hung.request_name(ui::APP_ID)?;
+        let hung = zbus::block_on(Connection::session())?;
+        zbus::block_on(hung.request_name(ui::APP_ID))?;
         let (done, outcome) = mpsc::channel();
         std::thread::spawn(move || {
             let claim = first(raise().0);
@@ -183,7 +228,7 @@ mod tests {
         });
         let failed = outcome.recv_timeout(Duration::from_secs(20));
         assert_eq!(failed, Ok(true), "the second launch gives up");
-        hung.release_name(ui::APP_ID)?;
+        zbus::block_on(hung.release_name(ui::APP_ID))?;
 
         let (raise, activations) = raise();
         let Claim::First(Some(first)) = first(raise)? else {
@@ -194,7 +239,7 @@ mod tests {
         let asked = activations.recv_timeout(Duration::from_secs(5));
         assert_eq!(asked, Ok(Some("token".to_owned())));
         // As the first chooser's exit does, without waiting for the bus to see it disconnect.
-        first.release_name(ui::APP_ID)?;
+        zbus::block_on(first.release_name(ui::APP_ID))?;
         assert!(matches!(second(None)?, Claim::First(Some(_))));
         Ok(())
     }
