@@ -1,11 +1,13 @@
 """Runs the installer's own scripts: the %pre that refuses a machine without UEFI or
-x86-64-v3 and the %post that requests the MOK enrolment (system/athanor-install.ks,
-doc_kernel_profile.md D3, D14 and section 4).
+x86-64-v3, the %pre that decides which disk is shown already selected, and the %post that
+requests the MOK enrolment (system/athanor-install.ks, doc_kernel_profile.md D3, D14 and
+section 4; doc_platform_experience.md section 1).
 
 Each block is taken from the kickstart as it ships and run with bash, with the paths it
 touches moved into a temporary directory and mokutil, chvt, fgconsole, mountpoint and
-systemctl replaced by recording stubs. scripts/verify.py installer checks that the ISO's
-kickstart and the acceptance test's carry the same blocks.
+systemctl replaced by recording stubs; lsblk and findmnt answer from a list of invented
+disks, so no test reads the disks of the machine. scripts/verify.py installer checks that
+the ISO's kickstart and the acceptance test's carry the same machine check and MOK request.
 
 python3 -B -m unittest discover -s system/tests
 """
@@ -31,6 +33,7 @@ SECTIONS = verify.kickstart_sections(
     verify.kickstart_text(ROOT, "system/athanor-install.ks")
 )
 PRE = next(s for s in SECTIONS if s.startswith("%pre"))
+DISKS = next((s for s in SECTIONS if "ignoredisk" in s), "")
 MOK = next(s for s in SECTIONS if "mokutil --import" in s)
 ALPHABET = "bcdefghjknprstuvx"
 SECURE_BOOT_VARIABLE = "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
@@ -118,6 +121,8 @@ class Block:
             ("/lib64/ld-linux-x86-64.so.2", tmp / "ld.so"),
             ("/boot/efi", tmp / "esp"),
             ("/usr/share/athanor/secureboot/athanor-secureboot.der", tmp / "cert.der"),
+            ("/run/install/athanor-disks.ks", tmp / "disks.ks"),
+            ("/proc/cmdline", tmp / "cmdline"),
             ("/dev/", f"{self.dev}/"),
         ):
             body = body.replace(old, str(new))
@@ -304,6 +309,158 @@ class MokRequest(unittest.TestCase):
         proc = self.block.run()
         self.assertEqual(proc.returncode, 1)
         self.assertIn("could not draw a one-time password", proc.stderr)
+
+
+NONE_SELECTED = "ignoredisk --drives=*\n"
+GB = 10**9
+SATA = ("sda", "disk", 500 * GB, "sata")
+NVME = ("nvme0n1", "disk", 1000 * GB, "nvme")
+STICK = ("sdb", "disk", 16 * GB, "usb")
+DVD = ("sr0", "rom", 8 * GB, "sata")
+# Block devices of the installer itself, and the hardware partitions of an eMMC.
+NOT_DISKS = [
+    ("loop0", "loop", GB, ""),
+    ("zram0", "disk", 8 * GB, ""),
+    ("mmcblk0boot0", "disk", 4 * 2**20, ""),
+    ("mmcblk0rpmb", "disk", 4 * 2**20, ""),
+]
+
+
+@unittest.skipUnless(shutil.which("bash"), "the script is run with bash")
+class DiskSelection(unittest.TestCase):
+    """What the %pre writes for Anaconda. `--drives=*` ignores every disk, and an ignored
+    disk is shown on the storage screen, not selected; `--only-use` selects one."""
+
+    def choose(self, disks, medium=None, chain=None, cmdline="quiet", **env):
+        """The file the script writes, for the disks of a machine, the device mounted as
+        the medium and the devices under it (`lsblk --inverse`)."""
+        with tempfile.TemporaryDirectory() as d:
+            tmp = pathlib.Path(d)
+            block = Block(DISKS, tmp)
+            (tmp / "cmdline").write_text(f"BOOT_IMAGE=/vmlinuz {cmdline}\n")
+            (tmp / "disks").write_text(
+                "".join(f"{n} {t} {size} {bus}\n" for n, t, size, bus in disks)
+            )
+            (tmp / "chain").write_text("".join(f"{n} {t}\n" for n, t in chain or ()))
+            for name, body in (
+                (
+                    "findmnt",
+                    f'[ "$*" = "--noheadings --output SOURCE --mountpoint /run/install/repo" ] || exit 2\n'
+                    f"echo {medium}\nexit {0 if medium else 1}\n",
+                ),
+                (
+                    "lsblk",
+                    f'case "$*" in\n'
+                    f'"--noheadings --list --inverse --output NAME,TYPE {medium}") cat {tmp}/chain; exit ${{CHAIN_STATUS:-0}} ;;\n'
+                    f'"--noheadings --nodeps --bytes --output NAME,TYPE,SIZE,TRAN") cat {tmp}/disks; exit ${{DISKS_STATUS:-0}} ;;\n'
+                    f"*) exit 2 ;;\nesac\n",
+                ),
+            ):
+                (tmp / "bin" / name).write_text(f"#!/bin/sh\n{body}")
+                (tmp / "bin" / name).chmod(0o755)
+            proc = block.run(**env)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            # A missing file would stop Anaconda at the %include.
+            self.assertTrue((tmp / "disks.ks").exists())
+            return block.read("disks.ks")
+
+    def from_stick(self, *disks, stick=STICK, **kwargs):
+        """The ISO written on a stick: the medium is mounted from the whole device."""
+        name = stick[0]
+        return self.choose([*disks, stick], f"/dev/{name}", [(name, "disk")], **kwargs)
+
+    def test_the_only_disk_is_selected_and_never_the_stick(self):
+        emmc = ("mmcblk0", "disk", 64 * GB, "")
+        virtio = ("vda", "disk", 40 * GB, "virtio")
+        for disk in (SATA, NVME, emmc, virtio):
+            self.assertEqual(
+                self.from_stick(disk, *NOT_DISKS),
+                f"ignoredisk --only-use={disk[0]}\n",
+            )
+
+    def test_a_dvd_drive_leaves_the_only_disk_selected(self):
+        self.assertEqual(
+            self.choose([NVME, DVD], "/dev/sr0", [("sr0", "rom")]),
+            "ignoredisk --only-use=nvme0n1\n",
+        )
+
+    def test_the_medium_is_found_under_a_partition_or_a_mapping(self):
+        for source, chain in (
+            ("/dev/sdb1", [("sdb1", "part"), ("sdb", "disk")]),
+            ("/dev/mapper/ventoy", [("ventoy", "dm"), ("sdb", "disk")]),
+        ):
+            self.assertEqual(
+                self.choose([NVME, STICK], source, chain),
+                "ignoredisk --only-use=nvme0n1\n",
+            )
+
+    def test_with_more_disks_none_is_selected(self):
+        small = ("mmcblk0", "disk", 8 * GB, "")
+        external = ("sdc", "disk", 2000 * GB, "usb")
+        second_path = ("sdc", "disk", 500 * GB, "fc")
+        for other in (SATA, small, external, second_path):
+            self.assertEqual(self.from_stick(NVME, other), NONE_SELECTED, other)
+
+    def test_a_disk_of_unknown_size_counts(self):
+        self.assertEqual(
+            self.from_stick(NVME, ("sdc", "disk", "", "")), NONE_SELECTED
+        )
+
+    def test_an_empty_card_reader_does_not_count(self):
+        self.assertEqual(
+            self.from_stick(NVME, ("sdc", "disk", 0, "usb")),
+            "ignoredisk --only-use=nvme0n1\n",
+        )
+
+    def test_a_usb_disk_is_never_selected(self):
+        # The internal disk can be out of sight (a controller in RAID mode).
+        self.assertEqual(
+            self.from_stick(("sdc", "disk", 2000 * GB, "usb")), NONE_SELECTED
+        )
+
+    def test_the_stick_alone_is_not_selected(self):
+        self.assertEqual(self.from_stick(), NONE_SELECTED)
+
+    def test_an_unknown_medium_selects_nothing(self):
+        # Started from the network, from an ISO file kept on a disk, or not mounted.
+        for disks in ([NVME], [NVME, STICK]):
+            self.assertEqual(self.choose(disks), NONE_SELECTED)
+            self.assertEqual(
+                self.choose(disks, "/dev/loop0", [("loop0", "loop")]), NONE_SELECTED
+            )
+
+    def test_a_failed_reading_selects_nothing(self):
+        for failure in ("CHAIN_STATUS", "DISKS_STATUS"):
+            self.assertEqual(self.from_stick(NVME, **{failure: "1"}), NONE_SELECTED)
+
+    def test_the_rescue_entry_ignores_no_disk(self):
+        # Anaconda looks for the system to repair only on disks that are not ignored.
+        self.assertEqual(
+            self.from_stick(NVME, SATA, cmdline="inst.rescue quiet"),
+            "# rescue mode: no disk is ignored\n",
+        )
+
+    def test_both_install_kickstarts_decide_and_read_the_answer(self):
+        for relative in ("system/athanor-install.ks", "system/disk_config/iso.toml"):
+            text = verify.kickstart_text(ROOT, relative)
+            self.assertTrue(DISKS in verify.kickstart_sections(text), relative)
+            lines = text.splitlines()
+            self.assertEqual(
+                lines.count("%include /run/install/athanor-disks.ks"), 1, relative
+            )
+
+    def test_the_install_kickstarts_leave_the_disks_to_the_person(self):
+        # Any of these erases or lays out a disk without asking.
+        for relative in ("system/athanor-install.ks", "system/disk_config/iso.toml"):
+            words = {
+                line.split()[0]
+                for line in verify.kickstart_text(ROOT, relative).splitlines()
+                if line.strip()
+            }
+            self.assertFalse(
+                words & {"clearpart", "zerombr", "autopart", "part", "partition"},
+                relative,
+            )
 
 
 if __name__ == "__main__":
