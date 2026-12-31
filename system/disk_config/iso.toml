@@ -88,7 +88,7 @@ systemctl poweroff
 exit 1
 %end
 
-%pre --erroronfail
+%pre --erroronfail --interpreter=/usr/bin/bash
 # Decide which disk the storage screen shows already selected (doc_platform_experience.md,
 # section 1). Given a kickstart, Anaconda selects every disk it is not told to ignore, the
 # medium it was started from included (select_default_disks,
@@ -96,8 +96,16 @@ exit 1
 # disk stays on that screen, not selected, for the person to choose. This script only
 # writes the directive the %include above reads; it touches no disk.
 #
-# One disk is selected only when it is certain to be the only one: not the medium, not on
-# USB, and with no other disk beside it. Every doubt leaves all of them ignored.
+# One disk is selected only when it is certain to be the only one: not the medium, neither
+# external nor removable, writable, and with no other disk beside it. Every doubt leaves all
+# of them ignored.
+#
+# shortcut: Anaconda turns the * into the names of the disks present as it reads this file,
+# so a disk attached later is not ignored, and is selected. An --only-use of a device that
+# is no disk would cover it, but pressing Done with nothing selected drops that list
+# (reset_storage, pyanaconda/ui/lib/storage.py) and then selects every disk. To be replaced
+# when image-builder can start Anaconda without a kickstart, whose own rule selects one disk
+# or none.
 set -eu
 answer=/run/install/athanor-disks.ks
 
@@ -109,9 +117,10 @@ if grep -qw 'inst[.]rescue' /proc/cmdline; then
 fi
 echo 'ignoredisk --drives=*' > "$answer"
 
-if ! source=$(findmnt --noheadings --output SOURCE --mountpoint /run/install/repo) ||
+if ! udevadm settle --timeout=30 ||
+    ! source=$(findmnt --noheadings --output SOURCE --mountpoint /run/install/repo) ||
     ! under=$(lsblk --noheadings --list --inverse --output NAME,TYPE "$source") ||
-    ! devices=$(lsblk --noheadings --nodeps --bytes --output NAME,TYPE,SIZE,TRAN); then
+    ! devices=$(lsblk --noheadings --nodeps --bytes --pairs --output NAME,TYPE,RO,RM,HOTPLUG,SIZE,TRAN); then
     echo "athanor: the installation medium or the disks cannot be read: no disk is selected"
     exit 0
 fi
@@ -127,21 +136,32 @@ if [ "$medium" = ' ' ]; then
     exit 0
 fi
 
-only='' transport='' count=0
-while read -r name type size bus; do
+only='' state='' count=0
+# --pairs keeps an empty value in its place: in columns, a disk of unknown size would show
+# its transport as the size.
+while read -r name type ro removable hotplug size bus; do
+    name=${name#NAME='"'} name=${name%'"'}
     # A size of 0 is a card reader without a card. zram and the hardware partitions of an
     # eMMC are the ones Anaconda leaves out too (modules/storage/initialization.py).
-    case $type:$size:$name in
-        disk:0:* | disk:*:zram* | disk:*:mmcblk*boot* | disk:*:mmcblk*rpmb) continue ;;
-        disk:*) ;;
+    case "$type $size $name" in
+        *' SIZE="0" '* | *' zram'* | *' mmcblk'*boot* | *' mmcblk'*rpmb) continue ;;
+        'TYPE="disk" '*) ;;
         *) continue ;;
     esac
     case $medium in *" $name "*) continue ;; esac
-    only=$name transport=$bus count=$((count + 1))
+    only=$name state="$ro $removable $hotplug $size $bus" count=$((count + 1))
 done <<< "$devices"
-if [ "$count" -eq 1 ] && [ "$transport" != usb ]; then
-    echo "ignoredisk --only-use=$only" > "$answer"
-fi
+# An SD card has the name of an eMMC, and the kernel tells them apart here.
+card=MMC
+case $only in
+    mmcblk*) card=$(cat "/sys/block/$only/device/type") || card=unknown ;;
+esac
+# HOTPLUG is set behind a port the firmware calls external, such as Thunderbolt; sbp is
+# FireWire.
+case "$count $card $state" in
+    *' SIZE="" '* | *' TRAN="usb"' | *' TRAN="sbp"') ;;
+    '1 MMC RO="0" RM="0" HOTPLUG="0" '*) echo "ignoredisk --only-use=$only" > "$answer" ;;
+esac
 echo "athanor: $count disks besides the medium$medium: $(cat "$answer")"
 %end
 

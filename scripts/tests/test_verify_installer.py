@@ -82,9 +82,7 @@ class Installer(unittest.TestCase):
 
     def test_a_check_that_no_longer_stops_the_install_fails(self):
         for relative in verify.INSTALLER_KICKSTARTS:
-            # The two that people use have a second %pre, which chooses the disk shown selected.
-            count = 1 if relative.startswith("forge/test/") else 2
-            self.edit(relative, "%pre --erroronfail\n", "%pre\n", count)
+            self.edit(relative, "%pre --erroronfail\n", "%pre\n")
         self.assertEqual(
             verify.installer_problems(self.root),
             [

@@ -123,6 +123,7 @@ class Block:
             ("/usr/share/athanor/secureboot/athanor-secureboot.der", tmp / "cert.der"),
             ("/run/install/athanor-disks.ks", tmp / "disks.ks"),
             ("/proc/cmdline", tmp / "cmdline"),
+            ("/sys/block/", f"{tmp}/block/"),
             ("/dev/", f"{self.dev}/"),
         ):
             body = body.replace(old, str(new))
@@ -331,18 +332,32 @@ class DiskSelection(unittest.TestCase):
     """What the %pre writes for Anaconda. `--drives=*` ignores every disk, and an ignored
     disk is shown on the storage screen, not selected; `--only-use` selects one."""
 
-    def choose(self, disks, medium=None, chain=None, cmdline="quiet", **env):
+    def choose(self, disks, medium=None, chain=None, cmdline="quiet", card="MMC", **env):
         """The file the script writes, for the disks of a machine, the device mounted as
-        the medium and the devices under it (`lsblk --inverse`)."""
+        the medium, the devices under it (`lsblk --inverse`) and the kind of card the
+        kernel gives for mmcblk0."""
         with tempfile.TemporaryDirectory() as d:
             tmp = pathlib.Path(d)
             block = Block(DISKS, tmp)
             (tmp / "cmdline").write_text(f"BOOT_IMAGE=/vmlinuz {cmdline}\n")
             (tmp / "disks").write_text(
-                "".join(f"{n} {t} {size} {bus}\n" for n, t, size, bus in disks)
+                "".join(
+                    f'NAME="{n}" TYPE="{t}" '
+                    + " ".join(f'{f}="{int(f in flags)}"' for f in ("RO", "RM", "HOTPLUG"))
+                    + f' SIZE="{size}" TRAN="{bus}"\n'
+                    for n, t, size, bus, *flags in disks
+                )
             )
+            if card:
+                (tmp / "block/mmcblk0/device").mkdir(parents=True)
+                (tmp / "block/mmcblk0/device/type").write_text(f"{card}\n")
             (tmp / "chain").write_text("".join(f"{n} {t}\n" for n, t in chain or ()))
             for name, body in (
+                (
+                    "udevadm",
+                    '[ "$*" = "settle --timeout=30" ] || exit 2\n'
+                    'exit "${UDEV_STATUS:-0}"\n',
+                ),
                 (
                     "findmnt",
                     f'[ "$*" = "--noheadings --output SOURCE --mountpoint /run/install/repo" ] || exit 2\n'
@@ -352,7 +367,7 @@ class DiskSelection(unittest.TestCase):
                     "lsblk",
                     f'case "$*" in\n'
                     f'"--noheadings --list --inverse --output NAME,TYPE {medium}") cat {tmp}/chain; exit ${{CHAIN_STATUS:-0}} ;;\n'
-                    f'"--noheadings --nodeps --bytes --output NAME,TYPE,SIZE,TRAN") cat {tmp}/disks; exit ${{DISKS_STATUS:-0}} ;;\n'
+                    f'"--noheadings --nodeps --bytes --pairs --output NAME,TYPE,RO,RM,HOTPLUG,SIZE,TRAN") cat {tmp}/disks; exit ${{DISKS_STATUS:-0}} ;;\n'
                     f"*) exit 2 ;;\nesac\n",
                 ),
             ):
@@ -406,6 +421,23 @@ class DiskSelection(unittest.TestCase):
             self.from_stick(NVME, ("sdc", "disk", "", "")), NONE_SELECTED
         )
 
+    def test_the_only_disk_is_not_selected_when_it_is_in_doubt(self):
+        for disk in (
+            ("sdc", "disk", "", "usb"),
+            ("sdc", "disk", "", "sata"),
+            ("sdc", "disk", 500 * GB, "sata", "RO"),
+            ("sdc", "disk", 500 * GB, "sata", "RM"),  # an external SATA port
+            ("nvme0n1", "disk", 500 * GB, "nvme", "HOTPLUG"),  # Thunderbolt
+            ("sdc", "disk", 500 * GB, "sbp"),  # FireWire
+        ):
+            self.assertEqual(self.from_stick(disk), NONE_SELECTED, disk)
+
+    def test_an_sd_card_is_not_taken_for_an_emmc(self):
+        for card in ("SD", None):
+            self.assertEqual(
+                self.from_stick(("mmcblk0", "disk", 64 * GB, ""), card=card), NONE_SELECTED, card
+            )
+
     def test_an_empty_card_reader_does_not_count(self):
         self.assertEqual(
             self.from_stick(NVME, ("sdc", "disk", 0, "usb")),
@@ -430,7 +462,7 @@ class DiskSelection(unittest.TestCase):
             )
 
     def test_a_failed_reading_selects_nothing(self):
-        for failure in ("CHAIN_STATUS", "DISKS_STATUS"):
+        for failure in ("UDEV_STATUS", "CHAIN_STATUS", "DISKS_STATUS"):
             self.assertEqual(self.from_stick(NVME, **{failure: "1"}), NONE_SELECTED)
 
     def test_the_rescue_entry_ignores_no_disk(self):
