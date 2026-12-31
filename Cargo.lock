@@ -478,6 +478,7 @@ dependencies = [
 name = "athanor-controls"
 version = "1.0.0"
 dependencies = [
+ "athanor-bus-api",
  "athanor-i18n",
  "athanor-sal",
  "athanor-services",
@@ -832,6 +833,7 @@ dependencies = [
 name = "athanor-services"
 version = "1.0.0"
 dependencies = [
+ "athanor-bus-api",
  "athanor-style",
  "athanor-unit",
  "futures-util",

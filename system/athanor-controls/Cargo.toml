@@ -13,6 +13,8 @@ default = ["sal"]
 sal = ["dep:athanor-sal"]
 
 [dependencies]
+# athanor-osd's os.athanor.Osd1, which carries out the bar's airplane switch (doc_osd.md OD4).
+athanor-bus-api = { path = "../athanor-bus-api" }
 athanor-i18n = { path = "../athanor-i18n" }
 athanor-sal = { path = "../athanor-sal", optional = true }
 athanor-services = { path = "../athanor-services" }
@@ -21,6 +23,10 @@ tokio = { workspace = true, features = ["full", "rt", "sync"] }
 tracing = { workspace = true }
 # athanor-sessiond's os.athanor.Agents1, which a pairing page asks to pair a device (SD24).
 zbus = { workspace = true }
+
+[dev-dependencies]
+# A fake athanor-osd on a socket pair (bridge.rs).
+zbus = { workspace = true, features = ["p2p"] }
 
 [lints]
 workspace = true

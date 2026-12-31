@@ -1,13 +1,14 @@
 //! The overlay's Landlock (doc_osd.md OD12) under the grants it computes: it writes beneath its
 //! cache and dconf's runtime directory alone, reads nothing beneath `/proc`, its own
 //! environment included (maintainer decision, 2026-11-07), and of the backlights' classes reads
-//! the two devices it chose and no other, though each class entry is a link.
+//! the two devices it chose and no other, though each class entry is a link. It commands the
+//! kernel's radios and reads which adapter each one is, a link, with no grant of the devices.
 //!
 //! Landlock binds the thread that applies it, so the test runs itself again as a child with
 //! directories of its own and confines that child's test thread.
 
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -45,6 +46,16 @@ fn the_confined_overlay_writes_only_its_directories_and_reads_no_proc() {
         std::os::unix::fs::symlink(&device, base.join("sys/class").join(class).join(name))
             .expect("link");
     }
+    // A file in the place of /dev/rfkill, and the class link of one radio.
+    fs::create_dir_all(base.join("dev")).expect("mkdir");
+    fs::write(base.join("dev/rfkill"), b"event").expect("rfkill");
+    fs::write(base.join("dev/uinput"), b"event").expect("uinput");
+    fs::create_dir_all(base.join("sys/class/rfkill")).expect("mkdir");
+    let radio = base.join("sys/devices/usb1/bluetooth/hci0/rfkill1");
+    fs::create_dir_all(&radio).expect("mkdir");
+    fs::write(radio.join("name"), "hci0").expect("name");
+    let link = "../../devices/usb1/bluetooth/hci0/rfkill1";
+    std::os::unix::fs::symlink(link, base.join("sys/class/rfkill/rfkill1")).expect("link");
     fs::set_permissions(base.join("runtime"), fs::Permissions::from_mode(0o700)).expect("chmod");
     let out = Command::new(std::env::current_exe().expect("exe"))
         .args(["child", "--exact", "--nocapture", "--test-threads=1"])
@@ -78,7 +89,8 @@ fn child() {
         return;
     };
     let dirs = Dirs::from_vars("athanor-osd", |name| std::env::var_os(name)).expect("dirs");
-    let mut grants = confine::overlay(&dirs, |name| std::env::var_os(name));
+    let rfkill = base.join("dev/rfkill");
+    let mut grants = confine::overlay(&dirs, &rfkill, |name| std::env::var_os(name));
     assert_eq!(grants.write.len(), 2, "the cache and dconf's: {grants:?}");
     let class = base.join("sys/class");
     let backlights = confine::backlights(&class.join("backlight"), &class.join("leds"));
@@ -92,6 +104,17 @@ fn child() {
 
     fs::write(dirs.cache.join("written"), b"x").expect("a write beneath the cache");
     fs::write(dirs.runtime.join("dconf/user"), b"x").expect("dconf's flag");
+    // As airplane mode uses the device: one open for both, read and written.
+    let open = |path: &Path| fs::File::options().read(true).write(true).open(path);
+    let mut device = open(&rfkill).expect("the radios' device");
+    let mut event = [0; 5];
+    device.read_exact(&mut event).expect("read");
+    device.write_all(b"command").expect("written");
+    let link = fs::read_link(class.join("rfkill/rfkill1")).expect("which adapter a radio is");
+    assert_eq!(
+        link.parent().and_then(Path::file_name),
+        Some("hci0".as_ref())
+    );
     let refused = |path: &Path, error: std::io::Error| {
         assert_eq!(
             error.kind(),
@@ -111,6 +134,13 @@ fn child() {
         let error = fs::read(&path).expect_err("a device the overlay did not choose");
         refused(&path, error);
     }
+    let beside = base.join("dev/uinput");
+    refused(&beside, open(&beside).expect_err("another device"));
+    let attribute = class.join("rfkill/rfkill1/name");
+    refused(
+        &attribute,
+        fs::read(&attribute).expect_err("the link leads to no grant"),
+    );
     for path in ["/proc/self/environ", "/proc/self/cgroup", "/proc/1/environ"] {
         // Never print what was read: it is a process's environment.
         match fs::read(path) {

@@ -54,6 +54,12 @@ impl<C> Client<C> {
         }
     }
 
+    /// The buses, for a call to the one the model does not speak on.
+    #[cfg(feature = "bluetooth")]
+    pub(crate) fn buses(&self) -> &Buses {
+        &self.buses
+    }
+
     /// The next command, while a connection is open; `None` once every sender is gone.
     pub(crate) async fn command(&mut self) -> Option<C> {
         match self.kept.pop_front() {

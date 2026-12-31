@@ -13,6 +13,8 @@
 
 #[cfg(feature = "agents")]
 pub mod agents;
+#[cfg(all(feature = "bluetooth", feature = "network"))]
+pub mod airplane;
 #[cfg(feature = "audio")]
 pub mod audio;
 #[cfg(feature = "battery")]
@@ -53,6 +55,8 @@ pub mod props;
 ))]
 mod reopen;
 mod retry;
+#[cfg(feature = "bluetooth")]
+pub mod rfkill;
 pub mod runtime;
 #[cfg(all(
     feature = "audio",
