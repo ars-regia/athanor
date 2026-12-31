@@ -10,8 +10,9 @@ use smithay::utils::{Logical, Point, Rectangle};
 /// On a side of a tile at the edge of the area, and between two tiles, half on each (D4).
 const GAP: i32 = 8;
 
-/// What Super+R and Super+Shift+R move a split by: cosmic-comp's first step of a keyboard
-/// resize, its default of 10 and an increment of 2 (`src/shell/mod.rs`, `Shell::resize`, at `epoch-1.11.0`).
+/// What Super+R and Super+Shift+R move a split, or a side of a window that floats, by:
+/// cosmic-comp's first step of a keyboard resize, its default of 10 and an increment of 2
+/// (`src/shell/mod.rs`, `Shell::resize`, at `epoch-1.11.0`).
 pub const STEP: i32 = 12;
 
 /// A way from a tile to its neighbour (issue #1419).

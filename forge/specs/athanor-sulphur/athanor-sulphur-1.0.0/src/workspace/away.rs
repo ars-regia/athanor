@@ -247,7 +247,7 @@ impl State {
 
     /// Moves the places of the windows of `ids`, out of the space, onto the output at `to`: each
     /// to the place it keeps (`AwayPlace`), else to where it was on its workspace's output, whose
-    /// top left `from` gives; one with neither keeps its place.
+    /// top left `from` gives; one with neither keeps its place. A move on its way goes with it.
     fn carry_places(
         &mut self,
         ids: &[WorkspaceId],
@@ -261,7 +261,8 @@ impl State {
             let kept = away_place(window, *at);
             let place = kept.or_else(|| from(id).map(|from| offset(*at, from)));
             if let Some(place) = place {
-                *at = moved(to, place);
+                let was = std::mem::replace(at, moved(to, place));
+                crate::state::carry(window, offset(*at, was));
             }
             if let Some(kept) = kept {
                 keep_away_place(window, kept, *at);

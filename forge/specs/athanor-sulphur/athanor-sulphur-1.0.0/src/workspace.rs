@@ -9,9 +9,12 @@
 // A workspace pinned through athanor-workspace-v1 stays when it empties, for the session, and
 // that protocol reorders an output's workspaces (decision 32, `workspace_manager.rs`).
 
+use crate::bindings::Action;
 use crate::handlers::shown;
 use crate::identity::Privilege;
-use crate::state::{centred, granted, kept_before, place_again, relocate, set_kept_before, State};
+use crate::state::{
+    centred, granted, kept_before, place_again, recentre, relocate, set_kept_before, State,
+};
 use crate::tiling::{Direction, Tree};
 use smithay::backend::input::InputTime;
 use smithay::desktop::{find_popup_root_surface, PopupManager, Window};
@@ -520,10 +523,9 @@ impl State {
         crate::handlers::moved(window);
         on.0.set(id);
         if self.output_of_workspace(from).as_ref() != Some(&output) {
-            if let Some(at) = self
-                .window_area_on(&output)
-                .map(|area| centred(area, window.geometry().size))
-            {
+            if let Some(area) = self.window_area_on(&output) {
+                let at = centred(area, window.geometry().size);
+                recentre(window, area, at);
                 self.space.relocate_element(window, at);
                 for (kept, place) in self.minimised.iter_mut().chain(self.parked.iter_mut()) {
                     if kept == window {
@@ -581,12 +583,17 @@ impl State {
         self.workspaces.iter().find(|strip| strip.output == output)
     }
 
-    /// Whether the active workspace of the output the keys act on is tiled: the tiling keys are
-    /// bound there only (OS13).
-    pub(crate) fn keyed_tiled(&self) -> bool {
-        self.keyed_strip()
-            .and_then(Strip::active_id)
-            .is_some_and(|id| self.is_tiled(id))
+    /// Whether `action` is bound where the keys act: the tiling keys only while the active
+    /// workspace of their output is tiled, but the two that resize, which act on a focused window
+    /// that floats too (OS13).
+    pub(crate) fn binds(&self, action: &Action) -> bool {
+        !action.tiling()
+            || self
+                .keyed_strip()
+                .and_then(Strip::active_id)
+                .is_some_and(|id| self.is_tiled(id))
+            || (matches!(action, Action::GrowTile | Action::ShrinkTile)
+                && self.focused_window().is_some())
     }
 
     /// The `n`-th workspace, from one, of the output the keys act on; its last when `n` is 0 or
@@ -734,6 +741,7 @@ impl State {
             let at = self.reachable(&window, at);
             self.space.map_element(window.clone(), at, false);
             // A move answered while it was out applies now.
+            self.fit_moving(&window, at);
             self.relocated(&window);
             // One that hid and drew again while out takes its tile now.
             self.enter_tile(&window, false);
@@ -1297,9 +1305,10 @@ impl State {
     }
 
     /// Super+R and Super+Shift+R: each side of the focused tile that borders another moves `by`
-    /// pixels, outward when positive.
-    pub(crate) fn grow_tile(&mut self, by: i32) {
+    /// pixels, outward when positive; of a window that floats, each side (`grow_floating`).
+    pub(crate) fn grow_focused(&mut self, by: i32) {
         let Some((window, id, area)) = self.focused_tile() else {
+            self.grow_floating(by);
             return;
         };
         if let Some((_, tree)) = self.tilings.iter_mut().find(|(kept, _)| *kept == id) {

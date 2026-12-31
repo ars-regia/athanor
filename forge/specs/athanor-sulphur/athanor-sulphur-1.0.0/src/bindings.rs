@@ -85,9 +85,9 @@ pub(crate) enum Action {
     SwapToward(Direction),
     /// Super+O: the split of the focused tile turns to divide the other side.
     TurnSplit,
-    /// Super+R: the focused tile one step larger.
+    /// Super+R: the focused tile, or the focused window that floats, one step larger.
     GrowTile,
-    /// Super+Shift+R: the focused tile one step smaller.
+    /// Super+Shift+R: the same one step smaller.
     ShrinkTile,
     /// Super+G: the focused window leaves the tree and floats, or a floating one takes a tile.
     ToggleFloating,
@@ -497,8 +497,8 @@ impl State {
             Action::FocusToward(to) => self.focus_toward(to),
             Action::SwapToward(to) => self.swap_toward(to),
             Action::TurnSplit => self.turn_split(),
-            Action::GrowTile => self.grow_tile(crate::tiling::STEP),
-            Action::ShrinkTile => self.grow_tile(-crate::tiling::STEP),
+            Action::GrowTile => self.grow_focused(crate::tiling::STEP),
+            Action::ShrinkTile => self.grow_focused(-crate::tiling::STEP),
             Action::ToggleFloating => self.toggle_floating(),
             Action::ZoomIn => self.zoom_step(true),
             Action::ZoomOut => self.zoom_step(false),
@@ -538,8 +538,10 @@ impl State {
 }
 
 impl Action {
-    /// Whether the action is one of OS13's tiling keys, bound only on a tiled workspace: on any
-    /// other the key goes to the focused client as an unbound key does.
+    /// Whether the action is one of OS13's tiling keys, which are bound only where `State::binds`
+    /// says: elsewhere the key goes to the focused client as an unbound key does. Where one is
+    /// bound the client is never sent it, even when it finds nothing to do, as on a maximised
+    /// window or one at its size limit.
     pub(crate) fn tiling(&self) -> bool {
         matches!(
             self,

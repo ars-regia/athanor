@@ -4,6 +4,7 @@
 use crate::a11y::Look;
 use crate::background_effect::Blurs;
 use crate::cursor::Cursor;
+use crate::grabs::Step;
 use crate::handlers::{shown, HeldCommit};
 use crate::headless::{FrameStats, Headless};
 use crate::identity::{AllowList, Identity, Peer, Privilege, Proc, Process};
@@ -934,23 +935,27 @@ impl State {
         let changed = self.changed_outputs();
         let mut moved = !changed.is_empty();
         let windows: Vec<Window> = self.space.elements().cloned().collect();
-        for window in windows {
-            let (Some(area), Some(shown)) = (
-                self.home_area(&window),
-                self.space.element_geometry(&window),
-            ) else {
+        for window in &windows {
+            let (Some(area), Some(shown)) =
+                (self.home_area(window), self.space.element_geometry(window))
+            else {
                 continue;
             };
-            let place = Rectangle::new(self.stays_whole(&window, shown, &changed), shown.size);
-            let at = if self.shown_at_home(&window, place) {
+            let place = Rectangle::new(self.stays_whole(window, shown, &changed), shown.size);
+            let at = if self.shown_at_home(window, place) {
                 place.loc
             } else {
                 centred(area, shown.size)
             };
             moved |= at != shown.loc;
-            self.space.relocate_element(&window, at);
+            self.space.relocate_element(window, at);
         }
         self.fit_kept_places(&changed);
+        for window in &windows {
+            if let Some(at) = self.space.element_location(window) {
+                self.fit_moving(window, at);
+            }
+        }
         self.fit_maximised();
         // Last: the layout, not the fit, gives a tile its place.
         self.fit_tiles();
@@ -1420,6 +1425,7 @@ impl State {
         self.space.map_element(window.clone(), at, true);
         // A move answered while it was minimised applies now, and a maximised window takes the
         // area of now.
+        self.fit_moving(&window, at);
         self.relocated(&window);
         self.fit_maximised();
         self.focus(&window);
@@ -1481,13 +1487,30 @@ impl State {
         self.relocated(window);
     }
 
+    /// `window` stands at `at` on its home output: a move on its way that this output does not
+    /// show, where it lands or where a step of the resize keys began, lands in the middle of its
+    /// `home_area` (`recentre`).
+    pub(crate) fn fit_moving(&self, window: &Window, at: Point<i32, Logical>) {
+        let to = self.settled_geometry(window);
+        let began = step_of(window).map_or(to, |step| step.start(to.loc));
+        // Empty while the window draws nothing: it has no middle yet, and lands where it was going.
+        if to.is_empty() || [to, began].iter().all(|at| self.shown_at_home(window, *at)) {
+            return;
+        }
+        if let Some(area) = self.home_area(window) {
+            recentre(window, area, at);
+        }
+    }
+
     /// Moves `window` where its `Relocate` asks, at a commit that answers the configure it
     /// waits for, so that the window moves with its new size, not before, and says whether it
     /// did. A full-screen window then keeps to the middle of its output, at every call.
     pub fn relocated(&mut self, window: &Window) -> bool {
         let mut landed = false;
         let relocate = window.user_data().get::<Relocate>();
-        if let Some(Destination { to, serial }) = relocate.and_then(|relocate| relocate.0.get()) {
+        if let Some(Destination { to, serial, step }) =
+            relocate.and_then(|relocate| relocate.0.get())
+        {
             if let (Some(serial), Some(toplevel)) = (serial, window.toplevel()) {
                 if !answered(toplevel, serial) {
                     return false;
@@ -1499,6 +1522,9 @@ impl State {
             });
             if let (Some(relocate), Some(to)) = (relocate, to) {
                 relocate.0.set(None);
+                let to = step.map_or(to, |step| {
+                    self.landing(window, step, to, window.geometry().size)
+                });
                 self.space.relocate_element(window, to);
                 landed = true;
             }
@@ -2201,6 +2227,8 @@ struct Destination {
     /// `None` is where `placed` puts the window at the size it then has.
     to: Option<Point<i32, Logical>>,
     serial: Option<Serial>,
+    /// The step of the resize keys that asked for the move, if one did.
+    step: Option<Step>,
 }
 
 /// Whether the state `toplevel` committed answers the configure of `serial`, or a later one.
@@ -2219,7 +2247,65 @@ pub fn relocate(window: &Window, to: Point<i32, Logical>, serial: Option<Serial>
         .set(Some(Destination {
             to: Some(to),
             serial,
+            step: None,
         }));
+}
+
+/// `relocate` for a `step` of the resize keys: the window lands by what its client then drew of
+/// it (`State::landing`).
+pub(crate) fn relocate_step(window: &Window, step: Step, serial: Serial) {
+    window
+        .user_data()
+        .get_or_insert(Relocate::default)
+        .0
+        .set(Some(Destination {
+            to: Some(step.to.loc),
+            serial: Some(serial),
+            step: Some(step),
+        }));
+}
+
+/// The step of the resize keys `window` has not answered, if any.
+pub(crate) fn step_of(window: &Window) -> Option<Step> {
+    window.user_data().get::<Relocate>()?.0.get()?.step
+}
+
+/// `window`, out of the space, was carried `by` onto another output: a move on its way goes as far.
+pub(crate) fn carry(window: &Window, by: Point<i32, Logical>) {
+    if let Some(relocate) = window.user_data().get::<Relocate>() {
+        if let Some(moving @ Destination { to: Some(to), .. }) = relocate.0.get() {
+            relocate.0.set(Some(Destination {
+                to: Some(crate::dnd::moved(to, by)),
+                ..moving
+            }));
+        }
+    }
+}
+
+/// `window` was put at `at`, on the output of `area`, which does not show where a move on its way
+/// goes: that move, a step of the resize keys or a window restored, lands in the middle of `area`,
+/// at the size it asked for.
+pub(crate) fn recentre(window: &Window, area: Rectangle<i32, Logical>, at: Point<i32, Logical>) {
+    let (Some(relocate), Some(toplevel)) =
+        (window.user_data().get::<Relocate>(), window.toplevel())
+    else {
+        return;
+    };
+    let Some(moving @ Destination { to: Some(_), .. }) = relocate.0.get() else {
+        return;
+    };
+    let drawn = window.geometry().size;
+    let asked = toplevel.with_pending_state(|state| state.size);
+    let asked = asked.unwrap_or(drawn);
+    let to = centred(area, asked);
+    relocate.0.set(Some(Destination {
+        to: Some(to),
+        step: moving.step.map(|_| Step {
+            from: Rectangle::new(at, drawn),
+            to: Rectangle::new(to, asked),
+        }),
+        ..moving
+    }));
 }
 
 /// `relocate` to where `placed` puts the window at the size it then has.
@@ -2228,7 +2314,11 @@ pub(crate) fn place_again(window: &Window, serial: Option<Serial>) {
         .user_data()
         .get_or_insert(Relocate::default)
         .0
-        .set(Some(Destination { to: None, serial }));
+        .set(Some(Destination {
+            to: None,
+            serial,
+            step: None,
+        }));
 }
 
 /// A maximised window's geometry before it was maximised, and the area it was maximised to.

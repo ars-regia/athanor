@@ -132,14 +132,13 @@ impl State {
                     KeyState::Pressed if state.greeter.is_some() => {
                         bindings::find_in_greeter(modifiers, &handle)
                     }
-                    // The tiling keys are bound on a tiled workspace only (OS13).
                     KeyState::Pressed => bindings::find(
                         modifiers,
                         &handle,
                         state.lock.is_some(),
                         state.user_bindings.table(),
                     )
-                    .filter(|action| !action.tiling() || state.keyed_tiled()),
+                    .filter(|action| state.binds(action)),
                     KeyState::Released => None,
                 };
                 // The keyboard aids of AX11 came before (`aids.rs`): Orca is sent the keys they

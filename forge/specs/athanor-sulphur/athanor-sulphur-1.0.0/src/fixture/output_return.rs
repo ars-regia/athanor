@@ -141,7 +141,7 @@ fn popups_of(window: &Window) -> bool {
 }
 
 /// The monitor of `output` unplugged, as `disconnected` takes it out.
-fn unplug(run: &mut Running, output: &Output) {
+pub(super) fn unplug(run: &mut Running, output: &Output) {
     run.state.remove_output(output);
     crate::state::withdraw_output(&run.state, output);
 }
@@ -164,7 +164,7 @@ fn plug(run: &mut Running, name: &str, (width, height, scale): (i32, i32, f64)) 
 }
 
 /// The second output's monitor plugged in again.
-fn plug_second(run: &mut Running) -> Output {
+pub(super) fn plug_second(run: &mut Running) -> Output {
     plug(
         run,
         "headless-1",

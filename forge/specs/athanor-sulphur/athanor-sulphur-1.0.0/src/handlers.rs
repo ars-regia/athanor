@@ -235,10 +235,10 @@ pub(crate) fn one_pixel(window: &Window) -> bool {
 }
 
 /// A minimum and a maximum size; 0 on an axis is no limit.
-type SizeLimits = (Size<i32, Logical>, Size<i32, Logical>);
+pub(crate) type SizeLimits = (Size<i32, Logical>, Size<i32, Logical>);
 
 /// The size limits `toplevel` committed last.
-fn size_limits(toplevel: &ToplevelSurface) -> SizeLimits {
+pub(crate) fn size_limits(toplevel: &ToplevelSurface) -> SizeLimits {
     with_states(toplevel.wl_surface(), |states| {
         let mut cached = states.cached_state.get::<SurfaceCachedState>();
         let limits = cached.current();
