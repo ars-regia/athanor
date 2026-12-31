@@ -10,14 +10,14 @@
 // that protocol reorders an output's workspaces (decision 32, `workspace_manager.rs`).
 
 use crate::bindings::Action;
-use crate::handlers::shown;
+use crate::handlers::{popup_root, shown};
 use crate::identity::Privilege;
 use crate::state::{
     centred, granted, kept_before, place_again, recentre, relocate, set_kept_before, State,
 };
 use crate::tiling::{Direction, Tree};
 use smithay::backend::input::InputTime;
-use smithay::desktop::{find_popup_root_surface, PopupManager, Window};
+use smithay::desktop::{PopupManager, Window};
 use smithay::output::{Output, WeakOutput};
 use smithay::reexports::wayland_protocols::ext::workspace::v1::server::{
     ext_workspace_group_handle_v1::{self, ExtWorkspaceGroupHandleV1, GroupCapabilities},
@@ -567,7 +567,7 @@ impl State {
     /// The mapped window whose toplevel, or a popup of which, is `surface`.
     pub(crate) fn window_over(&self, surface: &WlSurface) -> Option<Window> {
         match self.popups.find_popup(surface) {
-            Some(popup) => self.window_for(&find_popup_root_surface(&popup).ok()?),
+            Some(popup) => self.window_for(&popup_root(&popup)?),
             None => self.window_for(surface),
         }
     }

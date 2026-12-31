@@ -5,10 +5,11 @@
 //! output has been drawn locked, and every DRM lease revoked (decision 36, `drm_lease.rs`).
 
 use crate::drm_lease::Confirmation;
+use crate::handlers::popup_root;
 use crate::state::{Backend, State};
 use athanor_i18n::Catalog;
 use smithay::backend::input::InputTime;
-use smithay::desktop::{find_popup_root_surface, Window};
+use smithay::desktop::Window;
 use smithay::input::keyboard::KeyboardSource;
 use smithay::input::pointer::MotionEvent;
 use smithay::output::Output;
@@ -270,7 +271,7 @@ impl State {
                 surface = parent;
             }
             match self.popups.find_popup(&surface) {
-                Some(popup) => find_popup_root_surface(&popup).unwrap_or(surface),
+                Some(popup) => popup_root(&popup).unwrap_or(surface),
                 None => surface,
             }
         });

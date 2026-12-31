@@ -1,9 +1,12 @@
 //! A client that writes requests as fast as it can does not starve the others: the backend reads
 //! each client's socket once per pass and returns to the event loop after one pass over the
-//! clients that have something to read (vendor/wayland-backend/PATCHES.md, change 4).
+//! clients that have something to read, or sooner when the pass's time is up
+//! (vendor/wayland-backend/PATCHES.md, changes 4 and 6).
 
 use super::null_arguments::{string, Wire, REGISTRY};
+use super::subsurface_tree::Maker;
 use super::*;
+use smithay::reexports::wayland_server::backend::DisconnectReason;
 use std::io::ErrorKind;
 use std::sync::atomic::AtomicBool;
 
@@ -173,5 +176,132 @@ fn a_burst_longer_than_one_read_is_served_to_its_end() {
     wire.pump(&mut run, "the sync after the burst is answered", |wire| {
         answered(wire, SYNC + 1)
     });
+    run.stop();
+}
+
+/// How many turns of the event loop another client may wait while one's burst is served: the one
+/// under way, its own, and as many again for a slow machine.
+const TURNS: usize = 4;
+
+/// One turn of the event loop.
+fn turn(run: &mut Running) {
+    run.event_loop
+        .dispatch(Some(Duration::from_millis(5)), &mut run.state)
+        .expect("dispatch");
+}
+
+/// Sends a sync, and says how many were answered before it.
+fn sync(local: &Local) -> u32 {
+    let display = local.connection.display();
+    display.sync(&local.queue.handle(), Synced);
+    local.connection.flush().expect("flush");
+    local.client.synced
+}
+
+/// Takes in what the compositor has sent, without a wait.
+fn receive(local: &mut Local) {
+    if let Some(guard) = local.queue.prepare_read() {
+        match guard.read() {
+            Ok(_) => {}
+            Err(WaylandError::Io(error)) if error.kind() == ErrorKind::WouldBlock => {}
+            Err(error) => panic!("receive: {error}"),
+        }
+    }
+    local
+        .queue
+        .dispatch_pending(&mut local.client)
+        .expect("client dispatch");
+}
+
+/// A client whose burst, fewer bytes than one read takes and with a sync at its end, is work for
+/// more than `TURNS` passes on any machine, since each of its commits is made to take a while; how
+/// many syncs were answered before it.
+fn bursting(run: &mut Running) -> (Maker, u32) {
+    let maker = Maker::new(run);
+    let window = maker.window.clone();
+    let served = maker.local.server_window(run, &window);
+    let served = served.toplevel().expect("a toplevel").wl_surface().clone();
+    smithay::wayland::compositor::add_pre_commit_hook::<State, _>(&served, |_, _, _| {
+        std::thread::sleep(Duration::from_micros(100));
+    });
+    for _ in 0..500 {
+        window.commit();
+    }
+    let synced = sync(&maker.local);
+    (maker, synced)
+}
+
+/// The event loop has nothing left to come back for: its turns wait for their time.
+fn rests(run: &mut Running) {
+    let (started, mut turns) = (Instant::now(), 0);
+    while started.elapsed() < Duration::from_millis(200) {
+        turn(run);
+        turns += 1;
+    }
+    assert!(turns < 100, "{turns} turns with nothing to serve");
+}
+
+/// A burst read at once is not served at once: the other client has its turn while it lasts.
+#[test]
+fn a_long_burst_leaves_the_others_their_turn() {
+    let mut run = Running::start(None);
+    let mut other = Local::connect(&mut run, None);
+    let (mut maker, synced) = bursting(&mut run);
+    let before = sync(&other);
+    let mut turns = 0;
+    while other.client.synced == before {
+        turn(&mut run);
+        turns += 1;
+        assert!(turns <= TURNS, "the other client waits");
+        receive(&mut other);
+    }
+    receive(&mut maker.local);
+    assert_eq!(
+        maker.local.client.synced, synced,
+        "the burst was served first"
+    );
+    run.stop();
+}
+
+/// The requests of a burst that wait for their turn are served to the last, although the client
+/// writes nothing more, and the event loop rests after them.
+#[test]
+fn a_long_burst_is_served_to_its_end_and_the_loop_rests() {
+    let mut run = Running::start(None);
+    let (mut maker, synced) = bursting(&mut run);
+    turn(&mut run);
+    receive(&mut maker.local);
+    assert_eq!(maker.local.client.synced, synced, "served in one turn");
+    maker.local.pump(&mut run, "the burst's end", |client, _| {
+        client.synced > synced
+    });
+    rests(&mut run);
+    run.stop();
+}
+
+/// A client that closes its connection, or that the compositor ends, while its requests wait
+/// leaves, the others are served, and the event loop rests.
+#[test]
+fn a_client_gone_with_requests_waiting_leaves_nothing_behind() {
+    let mut run = Running::start(None);
+    let mut other = Local::connect(&mut run, None);
+    for killed in [false, true] {
+        let (mut maker, synced) = bursting(&mut run);
+        turn(&mut run);
+        receive(&mut maker.local);
+        assert_eq!(maker.local.client.synced, synced, "served in one turn");
+        let id = maker.local.id.clone().expect("an id");
+        let clients = run.state.display_handle.backend_handle();
+        if killed {
+            clients.kill_client(id.clone(), DisconnectReason::ConnectionClosed);
+        } else {
+            drop(maker);
+        }
+        other.roundtrip(&mut run);
+        other.pump(&mut run, "the client is gone", |_, _| {
+            clients.get_client_data(id.clone()).is_err()
+        });
+        rests(&mut run);
+    }
     run.stop();
 }

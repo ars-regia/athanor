@@ -22,19 +22,20 @@ use smithay::output::Output;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventSource, Interest, RegistrationToken};
 use smithay::reexports::wayland_protocols::xdg::shell::server::{
-    xdg_positioner, xdg_toplevel,
+    xdg_popup::XdgPopup,
+    xdg_positioner, xdg_surface, xdg_toplevel,
     xdg_wm_base::{self, XdgWmBase},
 };
 use smithay::reexports::wayland_server::backend::protocol::ProtocolError;
 use smithay::reexports::wayland_server::backend::{ClientId, ObjectId};
 use smithay::reexports::wayland_server::protocol::{
-    wl_buffer, wl_output::WlOutput, wl_region, wl_seat, wl_surface::WlSurface,
+    wl_buffer, wl_output::WlOutput, wl_region, wl_seat, wl_subcompositor, wl_surface::WlSurface,
 };
-use smithay::reexports::wayland_server::{Client, DisplayHandle, Resource};
+use smithay::reexports::wayland_server::{Client, DisplayHandle, Resource, Weak};
 use smithay::utils::{IsAlive, Logical, Point, Rectangle, Serial, Size, SERIAL_COUNTER};
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
-    add_blocker, add_destruction_hook, add_pre_commit_hook, get_parent, get_role,
+    add_blocker, add_destruction_hook, add_pre_commit_hook, get_children, get_parent, get_role,
     is_sync_subsurface, with_states, Barrier, Blocker, BlockerState, BufferAssignment,
     CompositorClientState, CompositorHandler, CompositorState, Damage, RectangleKind,
     RegionAttributes, SurfaceAttributes,
@@ -59,8 +60,8 @@ use smithay::wayland::shell::wlr_layer::LAYER_SURFACE_ROLE;
 use smithay::wayland::shell::xdg::dialog::{ToplevelDialogHint, XdgDialogHandler};
 use smithay::wayland::shell::xdg::{
     Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface,
-    XdgPopupSurfaceData, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData, XDG_POPUP_ROLE,
-    XDG_TOPLEVEL_ROLE,
+    XdgPopupSurfaceData, XdgShellHandler, XdgShellState, XdgShellSurfaceUserData,
+    XdgToplevelSurfaceData, XDG_POPUP_ROLE, XDG_TOPLEVEL_ROLE,
 };
 use smithay::wayland::shm::{ShmHandler, ShmState};
 use smithay::wayland::xdg_activation::{
@@ -70,7 +71,7 @@ use std::any::Any;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 /// How long an activation token stays good.
@@ -102,10 +103,42 @@ pub const MAX_RETAINED_COMMITS: usize = 1024;
 /// some 320 KB a region.
 pub const REGION_RECTS: usize = 16384;
 
+/// How many levels of subsurfaces a surface may have under it: a request that would make one more
+/// ends its client (`subsurface_refused`). GTK 4, Chromium, Firefox and mpv nest one or two; Qt
+/// nests its native child windows, one level each.
+pub const SUBSURFACE_DEPTH: usize = 32;
+
+/// How many surfaces a surface and all the subsurfaces under it may be, however they are nested:
+/// a request past it ends its client, too. As many as the commits `MAX_RETAINED_COMMITS` keeps.
+pub const TREE_SURFACES: usize = 1024;
+
+/// At how many levels over its window or layer surface a popup may be made: one past them is
+/// dismissed as it is made (`new_popup`). Its client stays connected, since the X11 applications
+/// share a connection.
+pub const POPUP_LEVELS: usize = 32;
+
+/// How many surfaces a client may have at a time: one more disconnects it. The X11 applications
+/// are one client, whose windows and menus have a surface each. As many windows and layer surfaces,
+/// counted apart: mpv destroys its surface before its window.
+pub const CLIENT_SURFACES: usize = 4096;
+
+/// How many popups a client may have at a time, in the same way.
+pub const CLIENT_POPUPS: usize = 1024;
+
+/// The last popup made on a surface and its level, kept with the surface: 1 on a window or a layer
+/// surface, and at least one more than its parent's on a popup. Its place in Smithay's tree is no
+/// deeper, since it has one parent for as long as it is there (`new_popup`).
+#[derive(Default)]
+struct LastPopup {
+    level: usize,
+    popup: Option<Weak<XdgPopup>>,
+}
+
 /// `wl_display.error.no_memory`, the reason recorded for a client closed for holding too many
-/// commits. wayland-server sends no `wl_display.error` on `Client::kill`, and `post_error` reads
-/// the code against the interface of the object it is posted on, which for `wl_surface` defines
-/// no such error: the client sees its socket close, and the reason reaches `disconnected`.
+/// commits, surfaces or popups. wayland-server sends no `wl_display.error` on `Client::kill`, and
+/// `post_error` reads the code against the interface of the object it is posted on, which for
+/// `wl_surface` defines no such error: the client sees its socket close, and the reason reaches
+/// `disconnected`.
 const NO_MEMORY: u32 = 2;
 
 /// A commit held on a fence or a timestamp: its client and surface, the event source that
@@ -320,7 +353,14 @@ impl CompositorHandler for State {
             }
             state.release_held_of(surface);
             state.fifo_surfaces.remove(&surface.id());
+            uncount(surface, |client| &client.surfaces);
         });
+        self.count(
+            surface,
+            |client| &client.surfaces,
+            CLIENT_SURFACES,
+            "surfaces",
+        );
     }
 
     fn commit(&mut self, surface: &WlSurface) {
@@ -383,7 +423,9 @@ impl CompositorHandler for State {
                 toplevel.send_configure();
             }
         }
-        self.popups.commit(surface);
+        if last_popup(surface).0 <= POPUP_LEVELS {
+            self.popups.commit(surface);
+        }
         if let Some(PopupKind::Xdg(popup)) = self.popups.find_popup(surface) {
             if !popup.is_initial_configure_sent() {
                 if let Err(error) = popup.send_configure() {
@@ -566,15 +608,56 @@ impl State {
             how,
             "a client has too many commits waiting: disconnected"
         );
+        self.out_of_memory(
+            client,
+            format!("more than {MAX_HELD_COMMITS} commits are {how}"),
+        );
+    }
+
+    /// Disconnects `client` for `NO_MEMORY`.
+    fn out_of_memory(&self, client: &Client, message: String) {
         client.kill(
             &self.display_handle,
             ProtocolError {
                 code: NO_MEMORY,
                 object_id: 1,
                 object_interface: "wl_display".into(),
-                message: format!("more than {MAX_HELD_COMMITS} commits are {how}"),
+                message,
             },
         );
+    }
+
+    /// Counts one more of `held` for the client of `surface`, until `uncount`, and whether it may
+    /// have it: past `most` of them it is disconnected instead.
+    fn count(&self, surface: &WlSurface, held: Held, most: usize, what: &str) -> bool {
+        let Some(client) = surface.client() else {
+            return true;
+        };
+        let Some(data) = client.get_data::<ClientState>() else {
+            return true;
+        };
+        if held(data).fetch_add(1, Ordering::Relaxed) < most {
+            return true;
+        }
+        self.too_many(&client, most, what);
+        false
+    }
+
+    /// Disconnects `client`, which asked for more than `most` of `what`.
+    pub(crate) fn too_many(&self, client: &Client, most: usize, what: &str) {
+        let id = client.id();
+        tracing::warn!(?id, most, what, "a client has too many: disconnected");
+        self.out_of_memory(client, format!("more than {most} {what}"));
+    }
+
+    /// `count` for the window or the layer surface made on `surface`, until `uncount_shell`.
+    pub(crate) fn count_shell(&self, surface: &WlSurface) -> bool {
+        self.count(
+            surface,
+            |client| &client.shells,
+            CLIENT_SURFACES,
+            "windows and layer surfaces",
+        )
     }
 
     /// The client of `surface` and a sequence number for one more held commit, or nothing,
@@ -1274,7 +1357,7 @@ impl State {
 
     /// Keeps a popup inside the output its root, a window or a layer surface, is shown on.
     pub fn unconstrain_popup(&self, popup: &PopupSurface) {
-        let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(popup.clone())) else {
+        let Some(root) = popup_root(&PopupKind::Xdg(popup.clone())) else {
             return;
         };
         let Some((origin, output)) = self.popup_root_place(&root) else {
@@ -1357,6 +1440,16 @@ impl XdgShellHandler for State {
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
+        if !self.count_shell(surface.wl_surface()) {
+            return;
+        }
+        // Smithay lists the new one before it calls this.
+        let toplevels = self.xdg_shell_state.toplevel_surfaces().iter();
+        let mut on_surface = toplevels.filter(|known| known.wl_surface() == surface.wl_surface());
+        if on_surface.nth(1).is_some() {
+            already_constructed(surface.xdg_toplevel().data(), "window");
+            return;
+        }
         // Mapped now at the bottom of the stack, placed at its first sized commit.
         let window = Window::new_wayland_window(surface);
         self.space.map_element(window.clone(), (0, 0), false);
@@ -1364,6 +1457,7 @@ impl XdgShellHandler for State {
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
+        uncount_shell(surface.wl_surface());
         if let Some(window) = self.window_or_minimised(surface.wl_surface()) {
             if let Some(handle) = window.user_data().get::<ForeignToplevelHandle>() {
                 self.foreign_toplevel_state.remove_toplevel(handle);
@@ -1512,8 +1606,50 @@ impl XdgShellHandler for State {
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
-        if !has_a_popup_parent(&surface) {
+        if !self.count(
+            surface.wl_surface(),
+            |client| &client.popups,
+            CLIENT_POPUPS,
+            "popups",
+        ) {
+            // As every popup refused here: it leaves nothing on the way up from another.
+            set_popup_parent(surface.wl_surface(), None);
+            return;
+        }
+        let (last, open) = last_popup(surface.wl_surface());
+        if open {
+            // The two would share the surface's one parent, and move the popups open on the first.
+            set_popup_parent(surface.wl_surface(), None);
+            already_constructed(surface.xdg_popup().data(), "popup");
+            return;
+        }
+        let Some((levels, top)) = popup_above(surface.wl_surface()) else {
             self.refuse_popup_parent(&surface);
+            return;
+        };
+        let above = popup_parent(surface.wl_surface()).map_or(0, |parent| last_popup(&parent).0);
+        let level = above.saturating_add(1).max(levels);
+        if last > 0 {
+            // The surface's closed popup leaves the tree before the new one enters it.
+            self.popups.cleanup();
+        }
+        with_states(surface.wl_surface(), |states| {
+            let last = states
+                .data_map
+                .get_or_insert_threadsafe(Mutex::<LastPopup>::default);
+            *last.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = LastPopup {
+                level,
+                popup: Some(surface.xdg_popup().downgrade()),
+            };
+        });
+        if level > POPUP_LEVELS {
+            tracing::debug!(
+                level,
+                "a popup is dismissed: too many are open one on the other"
+            );
+            // Put on the topmost of its parents: the popups made on it add nothing to the way up.
+            set_popup_parent(surface.wl_surface(), top);
+            surface.send_popup_done();
             return;
         }
         self.unconstrain_popup(&surface);
@@ -1539,7 +1675,7 @@ impl XdgShellHandler for State {
     /// A popup that holds the keyboard hands it back as it is destroyed, at once (decision 30,
     /// amended on 2026-11-17): to its parent when the parent is a popup that still holds a grab,
     /// the popup grab's current popup, and otherwise to the popups' root surface. A parent
-    /// destroyed first resets its popup data, which cuts the chain `find_popup_root_surface`
+    /// destroyed first resets its popup data, which cuts the chain `popup_root`
     /// walks, so the root is then the grab's. A root that is gone or can no longer keep the
     /// keyboard (`keeps_keyboard`) is not given it: the popup's grab, which would hold the
     /// keyboard on the popup, ends, and the focus is chosen again as when the focused window
@@ -1548,6 +1684,7 @@ impl XdgShellHandler for State {
     /// focus back to the control that opened the popup would have none (#1217). The grab lets
     /// the change through: its current popup, or anything once it has ended.
     fn popup_destroyed(&mut self, surface: PopupSurface) {
+        uncount(surface.wl_surface(), |client| &client.popups);
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };
@@ -1557,8 +1694,7 @@ impl XdgShellHandler for State {
         let grabbed =
             keyboard.with_grab(|_, current| current.is::<PopupKeyboardGrab<State>>()) == Some(true);
         let grab = self.popup_grab.as_ref().filter(|_| grabbed);
-        let root = find_popup_root_surface(&PopupKind::Xdg(surface.clone()))
-            .ok()
+        let root = popup_root(&PopupKind::Xdg(surface.clone()))
             .or_else(|| grab.and_then(|grab| grab.keyboard_grab_start_data().focus.clone()));
         let current = grab
             .filter(|grab| !grab.has_ended())
@@ -1602,12 +1738,16 @@ impl XdgShellHandler for State {
             tracing::debug!(reason = "the session is locked", ?pid, %id, "a popup's grab is refused");
             return;
         }
+        if last_popup(surface.wl_surface()).0 > POPUP_LEVELS {
+            tracing::debug!(reason = "the popup was dismissed as it was made", ?pid, %id, "a popup's grab is refused");
+            return;
+        }
         let Some(seat) = Seat::<Self>::from_resource(&seat) else {
             tracing::debug!(reason = "the seat is unknown", ?pid, %id, "a popup's grab is refused");
             return;
         };
         let popup = PopupKind::Xdg(surface);
-        let Ok(root) = find_popup_root_surface(&popup) else {
+        let Some(root) = popup_root(&popup) else {
             tracing::debug!(reason = "the popup has no root", ?pid, %id, "a popup's grab is refused");
             return;
         };
@@ -2013,6 +2153,22 @@ fn names(toplevel: &ToplevelSurface) -> (String, String) {
     })
 }
 
+/// One of the counts of what a client has.
+type Held = fn(&ClientState) -> &AtomicUsize;
+
+/// Ends what `State::count` began, as the object goes. The counts of a client that went are gone.
+fn uncount(surface: &WlSurface, held: Held) {
+    let client = surface.client();
+    if let Some(data) = client.as_ref().and_then(Client::get_data::<ClientState>) {
+        held(data).fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Ends what `State::count_shell` began.
+pub(crate) fn uncount_shell(surface: &WlSurface) {
+    uncount(surface, |client| &client.shells);
+}
+
 /// The parent a popup's surface has in its role's data, or `None` for any other surface.
 fn popup_parent(surface: &WlSurface) -> Option<WlSurface> {
     with_states(surface, |states| {
@@ -2022,33 +2178,78 @@ fn popup_parent(surface: &WlSurface) -> Option<WlSurface> {
     })
 }
 
-/// Whether the parent of `popup`, if it has one yet (a layer surface takes a popup after it is
-/// made), is a window, a layer surface or another popup, and not one opened on `popup` itself, at
-/// any depth: the surface of a popup that closed can be made a popup again while its own popups
-/// remain. Smithay follows the parents up to a surface that is no popup, so they never make a loop.
-fn has_a_popup_parent(popup: &PopupSurface) -> bool {
-    let mut parent = popup_parent(popup.wl_surface());
-    while let Some(surface) = parent {
-        match get_role(&surface) {
-            Some(XDG_POPUP_ROLE) if surface != *popup.wl_surface() => {
-                parent = popup_parent(&surface);
-            }
-            role => return matches!(role, Some(XDG_TOPLEVEL_ROLE | LAYER_SURFACE_ROLE)),
+/// Puts the popup on `surface` on `parent`.
+fn set_popup_parent(surface: &WlSurface, parent: Option<WlSurface>) {
+    with_states(surface, |states| {
+        if let Some(data) = states.data_map.get::<XdgPopupSurfaceData>() {
+            let mut role = data.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            role.parent = parent;
         }
+    });
+}
+
+/// The level of the last popup made on `surface`, 0 when none was, and whether it is still there.
+fn last_popup(surface: &WlSurface) -> (usize, bool) {
+    let last = with_states(surface, |states| {
+        let last = states.data_map.get::<Mutex<LastPopup>>()?;
+        let last = last.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        Some((last.level, last.popup.clone()))
+    });
+    last.map_or((0, false), |(level, popup)| {
+        (level, popup.is_some_and(|popup| popup.is_alive()))
+    })
+}
+
+/// How many levels the popup on `surface` stands at by its parents, and the topmost of them: a
+/// window, a layer surface, or a popup with no parent (a layer surface takes a popup after it is
+/// made). `None` when that is another surface, or when the way up is longer than a popup's may be
+/// or comes back to `surface`: the surface of a popup that closed can be made a popup again while
+/// its own popups remain.
+fn popup_above(surface: &WlSurface) -> Option<(usize, Option<WlSurface>)> {
+    let mut top = None;
+    let mut next = popup_parent(surface);
+    for level in 1..=POPUP_LEVELS + 1 {
+        let Some(parent) = next else {
+            return Some((level, top));
+        };
+        match get_role(&parent) {
+            Some(XDG_POPUP_ROLE) if parent != *surface => next = popup_parent(&parent),
+            Some(XDG_TOPLEVEL_ROLE | LAYER_SURFACE_ROLE) => return Some((level, Some(parent))),
+            _ => return None,
+        }
+        top = Some(parent);
     }
-    true
+    None
+}
+
+/// The window or layer surface `popup` is opened over, if its way up is one `popup_above` takes:
+/// Smithay's own walk goes on to the end of any.
+pub(crate) fn popup_root(popup: &PopupKind) -> Option<WlSurface> {
+    popup_above(popup.wl_surface())?;
+    find_popup_root_surface(popup).ok()
+}
+
+/// Ends the client of a surface made a second window or popup, whose data is `data`, while its
+/// first is still there, with xdg-shell's error for it: Smithay takes both, and the bound on a
+/// client's surfaces would bound neither.
+fn already_constructed(data: Option<&XdgShellSurfaceUserData>, what: &str) {
+    match data {
+        Some(data) => data.xdg_surface().post_error(
+            xdg_surface::Error::AlreadyConstructed,
+            format!("the surface's {what} is still there"),
+        ),
+        None => tracing::warn!(
+            what,
+            "a second one of a surface is refused, and has no data"
+        ),
+    }
 }
 
 impl State {
     /// Ends the client of `popup`, made with a parent it cannot have, with xdg-shell's error for
     /// it, and leaves the popup without a parent.
     fn refuse_popup_parent(&self, popup: &PopupSurface) {
-        with_states(popup.wl_surface(), |states| {
-            if let Some(data) = states.data_map.get::<XdgPopupSurfaceData>() {
-                let mut role = data.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                role.parent = None;
-            }
-        });
+        set_popup_parent(popup.wl_surface(), None);
         // The error is the shell's, which Smithay does not give here. A client that destroys its
         // shell before its popups is already ended.
         let mut shell = None;
@@ -2131,6 +2332,52 @@ fn region_refused<I: Resource>(state: &mut State, region: &I, request: &dyn Any)
     true
 }
 
+/// How many levels of subsurfaces are under `surface`, and how many surfaces those are with it.
+fn tree_under(surface: &WlSurface) -> (usize, usize) {
+    let (mut levels, mut surfaces) = (0_usize, 1_usize);
+    let mut level = get_children(surface);
+    while !level.is_empty() {
+        levels = levels.saturating_add(1);
+        surfaces = surfaces.saturating_add(level.len());
+        level = level.iter().flat_map(get_children).collect();
+    }
+    (levels, surfaces)
+}
+
+/// Whether `request` would make a tree of subsurfaces deeper than `SUBSURFACE_DEPTH` or larger
+/// than `TREE_SURFACES`, the subsurfaces its surface already has included: its client is ended with
+/// `wl_subcompositor.bad_parent` before Smithay joins the two trees. Both are within the bounds, as
+/// every tree is made here, so looking at them is short. The request makes an object, so it cannot
+/// be ignored as `region_refused` does. No X11 program can bring this on xwayland-satellite's
+/// connection: the satellite makes one subsurface a window, its own title bar.
+fn subsurface_refused<I: Resource>(subcompositor: &I, request: &dyn Any) -> bool {
+    let Some(wl_subcompositor::Request::GetSubsurface {
+        surface, parent, ..
+    }) = request.downcast_ref()
+    else {
+        return false;
+    };
+    let (mut root, mut depth) = (parent.clone(), 1_usize);
+    while let Some(above) = get_parent(&root) {
+        root = above;
+        depth = depth.saturating_add(1);
+    }
+    let (levels, joining) = tree_under(surface);
+    let (_, present) = tree_under(&root);
+    if depth.saturating_add(levels) <= SUBSURFACE_DEPTH
+        && present.saturating_add(joining) <= TREE_SURFACES
+    {
+        return false;
+    }
+    subcompositor.post_error(
+        wl_subcompositor::Error::BadParent,
+        format!(
+            "subsurfaces are at most {SUBSURFACE_DEPTH} levels and {TREE_SURFACES} surfaces a tree"
+        ),
+    );
+    true
+}
+
 /// Keeps the numbers of a popup's positioner within `FAR`, which Smithay places the popup with, in
 /// plain `i32` sums. The anchor point is then within 2 `FAR`, the popup's corners within 5, and the
 /// distances to an output's edges, whose place `unconstrain_popup` bounds too, and the sums made
@@ -2171,9 +2418,10 @@ fn bound_positioner(request: &mut dyn Any) {
 }
 
 /// What `smithay::delegate_dispatch2!(State)` writes, with one step before Smithay's handler: a
-/// request `crate::layer::refused` or `crate::toplevel_drag::refused_selection` refuses ends its
-/// client and never reaches that handler, and neither does one `region_refused` ignores; a
-/// positioner's reaches it as `bound_positioner` leaves it.
+/// request `crate::layer::refused`, `crate::layer::second_refused`,
+/// `crate::toplevel_drag::refused_selection` or `subsurface_refused` refuses ends its client and
+/// never reaches that handler, and neither does one `region_refused` ignores; a positioner's
+/// reaches it as `bound_positioner` leaves it.
 impl<I, U> smithay::reexports::wayland_server::Dispatch<I, U> for State
 where
     I: Resource,
@@ -2190,8 +2438,10 @@ where
         data_init: &mut smithay::reexports::wayland_server::DataInit<'_, Self>,
     ) {
         if crate::layer::refused(resource, &request)
+            || crate::layer::second_refused(state, resource, &request)
             || crate::toplevel_drag::refused_selection(state, &request)
             || region_refused(state, resource, &request)
+            || subsurface_refused(resource, &request)
         {
             return;
         }

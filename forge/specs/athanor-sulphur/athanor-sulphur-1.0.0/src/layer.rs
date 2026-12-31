@@ -7,12 +7,11 @@
 //! surface (`escape_exclusive`), and the layers of an output that goes are closed
 //! (`close_layers`).
 
+use crate::handlers::{popup_root, uncount_shell};
 use crate::identity::{Identity, Privilege};
 use crate::state::{granted, identity_of, State};
 use smithay::backend::renderer::utils::with_renderer_surface_state;
-use smithay::desktop::{
-    find_popup_root_surface, layer_map_for_output, LayerSurface, WindowSurfaceType,
-};
+use smithay::desktop::{layer_map_for_output, LayerSurface, WindowSurfaceType};
 use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::{wl_output::WlOutput, wl_surface::WlSurface};
 use smithay::reexports::wayland_server::Resource;
@@ -47,6 +46,23 @@ pub fn refused<I: Resource>(resource: &I, request: &dyn Any) -> bool {
     true
 }
 
+/// Whether `request` of `shell` would give a surface a second layer surface while its first is
+/// still there, which Smithay takes: its client is ended with the shell's `role`.
+pub fn second_refused<I: Resource>(state: &State, shell: &I, request: &dyn Any) -> bool {
+    use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_shell_v1::{
+        Error, Request,
+    };
+    let Some(Request::GetLayerSurface { surface, .. }) = request.downcast_ref() else {
+        return false;
+    };
+    let mut known = state.layer_shell_state.layer_surfaces();
+    if !known.any(|layer| layer.wl_surface() == surface) {
+        return false;
+    }
+    shell.post_error(Error::Role, "the surface's layer surface is still there");
+    true
+}
+
 impl WlrLayerShellHandler for State {
     fn shell_state(&mut self) -> &mut WlrLayerShellState {
         &mut self.layer_shell_state
@@ -61,6 +77,9 @@ impl WlrLayerShellHandler for State {
         _layer: Layer,
         namespace: String,
     ) {
+        if !self.count_shell(surface.wl_surface()) {
+            return;
+        }
         let output = match &output {
             Some(named) => self.shown_output(named),
             None => self.active_output(),
@@ -84,6 +103,7 @@ impl WlrLayerShellHandler for State {
 
     fn layer_destroyed(&mut self, surface: WlrLayerSurface) {
         let wl_surface = surface.wl_surface();
+        uncount_shell(wl_surface);
         for output in self.space.outputs() {
             let mut map = layer_map_for_output(output);
             if let Some(layer) = map
@@ -143,7 +163,7 @@ impl State {
             let held = focused
                 || focus
                     .and_then(|focus| self.popups.find_popup(&focus))
-                    .and_then(|popup| find_popup_root_surface(&popup).ok())
+                    .and_then(|popup| popup_root(&popup))
                     .is_some_and(|root| &root == surface);
             // Only the surface `exclusive_layer` picks: a top-layer client committing each frame
             // does not take the keyboard from an overlay one.
@@ -277,7 +297,7 @@ impl State {
         let popup_root = held
             .as_ref()
             .and_then(|focus| self.popups.find_popup(focus))
-            .and_then(|popup| find_popup_root_surface(&popup).ok());
+            .and_then(|popup| popup_root(&popup));
         let focus = popup_root.clone().or(held);
         let on_layer = focus.as_ref().and_then(|focus| {
             self.space.outputs().find(|output| {

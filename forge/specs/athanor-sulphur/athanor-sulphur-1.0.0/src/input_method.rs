@@ -8,6 +8,7 @@
 //! what it commits reaches no client. A keyboard grab it asks for while locked is a dead object:
 //! it is installed neither then nor at unlock, and is sent nothing, not even the keymap.
 
+use crate::handlers::CLIENT_POPUPS;
 use crate::identity::Privilege;
 use crate::state::{granted, offered_unconfined, State};
 use smithay::backend::input::{InputTime, KeyState, Keycode};
@@ -701,7 +702,7 @@ impl Dispatch2<ZwpInputMethodV2, State> for InputMethods {
     fn request(
         &self,
         state: &mut State,
-        _: &Client,
+        client: &Client,
         resource: &ZwpInputMethodV2,
         request: zwp_input_method_v2::Request,
         _: &DisplayHandle,
@@ -760,14 +761,20 @@ impl Dispatch2<ZwpInputMethodV2, State> for InputMethods {
             }
             zwp_input_method_v2::Request::GetInputPopupSurface { id, surface } => {
                 let popup = data_init.init(id, InputMethods);
-                if give_role(&surface, POPUP_ROLE).is_err()
-                    && get_role(&surface) != Some(POPUP_ROLE)
-                {
+                let other = give_role(&surface, POPUP_ROLE).is_err()
+                    && get_role(&surface) != Some(POPUP_ROLE);
+                let mut popups = state.composing.popups.iter();
+                if other || popups.any(|(_, shown)| *shown == surface) {
                     // The protocol asks for an error and names no code.
-                    resource.post_error(0u32, "the surface already has another role");
+                    resource.post_error(0u32, "the surface already has a role");
                     return;
                 }
                 if current {
+                    // Those listed are all of this input method, so of one client.
+                    if state.composing.popups.len() >= CLIENT_POPUPS {
+                        state.too_many(client, CLIENT_POPUPS, "popups of the input method");
+                        return;
+                    }
                     let cursor = state.composing.cursor;
                     popup.text_input_rectangle(
                         cursor.loc.x,
