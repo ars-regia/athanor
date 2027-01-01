@@ -668,7 +668,8 @@ all_connected() {
 
 stage_grants() {
     local name line closed
-    drop_in "$COMPOSITOR" $'[Service]\nEnvironment=RUST_LOG=athanor_sulphur=debug'
+    # The unit's UnsetEnvironment= holds RUST_LOG and is applied last: emptied first.
+    drop_in "$COMPOSITOR" $'[Service]\nUnsetEnvironment=\nEnvironment=RUST_LOG=athanor_sulphur=debug'
     own_up
     type_keys @super
     sleep 3
