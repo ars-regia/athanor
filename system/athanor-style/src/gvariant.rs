@@ -1,9 +1,9 @@
 //! The GVariant values the appearance keys take, in GVariant's serialization (normal form,
 //! little-endian): read from a dconf database or a compiled schema, and the change set dconf's
-//! writer takes (`ca.desrt.dconf.Writer.Change`, `a{smv}`). Only strings, booleans and
-//! doubles: a value of any other type reads as absent. The bytes read are untrusted.
+//! writer takes (`ca.desrt.dconf.Writer.Change`, `a{smv}`). Only strings, booleans, doubles and
+//! unsigned integers: a value of any other type reads as absent. The bytes read are untrusted.
 
-/// One value of an appearance key.
+/// One value of a key.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     /// A string, `s`.
@@ -12,6 +12,8 @@ pub enum Value {
     Flag(bool),
     /// A double, `d`.
     Number(f64),
+    /// An unsigned integer, `u`.
+    Whole(u32),
 }
 
 impl Value {
@@ -21,6 +23,7 @@ impl Value {
             Value::Text(_) => b's',
             Value::Flag(_) => b'b',
             Value::Number(_) => b'd',
+            Value::Whole(_) => b'u',
         }
     }
 
@@ -30,6 +33,7 @@ impl Value {
             Value::Text(text) => text.bytes().chain([0]).collect(),
             Value::Flag(flag) => vec![u8::from(*flag)],
             Value::Number(number) => number.to_le_bytes().to_vec(),
+            Value::Whole(number) => number.to_le_bytes().to_vec(),
         }
     }
 }
@@ -42,6 +46,7 @@ fn decode(kind: u8, data: &[u8]) -> Option<Value> {
             .map(|text| Value::Text(text.to_owned())),
         (b'b', [flag @ (0 | 1)]) => Some(Value::Flag(*flag == 1)),
         (b'd', _) => Some(Value::Number(f64::from_le_bytes(data.try_into().ok()?))),
+        (b'u', _) => Some(Value::Whole(u32::from_le_bytes(data.try_into().ok()?))),
         _ => None,
     }
 }
@@ -96,6 +101,7 @@ pub fn schema_default(data: &[u8]) -> Option<Value> {
         (b's', _) => tuple.get(..last_offset(tuple, offset_size(tuple.len()))?)?,
         (b'b', _) => tuple.get(..1)?,
         (b'd', _) => tuple.get(..8)?,
+        (b'u', _) => tuple.get(..4)?,
         _ => return None,
     };
     decode(member, bytes)
@@ -187,6 +193,8 @@ mod tests {
         let mut double = 1.5f64.to_le_bytes().to_vec();
         double.extend(b"\0d");
         assert_eq!(from_variant(&double), Some(Value::Number(1.5)));
+        let whole = from_variant(b"\x2c\x01\0\0\0u");
+        assert_eq!(whole, Some(Value::Whole(300)));
         for bad in [
             &b""[..],
             b"\0",
@@ -194,6 +202,7 @@ mod tests {
             b"\x02\0b",
             b"\x01\x01\0b",
             b"1\0d",
+            b"1\0u",
             b"x\0\0as",
         ] {
             assert_eq!(from_variant(bad), None, "{bad:?}");

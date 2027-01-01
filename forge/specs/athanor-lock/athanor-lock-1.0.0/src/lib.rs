@@ -13,4 +13,5 @@ pub mod logind;
 pub mod look;
 pub mod screen;
 pub mod state;
+pub mod system_files;
 pub mod unlock;

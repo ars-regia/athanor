@@ -1,5 +1,6 @@
 //! The session lock of doc_lock_and_prompts.md (LP2). It installs athanor-unit's panic hook first,
-//! then starts in the order of LP15 and of the plan of LP18 step 2 (task 5): the locale, the confinement while the process has one thread,
+//! then starts in the order of LP15 and of the plan of LP18 step 2 (task 5): the home held and the
+//! system's files alone (LP14), the locale, the confinement while the process has one thread,
 //! the logind thread, then Sal's loop, whose `start` makes the process non-dumpable once the
 //! compositor has identified it (maintainer decision, 2026-11-21). In the loop it locks the session on
 //! logind's `Lock` and before sleep, reading the user's variant again at each lock (LP14), and
@@ -12,6 +13,7 @@
 
 use std::process::ExitCode;
 use std::sync::mpsc::{channel, Receiver};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use athanor_lock::account::Account;
@@ -22,11 +24,12 @@ use athanor_lock::end;
 use athanor_lock::group::Group;
 use athanor_lock::logind::{self, Report};
 use athanor_lock::screen::{Compositor, Screen};
+use athanor_lock::system_files;
 use athanor_lock::unlock::{Source, SOCKET};
 use athanor_sal::driver::{OutputInfo, Role};
 use athanor_sal::{Application, Key, KeyModifiers, Shell, SurfaceId, Ui};
+use athanor_style::home::Home;
 use athanor_style::variant::Variant;
-use athanor_style::variant_keys::VariantKeys;
 use athanor_unit::{journal, notify};
 use calloop::ping::Ping;
 
@@ -37,6 +40,10 @@ fn main() -> ExitCode {
     athanor_unit::panic::install();
     // athanor-unit's helpers, notify's restart reset among them, warn through tracing.
     journal::init();
+    // The home the user's settings are read in (LP14), held from now on, while the process is
+    // dumpable and may read its own `/proc`; then the libraries find the system's files alone.
+    let home = Arc::new(Home::open());
+    system_files::alone();
     // The time locale of this thread, which draws the screen and formats its dates.
     if let Err(error) = athanor_i18n::use_time_locale() {
         eprintln!(
@@ -51,16 +58,15 @@ fn main() -> ExitCode {
         );
         return ExitCode::FAILURE;
     }
-    // After the confinement, which GIO's threads inherit, and before GSettings uses GIO.
+    // After the confinement, which GIO's threads inherit, and before anything uses GIO.
     end::decided_by_the_lock();
     // What the lock shows of its user: the variant, from `color-scheme` and `high-contrast`
-    // alone, never the accent, read here and again at each lock (LP14, amended 2026-12-12), and
-    // the name from the passwd entry, read once (LP6). After the confinement, which leaves reads
-    // open: GSettings starts GIO's threads, and they inherit it.
-    let keys = VariantKeys::system();
-    let face = Face::new(keys.read(Variant::Light), Account::of_this_user());
-    // The keys of the accessibility menu, looked up once (LP6, AX13).
-    let aids = Aids::system();
+    // alone, never the accent, and the name from the passwd entry, read once (LP6).
+    let face = Face::new(Variant::Light, Account::of_this_user());
+    // The keys of the variant and of the accessibility menu (LP6, AX13). None is read here, only
+    // at each lock, once it is asked for and before its first surface is drawn (LP14). After the
+    // confinement, which leaves reads open: the menu's threads inherit it.
+    let aids = Aids::system(home);
     let (source, ping, watch) = match Source::new() {
         Ok(source) => source,
         Err(error) => {
@@ -83,14 +89,7 @@ fn main() -> ExitCode {
     }
     let lock = Lock {
         reports,
-        screen: Screen::new(
-            calls,
-            watch,
-            SOCKET.into(),
-            face,
-            aids,
-            Box::new(move |last| keys.read(last)),
-        ),
+        screen: Screen::new(calls, watch, SOCKET.into(), face, aids),
         group: None,
         ping,
         failure: None,
@@ -299,14 +298,7 @@ mod tests {
         let face = Face::new(Variant::Light, None);
         let mut lock = Lock {
             reports,
-            screen: Screen::new(
-                calls,
-                watch,
-                SOCKET.into(),
-                face,
-                Aids::none(),
-                Box::new(|last: Variant| last),
-            ),
+            screen: Screen::new(calls, watch, SOCKET.into(), face, Aids::none()),
             group: None,
             ping,
             failure: None,

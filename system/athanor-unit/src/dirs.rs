@@ -9,7 +9,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
 use nix::errno::Errno;
-use nix::fcntl::OFlag;
+use nix::fcntl::{OFlag, OpenHow, ResolveFlag};
 use nix::sys::stat::Mode;
 
 /// A descriptor this module opened and checked: what a Landlock write grant names
@@ -100,6 +100,37 @@ pub fn owned_dir(path: &Path) -> io::Result<Checked> {
 /// directory). The owner is read from the same descriptor the grant names.
 pub fn own_dir(path: &Path) -> io::Result<Checked> {
     checked_dir(path, false)
+}
+
+/// `path`, names alone and at least one, beneath the directory `folder` held open: a directory of
+/// the process's own user, on the mount `folder` is on. A way through another mount is an error
+/// (`CrossesDevices`). A link is followed to another directory beneath `folder`, and is an error
+/// when it leads out of it or starts from `/`. For a read grant, which a link can only move to
+/// another directory of the same user beneath the same one.
+pub fn own_dir_beneath(folder: BorrowedFd<'_>, path: &Path) -> io::Result<Checked> {
+    let named = |part| matches!(part, Component::Normal(_));
+    if path.as_os_str().is_empty() || !path.components().all(named) {
+        return Err(refused(path, "is not a name beneath a directory"));
+    }
+    let how = OpenHow::new()
+        .flags(OFlag::O_PATH | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC)
+        .resolve(
+            ResolveFlag::RESOLVE_BENEATH
+                | ResolveFlag::RESOLVE_NO_XDEV
+                | ResolveFlag::RESOLVE_NO_MAGICLINKS,
+        );
+    let open = || nix::fcntl::openat2(folder, path, how);
+    // EAGAIN, three tries at most: something was renamed or mounted, anywhere in the system, while
+    // the kernel followed a `..`, as a link may hold.
+    let again = |error| match error {
+        nix::errno::Errno::EAGAIN => open(),
+        error => Err(error),
+    };
+    let opened = fs::File::from(open().or_else(again).or_else(again)?);
+    if opened.metadata()?.uid() != nix::unistd::geteuid().as_raw() {
+        return Err(refused(path, "is owned by another user"));
+    }
+    Ok(Checked(opened.into()))
 }
 
 fn checked_dir(path: &Path, root_ok: bool) -> io::Result<Checked> {
@@ -566,6 +597,44 @@ mod tests {
         .join()
         .expect("the confined thread");
         assert!(!runtime.join("elsewhere/file").exists());
+        fs::remove_dir_all(&runtime).expect("cleanup");
+    }
+
+    #[test]
+    fn a_directory_beneath_another_is_the_users_and_on_its_mount() {
+        let runtime = runtime("beneath");
+        fs::create_dir_all(runtime.join("a/b")).expect("mkdir");
+        fs::write(runtime.join("a/file"), b"x").expect("a file");
+        std::os::unix::fs::symlink("a", runtime.join("link")).expect("the link");
+        let held = fs::File::open(&runtime).expect("the directory");
+        let beneath = |path: &str| own_dir_beneath(held.as_fd(), Path::new(path));
+        for path in ["a", "a/b", "link/b"] {
+            beneath(path).expect(path);
+        }
+        for path in ["", ".", "..", "a/../a", "/usr"] {
+            let error = beneath(path).expect_err(path);
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{path:?}");
+        }
+        let error = |path| beneath(path).expect_err("no directory").kind();
+        assert_eq!(error("missing"), io::ErrorKind::NotFound);
+        assert_eq!(error("a/file"), io::ErrorKind::NotADirectory);
+        // Out of `a`, by a link that starts there and by one that starts from `/`.
+        let inner = fs::File::open(runtime.join("a")).expect("a");
+        std::os::unix::fs::symlink("..", runtime.join("a/up")).expect("the link");
+        std::os::unix::fs::symlink(runtime.join("a/b"), runtime.join("a/all")).expect("the link");
+        for path in ["up", "all"] {
+            let error = own_dir_beneath(inner.as_fd(), Path::new(path)).expect_err(path);
+            assert_eq!(error.kind(), io::ErrorKind::CrossesDevices, "{path}");
+        }
+        let root = fs::File::open("/").expect("/");
+        let proc = own_dir_beneath(root.as_fd(), Path::new("proc/self"));
+        let error = proc.expect_err("another mount");
+        assert_eq!(error.kind(), io::ErrorKind::CrossesDevices);
+        // As in `an_own_dir_refuses_a_directory_of_root`.
+        if !nix::unistd::geteuid().is_root() {
+            let error = own_dir_beneath(root.as_fd(), Path::new("usr")).expect_err("root's");
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        }
         fs::remove_dir_all(&runtime).expect("cleanup");
     }
 

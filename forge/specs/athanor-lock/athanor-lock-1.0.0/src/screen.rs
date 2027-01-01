@@ -35,7 +35,8 @@
 //!
 //! Each request for a lock the compositor takes reads the variant again, after the request and
 //! before Sal builds the first lock surface, so a variant changed in Settings applies from the
-//! next lock; a change made while locked waits for the next lock (LP14, amended 2026-12-12).
+//! next lock; a change made while locked waits for the next lock (LP14, amended 2026-12-12), or
+//! for the accessibility menu to open, which reads the keys again.
 //!
 //! [`RETRY`]: crate::state::RETRY
 
@@ -89,10 +90,6 @@ const TYPED: Duration = Duration::from_secs(120);
 const LOOK: Duration = Duration::from_secs(1);
 /// The most the difference between the clocks may grow without a sleep: two reads are not one.
 const SLEEP: Duration = Duration::from_millis(100);
-
-/// Reads the user's variant, keeping its half of the last one for a key it cannot find: the
-/// two keys of `athanor_style::variant_keys` in the binary, a fake in the tests.
-pub type ReadVariant = Box<dyn Fn(Variant) -> Variant>;
 
 /// What the screen asks of Sal's `Shell`.
 pub trait Compositor {
@@ -313,8 +310,6 @@ struct Shown<S> {
 pub struct Screen<S> {
     machine: Option<Machine>,
     face: Face,
-    /// Reads the variant at each lock.
-    read_variant: ReadVariant,
     /// The badge the trust state backed when last asked; nothing until it answers.
     badge: Badge,
     /// The active layout's name, from the compositor.
@@ -328,7 +323,7 @@ pub struct Screen<S> {
     groups: Option<u32>,
     /// The battery and the network, from the logind thread.
     status: Status,
-    /// The keys of the accessibility menu.
+    /// The keys of the variant and of the accessibility menu, read at each lock.
     aids: Aids,
     /// While the accessibility menu is open, the widget that had the focus before it.
     opener: Option<Option<WidgetId>>,
@@ -387,20 +382,18 @@ pub struct Screen<S> {
 }
 
 impl<S: Copy + Eq> Screen<S> {
-    /// A screen with no lock held, sending its requests to logind on `calls`, its menu on the
-    /// keys of `aids`, reading the variant again at each lock with `read_variant`.
+    /// A screen with no lock held, sending its requests to logind on `calls`, its variant and its
+    /// menu on the keys of `aids`.
     pub fn new(
         calls: UnboundedSender<Call>,
         watch: Watch,
         socket: PathBuf,
         face: Face,
         aids: Aids,
-        read_variant: ReadVariant,
     ) -> Self {
         Screen {
             machine: None,
             face,
-            read_variant,
             badge: Badge::Attention,
             layout: None,
             switchable: false,
@@ -1096,13 +1089,20 @@ impl<S: Copy + Eq> Screen<S> {
         let Some((surface, card)) = self.card() else {
             return;
         };
+        if open {
+            // The switches show the keys as they are now, a write that failed after the lock
+            // queued it included, and the lock is drawn in the variant they give.
+            self.aids.refresh();
+            let variant = self.aids.variant(self.face.variant);
+            if variant != self.face.variant {
+                self.restyle(shell, variant);
+            }
+        }
         let Some(ui) = shell.ui_mut(surface) else {
             return;
         };
         if open {
             self.opener = Some(ui.focus());
-            // The switches show the keys as they are now, a write dconf refused after the lock
-            // queued it included.
             for (aid, active) in self.aids.rows() {
                 if let Some(row) = card.switch(aid) {
                     ui.set_active(row, active);
@@ -1168,11 +1168,11 @@ impl<S: Copy + Eq> Screen<S> {
                 // told backs nothing until this one's answer.
                 Ok(()) => {
                     self.badge = Badge::Attention;
-                    self.aids.new_lock();
-                    // The variant as the user's keys hold it now, after the request and before
-                    // Sal builds the first surface; it never fails or gates the request (LP14,
+                    // The keys as they are now, in one read, after the request and before Sal
+                    // builds the first surface; it never fails or gates the request (LP14,
                     // amended 2026-12-12). Restyled only on a change, which loads the icons.
-                    let variant = (self.read_variant)(self.face.variant);
+                    self.aids.new_lock();
+                    let variant = self.aids.variant(self.face.variant);
                     if variant != self.face.variant {
                         self.restyle(shell, variant);
                     }
@@ -1470,13 +1470,17 @@ mod tests {
     use std::os::unix::net::UnixListener;
     use std::path::Path;
     use std::rc::Rc;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::Arc;
 
     use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
     use athanor_services::network::Reach;
+    use athanor_style::dconf::Value;
+    use athanor_style::reader::{Keys as ReadKeys, Reader};
 
     use super::*;
+    use crate::aids::{tests as menu, KEYS};
     use crate::state::{Fatal, RETRY};
     use crate::unlock::Source;
 
@@ -1494,6 +1498,8 @@ mod tests {
         groups: Vec<u32>,
         /// The surface the keys were last handed to.
         keys: Option<u32>,
+        /// Set by a request of a lock that is taken, for the thread that reads the keys.
+        asked: Arc<AtomicBool>,
     }
 
     impl Compositor for Fake {
@@ -1503,6 +1509,7 @@ mod tests {
             if self.refuse_lock {
                 return Err("no session lock".into());
             }
+            self.asked.store(true, Ordering::SeqCst);
             self.locks += 1;
             Ok(())
         }
@@ -1567,15 +1574,10 @@ mod tests {
         }
 
         fn with(socket: PathBuf, shell: Fake, aids: Aids) -> Rig {
-            Rig::reading(socket, shell, aids, Box::new(|last: Variant| last))
-        }
-
-        /// A rig whose screen reads the variant with `read_variant`, never the real dconf.
-        fn reading(socket: PathBuf, shell: Fake, aids: Aids, read_variant: ReadVariant) -> Rig {
             let (calls, called) = unbounded_channel();
             let (source, _ping, watch) = Source::new().expect("source");
             Rig {
-                screen: Screen::new(calls, watch, socket, face(), aids, read_variant),
+                screen: Screen::new(calls, watch, socket, face(), aids),
                 shell,
                 calls: called,
                 _source: source,
@@ -4100,17 +4102,15 @@ mod tests {
         (Key::Escape, KeyModifiers::default())
     }
 
-    /// A rig whose menu has the four rows, on a memory backend: never the real dconf.
-    fn with_aids(on: &[Aid]) -> Rig {
-        let backend = gio::memory_settings_backend_new();
-        let aids = Aids::from(
-            Some(&crate::aids::tests::source(&crate::aids::AIDS)),
-            Some(&backend),
-        );
+    /// A locked rig whose menu has the four rows, those of `on` on, and the keys it reads and
+    /// writes: never the real dconf.
+    fn with_aids(on: &[Aid]) -> (Rig, menu::Source) {
+        let source = menu::Source::new(&crate::aids::AIDS);
         for aid in on {
-            aids.set(*aid, true).expect("written");
+            source.edit(*aid, |key| key.set(Some(Value::Flag(true))));
         }
-        Rig::locked_with(Rig::with(unreachable(), Fake::default(), aids))
+        let rig = Rig::with(unreachable(), Fake::default(), source.aids());
+        (Rig::locked_with(rig), source)
     }
 
     #[test]
@@ -4153,7 +4153,7 @@ mod tests {
     fn escape_closes_the_menu_and_returns_focus_to_its_opener() {
         glib::MainContext::new()
             .with_thread_default(|| {
-                let mut rig = with_aids(&[]);
+                let (mut rig, _) = with_aids(&[]);
                 let (_, card) = card_ui(&rig);
                 assert_eq!(
                     card_ui(&rig).0.focus(),
@@ -4188,7 +4188,7 @@ mod tests {
     fn the_menu_rows_are_switches_with_names_and_states() {
         glib::MainContext::new()
             .with_thread_default(|| {
-                let rig = with_aids(&[Aid::Magnifier]);
+                let (rig, _) = with_aids(&[Aid::Magnifier]);
                 let (ui, card) = card_ui(&rig);
                 let rows: Vec<_> = card
                     .rows
@@ -4215,13 +4215,16 @@ mod tests {
     fn a_menu_row_writes_its_key() {
         glib::MainContext::new()
             .with_thread_default(|| {
-                let mut rig = with_aids(&[]);
+                let (mut rig, source) = with_aids(&[]);
                 let (surface, card) = rig.screen.card().expect("a card");
                 for (at, aid) in crate::aids::AIDS.into_iter().enumerate() {
                     let row = card.rows[at].expect("a row");
                     rig.shell.ui_mut(surface).expect("ui").set_active(row, true);
                     rig.screen.toggled(&mut rig.shell, surface, row);
                     assert_eq!(rig.screen.aids.get(aid), Some(true), "{aid:?}");
+                    rig.screen.aids.settle();
+                    let (value, user) = source.value(aid);
+                    assert_eq!(user, Some(value), "{aid:?} written");
                 }
                 // High contrast restyles every lock surface at once.
                 let high = look::theme(athanor_style::variant::Variant::LightHc);
@@ -4238,13 +4241,10 @@ mod tests {
     fn a_refused_write_leaves_the_row_as_it_was() {
         glib::MainContext::new()
             .with_thread_default(|| {
-                // Every key of the null backend is read-only.
-                let backend = gio::null_settings_backend_new();
-                let aids = Aids::from(
-                    Some(&crate::aids::tests::source(&crate::aids::AIDS)),
-                    Some(&backend),
-                );
-                let mut rig = Rig::locked_with(Rig::with(unreachable(), Fake::default(), aids));
+                let (mut rig, source) = with_aids(&[]);
+                // Locked by the system since the lock started.
+                source.edit(Aid::HighContrast, |key| key.database = None);
+                rig.screen.aids.refresh();
                 let (surface, card) = rig.screen.card().expect("a card");
                 let row = card.switch(Aid::HighContrast).expect("a row");
                 rig.shell.ui_mut(surface).expect("ui").set_active(row, true);
@@ -4257,6 +4257,16 @@ mod tests {
                 rig.shell.ui_mut(surface).expect("ui").set_active(row, true);
                 assert!(super_alt_a(&mut rig, 1));
                 assert!(!card_ui(&rig).0.is_active(row), "the key as it is");
+                assert!(press(&mut rig, 1, escape()));
+                // A write that fails once queued: the menu opened again shows the key's value.
+                source.change(|fake| fake.writes = false);
+                let row = card.switch(Aid::Magnifier).expect("a row");
+                rig.shell.ui_mut(surface).expect("ui").set_active(row, true);
+                rig.screen.toggled(&mut rig.shell, surface, row);
+                assert!(card_ui(&rig).0.is_active(row), "queued");
+                rig.screen.aids.settle();
+                assert!(super_alt_a(&mut rig, 1));
+                assert!(!card_ui(&rig).0.is_active(row), "not written");
             })
             .expect("the context");
     }
@@ -4266,23 +4276,20 @@ mod tests {
     /// never the 1.5 the user gave up (maintainer decision, 2026-12-11).
     #[test]
     fn a_reset_in_settings_between_locks_is_respected() {
-        use gio::prelude::SettingsExt;
         glib::MainContext::new()
             .with_thread_default(|| {
-                let backend = gio::memory_settings_backend_new();
-                let source = crate::aids::tests::source(&crate::aids::AIDS);
-                let (schema, key) = Aid::LargeText.key();
-                let schema = source.lookup(schema, true).expect("the schema");
-                let settings = gio::Settings::new_full(&schema, Some(&backend), None::<&str>);
-                settings.set_double(key, 1.5).expect("the user's scale");
-                let aids = Aids::from(Some(&source), Some(&backend));
-                let mut rig = Rig::locked_with(Rig::with(unreachable(), Fake::default(), aids));
-                rig.screen.aids.set(Aid::LargeText, false).expect("written");
+                let (mut rig, source) = with_aids(&[]);
+                menu::settings(&source, Some(1.5));
+                rig.screen.aids.refresh();
+                rig.screen.aids.set(Aid::LargeText, false).expect("queued");
+                rig.screen.aids.settle();
                 rig.report(Report::Event(Event::Unlock));
-                settings.reset(key);
+                menu::settings(&source, None);
                 rig.report(Report::Event(Event::Lock));
-                rig.screen.aids.set(Aid::LargeText, true).expect("written");
-                assert_eq!(settings.double(key), crate::aids::LARGE, "never 1.5");
+                rig.screen.aids.set(Aid::LargeText, true).expect("queued");
+                rig.screen.aids.settle();
+                let (scale, _) = menu::scale(&source);
+                assert_eq!(scale, crate::aids::LARGE, "never 1.5");
             })
             .expect("the context");
     }
@@ -4313,31 +4320,23 @@ mod tests {
         }
     }
 
-    /// The fake reader of the tests: what `held` holds, the last variant while it holds `None`
-    /// (a key the system lacks), each read counted in `reads`.
-    struct Keys {
-        held: Rc<Cell<Option<Variant>>>,
-        reads: Rc<Cell<u32>>,
-    }
+    /// The keys of the variant, which hold the one last given, never the real dconf.
+    struct Keys(menu::Source);
 
     impl Keys {
-        fn new(held: Option<Variant>) -> Keys {
-            Keys {
-                held: Rc::new(Cell::new(held)),
-                reads: Rc::new(Cell::new(0)),
-            }
+        fn new(held: Variant) -> Keys {
+            let keys = Keys(menu::Source::new(&[Aid::HighContrast]));
+            keys.0.hold(held);
+            keys
         }
 
-        fn reader(&self) -> ReadVariant {
-            let (held, reads) = (Rc::clone(&self.held), Rc::clone(&self.reads));
-            Box::new(move |last| {
-                reads.set(reads.get() + 1);
-                held.get().unwrap_or(last)
-            })
+        /// The reads so far.
+        fn reads(&self) -> u32 {
+            self.0.change(|fake| fake.reads)
         }
 
         fn rig(&self) -> Rig {
-            Rig::reading(unreachable(), Fake::default(), Aids::none(), self.reader())
+            Rig::with(unreachable(), Fake::default(), self.0.aids())
         }
     }
 
@@ -4369,16 +4368,16 @@ mod tests {
     /// surface Sal builds for it, the card's, is drawn in it, as are the others.
     #[test]
     fn each_lock_reads_the_variant_and_its_first_surface_is_drawn_in_it() {
-        let keys = Keys::new(Some(Variant::Dark));
+        let keys = Keys::new(Variant::Dark);
         let mut rig = Rig::locked_with(keys.rig());
-        assert_eq!(keys.reads.get(), 1, "one read for the lock");
+        assert_eq!(keys.reads(), 1, "one read for the lock");
         assert_eq!(rig.screen.card().map(|(surface, _)| surface), Some(1));
         drawn_in(&rig, Variant::Dark);
         unlocked(&mut rig);
-        assert_eq!(keys.reads.get(), 1, "the unlock reads nothing");
-        keys.held.set(Some(Variant::LightHc));
+        assert_eq!(keys.reads(), 1, "the unlock reads nothing");
+        keys.0.hold(Variant::LightHc);
         rig.report(Report::Event(Event::Lock));
-        assert_eq!(keys.reads.get(), 2, "the next lock reads again");
+        assert_eq!(keys.reads(), 2, "the next lock reads again");
         rig.open(3);
         assert_eq!(rig.screen.card().map(|(surface, _)| surface), Some(3));
         drawn_in(&rig, Variant::LightHc);
@@ -4386,17 +4385,60 @@ mod tests {
         assert!(ui.is_visible(card.field), "the card, in the new variant");
     }
 
-    /// A read that finds no key keeps the variant last drawn, and never stops the lock.
+    /// LP14: the request goes to the compositor before the variant is read.
     #[test]
-    fn a_read_that_finds_nothing_keeps_the_last_variant_and_still_locks() {
-        let keys = Keys::new(Some(Variant::DarkHc));
+    fn a_lock_is_asked_for_before_the_variant_is_read() {
+        let shell = Fake::default();
+        let asked = Arc::clone(&shell.asked);
+        let (tell, told) = std::sync::mpsc::channel();
+        let none = || ReadKeys {
+            complete: true,
+            keys: vec![None; KEYS.len()],
+        };
+        let whole = move || {
+            let asked = asked.load(Ordering::SeqCst);
+            tell.send(asked).expect("the test waits");
+            none()
+        };
+        let reader = Reader::with(whole, none, Duration::from_secs(60));
+        let aids = Aids::with(reader, |_, _, _| Ok(()));
+        let _rig = Rig::locked_with(Rig::with(unreachable(), shell, aids));
+        assert_eq!(told.try_recv(), Ok(true), "read before the request");
+    }
+
+    /// LP14: a variant the menu's own reading finds, not the one the lock was drawn in, is drawn
+    /// with the menu's rows, and the focus goes back where it was.
+    #[test]
+    fn opening_the_menu_draws_the_variant_it_reads() {
+        let keys = Keys::new(Variant::LightHc);
+        keys.0.change(|fake| fake.complete = false);
+        let mut rig = Rig::locked_with(keys.rig());
+        drawn_in(&rig, Variant::Light);
+        let before = card_ui(&rig).0.focus();
+        keys.0.change(|fake| fake.complete = true);
+        rig.screen.show_menu(&mut rig.shell, true);
+        let (ui, card) = card_ui(&rig);
+        let row = card.switch(Aid::HighContrast).expect("a row");
+        assert!(ui.is_active(row), "the row");
+        drawn_in(&rig, Variant::LightHc);
+        rig.screen.show_menu(&mut rig.shell, false);
+        assert_eq!(card_ui(&rig).0.focus(), before, "the focus");
+        drawn_in(&rig, Variant::LightHc);
+    }
+
+    /// A read that fails keeps the variant last read, and never stops the lock.
+    #[test]
+    fn a_read_that_fails_keeps_the_last_variant_and_still_locks() {
+        let keys = Keys::new(Variant::DarkHc);
         let mut rig = Rig::locked_with(keys.rig());
         drawn_in(&rig, Variant::DarkHc);
         unlocked(&mut rig);
         rig.calls();
-        keys.held.set(None);
+        // Another variant, which cannot be read.
+        keys.0.hold(Variant::Light);
+        keys.0.change(|fake| fake.complete = false);
         rig.report(Report::Event(Event::Lock));
-        assert_eq!(keys.reads.get(), 2);
+        assert_eq!(keys.reads(), 2);
         assert_eq!(rig.shell.locks, 2, "the lock is asked for");
         assert_eq!(rig.shell.failed, None);
         assert_eq!(rig.calls(), [Call::SetLockedHint(true), Call::AskSeal]);
@@ -4415,57 +4457,57 @@ mod tests {
     #[test]
     fn sleep_retry_and_ask_again_read_and_a_cancelled_unlock_does_not() {
         // Before sleep.
-        let keys = Keys::new(Some(Variant::Dark));
+        let keys = Keys::new(Variant::Dark);
         let mut rig = keys.rig();
         rig.report(ready(false));
-        assert_eq!(keys.reads.get(), 0, "no read before a lock");
+        assert_eq!(keys.reads(), 0, "no read before a lock");
         rig.report(Report::Event(Event::PrepareForSleep(true)));
-        assert_eq!((rig.shell.locks, keys.reads.get()), (1, 1), "before sleep");
+        assert_eq!((rig.shell.locks, keys.reads()), (1, 1), "before sleep");
         rig.open(1);
         drawn_in(&rig, Variant::Dark);
 
         // A start with the hint set.
-        let keys = Keys::new(Some(Variant::Dark));
+        let keys = Keys::new(Variant::Dark);
         let mut rig = keys.rig();
         rig.report(ready(true));
         assert_eq!(
-            (rig.shell.locks, keys.reads.get()),
+            (rig.shell.locks, keys.reads()),
             (1, 1),
             "a start with the hint"
         );
 
         // The retry: the refused request reads nothing, the one that holds reads.
-        let keys = Keys::new(Some(Variant::Dark));
+        let keys = Keys::new(Variant::Dark);
         let mut rig = keys.rig();
         rig.shell.refuse_lock = true;
         rig.report(ready(true));
-        assert_eq!(keys.reads.get(), 0, "a refused request reads nothing");
+        assert_eq!(keys.reads(), 0, "a refused request reads nothing");
         rig.shell.refuse_lock = false;
         rig.screen.turn(&mut rig.shell, Instant::now() + RETRY);
-        assert_eq!((rig.shell.locks, keys.reads.get()), (1, 1), "the retry");
+        assert_eq!((rig.shell.locks, keys.reads()), (1, 1), "the retry");
 
         // Asked again after `finished`.
-        let keys = Keys::new(Some(Variant::Dark));
+        let keys = Keys::new(Variant::Dark);
         let mut rig = Rig::locked_with(keys.rig());
         rig.shell.uis.clear();
-        keys.held.set(Some(Variant::LightHc));
+        keys.0.hold(Variant::LightHc);
         rig.screen.finished(&mut rig.shell);
-        assert_eq!((rig.shell.locks, keys.reads.get()), (2, 2), "asked again");
+        assert_eq!((rig.shell.locks, keys.reads()), (2, 2), "asked again");
         rig.open(3);
         drawn_in(&rig, Variant::LightHc);
 
         // A `Lock` that cancels a kept `Unlock`.
-        let keys = Keys::new(Some(Variant::Dark));
+        let keys = Keys::new(Variant::Dark);
         let mut rig = keys.rig();
         rig.report(ready(false));
         rig.report(Report::Event(Event::Lock));
         rig.open(1);
-        assert_eq!(keys.reads.get(), 1);
+        assert_eq!(keys.reads(), 1);
         rig.report(Report::Event(Event::Unlock));
-        keys.held.set(Some(Variant::LightHc));
+        keys.0.hold(Variant::LightHc);
         rig.report(Report::Event(Event::Lock));
         assert_eq!(
-            (rig.shell.locks, keys.reads.get()),
+            (rig.shell.locks, keys.reads()),
             (1, 1),
             "nothing asked, nothing read"
         );
@@ -4481,12 +4523,12 @@ mod tests {
     /// while locked takes the variant read for that lock, and a change applies at the next lock.
     #[test]
     fn a_variant_changed_while_locked_applies_at_the_next_lock() {
-        let keys = Keys::new(Some(Variant::Light));
+        let keys = Keys::new(Variant::Light);
         let mut rig = Rig::locked_with(keys.rig());
-        keys.held.set(Some(Variant::Dark));
+        keys.0.hold(Variant::Dark);
         rig.screen.turn(&mut rig.shell, Instant::now());
         rig.open(3);
-        assert_eq!(keys.reads.get(), 1, "no read while locked");
+        assert_eq!(keys.reads(), 1, "no read while locked");
         drawn_in(&rig, Variant::Light);
         unlocked(&mut rig);
         rig.report(Report::Event(Event::Lock));
@@ -4494,7 +4536,7 @@ mod tests {
         drawn_in(&rig, Variant::Dark);
     }
 
-    /// Set in the process `in_private_dconf` starts: the test runs there.
+    /// Set in the process `in_private_dconf` starts, where the test runs, to its directory.
     const PRIVATE_DCONF: &str = "ATHANOR_LOCK_TEST_PRIVATE_DCONF";
 
     /// How long the test's own process may run before it is killed and the test fails.
@@ -4524,10 +4566,11 @@ mod tests {
     }
 
     /// Runs `test`, a test of this binary, again in a process of its own on a private bus whose
-    /// dconf service writes in a temporary home: GIO reads its backend and the schema directory
-    /// from the environment once per process, and the bus activates dconf's service with its own
-    /// environment, so both are set before either starts, and never in this process, whose other
-    /// tests run alongside. Fails unless the test ran there and passed.
+    /// dconf service writes in a temporary home: the store takes the home from the environment,
+    /// and the bus activates dconf's service with its own environment, so both are set before
+    /// either starts, and never in this process, whose other tests run alongside. The test sets
+    /// the directory named by [`PRIVATE_DCONF`] as the system's, so it reads no schema, profile or
+    /// database of the machine. Fails unless the test ran there and passed.
     fn in_private_dconf(test: &str) {
         let real = real_dconf();
         let dir = std::env::temp_dir().join(format!("athanor-lock-dconf-{}", std::process::id()));
@@ -4548,12 +4591,8 @@ mod tests {
             std::os::unix::fs::PermissionsExt::from_mode(0o700),
         )
         .expect("the runtime directory's mode");
-        // The user's database alone: no system database of the machine is merged in.
-        let profile = dir.join("profile");
-        std::fs::write(&profile, "user-db:user\n").expect("dconf's profile");
-        // The variant reader's schemas: the menu's high-contrast key as `aids::tests::source`
-        // writes it, compiled where the reader looks first.
-        let schemas = dir.join("schemas");
+        // The schema of the high-contrast key, the only one of the test's system.
+        let schemas = dir.join("usr/share/glib-2.0/schemas");
         std::fs::create_dir_all(&schemas).expect("the schema directory");
         std::fs::write(
             schemas.join("org.gnome.desktop.a11y.interface.gschema.xml"),
@@ -4584,7 +4623,6 @@ mod tests {
                 .args(["--nofork", "--nopidfile", "--print-address"])
                 .arg(format!("--config-file={}", config.display()))
                 .envs(home.iter().map(|(name, path)| (*name, path)))
-                .env("DCONF_PROFILE", &profile)
                 .stdout(std::process::Stdio::piped())
                 .spawn()
                 .expect("dbus-daemon on PATH"),
@@ -4614,10 +4652,7 @@ mod tests {
                 .args(["--exact", test, "--test-threads=1"])
                 .envs(home.iter().map(|(name, path)| (*name, path)))
                 .env("DBUS_SESSION_BUS_ADDRESS", &address)
-                .env("GSETTINGS_BACKEND", "dconf")
-                .env("GSETTINGS_SCHEMA_DIR", &schemas)
-                .env("DCONF_PROFILE", &profile)
-                .env(PRIVATE_DCONF, "1")
+                .env(PRIVATE_DCONF, &dir)
                 .stdout(std::fs::File::create(&out).expect("the test's output"))
                 .stderr(std::fs::File::create(&err).expect("the test's errors"))
                 .spawn()
@@ -4650,38 +4685,30 @@ mod tests {
         );
     }
 
-    /// The menu's high-contrast row and the variant are read from the same key at each lock, so
-    /// the row never says on while the lock is drawn without high contrast. The real reader and
-    /// the menu's GIO on one real dconf, a private one (`in_private_dconf`), never the user's.
+    /// The menu's high-contrast row and the variant come from the same read at each lock, so
+    /// the row never says on while the lock is drawn without high contrast. The real reader
+    /// and the menu's writer on one real dconf, a private one (`in_private_dconf`), never the user's.
     #[test]
     fn the_menus_high_contrast_row_agrees_with_the_drawn_variant() {
-        if std::env::var_os(PRIVATE_DCONF).is_none() {
+        let Some(root) = std::env::var_os(PRIVATE_DCONF) else {
             in_private_dconf(
                 "screen::tests::the_menus_high_contrast_row_agrees_with_the_drawn_variant",
             );
             return;
-        }
-        use gio::prelude::SettingsExt;
+        };
+        use athanor_style::dconf::{set_system_root, write_to};
+        set_system_root(root.into()).expect("one root");
         glib::MainContext::new()
             .with_thread_default(|| {
-                let source = crate::aids::tests::source(&crate::aids::AIDS);
-                let (schema, name) = Aid::HighContrast.key();
-                let schema = source.lookup(schema, true).expect("the schema");
-                // GIO's default backend: dconf, from the environment.
-                let settings =
-                    gio::Settings::new_full(&schema, None::<&gio::SettingsBackend>, None::<&str>);
-                let aids = Aids::from(Some(&source), None);
-                let variant_keys = athanor_style::variant_keys::VariantKeys::system();
-                let reader: ReadVariant = Box::new(move |last| variant_keys.read(last));
-                let mut rig = Rig::reading(unreachable(), Fake::default(), aids, reader);
+                let home = Arc::new(athanor_style::home::Home::open());
+                let mut rig = Rig::with(unreachable(), Fake::default(), Aids::system(home));
                 rig.screen.turn(&mut rig.shell, Instant::now());
                 rig.report(ready(false));
-                // On, then off, as Settings writes it between locks. The source has no colour
+                // On, then off, as Settings writes it between locks. The user chose no colour
                 // scheme: light, as drawn before.
                 for on in [true, false] {
-                    settings.set_boolean(name, on).expect("Settings' write");
-                    // Written, as Settings' write is, before the next lock.
-                    gio::Settings::sync();
+                    let key = "/org/gnome/desktop/a11y/interface/high-contrast";
+                    write_to("user", &[(key, Some(&Value::Flag(on)))]).expect("Settings' write");
                     rig.report(Report::Event(Event::Lock));
                     rig.open(1);
                     rig.screen.locked(&mut rig.shell);
@@ -4701,8 +4728,8 @@ mod tests {
                 rig.screen.toggled(&mut rig.shell, surface, row);
                 drawn_in(&rig, Variant::LightHc);
                 unlocked(&mut rig);
-                // The lock's write, through GIO, reaches the database before the next lock.
-                gio::Settings::sync();
+                // The lock's write reaches the database before the next lock.
+                rig.screen.aids.settle();
                 rig.report(Report::Event(Event::Lock));
                 rig.open(1);
                 let (ui, card) = card_ui(&rig);

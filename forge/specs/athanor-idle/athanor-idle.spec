@@ -9,7 +9,7 @@ License:        GPL-3.0-or-later
 BuildRequires:  rust cargo gcc pkgconf-pkg-config glib2-devel gettext
 # org.gnome.desktop.interface, whose enable-animations key makes the blank skip its fade.
 # The schema org.athanor.desktop.idle is installed by athanor-system-config, which requires
-# this package. dconf is the store GSettings reads the user's choices from.
+# this package. dconf is the store the daemon reads the user's choices from, and writes through.
 Requires:       gsettings-desktop-schemas dconf
 
 %description
