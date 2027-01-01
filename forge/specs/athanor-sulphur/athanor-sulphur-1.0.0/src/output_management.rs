@@ -17,8 +17,9 @@
 
 use crate::identity::Privilege;
 use crate::input::{turn, RightsTheFrame};
+use crate::space::Space;
 use crate::state::{granted, publish_output, withdraw_output, Backend, State};
-use smithay::desktop::{layer_map_for_output, Space, Window};
+use smithay::desktop::layer_map_for_output;
 use smithay::output::{Mode, Output, Scale};
 use smithay::reexports::wayland_protocols_wlr::output_management::v1::server::{
     zwlr_output_configuration_head_v1::{self, ZwlrOutputConfigurationHeadV1},
@@ -267,7 +268,7 @@ pub(crate) struct Sent {
 
 impl Sent {
     /// What `output` has now, placed in `space` unless it is disabled.
-    fn of(output: &Output, space: &Space<Window>, enabled: bool) -> Self {
+    fn of(output: &Output, space: &Space, enabled: bool) -> Self {
         Self {
             enabled,
             mode: output.current_mode(),

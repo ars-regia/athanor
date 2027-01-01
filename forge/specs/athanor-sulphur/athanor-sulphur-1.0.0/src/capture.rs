@@ -12,6 +12,7 @@ use crate::background_effect::Blurs;
 use crate::cursor::{pointer_on, Cursor};
 use crate::look::{FilterElement, Filters};
 use crate::marks::{Marks, Stacked};
+use crate::space::Space;
 use crate::state::{draw_view, Backend, State, View};
 use crate::workspace::WorkspaceId;
 use crate::Error;
@@ -20,7 +21,7 @@ use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
 use smithay::backend::renderer::element::{AsRenderElements, RenderElement};
 use smithay::backend::renderer::gles::GlesTexture;
 use smithay::backend::renderer::{Bind, ExportMem, Offscreen, Texture};
-use smithay::desktop::{Space, Window};
+use smithay::desktop::Window;
 use smithay::input::pointer::CursorImageStatus;
 use smithay::output::{Output, WeakOutput};
 use smithay::reexports::wayland_server::protocol::{wl_buffer::WlBuffer, wl_shm};
@@ -334,7 +335,7 @@ impl State {
 pub fn read_back<R, T, O>(
     renderer: &mut R,
     what: &Target,
-    space: &Space<Window>,
+    space: &Space,
     marks: &Marks,
     pointer: Option<Pointer<'_>>,
     take: impl FnOnce(&[u8]) -> Result<O, Error>,

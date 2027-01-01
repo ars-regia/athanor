@@ -212,6 +212,29 @@ fn damage_through_a_viewport_smaller_than_its_source_is_kept() {
     run.stop();
 }
 
+/// A viewport makes a surface at most 32768 a side, the bound of its damage.
+#[test]
+fn a_viewport_has_the_bound_of_the_damage() {
+    let mut run = Running::start(None);
+    let mut local = Local::connect(&mut run, None);
+    local.toplevel(&mut run);
+    let (surface, _) = local.window.clone().expect("a window");
+    let window = window_of(&run, local.id.as_ref().expect("an id"));
+    let format = wl_shm::Format::Argb8888;
+    let buffer = shm_buffer(&mut local, (8, 12), format, &[90; 8 * 12 * 4]);
+    let viewporter: wp_viewporter::WpViewporter = local.bind(1);
+    let viewport = viewporter.get_viewport(&surface, &local.queue.handle(), ());
+    for side in [40, 32768, 32769] {
+        viewport.set_destination(side, side);
+        surface.attach(Some(&buffer), 0, 0);
+        surface.commit();
+        local.roundtrip(&mut run);
+        let bound = side.min(32768);
+        assert_eq!(window.bbox().size, (bound, bound).into());
+    }
+    run.stop();
+}
+
 /// A region of `count` rectangles of one pixel, none of which touches another, sent in parts a
 /// socket's buffer holds.
 fn dots(run: &mut Running, local: &mut Local, count: usize) -> wl_region::WlRegion {
@@ -375,5 +398,288 @@ fn a_region_past_its_bound_stops_growing() {
     other.destroy();
     local.roundtrip(&mut run);
     assert!(run.state.region_rects.is_empty());
+    run.stop();
+}
+
+/// Makes `count` windows of `local` that draw nothing.
+fn undrawn(run: &mut Running, local: &mut Local, count: usize) {
+    let compositor: wl_compositor::WlCompositor = local.bind(4);
+    let wm_base: xdg_wm_base::XdgWmBase = local.bind(1);
+    let qh = local.queue.handle();
+    for _ in 0..count {
+        let surface = compositor.create_surface(&qh, ());
+        let xdg = wm_base.get_xdg_surface(&surface, &qh, ());
+        xdg.get_toplevel(&qh, ());
+    }
+    local.roundtrip(run);
+}
+
+/// Ends the connection of `local` and waits until the compositor has let go of what it left.
+pub(super) fn leaves(run: &mut Running, local: Local) {
+    let id = local.id.clone().expect("an id");
+    let clients = run.state.display_handle.backend_handle();
+    drop(local);
+    let started = Instant::now();
+    while clients.get_client_data(id.clone()).is_ok() {
+        assert!(started.elapsed() < TIMEOUT, "still connected");
+        run.event_loop
+            .dispatch(Some(Duration::from_millis(5)), &mut run.state)
+            .expect("dispatch");
+    }
+}
+
+/// The surface the pointer is on.
+fn pointed(run: &Running) -> Option<WlSurface> {
+    run.state.seat.get_pointer()?.current_focus()
+}
+
+const MANY: usize = 64;
+
+/// `MANY` windows of `local`, which draw or draw nothing.
+fn windows(run: &mut Running, local: &mut Local, drawn: bool) {
+    if drawn {
+        for _ in 0..MANY {
+            local.another(run, "drawn");
+        }
+    } else {
+        undrawn(run, local, MANY);
+    }
+}
+
+/// Looking for what is under a point goes through the windows a few times, however many there are,
+/// and looks each one's place up as often.
+#[test]
+fn what_is_under_a_point_takes_a_few_looks_at_each_window() {
+    for drawn in [false, true] {
+        let mut run = Running::start(None);
+        let mut local = Local::connect(&mut run, None);
+        windows(&mut run, &mut local, drawn);
+        let output = output_at(&run, 0);
+        let area = run.state.space.output_geometry(&output).expect("an output");
+        let corner = area.loc + area.size - Point::from((1, 1));
+        let count = run.state.space.elements().count();
+        assert!(count > MANY);
+        run.state.space.looked_at().set(0);
+        assert!(run.state.under(corner.to_f64()).is_none());
+        let looked = run.state.space.looked_at().get();
+        assert!(looked <= 12 * count, "{looked} looks, drawn: {drawn}");
+        run.stop();
+    }
+}
+
+/// The end of a client with many windows looks for what is under the pointer and gives the keyboard
+/// a few times, not once for each window that goes, and its cost stays within the windows' square.
+/// The keyboard is then on the window left.
+#[test]
+fn the_end_of_a_client_moves_the_focus_a_few_times() {
+    for drawn in [false, true] {
+        let mut run = Running::start(None);
+        let (left, _) = fixture_window(&run);
+        let mut local = Local::connect(&mut run, None);
+        windows(&mut run, &mut local, drawn);
+        if drawn {
+            let one = window_of(&run, local.id.as_ref().expect("an id"));
+            run.state.focus(&one);
+        }
+        run.state.space.looked_at().set(0);
+        run.state.looked_under.set(0);
+        run.state.focused = 0;
+        leaves(&mut run, local);
+        let looked = run.state.space.looked_at().get();
+        assert!(run.state.looked_under.get() <= 8, "drawn: {drawn}");
+        assert_eq!(run.state.focused, usize::from(drawn));
+        assert!(looked <= 2 * MANY * MANY, "{looked} looks, drawn: {drawn}");
+        assert_eq!(keyboard_focus(&run), Some(surface_of(&left)));
+        run.stop();
+    }
+}
+
+/// While the session is locked, with no lock surface yet, the end of a client with many windows
+/// gives no window the keyboard; the unlock gives it, once, to the window left.
+#[test]
+fn the_end_of_a_client_while_locked_leaves_the_focus_to_the_unlock() {
+    let mut run = Running::start(None);
+    let (left, _) = fixture_window(&run);
+    let mut local = Local::connect(&mut run, None);
+    windows(&mut run, &mut local, true);
+    let one = window_of(&run, local.id.as_ref().expect("an id"));
+    run.state.focus(&one);
+    let mut locker = Local::connect(&mut run, None);
+    let locks: ext_session_lock_manager_v1::ExtSessionLockManagerV1 = locker.bind(1);
+    let lock = locks.lock(&locker.queue.handle(), ());
+    locker.pump(&mut run, "locked", |client, _| client.locked);
+    assert_eq!(keyboard_focus(&run), None);
+    run.state.focused = 0;
+    leaves(&mut run, local);
+    assert_eq!(run.state.focused, 0);
+    assert_eq!(keyboard_focus(&run), None);
+    lock.unlock_and_destroy();
+    locker.roundtrip(&mut run);
+    assert_eq!(run.state.focused, 1);
+    assert_eq!(keyboard_focus(&run), Some(surface_of(&left)));
+    run.stop();
+}
+
+/// The end of a client with many windows changes the workspaces once if they were alone on theirs,
+/// which goes, and not at all if another client's window stays on it.
+#[test]
+fn the_end_of_a_client_changes_the_workspaces_once_at_most() {
+    for (alone, shown) in [(true, false), (false, false), (false, true)] {
+        let mut run = Running::start(None);
+        let (left, _) = fixture_window(&run);
+        let mut local = Local::connect(&mut run, None);
+        windows(&mut run, &mut local, true);
+        let mut other = Local::connect(&mut run, None);
+        let elsewhere = other.another(&mut run, "elsewhere");
+        let elsewhere = other.server_window(&run, &elsewhere.surface);
+        let list = workspaces_of(&run, 0);
+        assert!(run.state.move_window_to(&elsewhere, list[1]));
+        if alone {
+            assert!(run.state.move_window_to(&left, list[1]));
+        }
+        if !shown {
+            assert!(run.state.activate_workspace(list[1]));
+        }
+        let before = workspaces_of(&run, 0);
+        assert_eq!(before.len(), 3);
+        run.state.space.looked_at().set(0);
+        run.state.workspace_changes = 0;
+        leaves(&mut run, local);
+        let looked = run.state.space.looked_at().get();
+        assert_eq!(run.state.workspace_changes, usize::from(alone));
+        assert_eq!(workspaces_of(&run, 0), before[usize::from(alone)..]);
+        assert!(looked <= 2 * MANY * MANY, "{looked} looks, alone: {alone}");
+        run.stop();
+    }
+}
+
+/// A workspace not shown goes with its last window, and stays, the workspaces unchanged, while
+/// another window is on it, minimised or not.
+#[test]
+fn a_workspace_goes_with_its_last_window() {
+    for minimised in [false, true] {
+        let mut run = Running::start(None);
+        let (window, _) = fixture_window(&run);
+        let mut local = Local::connect(&mut run, None);
+        let gone = local.another(&mut run, "gone");
+        let last = local.another(&mut run, "last");
+        let kept = local.server_window(&run, &last.surface);
+        let list = workspaces_of(&run, 0);
+        assert!(run.state.move_window_to(&window, list[1]));
+        if minimised {
+            assert!(run.state.minimise(&kept));
+        }
+        assert!(run.state.activate_workspace(list[1]));
+        let before = workspaces_of(&run, 0);
+        assert_eq!(before.len(), 3);
+
+        run.state.workspace_changes = 0;
+        gone.toplevel.destroy();
+        local.roundtrip(&mut run);
+        assert_eq!(run.state.workspace_changes, 0, "minimised: {minimised}");
+        assert_eq!(workspaces_of(&run, 0), before);
+
+        last.toplevel.destroy();
+        local.roundtrip(&mut run);
+        assert_eq!(run.state.workspace_changes, 1, "minimised: {minimised}");
+        assert_eq!(workspaces_of(&run, 0), before[1..]);
+        run.stop();
+    }
+}
+
+/// The end of a client without the keyboard, with the pointer on a bar among another client's
+/// windows, looks for what is under the pointer a few times.
+#[test]
+fn the_end_of_a_client_without_the_keyboard_looks_under_the_pointer_a_few_times() {
+    let mut run = Running::start(None);
+    let (window, _) = fixture_window(&run);
+    assert!(run.state.minimise(&window));
+    let mut bar = Local::connect(&mut run, None);
+    bar.bar(&mut run, 30);
+    undrawn(&mut run, &mut bar, MANY);
+    run.state
+        .pointer_to(Point::from((20.0, 10.0)), InputTime::now());
+    let mut local = Local::connect(&mut run, None);
+    undrawn(&mut run, &mut local, MANY);
+    assert_eq!(keyboard_focus(&run), None);
+    let on_the_bar = pointed(&run).expect("the bar");
+    run.state.looked_under.set(0);
+    leaves(&mut run, local);
+    let looked = run.state.looked_under.get();
+    assert!(looked <= 8, "{looked} times");
+    assert_eq!(pointed(&run), Some(on_the_bar));
+    run.stop();
+}
+
+/// When a window goes, and when its client does, the pointer and the keyboard are on the window
+/// that was under it.
+#[test]
+fn a_window_that_goes_leaves_the_pointer_and_the_keyboard_to_the_next() {
+    let mut run = Running::start(None);
+    let mut kept = Local::connect(&mut run, None);
+    let mut leaving = Local::connect(&mut run, None);
+    let below = kept.another(&mut run, "below");
+    let below = kept.server_window(&run, &below.surface);
+    let middle = leaving.another(&mut run, "middle");
+    let middle = leaving.server_window(&run, &middle.surface);
+    let top = leaving.another(&mut run, "top");
+    let above = leaving.server_window(&run, &top.surface);
+    let at = run.state.space.element_location(&below).expect("a place");
+    for window in [&below, &middle, &above] {
+        run.state.space.relocate_element(window, at);
+        run.state.focus(window);
+    }
+    run.state
+        .pointer_to(at.to_f64() + Point::from((20.0, 10.0)), InputTime::now());
+    let on = |run: &Running| (pointed(run), keyboard_focus(run));
+    let both = |window| (Some(surface_of(window)), Some(surface_of(window)));
+    assert_eq!(on(&run), both(&above));
+
+    top.toplevel.destroy();
+    top.xdg.destroy();
+    top.surface.destroy();
+    leaving.roundtrip(&mut run);
+    assert_eq!(on(&run), both(&middle));
+
+    leaves(&mut run, leaving);
+    assert_eq!(on(&run), both(&below));
+    run.stop();
+}
+
+/// The wheel of a virtual pointer, turned in the same flush that destroys the window under the
+/// pointer, scrolls the window that was under that one.
+#[test]
+fn a_virtual_wheel_scrolls_the_window_under_the_one_that_just_went() {
+    let mut run = Running::start(None);
+    let mut kept = Local::connect(&mut run, None);
+    let mut leaving = Local::connect(&mut run, None);
+    let pointer: wl_seat::WlSeat = kept.bind(1);
+    pointer.get_pointer(&kept.queue.handle(), ());
+    let below = kept.another(&mut run, "below");
+    let below = kept.server_window(&run, &below.surface);
+    let top = leaving.another(&mut run, "top");
+    let above = leaving.server_window(&run, &top.surface);
+    let at = run.state.space.element_location(&below).expect("a place");
+    for window in [&below, &above] {
+        run.state.space.relocate_element(window, at);
+        run.state.focus(window);
+    }
+    run.state
+        .pointer_to(at.to_f64() + Point::from((20.0, 10.0)), InputTime::now());
+    assert_eq!(pointed(&run), Some(surface_of(&above)));
+    let seat: wl_seat::WlSeat = leaving.bind(1);
+    let manager: zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1 = leaving.bind(2);
+    let wheel = manager.create_virtual_pointer(Some(&seat), &leaving.queue.handle(), ());
+    leaving.roundtrip(&mut run);
+    assert_eq!(kept.client.axes, 0);
+
+    top.toplevel.destroy();
+    wheel.axis_source(wl_pointer::AxisSource::Wheel);
+    wheel.axis_discrete(0, wl_pointer::Axis::VerticalScroll, 15.0, 1);
+    wheel.frame();
+    leaving.roundtrip(&mut run);
+    kept.roundtrip(&mut run);
+    assert_eq!(pointed(&run), Some(surface_of(&below)));
+    assert_eq!(kept.client.axes, 1);
     run.stop();
 }

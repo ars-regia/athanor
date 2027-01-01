@@ -153,7 +153,7 @@ impl State {
         if shown {
             self.locked_drawn();
         }
-        self.space.refresh();
+        self.refresh_space();
         self.send_toplevel_states();
         self.send_dock_overlaps();
         self.refresh_materials();

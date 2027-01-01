@@ -3,6 +3,7 @@
 use crate::marks::{surface_elements, SurfaceElement};
 use std::collections::HashMap;
 
+use crate::space::Space;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::memory::{
     MemoryRenderBuffer, MemoryRenderBufferRenderElement,
@@ -10,7 +11,6 @@ use smithay::backend::renderer::element::memory::{
 use smithay::backend::renderer::element::{render_elements, Kind};
 use smithay::backend::renderer::{ImportAll, ImportMem, Renderer, Texture};
 use smithay::desktop::utils::bbox_from_surface_tree;
-use smithay::desktop::{Space, Window};
 use smithay::input::pointer::{CursorIcon, CursorImageStatus, CursorImageSurfaceData};
 use smithay::output::Output;
 use smithay::reexports::wayland_server::backend::ClientId;
@@ -209,7 +209,7 @@ pub fn pointer_on<R, E>(
     cursor: &mut Cursor,
     status: &CursorImageStatus,
     location: Point<f64, Logical>,
-    space: &Space<Window>,
+    space: &Space,
     output: &Output,
 ) -> Vec<E>
 where

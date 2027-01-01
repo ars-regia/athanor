@@ -10,9 +10,10 @@
 
 use crate::handlers::CLIENT_POPUPS;
 use crate::identity::Privilege;
+use crate::space::Space;
 use crate::state::{granted, offered_unconfined, State};
 use smithay::backend::input::{InputTime, KeyState, Keycode};
-use smithay::desktop::{layer_map_for_output, PopupKeyboardGrab, Space, Window, WindowSurfaceType};
+use smithay::desktop::{layer_map_for_output, PopupKeyboardGrab, WindowSurfaceType};
 use smithay::input::keyboard::{
     GrabStartData, KeyboardGrab, KeyboardInnerHandle, ModifiersState, SerializedMods,
 };
@@ -328,7 +329,7 @@ impl Composing {
     /// The input method's popups shown on `output` of `space`, below the active text input's
     /// cursor; none while the session is locked, when the text inputs follow nothing, and none
     /// whose surface its client destroyed.
-    pub fn popups_on(&self, space: &Space<Window>, output: &Output) -> Vec<PlacedPopup> {
+    pub fn popups_on(&self, space: &Space, output: &Output) -> Vec<PlacedPopup> {
         let (Some(_), Some(focus)) = (&self.active, &self.focus) else {
             return Vec::new();
         };
@@ -373,7 +374,7 @@ impl Composing {
 /// The origin in `space` of `surface`, a window's or a layer surface's.
 // ponytail: a text input on a subsurface or an xdg popup gets no popup shown; walk to the root
 // surface and add the offsets when a client needs one there.
-fn surface_origin(space: &Space<Window>, surface: &WlSurface) -> Option<Point<i32, Logical>> {
+fn surface_origin(space: &Space, surface: &WlSurface) -> Option<Point<i32, Logical>> {
     let window = space
         .elements()
         .find(|window| window.toplevel().is_some_and(|t| t.wl_surface() == surface));

@@ -15,6 +15,7 @@ use crate::look::{FilterElement, Filters};
 use crate::marks::{Marks, Stacked};
 use crate::output_management::OutputManagement;
 use crate::output_power::OutputPower;
+use crate::space::Space;
 use crate::toplevel_state::protocol::athanor_toplevel_state_v1::AthanorToplevelStateV1;
 use crate::udev::Drm;
 use crate::winit::Nested;
@@ -37,7 +38,7 @@ use smithay::desktop::utils::{
     with_surfaces_surface_tree, OutputPresentationFeedback,
 };
 use smithay::desktop::{
-    layer_map_for_output, LayerSurface, PopupGrab, PopupManager, Space, Window, WindowSurfaceType,
+    layer_map_for_output, LayerSurface, PopupGrab, PopupManager, Window, WindowSurfaceType,
 };
 use smithay::input::keyboard::Keycode;
 use smithay::input::pointer::CursorImageStatus;
@@ -56,7 +57,7 @@ use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Client, Display, DisplayHandle};
 use smithay::utils::{
-    Clock, Logical, Monotonic, Physical, Point, Rectangle, Serial, Size, Time, Transform,
+    Clock, IsAlive, Logical, Monotonic, Physical, Point, Rectangle, Serial, Size, Time, Transform,
 };
 use smithay::wayland::compositor::{
     send_surface_state, CompositorClientState, CompositorState, SurfaceAttributes, SurfaceData,
@@ -132,13 +133,30 @@ pub struct State {
     pub loop_signal: LoopSignal,
     pub clock: Clock<Monotonic>,
 
-    pub space: Space<Window>,
+    pub space: Space,
     pub popups: PopupManager,
     /// The last popup grab: a popup destroyed under it hands the keyboard, if the grab took it,
     /// to the grab's current popup (`popup_destroyed`), and the compositor closes its popups
     /// where it ends the grab itself (`close_grabbed_popups`).
     pub popup_grab: Option<PopupGrab<Self>>,
     pub seat: Seat<Self>,
+    /// Whether a window went while the clients' requests are served: the pointer is given to what
+    /// is under it once they are (`settle_gone`), however many windows went.
+    pub repoint_due: bool,
+    /// The tiled workspaces a window went from, laid out at the same time.
+    pub layouts_due: Vec<WorkspaceId>,
+    /// How many times `State::under` looked for what is under a point; the fixture reads it.
+    #[cfg(test)]
+    pub looked_under: Cell<usize>,
+    /// How many times `State::focus` gave a window the keyboard; the fixture reads it.
+    #[cfg(test)]
+    pub focused: usize,
+    /// How many times `State::workspaces_changed` ran; the fixture reads it.
+    #[cfg(test)]
+    pub workspace_changes: usize,
+    /// How many times a workspace's tiles were laid out; the fixture reads it.
+    #[cfg(test)]
+    pub layouts: usize,
     /// The serial of the newest key or button event sent to a client.
     pub last_input_serial: Option<Serial>,
     /// The keys whose press the compositor kept for itself: their release is kept as well.
@@ -296,6 +314,9 @@ pub struct State {
     pub last_output: Option<WeakOutput>,
     /// The live objects of athanor-workspace-tiling-v1, those of a workspace gone excepted.
     pub workspace_tilings: Vec<AthanorWorkspaceTilingV1>,
+    /// How many windows each workspace holds: counted by `workspaces_changed`, which every change
+    /// of a window's workspace ends with, and lowered by `left_workspace`.
+    pub workspace_windows_held: HashMap<WorkspaceId, usize>,
     /// The workspaces pinned through athanor-workspace-v1, kept when they empty for the
     /// session (decision 32).
     pub pinned: Vec<WorkspaceId>,
@@ -509,6 +530,16 @@ impl State {
             popups: PopupManager::default(),
             popup_grab: None,
             seat,
+            repoint_due: false,
+            layouts_due: Vec::new(),
+            #[cfg(test)]
+            looked_under: Cell::default(),
+            #[cfg(test)]
+            focused: 0,
+            #[cfg(test)]
+            workspace_changes: 0,
+            #[cfg(test)]
+            layouts: 0,
             last_input_serial: None,
             kept_keys: Vec::new(),
             #[cfg(test)]
@@ -584,6 +615,7 @@ impl State {
             lifted: None,
             last_output: None,
             workspace_tilings: Vec::new(),
+            workspace_windows_held: HashMap::new(),
             pinned: Vec::new(),
             workspace_objects: Vec::new(),
             workspace_windows: Vec::new(),
@@ -968,7 +1000,7 @@ impl State {
         self.fit_maximised();
         // Last: the layout, not the fit, gives a tile its place.
         self.fit_tiles();
-        self.space.refresh();
+        self.refresh_space();
         if let Some(pointer) = self.seat.get_pointer() {
             let at = pointer.current_location();
             let carried = changed.iter().find_map(|(output, was)| {
@@ -1720,6 +1752,8 @@ impl State {
         if self.lock.is_some() {
             return None;
         }
+        #[cfg(test)]
+        self.looked_under.set(self.looked_under.get() + 1);
         let output = self.space.output_under(pos).next()?;
         let shown = self.space.output_geometry(output)?;
         let origin = shown.loc;
@@ -1845,18 +1879,34 @@ impl State {
             .chain(self.minimised.iter().map(|(window, _)| window))
             .chain(self.parked.iter().map(|(window, _)| window))
     }
+
+    /// Refreshes the space. It drops the windows whose surface is gone, whose toplevels may still
+    /// be there or not have been seen to go: each is ended first, as `toplevel_destroyed` would
+    /// not find it any more.
+    pub(crate) fn refresh_space(&mut self) {
+        let gone: Vec<WlSurface> = self
+            .windows()
+            .filter(|window| !window.alive())
+            .filter_map(|window| Some(window.toplevel()?.wl_surface().clone()))
+            .collect();
+        for surface in &gone {
+            self.window_gone(surface);
+        }
+        self.settle_gone();
+        self.space.refresh();
+    }
 }
 
 /// What an output shows: the space with the input method's popups on top, or while the session
 /// is locked only the lock surface the locker gave it, if any, on the background.
 pub enum View<'a> {
-    Space(&'a Space<Window>, &'a [PlacedPopup], &'a Marks),
+    Space(&'a Space, &'a [PlacedPopup], &'a Marks),
     Locked(Option<&'a WlSurface>),
 }
 
 impl<'a> View<'a> {
     pub fn of(
-        space: &'a Space<Window>,
+        space: &'a Space,
         lock: Option<&'a Lock>,
         popups: &'a [PlacedPopup],
         marks: &'a Marks,
@@ -2050,6 +2100,7 @@ fn dispatch_clients(
             Generic::new(fd, Interest::READ, smithay::reexports::calloop::Mode::Level),
             move |_, _, state| {
                 display.dispatch_clients(state)?;
+                state.settle_gone();
                 // A request may change what is on screen: a surface destroyed, a lock taken.
                 state.request_redraw();
                 if let Err(error) = state.display_handle.flush_clients() {

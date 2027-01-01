@@ -20,9 +20,10 @@
 use crate::input_method::PlacedPopup;
 use crate::lock::Lock;
 use crate::marks::Marks;
+use crate::space::Space;
 use crate::state::{unconfined, State};
 use smithay::backend::renderer::element::Element;
-use smithay::desktop::{layer_map_for_output, PopupManager, Space, Window};
+use smithay::desktop::{layer_map_for_output, PopupManager, Window};
 use smithay::output::Output;
 use smithay::reexports::wayland_protocols::wp::tearing_control::v1::server::{
     wp_tearing_control_manager_v1::{self, WpTearingControlManagerV1},
@@ -186,7 +187,7 @@ pub fn tears(c: Conditions) -> bool {
 /// is shown and no workspace slide draws the workspace left beside it (`workspace::slide`).
 /// With no window, nothing asks.
 pub fn conditions<E: Element>(
-    space: &Space<Window>,
+    space: &Space,
     output: &Output,
     lock: Option<&Lock>,
     popups: &[PlacedPopup],

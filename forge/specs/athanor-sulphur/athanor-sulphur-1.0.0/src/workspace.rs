@@ -31,12 +31,13 @@ use smithay::reexports::wayland_server::{Client, DataInit, DisplayHandle, New, R
 use smithay::utils::{Logical, Point, Rectangle, Serial, SERIAL_COUNTER};
 use smithay::wayland::{Dispatch2, GlobalDispatch2};
 use std::cell::Cell;
+use std::collections::HashMap;
 
 pub(crate) mod away;
 pub(crate) mod slide;
 
 /// A workspace, by a number the compositor never gives another.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct WorkspaceId(u64);
 
 /// The workspace a window is on, in its user data from its placement on.
@@ -759,11 +760,37 @@ impl State {
         self.request_redraw();
     }
 
-    /// After a window was placed, moved or destroyed, or the outputs changed: each output has
-    /// its list, a new one with the workspaces its monitor left with (`away`), a window whose
-    /// workspace is nowhere joins the first output's active workspace, the emptied workspaces go,
-    /// an empty one stays last, and the clients are sent the change.
+    /// How many of `windows` each workspace holds, one destroyed but not yet taken out included.
+    pub(crate) fn count_windows(&self) -> HashMap<WorkspaceId, usize> {
+        let mut count = HashMap::new();
+        for id in self.windows().filter_map(on) {
+            let held: &mut usize = count.entry(id).or_default();
+            *held = held.saturating_add(1);
+        }
+        count
+    }
+
+    /// After `window` was destroyed and taken out of `windows`: the workspaces change only if it
+    /// was the last on its own. Counted, not looked for: a client may end with many.
+    pub(crate) fn left_workspace(&mut self, window: &Window) {
+        let Some(id) = on(window) else {
+            return;
+        };
+        match self.workspace_windows_held.get_mut(&id) {
+            Some(held) if *held > 1 => *held = held.saturating_sub(1),
+            _ => self.workspaces_changed(),
+        }
+    }
+
+    /// After a window was placed or moved, the last of a workspace was destroyed, or the outputs
+    /// changed: each output has its list, a new one with the workspaces its monitor left with
+    /// (`away`), a window whose workspace is nowhere joins the first output's active workspace,
+    /// the emptied workspaces go, an empty one stays last, and the clients are sent the change.
     pub fn workspaces_changed(&mut self) {
+        #[cfg(test)]
+        {
+            self.workspace_changes += 1;
+        }
         let outputs: Vec<Output> = self.space.outputs().cloned().collect();
         self.workspaces
             .retain(|strip| outputs.contains(&strip.output));
@@ -791,23 +818,24 @@ impl State {
                 self.unpark(|window| on(window) == Some(home));
             }
         }
-        let used: Vec<WorkspaceId> = self
-            .windows()
-            .filter_map(|window| self.workspace_of(window))
-            .collect();
+        self.workspace_windows_held = self.count_windows();
+        let used = &self.workspace_windows_held;
         for strip in &mut self.workspaces {
             let active = strip.active_id();
             let last = strip.list.last().copied();
             let pinned = &self.pinned;
             strip.list.retain(|id| {
-                used.contains(id) || pinned.contains(id) || Some(*id) == active || Some(*id) == last
+                used.contains_key(id)
+                    || pinned.contains(id)
+                    || Some(*id) == active
+                    || Some(*id) == last
             });
             strip.active = strip
                 .list
                 .iter()
                 .position(|id| Some(*id) == active)
                 .unwrap_or(0);
-            if strip.list.last().is_none_or(|id| used.contains(id)) {
+            if strip.list.last().is_none_or(|id| used.contains_key(id)) {
                 self.next_workspace += 1;
                 strip.list.push(WorkspaceId(self.next_workspace));
             }
@@ -1073,6 +1101,10 @@ impl State {
     /// when they are not those last sent, and the window goes to its tile's corner at the commit
     /// that answers it. A maximised or full-screen window, and one a grab holds, keep theirs.
     pub(crate) fn tile_layout(&mut self, id: WorkspaceId) {
+        #[cfg(test)]
+        {
+            self.layouts += 1;
+        }
         let Some(area) = self
             .output_of_workspace(id)
             .and_then(|output| self.window_area_on(&output))
@@ -1341,10 +1373,12 @@ impl State {
         }
     }
 
-    /// A tile destroyed: its workspace is laid out without it.
+    /// A tile destroyed: its workspace is due a layout without it (`settle_gone`).
     pub(crate) fn drop_tile(&mut self, window: &Window) {
         if let Some(id) = on(window).filter(|id| self.leave_tree(window, *id)) {
-            self.tile_layout(id);
+            if !self.layouts_due.contains(&id) {
+                self.layouts_due.push(id);
+            }
         }
     }
 
