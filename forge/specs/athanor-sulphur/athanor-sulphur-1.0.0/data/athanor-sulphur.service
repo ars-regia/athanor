@@ -14,6 +14,21 @@ PartOf=graphical-session.target
 # started, so that only a session that never started passes to the recovery console.
 Type=notify
 ExecStart=/usr/bin/athanor-sulphur --drm
+# The unit starts without these variables of the user manager's environment: what the program logs,
+# libraries it would load, its graphics drivers (EGL, GBM, Mesa and the Vulkan loader Mesa may
+# open), the shaders put in place of its own, and where it asks for its devices. The programs of
+# the session have the manager's environment, not this one; xwayland-satellite, which the
+# compositor starts itself, has the compositor's. UnsetEnvironment= is applied last, after every
+# Environment= too: a drop-in that sets one of these for a test empties the list first.
+UnsetEnvironment=WAYLAND_DEBUG REIS_DEBUG RUST_LOG
+UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH GIO_EXTRA_MODULES GIO_MODULE_DIR
+UnsetEnvironment=__EGL_VENDOR_LIBRARY_DIRS __EGL_VENDOR_LIBRARY_FILENAMES
+UnsetEnvironment=__EGL_EXTERNAL_PLATFORM_CONFIG_DIRS __EGL_EXTERNAL_PLATFORM_CONFIG_FILENAMES
+UnsetEnvironment=GBM_BACKEND GBM_BACKENDS_PATH MESA_LOADER_DRIVER_OVERRIDE
+UnsetEnvironment=VK_DRIVER_FILES VK_ICD_FILENAMES VK_ADD_DRIVER_FILES VK_LAYER_PATH VK_ADD_LAYER_PATH
+UnsetEnvironment=VK_IMPLICIT_LAYER_PATH VK_ADD_IMPLICIT_LAYER_PATH VK_INSTANCE_LAYERS VK_LOADER_LAYERS_ENABLE
+UnsetEnvironment=MESA_SHADER_READ_PATH MESA_SPIRV_READ_PATH INTEL_SHADER_ASM_READ_PATH RADEON_REPLACE_SHADERS
+UnsetEnvironment=LIBSEAT_BACKEND SEATD_SOCK DBUS_SYSTEM_BUS_ADDRESS
 ExecStartPost=/usr/bin/systemctl --user start athanor-session.target
 ExecStartPost=/usr/bin/touch %t/athanor-sulphur-session.started
 # systemd arms the start timeout anew for ExecStart= and for ExecStartPost=: 60 s to READY=1,
