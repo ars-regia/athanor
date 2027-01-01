@@ -476,8 +476,9 @@ stage_secret() {
 }
 
 stage_debug-on() {
+    # The unit's UnsetEnvironment= holds RUST_LOG and is applied last: emptied first.
     guest_ssh "sudo mkdir -p ${DEBUG_DROP_IN%/*} &&
-        printf '[Service]\nEnvironment=RUST_LOG=athanor_sulphur=debug\n' | sudo tee $DEBUG_DROP_IN > /dev/null"
+        printf '[Service]\nUnsetEnvironment=\nEnvironment=RUST_LOG=athanor_sulphur=debug\n' | sudo tee $DEBUG_DROP_IN > /dev/null"
     in_session systemctl --user daemon-reload
     echo "note: sign out and in again: the compositor reads its log level when it starts" >&2
 }
