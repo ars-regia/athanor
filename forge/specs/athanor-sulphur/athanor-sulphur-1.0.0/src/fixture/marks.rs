@@ -165,15 +165,15 @@ fn the_focused_window_alone_is_outlined() {
         let below = y + HEIGHT + offset - 1;
         assert_eq!(at(&shown, above, below), ACCENT, "bottom, {offset}");
     }
-    assert!(background(&at(&shown, x - OUTLINE - 1, middle)));
-    assert!(background(&at(&shown, 39, 40 + HEIGHT / 2)), "no mark");
+    assert!(unmarked(&at(&shown, x - OUTLINE - 1, middle)));
+    assert!(unmarked(&at(&shown, 39, 40 + HEIGHT / 2)), "no mark");
     assert_eq!(at(&shown, x, middle), DIVIDER, "the divider, inside");
     assert_eq!(at(&shown, x + 1, middle), BLACK, "the window itself");
 
     run.state.focus(&fixture);
     let shown = frame(&mut run);
     assert_eq!(at(&shown, 39, 40 + HEIGHT / 2), ACCENT);
-    assert!(background(&at(&shown, x - 1, middle)), "the focus left");
+    assert!(unmarked(&at(&shown, x - 1, middle)), "the focus left");
     assert_eq!(at(&shown, x, middle), DIVIDER, "the divider stays");
     run.stop();
 }
@@ -199,14 +199,8 @@ fn the_divider_follows_cosmic_comp_at_a_fractional_scale() {
     let w = OUTPUTS[1].width;
     // The window's 100 to 300 logical pixels are 150 to 450 at scale 1.5.
     let row = 150 + HEIGHT * 3 / 4;
-    assert!(
-        background(&pixel(&shown, w, 149, row)),
-        "left of the window"
-    );
-    assert!(
-        background(&pixel(&shown, w, 450, row)),
-        "right of the window"
-    );
+    assert!(unmarked(&pixel(&shown, w, 149, row)), "left of the window");
+    assert!(unmarked(&pixel(&shown, w, 450, row)), "right of the window");
     for (column, colour) in [
         (150, DIVIDER),
         (151, BLACK),
@@ -235,7 +229,7 @@ fn a_confined_window_is_bordered_in_every_state() {
     assert_eq!(at(&shown, x - BORDER - 1, middle), ACCENT, "the outline");
     let far = x - BORDER - OUTLINE;
     assert_eq!(at(&shown, far, middle), ACCENT, "its far side");
-    assert!(background(&at(&shown, far - 1, middle)));
+    assert!(unmarked(&at(&shown, far - 1, middle)));
 
     run.state.focus(&fixture);
     let shown = frame(&mut run);
@@ -245,10 +239,7 @@ fn a_confined_window_is_bordered_in_every_state() {
         "unfocused, the white line"
     );
     assert_eq!(at(&shown, x - BORDER, middle), BLACK, "unfocused, outside");
-    assert!(
-        background(&at(&shown, x - BORDER - 1, middle)),
-        "no outline"
-    );
+    assert!(unmarked(&at(&shown, x - BORDER - 1, middle)), "no outline");
 
     focused_at(&mut run, &local, AT);
     local.roundtrip(&mut run);
@@ -491,7 +482,9 @@ fn the_border_shows_on_a_grey_backdrop() {
         paint(&mut run, &mut local, WIDTH, HEIGHT, edge);
         run.state.focus(&fixture);
         let shown = frame(&mut run);
-        assert_eq!(at(&shown, x - 4, middle)[0], around[2], "the backdrop");
+        let [blue, green, red, alpha] = around;
+        let backdrop = [red, green, blue, alpha];
+        assert!(dimmed(at(&shown, x - 4, middle), backdrop), "the backdrop");
         assert_eq!(at(&shown, x - BORDER, middle), BLACK);
         assert_eq!(at(&shown, x - 2, middle), WHITE);
         assert_eq!(at(&shown, x - 1, middle), BLACK);
@@ -808,7 +801,7 @@ fn the_outline_follows_a_theme_change() {
 
     std::fs::write(&windows, "schema = 1\nactive_hint = false\n").expect("the hint");
     settled(&mut run, "no outline", |shown| {
-        background(&at(shown, x - 1, middle))
+        unmarked(&at(shown, x - 1, middle))
     });
     run.stop();
     std::fs::remove_dir_all(dir).expect("the directory");
@@ -971,9 +964,10 @@ pub(super) fn widened(shown: &[u8]) -> bool {
     at(shown, AT.0 - 2 * OUTLINE, AT.1 + HEIGHT / 2) == ACCENT
 }
 
-/// Whether the outline's first column shows the background: hidden, not blended.
+/// Whether the outline's first column shows the background, under the window's shadow: hidden,
+/// not blended.
 pub(super) fn hidden(shown: &[u8]) -> bool {
-    background(&at(shown, AT.0 - 1, AT.1 + HEIGHT / 2))
+    unmarked(&at(shown, AT.0 - 1, AT.1 + HEIGHT / 2))
 }
 
 /// A bell blinks the outline once: hidden, with no blend, for at least `BLINK`, then drawn

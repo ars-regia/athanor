@@ -127,6 +127,13 @@ class SidebarMaskTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL settings-mouse-light-1.0-en: the window is (600, 200, 60, 40)", out)
 
+    def test_a_window_s_box_leaves_out_its_shadow(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "shadow.png"
+            subprocess.run(["magick", "-size", "800x300", f"xc:{BACKDROP}", "-fill", "#252728", "-draw",
+                            "rectangle 30,25 669,265", "-fill", "white", "-draw", WINDOW, str(image)], check=True)
+            self.assertEqual(compare.window_box(image), (600, 200, 50, 40))
+
     def test_right_to_left_masks_the_right_side(self):
         code, out = self.compare("settings-mouse", "settings-mouse-light-1.0-rtl", WINDOW, RIGHT)
         self.assertEqual(code, 0, out)

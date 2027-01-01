@@ -449,6 +449,7 @@ dependencies = [
  "athanor-bus-api",
  "athanor-edid",
  "athanor-i18n",
+ "athanor-style",
  "athanor-unit",
  "bitflags",
  "calloop",

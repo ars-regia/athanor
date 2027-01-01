@@ -56,6 +56,7 @@ mod ready;
 mod reveal;
 
 mod session_calls;
+mod shadow;
 mod shutdown;
 mod space;
 mod state;

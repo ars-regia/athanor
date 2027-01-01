@@ -71,6 +71,10 @@ def template_values(tokens, variant):
     values.update({f"radius_{k}": _num(v) for k, v in tokens["radius"].items()})
     values.update({f"size_{k}": _num(v) for k, v in tokens["size"].items()})
     values.update({f"dock_{k}": _num(v) for k, v in dock_tokens(tokens).items()})
+    for level, layers in shadow_tokens(tokens).items():
+        values[f"shadow_{level}"] = ", ".join(
+            f"0 {_num(layer['offset'])}px {_num(layer['blur'])}px @ath_{layer['colour']}" for layer in layers
+        )
     return values
 
 
@@ -81,6 +85,17 @@ def dock_tokens(tokens):
         if type(value) is not int or value < 0:
             raise ValueError(f"dock.{name} = {value!r}: a dock token is a whole number of pixels")
     return dock
+
+
+def shadow_tokens(tokens):
+    """The `[shadow]` table: each level's near and far layer, no length of them negative."""
+    levels = tokens["shadow"]
+    for name, layers in levels.items():
+        if len(layers) != 2 or any(set(layer) != {"offset", "blur", "colour"} for layer in layers):
+            raise ValueError(f"shadow.{name} = {layers!r}: a level is two layers of {{ offset, blur, colour }}")
+        if any(layer["offset"] < 0 or layer["blur"] < 0 for layer in layers):
+            raise ValueError(f"shadow.{name} = {layers!r}: an offset or a blur is negative")
+    return levels
 
 
 def css(tokens, variant):
@@ -426,6 +441,41 @@ def _sal_table(name, table, lines):
     lines.append("}")
 
 
+def _shadow_rs(levels):
+    """`[shadow]` as `pub mod shadow`: a function for each level, from a palette to its layers."""
+    lines = [
+        "",
+        "/// `[shadow]` in tokens.toml: the shadow levels (doc_visual_language.md VL9, VL10), each",
+        "/// the near layer, which is drawn over the other, and the far one.",
+        "pub mod shadow {",
+        "    use super::Palette;",
+        "",
+        "    /// One layer of a shadow, in logical pixels.",
+        "    #[derive(Clone, Copy, Debug, PartialEq)]",
+        "    pub struct Layer {",
+        "        /// How far down it lies from what casts it.",
+        "        pub offset: f32,",
+        "        /// The blur radius, as CSS `box-shadow` defines it.",
+        "        pub blur: f32,",
+        "        /// Its colour, straight-alpha sRGB.",
+        "        pub colour: [u8; 4],",
+        "    }",
+    ]
+    for level, layers in levels.items():
+        lines += ["", f"    /// `shadow.{level}`.", f"    pub const fn {level}(palette: &Palette) -> [Layer; 2] {{", "        ["]
+        for layer in layers:
+            lines += [
+                "            Layer {",
+                f"                offset: {_f32(layer['offset'])},",
+                f"                blur: {_f32(layer['blur'])},",
+                f"                colour: palette.{layer['colour']},",
+                "            },",
+            ]
+        lines += ["        ]", "    }"]
+    lines.append("}")
+    return lines
+
+
 # The size athanor-calmo.spec builds the hearth wallpaper at, whose shape the toolkit's drawing
 # of it takes as its canvas.
 HEARTH_CANVAS = (3840, 2160)
@@ -460,7 +510,7 @@ def _hearth_rs(hearth):
 
 def sal_rs(tokens):
     """The toolkit's theme as Rust that athanor-style includes as `sal`: the `[sal.*]` tables,
-    and the colours of the four variants tinted on the factory accent, which is the `acc` of
+    the `[shadow]` levels, and the colours of the four variants tinted on the factory accent, which is the `acc` of
     the light and the dark one (`tk.shipped_colours`)."""
     sal = tokens["sal"]
     themed = tk.sal(tokens)
@@ -503,6 +553,7 @@ def sal_rs(tokens):
     lines.append("}")
     for name in ("font", "radius", "size", "space", "motion", "material"):
         _sal_table(name, sal[name], lines)
+    lines += _shadow_rs(shadow_tokens(tokens))
     for variant, palette in palettes.items():
         lines += ["", f"/// The {variant} variant, with {'its own accent' if variant.endswith('-hc') else 'the factory accent'}.",
                   f"pub const {variant.upper().replace('-', '_')}: Palette = Palette {{"]

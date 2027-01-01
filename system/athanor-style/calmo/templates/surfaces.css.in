@@ -44,7 +44,7 @@ window.athanor-greeter {
     background-color: @ath_surf;
     border: ${border_width}px solid @ath_line;
     border-radius: ${radius_card}px;
-    box-shadow: 0 2px 6px @ath_shadow_near, 0 24px 60px @ath_shadow_float;
+    box-shadow: $shadow_float;
     padding: 22px 22px 18px 22px;
     min-width: 276px;
 }
@@ -123,7 +123,7 @@ window.athanor-greeter {
     background-image: none;
     background-color: @ath_bar;
     color: @ath_ink;
-    box-shadow: 0 1px 2px @ath_shadow_near, 0 6px 18px @ath_shadow_panel;
+    box-shadow: $shadow_panel;
     font-size: ${size_small}px;
     font-weight: 600;
 }
@@ -207,7 +207,7 @@ window.athanor-bar.preset-minimal .bar-group {
 window.athanor-bar.preset-float .bar-group {
     border-radius: ${radius_chip}px;
     background-color: @ath_bar;
-    box-shadow: 0 1px 2px @ath_shadow_near, 0 6px 18px @ath_shadow_panel;
+    box-shadow: $shadow_panel;
 }
 
 window.athanor-bar.preset-float.edge-top .bar-group {
@@ -229,7 +229,7 @@ window.athanor-dock .dock-island {
     padding: ${dock_padding}px;
     border-radius: ${radius_chip}px;
     background-color: @ath_bar;
-    box-shadow: 0 1px 2px @ath_shadow_near, 0 6px 18px @ath_shadow_panel;
+    box-shadow: $shadow_panel;
 }
 
 /* Room for the island's shadow (0 6px 18px) on the transparent surface. Along the edge the
@@ -435,7 +435,7 @@ window.athanor-notifications {
 
 window.athanor-notifications .notification-card {
     margin: 6px 14px 14px;
-    box-shadow: 0 1px 2px @ath_shadow_near, 0 6px 18px @ath_shadow_panel;
+    box-shadow: $shadow_panel;
 }
 
 .bar-badge {

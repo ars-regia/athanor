@@ -54,6 +54,20 @@ margin_inner = 14
 margin_along_bottom = 18
 margin_along_side = 24
 
+# The shadow levels (doc_visual_language.md VL9, VL10), near layer first: each layer's offset
+# downwards and its blur radius as CSS box-shadow defines it, in pixels, and its colour of the
+# variant. The GTK shell reads them through the stylesheet, the toolkit and the compositor
+# through generated/sal.rs.
+[shadow]
+panel = [
+    { offset = 1, blur = 2, colour = "shadow_near" },
+    { offset = 6, blur = 18, colour = "shadow_panel" },
+]
+float = [
+    { offset = 2, blur = 6, colour = "shadow_near" },
+    { offset = 24, blur = 60, colour = "shadow_float" },
+]
+
 [hearth]
 # Concentric discs rising from the bottom right corner. Centre in fractions of the
 # image; radii in fractions of the distance from the centre to the farthest corner,

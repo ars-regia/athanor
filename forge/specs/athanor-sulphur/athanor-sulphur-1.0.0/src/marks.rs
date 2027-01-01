@@ -2,6 +2,7 @@
 //! stacked with its window, under whatever stands above it, so `stack` builds what Smithay's
 //! `space_render_elements` does with the marks between the windows, for `draw_view` and for the
 //! DRM path alike. Corners are small bitmaps, not a shader, because the renderers include Pixman.
+//! The shadow of a window or a popup (`shadow.rs`) lies under its tree, and off the borders below.
 //!
 //! An unconfined window's outline and every window's divider follow cosmic-comp's (#918): a
 //! ring along a rounded rectangle whose coverage `Indicator` computes for each pixel of the
@@ -13,6 +14,7 @@
 use crate::background_effect::Origin;
 use crate::dnd::moved;
 use crate::focus_theme::{Edge, Outline};
+use crate::shadow::{Level, Shadow, Shadows};
 use crate::space::Space;
 use crate::state::{context_name, full_screen_area, inset, laid_out, unconfined};
 use smithay::backend::renderer::element::memory::{
@@ -74,6 +76,7 @@ smithay::backend::renderer::element::render_elements! {
     Corner=MemoryRenderBufferRenderElement<R>,
     Pixels=Pixels<R>,
     CutSurface=CutSurface<R>,
+    Shadow=Shadow<R>,
 }
 
 impl<R> Origin for Stacked<R>
@@ -396,12 +399,98 @@ where
 /// The black behind a full-screen window, whose element is `surface`'s for its whole life.
 struct Backdrop(Id);
 
+/// The shadow of `surface`, as `Backdrop`.
+struct ShadowId(Id);
+
+/// The elements of a stack under way, front to back, and the borders among them: each straight
+/// side of one, its three lines together, with the count of the elements above it.
+struct Pile<R>
+where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Send + Clone + Texture + 'static,
+{
+    elements: Vec<Stacked<R>>,
+    borders: Vec<(usize, Rectangle<i32, Physical>)>,
+}
+
+/// The parts of borders in sight on an output that a shadow looks through one by one: four to a
+/// border that nothing covers, so 256 borders. Those past them are known only by the rectangle
+/// around them all: no shadow is drawn over any part of it, even where no border is or where one
+/// has since been covered.
+const MOST_IN_SIGHT: usize = 1024;
+/// The rectangles of one opaque region that hide a border, for the same reason.
+const MOST_OPAQUE: usize = 32;
+
+impl<R> Pile<R>
+where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Send + Clone + Texture + 'static,
+{
+    fn new() -> Self {
+        Self {
+            elements: Vec::new(),
+            borders: Vec::new(),
+        }
+    }
+
+    /// The elements, each shadow drawn off the straight lines of the borders below it that are
+    /// seen there, so that no number of shadows darkens a white line (decision 31). A line under
+    /// an opaque region is not seen, and the shadow is whole over it.
+    fn finish(self, scale: f64) -> Vec<Stacked<R>> {
+        let Self {
+            mut elements,
+            mut borders,
+        } = self;
+        let mut seen: Vec<Rectangle<i32, Physical>> = Vec::new();
+        let mut rest: Option<Rectangle<i32, Physical>> = None;
+        let around =
+            |rest: Option<Rectangle<_, _>>, side| Some(rest.map_or(side, |rest| rest.merge(side)));
+        let mut kept = Vec::with_capacity(elements.len());
+        while let Some(mut element) = elements.pop() {
+            let drawn = match &mut element {
+                Stacked::Shadow(shadow) => shadow.keep_off(&seen, rest),
+                _ if seen.is_empty() && rest.is_none() => true,
+                other => {
+                    let at = other.geometry(scale.into()).loc;
+                    let opaque = other.opaque_regions(scale.into());
+                    let opaque = opaque
+                        .iter()
+                        .take(MOST_OPAQUE)
+                        .map(|region| Rectangle::new(moved(at, region.loc), region.size));
+                    let left = Vec::from_iter(rest);
+                    rest = Rectangle::subtract_rects_many_in_place(left, opaque.clone())
+                        .into_iter()
+                        .fold(None, around);
+                    seen = Rectangle::subtract_rects_many_in_place(seen, opaque);
+                    let past = seen.drain(seen.len().min(MOST_IN_SIGHT)..);
+                    rest = past.fold(rest, around);
+                    true
+                }
+            };
+            if drawn {
+                kept.push(element);
+            }
+            // The border whose first line this was: above it, it is seen.
+            while let Some((_, side)) = borders.pop_if(|(above, _)| *above == elements.len()) {
+                if seen.len() < MOST_IN_SIGHT {
+                    seen.push(side);
+                } else {
+                    rest = around(rest, side);
+                }
+            }
+        }
+        kept.reverse();
+        kept
+    }
+}
+
 /// What the marks of one frame need from the session, read before the backend is borrowed.
 pub struct Marks {
     pub focused: Option<Window>,
     /// `None` when the setting is off.
     pub outline: Option<Outline>,
     pub edge: Edge,
+    pub shadows: Shadows,
     /// The surfaces that set a blur region (`background_effect.rs`).
     pub blurred: crate::background_effect::Regions,
     /// The drag icons and where each goes (`State::drawn_drag_icons`).
@@ -473,6 +562,26 @@ fn popup_cut(
         .flatten()
 }
 
+/// The edge of a client outside a security context, whose surface tree is `tree`: the
+/// compositor's, which then draws the shadow, when the client shows nothing past its `geometry`
+/// (decision 31). `None` when it does, and with nothing mapped. A geometry reaches no further
+/// than the tree, so the two are then one.
+fn unconfined_edge(
+    geometry: Rectangle<i32, Logical>,
+    tree: Rectangle<i32, Logical>,
+) -> Option<Rectangle<i32, Logical>> {
+    (!tree.is_empty() && geometry.contains_rect(tree)).then_some(tree)
+}
+
+/// `unconfined_edge` of `popup`, with its tree's origin at `tree_at`.
+fn popup_edge(popup: &PopupKind, tree_at: Point<i32, Logical>) -> Option<Rectangle<i32, Logical>> {
+    let tree = bbox_from_surface_tree(popup.wl_surface(), tree_at);
+    let geometry = popup.geometry();
+    let declared = Rectangle::new(moved(tree_at, geometry.loc), geometry.size);
+    // The geometry of a client that declares none is its tree.
+    unconfined_edge(if geometry.is_empty() { tree } else { declared }, tree)
+}
+
 /// Where the tree of `root`, `window`'s surface or a popup's of it, takes input when its client is
 /// confined, in `root`'s coordinates: the frame it is drawn in and, for a window that is neither
 /// full screen nor maximised, the grips its toolkit may put around it. `None` for an unconfined
@@ -517,7 +626,7 @@ pub fn surface_under(
 
 /// `rectangle` grown by `by` on every side, saturating at the coordinate bounds as Smithay's
 /// own arithmetic on points and sizes does.
-fn grown<Kind>(rectangle: Rectangle<i32, Kind>, by: i32) -> Rectangle<i32, Kind> {
+pub(crate) fn grown<Kind>(rectangle: Rectangle<i32, Kind>, by: i32) -> Rectangle<i32, Kind> {
     let twice = by.saturating_mul(2);
     Rectangle::new(
         less(rectangle.loc, Point::from((by, by))),
@@ -529,18 +638,15 @@ fn grown<Kind>(rectangle: Rectangle<i32, Kind>, by: i32) -> Rectangle<i32, Kind>
 }
 
 /// `at` less `by`, saturating at the coordinate bounds as Smithay's own arithmetic does.
-fn less<Kind>(at: Point<i32, Kind>, by: Point<i32, Kind>) -> Point<i32, Kind> {
+pub(crate) fn less<Kind>(at: Point<i32, Kind>, by: Point<i32, Kind>) -> Point<i32, Kind> {
     Point::from((at.x.saturating_sub(by.x), at.y.saturating_sub(by.y)))
 }
 
-/// The bytes of a `w` by `h` bitmap of four bytes a pixel, as a capacity: 0 when they do not
-/// fit a `usize`, which leaves the vector to grow as it fills.
-fn bitmap_bytes(w: i32, h: i32) -> usize {
+/// The bytes of a `w` by `h` bitmap of four bytes a pixel. In 64 bits they always fit; were they
+/// not to, they are the most there are, so that no limit lets them through.
+pub(crate) fn bitmap_bytes(w: i32, h: i32) -> usize {
     let side = |n: i32| usize::try_from(n).unwrap_or(0);
-    side(w)
-        .checked_mul(side(h))
-        .and_then(|pixels| pixels.checked_mul(4))
-        .unwrap_or(0)
+    side(w).saturating_mul(side(h)).saturating_mul(4)
 }
 
 /// One ring's corners and the ids of its lines. A window keeps its own, since the damage
@@ -650,9 +756,17 @@ fn kept_ring(surface: &WlSurface, slot: RingSlot, side: i32, line: i32, colour: 
     })
 }
 
-/// A ring just inside `rectangle`, `line` pixels thick. The corners of `round` take `radius`,
-/// logical, and the others are square. In the order top left, top right, bottom left and
-/// bottom right.
+/// The radius of a corner of a mark `size` large: `radius` in logical pixels, no more than half
+/// the shorter side holds, and in the output's pixels at `scale`.
+fn corner_side(radius: i32, size: Size<i32, Physical>, scale: f64) -> (i32, i32) {
+    let logical = radius.min(((size.w.min(size.h) / 2) as f64 / scale) as i32);
+    let side = ((f64::from(logical) * scale).round() as i32).max(0);
+    (logical, side)
+}
+
+/// A ring just inside `rectangle`, `line` pixels thick, and its lines at the top, the bottom, the
+/// left and the right. The corners of `round` take `radius`, logical, and the others are square.
+/// In the order top left, top right, bottom left and bottom right.
 #[allow(clippy::too_many_arguments)]
 fn ring<R>(
     renderer: &mut R,
@@ -664,7 +778,8 @@ fn ring<R>(
     (radius, round): (i32, [bool; 4]),
     scale: f64,
     colour: [f32; 4],
-) where
+) -> [Rectangle<i32, Physical>; 4]
+where
     R: Renderer + ImportAll + ImportMem,
     R::TextureId: Send + Clone + Texture + 'static,
 {
@@ -674,8 +789,7 @@ fn ring<R>(
         rectangle.size.w,
         rectangle.size.h,
     );
-    let logical = radius.min(((w.min(h) / 2) as f64 / scale) as i32);
-    let side = ((f64::from(logical) * scale).round() as i32).max(0);
+    let (logical, side) = corner_side(radius, rectangle.size, scale);
     let kept = kept_ring(surface, slot, side, line, colour);
     let inset = round.map(|round| if round { side } else { 0 });
     let [top_left, top_right, bottom_left, bottom_right] = inset;
@@ -705,14 +819,18 @@ fn ring<R>(
                 between(h, top_right.max(line), bottom_right.max(line)),
             ),
         ),
-    ];
+    ]
+    // On a ring too small for its corners no line is left between them.
+    .map(|(at, (w, h)): ((i32, i32), (i32, i32))| {
+        Rectangle::new(at.into(), (w.max(0), h.max(0)).into())
+    });
     let [red, green, blue, alpha] = colour;
     let solid = Color32F::new(red * alpha, green * alpha, blue * alpha, alpha);
-    for (id, (at, size)) in kept.lines.iter().zip(lines) {
-        if size.0 > 0 && size.1 > 0 {
+    for (id, drawn) in kept.lines.iter().zip(lines) {
+        if !drawn.is_empty() {
             elements.push(Stacked::Line(SolidColorRenderElement::new(
                 id.clone(),
-                Rectangle::new(at.into(), size.into()),
+                drawn,
                 CommitCounter::default(),
                 solid,
                 Kind::Unspecified,
@@ -720,7 +838,7 @@ fn ring<R>(
         }
     }
     let Some(corners) = &kept.corners else {
-        return;
+        return lines;
     };
     let (far_x, far_y) = (right.saturating_sub(side), bottom.saturating_sub(side));
     let places = [(x, y), (far_x, y), (x, far_y), (far_x, far_y)];
@@ -742,6 +860,7 @@ fn ring<R>(
             Err(error) => tracing::warn!(?error, "a mark's corner could not be imported"),
         }
     }
+    lines
 }
 
 /// A ring `thickness` logical pixels wide just inside a rectangle of `size` logical pixels,
@@ -759,14 +878,14 @@ struct Indicator {
 /// A rectangle with rounded corners, in physical pixels: its left, top, right and bottom sides,
 /// and the radius of each corner in the order of `Indicator::radius`.
 #[derive(Clone, Copy)]
-struct Rounded {
-    sides: [f64; 4],
-    radius: [f64; 4],
+pub(crate) struct Rounded {
+    pub(crate) sides: [f64; 4],
+    pub(crate) radius: [f64; 4],
 }
 
 impl Rounded {
     /// The radius of each corner, no more than half the shorter side holds.
-    fn radii(&self) -> [f64; 4] {
+    pub(crate) fn radii(&self) -> [f64; 4] {
         let [left, top, right, bottom] = self.sides;
         let half = ((right - left).min(bottom - top) / 2.0).max(0.0);
         self.radius.map(|radius| radius.clamp(0.0, half))
@@ -799,7 +918,7 @@ impl Rounded {
     /// How much of the pixel centred at (`x`, `y`) the shape covers: the share of the pixel a
     /// straight boundary at that distance leaves inside, so the band between covered and not is
     /// one pixel wide and centred on the boundary.
-    fn covers(&self, x: f64, y: f64) -> f64 {
+    pub(crate) fn covers(&self, x: f64, y: f64) -> f64 {
         (0.5 - self.distance(x, y)).clamp(0.0, 1.0)
     }
 }
@@ -1140,36 +1259,68 @@ impl Place {
     }
 }
 
-/// The border around `frame`, cut to `cut`: outside the frame where it fits and over the
-/// client's content where it does not, with square corners where the cut falls.
-fn border<R>(
-    renderer: &mut R,
-    elements: &mut Vec<Stacked<R>>,
-    surface: &WlSurface,
+/// What a shadow starts from on the output's pixels, and the radius of its corners, top left,
+/// top right, bottom right and bottom left.
+type Outside = (Rectangle<i32, Physical>, [f64; 4]);
+
+/// `frame` grown by `line` pixels and cut to `cut`, and which of its corners stay round, top left,
+/// top right, bottom left and bottom right: one is square where the cut falls.
+fn cut_to(
     frame: Rectangle<i32, Logical>,
+    line: i32,
     cut: Rectangle<i32, Logical>,
     place: &Place,
-) where
-    R: Renderer + ImportAll + ImportMem,
-    R::TextureId: Send + Clone + Texture + 'static,
-{
-    let line = place.pixels(1);
-    let around = grown(place.physical(frame), BORDER_WIDTH.saturating_mul(line));
-    let Some(shown) = around.intersection(place.physical(cut)) else {
-        return;
-    };
+) -> Option<(Rectangle<i32, Physical>, [bool; 4])> {
+    let around = grown(place.physical(frame), line);
+    let shown = around.intersection(place.physical(cut))?;
     let (left, top) = (shown.loc.x == around.loc.x, shown.loc.y == around.loc.y);
     let right = shown.size.w + shown.loc.x == around.size.w + around.loc.x;
     let bottom = shown.size.h + shown.loc.y == around.size.h + around.loc.y;
     let round = [left && top, right && top, left && bottom, right && bottom];
+    Some((shown, round))
+}
+
+/// The border around `frame`, cut to `cut`: outside the frame where it fits and over the
+/// client's content where it does not, with square corners where the cut falls. Gives back its
+/// outer edge, `None` when nothing of it is shown.
+fn border<R>(
+    renderer: &mut R,
+    pile: &mut Pile<R>,
+    surface: &WlSurface,
+    frame: Rectangle<i32, Logical>,
+    cut: Rectangle<i32, Logical>,
+    place: &Place,
+) -> Option<Outside>
+where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Send + Clone + Texture + 'static,
+{
+    let line = place.pixels(1);
+    let (shown, round) = cut_to(frame, BORDER_WIDTH.saturating_mul(line), cut, place)?;
     let mut rectangle = shown;
     let mut radius = WINDOW_RADIUS + BORDER_WIDTH;
+    let (_, corner) = corner_side(radius, shown.size, place.scale);
+    let above = pile.elements.len();
+    let mut sides: [Option<Rectangle<i32, Physical>>; 4] = [None; 4];
     for (slot, colour) in BORDER {
         let scale = place.scale;
         let rounded = (radius, round);
-        ring(
-            renderer, elements, surface, slot, rectangle, line, rounded, scale, colour,
+        let lines = ring(
+            renderer,
+            &mut pile.elements,
+            surface,
+            slot,
+            rectangle,
+            line,
+            rounded,
+            scale,
+            colour,
         );
+        for (side, line) in sides.iter_mut().zip(lines) {
+            if !line.is_empty() {
+                *side = Some(side.map_or(line, |side| side.merge(line)));
+            }
+        }
         rectangle = Rectangle::new(
             rectangle.loc + Point::from((line, line)),
             (
@@ -1179,6 +1330,53 @@ fn border<R>(
                 .into(),
         );
         radius -= 1;
+    }
+    let sides = sides.into_iter().flatten();
+    pile.borders.extend(sides.map(|side| (above, side)));
+    let [top_left, top_right, bottom_left, bottom_right] =
+        round.map(|round| if round { f64::from(corner) } else { 0.0 });
+    Some((shown, [top_left, top_right, bottom_right, bottom_left]))
+}
+
+/// What a shadow starts from where there is no border: `frame` cut to `cut` as a border is, with
+/// the theme's window corners, square where the cut falls.
+fn bare_edge(
+    frame: Rectangle<i32, Logical>,
+    cut: Rectangle<i32, Logical>,
+    edge: &Edge,
+    place: &Place,
+) -> Option<Outside> {
+    let (shown, [top_left, top_right, bottom_left, bottom_right]) = cut_to(frame, 0, cut, place)?;
+    let round = [top_left, top_right, bottom_right, bottom_left];
+    let mut radius = edge.radius.map(|corner| f64::from(corner) * place.scale);
+    for (radius, round) in radius.iter_mut().zip(round) {
+        if !round {
+            *radius = 0.0;
+        }
+    }
+    Some((shown, radius))
+}
+
+/// The shadow of `surface`, of `level`, around `outside`.
+fn cast<R>(
+    renderer: &mut R,
+    pile: &mut Pile<R>,
+    surface: &WlSurface,
+    level: Level,
+    outside: Outside,
+    shadows: &Shadows,
+    scale: f64,
+) where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Send + Clone + Texture + 'static,
+{
+    let id = with_states(surface, |states| {
+        let kept = states.data_map.get_or_insert(|| ShadowId(Id::new()));
+        kept.0.clone()
+    });
+    match Shadow::new(renderer, id, shadows, level, outside, scale) {
+        Ok(shadow) => pile.elements.extend(shadow.map(Stacked::Shadow)),
+        Err(error) => tracing::warn!(?error, "a shadow could not be imported"),
     }
 }
 
@@ -1361,12 +1559,24 @@ pub(crate) fn marked(toplevel: &ToplevelSurface) -> bool {
     !full_screen && !maximised
 }
 
+/// Whether `toplevel` floats, as its client last committed: neither full screen, nor maximised,
+/// nor a tile.
+fn floating(toplevel: &ToplevelSurface) -> bool {
+    let tiled = toplevel.with_committed_state(|state| {
+        state.is_some_and(|state| {
+            let mut tiled = crate::workspace::TILED.iter();
+            tiled.any(|side| state.states.contains(*side))
+        })
+    });
+    marked(toplevel) && !tiled
+}
+
 /// The drag icon with its top left at `at`, above everything else, as the cursor is: not drawn
 /// when its tree is larger than a client's cursor may be, and with the border when its client
 /// is confined (decision 40).
 fn icon_elements<R>(
     renderer: &mut R,
-    elements: &mut Vec<Stacked<R>>,
+    pile: &mut Pile<R>,
     icon: &WlSurface,
     at: Point<i32, Logical>,
     place: &Place,
@@ -1380,17 +1590,19 @@ fn icon_elements<R>(
         return;
     }
     if confined(icon) && !tree.is_empty() {
-        border(renderer, elements, icon, tree, place.output, place);
+        border(renderer, pile, icon, tree, place.output, place);
     }
-    elements.extend(surface_tree(renderer, icon, at, None, place));
+    pile.elements
+        .extend(surface_tree(renderer, icon, at, None, place));
 }
 
 /// `window` as it stands in the stack, front to back: its popups, each with a border when its
-/// client is confined, the window's own marks, and its surface tree. A confined client's trees
-/// are cut to the frames their borders surround, so that they cover no mark past them.
+/// client is confined, the window's own marks, and its surface tree, and under each tree its
+/// shadow, when its edge is the compositor's. A confined client's trees are cut to the frames
+/// their borders surround, so that they cover no mark past them.
 fn window_elements<R>(
     renderer: &mut R,
-    elements: &mut Vec<Stacked<R>>,
+    pile: &mut Pile<R>,
     window: &Window,
     located: Rectangle<i32, Logical>,
     shift: Point<i32, Logical>,
@@ -1419,33 +1631,39 @@ fn window_elements<R>(
         let popup_surface = popup.wl_surface();
         let tree_at = less(moved(located.loc, at), popup.geometry().loc);
         let within = popup_cut(surface, &popup, tree_at);
-        if let Some(frame) = within {
-            // Past the window area too, where a client can place a popup.
-            border(
+        // Past the window area too, where a client can place a popup.
+        let outside = match within {
+            Some(frame) => border(renderer, pile, popup_surface, frame, place.output, place),
+            None => popup_edge(&popup, tree_at)
+                .and_then(|frame| bare_edge(frame, place.output, &marks.edge, place)),
+        };
+        let tree = surface_tree(renderer, popup_surface, tree_at, within, place);
+        pile.elements.extend(tree);
+        if let Some(outside) = outside {
+            let (level, shadows) = (Level::Float, &marks.shadows);
+            cast(
                 renderer,
-                elements,
+                pile,
                 popup_surface,
-                frame,
-                place.output,
-                place,
+                level,
+                outside,
+                shadows,
+                place.scale,
             );
         }
-        elements.extend(surface_tree(
-            renderer,
-            popup_surface,
-            tree_at,
-            within,
-            place,
-        ));
     }
     let frame = if is_confined {
         window_frame(window, located)
     } else {
         located
     };
-    if is_confined {
-        border(renderer, elements, surface, frame, cut, place);
-    }
+    let outside = if is_confined {
+        border(renderer, pile, surface, frame, cut, place)
+    } else {
+        let bbox = window.bbox();
+        let tree = Rectangle::new(moved(bbox.loc, drawn_at), bbox.size);
+        unconfined_edge(located, tree).and_then(|frame| bare_edge(frame, cut, &marks.edge, place))
+    };
     let focused = marks.focused.as_ref() == Some(window);
     let marked = !full_screen && !maximised;
     if let Some(outline) = marks.outline.filter(|_| focused && marked) {
@@ -1453,7 +1671,7 @@ fn window_elements<R>(
             // Outside the border, in whole pixels (decision 31).
             ring(
                 renderer,
-                elements,
+                &mut pile.elements,
                 surface,
                 RingSlot::Outline,
                 grown(
@@ -1481,7 +1699,7 @@ fn window_elements<R>(
             let [red, green, blue, _] = outline.colour;
             indicator(
                 renderer,
-                elements,
+                &mut pile.elements,
                 surface,
                 OUTLINE,
                 shape,
@@ -1495,7 +1713,7 @@ fn window_elements<R>(
         let shape = place.indicator(located, 1, marks.edge.radius);
         indicator(
             renderer,
-            elements,
+            &mut pile.elements,
             surface,
             DIVIDER,
             shape,
@@ -1503,7 +1721,21 @@ fn window_elements<R>(
         );
     }
     let within = is_confined.then_some(frame);
-    elements.extend(surface_tree(renderer, surface, drawn_at, within, place));
+    let tree = surface_tree(renderer, surface, drawn_at, within, place);
+    pile.elements.extend(tree);
+    let casts = floating(toplevel) && !crate::handlers::one_pixel(window);
+    if let Some(outside) = outside.filter(|_| casts) {
+        let (level, shadows) = (Level::Panel, &marks.shadows);
+        cast(
+            renderer,
+            pile,
+            surface,
+            level,
+            outside,
+            shadows,
+            place.scale,
+        );
+    }
     if full_screen && full_screen_area(window) == Some(place.output) {
         // A client smaller than its output: nothing of the session shows below it.
         let id = with_states(surface, |states| {
@@ -1511,13 +1743,14 @@ fn window_elements<R>(
             backdrop.0.clone()
         });
         let backdrop = Rectangle::new(moved(place.output.loc, shift), place.output.size);
-        elements.push(Stacked::Line(SolidColorRenderElement::new(
-            id,
-            place.physical(backdrop),
-            CommitCounter::default(),
-            Color32F::new(0.0, 0.0, 0.0, 1.0),
-            Kind::Unspecified,
-        )));
+        pile.elements
+            .push(Stacked::Line(SolidColorRenderElement::new(
+                id,
+                place.physical(backdrop),
+                CommitCounter::default(),
+                Color32F::new(0.0, 0.0, 0.0, 1.0),
+                Kind::Unspecified,
+            )));
     }
 }
 
@@ -1587,7 +1820,7 @@ where
     R::TextureId: Send + Clone + Texture + 'static,
 {
     let scale = output.current_scale().fractional_scale();
-    let mut elements = Vec::new();
+    let mut pile = Pile::new();
     let map = layer_map_for_output(output);
     let (lower, upper): (Vec<&LayerSurface>, Vec<&LayerSurface>) = map
         .layers()
@@ -1647,7 +1880,7 @@ where
             if let Some(located) = space.element_geometry(window) {
                 window_plate(
                     renderer,
-                    &mut elements,
+                    &mut pile.elements,
                     window,
                     located,
                     shift(window),
@@ -1656,22 +1889,22 @@ where
             }
         }
         for (window, located, by) in slide.iter().flat_map(|shown| shown.leaving.iter().rev()) {
-            window_plate(renderer, &mut elements, window, *located, *by, place);
+            window_plate(renderer, &mut pile.elements, window, *located, *by, place);
         }
     }
     if let Some(place) = places.as_ref() {
         for (icon, at) in &marks.drag {
-            icon_elements(renderer, &mut elements, icon, *at, place);
+            icon_elements(renderer, &mut pile, icon, *at, place);
         }
     }
-    layers(renderer, overlay, &mut elements);
+    layers(renderer, overlay, &mut pile.elements);
     if let Some((window, place)) = lifted.zip(places.as_ref()) {
         if let Some(located) = space.element_geometry(window) {
             let by = shift(window);
-            window_elements(renderer, &mut elements, window, located, by, marks, place);
+            window_elements(renderer, &mut pile, window, located, by, marks, place);
         }
     }
-    layers(renderer, top, &mut elements);
+    layers(renderer, top, &mut pile.elements);
     if let Some(place) = &places {
         for window in space
             .elements()
@@ -1683,16 +1916,16 @@ where
                 .is_some_and(|bbox| place.output.overlaps(bbox));
             if let Some(located) = space.element_geometry(window).filter(|_| overlaps) {
                 let by = shift(window);
-                window_elements(renderer, &mut elements, window, located, by, marks, place);
+                window_elements(renderer, &mut pile, window, located, by, marks, place);
             }
         }
         // The workspaces left, out of the space, below the one activated.
         for (window, located, by) in slide.iter().flat_map(|shown| shown.leaving.iter().rev()) {
-            window_elements(renderer, &mut elements, window, *located, *by, marks, place);
+            window_elements(renderer, &mut pile, window, *located, *by, marks, place);
         }
     }
-    layers(renderer, lower, &mut elements);
-    elements
+    layers(renderer, lower, &mut pile.elements);
+    pile.finish(scale)
 }
 
 /// The windows of a workspace of `output`, front to back, each at its geometry in the space with
@@ -1708,9 +1941,9 @@ where
     R: Renderer + ImportAll + ImportMem,
     R::TextureId: Send + Clone + Texture + 'static,
 {
-    let mut elements = Vec::new();
+    let mut pile = Pile::new();
     let Some(geometry) = space.output_geometry(output) else {
-        return elements;
+        return pile.elements;
     };
     let area = {
         let map = layer_map_for_output(output);
@@ -1725,7 +1958,7 @@ where
     for (window, located) in windows {
         window_elements(
             renderer,
-            &mut elements,
+            &mut pile,
             window,
             *located,
             Point::default(),
@@ -1733,7 +1966,7 @@ where
             &place,
         );
     }
-    elements
+    pile.finish(place.scale)
 }
 
 #[cfg(test)]
