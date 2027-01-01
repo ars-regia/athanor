@@ -609,13 +609,15 @@ pub(crate) mod tests {
     fn a_write_that_fails_or_is_refused_leaves_the_keys_value() {
         let source = Source::new(&AIDS);
         source.lock(Aid::HighContrast, Value::Flag(true));
-        source.change(|fake| fake.writes = false);
+        // Held, so that the write cannot fail before the value it asks for is read.
+        source.change(|fake| (fake.writes, fake.stalled) = (false, true));
         let aids = source.aids();
         aids.new_lock();
         assert!(aids.set(Aid::HighContrast, false).is_err(), "locked");
         assert_eq!(aids.get(Aid::HighContrast), Some(true));
         aids.set(Aid::Magnifier, true).expect("queued");
         assert_eq!(aids.get(Aid::Magnifier), Some(true), "until it fails");
+        source.change(|fake| fake.stalled = false);
         aids.settle();
         assert_eq!(aids.get(Aid::Magnifier), Some(false), "the key's value");
     }
