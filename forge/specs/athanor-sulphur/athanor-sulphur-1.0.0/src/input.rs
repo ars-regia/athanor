@@ -775,6 +775,8 @@ impl VirtualPointerHandler for State {
     /// session is locked (`drops_virtual_input`); its absolute motion spans the output it names,
     /// or all of them, and stays on the outputs.
     fn process_virtual_pointer_event(&mut self, event: InputEvent<VirtualPointerBackend>) {
+        // A request as any other: a window may have gone just before it.
+        self.settle_gone();
         // While locked only the release of a button the same virtual pointer holds goes on, or a
         // click on the lock surface would keep its grab after unlock. Smithay keeps the seat's
         // held buttons to its grabs, so the compositor counts each virtual pointer's itself.

@@ -343,6 +343,33 @@ fn a_lock_holds_only_while_its_surface_has_the_keyboard() {
     run.stop();
 }
 
+/// A lock asked for as the window above goes, in one turn of the compositor, holds the pointer,
+/// which is then on the lock's window.
+#[test]
+fn a_lock_asked_for_as_the_window_above_goes_holds() {
+    let mut run = Running::start(None);
+    let mut game = Game::start(&mut run);
+    let above = game.local.another(&mut run, "above");
+    let window = game.local.server_window(&run, &above.surface);
+    let at = run.state.space.element_location(&game.window);
+    let at = at.expect("a location");
+    run.state.focus(&game.window);
+    run.state.space.relocate_element(&window, at);
+    run.state.space.raise_element(&window, false);
+    run.state.pointer_to(game.at, InputTime::now());
+    let pointer = run.state.seat.get_pointer().expect("a pointer");
+    assert_eq!(pointer.current_focus(), Some(surface_of(&window)));
+    assert_eq!(keyboard_focus(&run), Some(game.server.clone()));
+    game.settle(&mut run);
+
+    above.toplevel.destroy();
+    above.xdg.destroy();
+    above.surface.destroy();
+    let (_lock, log) = game.lock(Lifetime::Persistent);
+    game.wait(&mut run, &log, &["locked"], "locked on the window below");
+    run.stop();
+}
+
 /// While the pointer is locked a relative motion moves it not, and the window is sent the
 /// motion, accelerated and not.
 #[test]

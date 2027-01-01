@@ -1,6 +1,7 @@
 //! OS12: the automatic tiling of a workspace, from the toggle to the windows' places
 //! (`docs/superpowers/plans/2026-10-31-compositor-tiling.md`).
 
+use super::client_bounds::leaves;
 use super::output_return::{plug_second, unplug};
 use super::*;
 use crate::workspace::WorkspaceId;
@@ -751,6 +752,161 @@ fn a_window_that_never_draws_holds_no_tile() {
     assert!(!configured(&mut run, &mut pair.lower));
     assert_eq!(geometry(&run, &pair.above), rect(LEFT));
     assert_eq!(geometry(&run, &pair.below), rect(RIGHT));
+    run.stop();
+}
+
+/// The end of a client lays its workspace out once, not once for each tile the client had there,
+/// and the tiles left share the area again.
+#[test]
+fn the_end_of_a_client_lays_its_tiles_out_once() {
+    let mut run = Running::start(None);
+    let mut pair = tiled_pair(&mut run);
+    let mut leaving = Local::connect(&mut run, None);
+    for _ in 0..16 {
+        leaving.another(&mut run, "leaving");
+    }
+    assert_eq!(tiles(&run, pair.id), 18);
+    run.state.layouts = 0;
+    leaves(&mut run, leaving);
+    assert!(run.state.layouts <= 2, "{} layouts", run.state.layouts);
+    assert_eq!(tiles(&run, pair.id), 2);
+    pair.upper.roundtrip(&mut run);
+    pair.upper.redraw(&mut run);
+    assert_eq!(geometry(&run, &pair.above), rect(LEFT));
+    assert_eq!(geometry(&run, &pair.below), rect(RIGHT));
+    run.stop();
+}
+
+/// The end of a tile that held the keyboard above a full-screen window gives it to that window,
+/// which stands above the tiles again, not to the tile that was just below.
+#[test]
+fn the_end_of_the_tile_with_the_keyboard_gives_it_to_the_full_screen_window() {
+    let mut run = Running::start(None);
+    let mut pair = tiled_pair(&mut run);
+    let (mut other, _, full) = window(&mut run);
+    answer_all(&mut run, &mut [&mut other], |run| {
+        run.state.full_screen(&full, None)
+    });
+    run.state.focus(&pair.below);
+    run.state.focus(&pair.above);
+    assert!(level(&run, &pair.below) > level(&run, &full));
+    pair.upper_toplevel.destroy();
+    pair.upper.roundtrip(&mut run);
+    assert_eq!(keyboard_focus(&run), Some(surface_of(&full)));
+    run.stop();
+}
+
+/// So it does when a popup of the tile holds the keyboard and closes after the tile, while the
+/// same requests are served.
+#[test]
+fn a_popup_that_closes_after_its_tile_gives_the_keyboard_to_the_full_screen_window() {
+    let mut run = Running::start(None);
+    let mut pair = tiled_pair(&mut run);
+    let (mut other, _, full) = window(&mut run);
+    answer_all(&mut run, &mut [&mut other], |run| {
+        run.state.full_screen(&full, None)
+    });
+    run.state.focus(&pair.below);
+    run.state.focus(&pair.above);
+    let (_, xdg) = pair.upper.window.clone().expect("the tile");
+    let (popup, surface) = grabbing_popup(&mut pair.upper, &mut run, &xdg);
+    let held = keyboard_focus(&run).expect("a keyboard focus");
+    assert!(run.state.popups.find_popup(&held).is_some());
+    pair.upper_toplevel.destroy();
+    popup.destroy();
+    surface.destroy();
+    pair.upper.roundtrip(&mut run);
+    assert_eq!(keyboard_focus(&run), Some(surface_of(&full)));
+    run.stop();
+}
+
+/// A client may destroy the surface of its window before the toplevel, with frames in between: the
+/// window leaves its tile, its workspace's count and the list of windows as it leaves the screen.
+#[test]
+fn a_surface_destroyed_before_its_toplevel_ends_its_window() {
+    let mut run = Running::start(None);
+    let mut pair = tiled_pair(&mut run);
+    let mut watcher = Local::connect(&mut run, None);
+    let _list: ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1 = watcher.bind(1);
+    watcher.roundtrip(&mut run);
+    let closed = |watcher: &Local| watcher.client.listed.iter().filter(|l| l.closed).count();
+    assert_eq!(closed(&watcher), 0);
+    pair.lower.roundtrip(&mut run);
+    pair.lower.client.configure = None;
+
+    let (surface, xdg) = pair.upper.window.clone().expect("a window");
+    surface.destroy();
+    pair.upper.roundtrip(&mut run);
+    watcher.pump(&mut run, "the window leaves the screen", |_, state| {
+        !state.space.elements().any(|window| *window == pair.above)
+    });
+    assert_eq!(tiles(&run, pair.id), 1);
+    assert_eq!(run.state.workspace_windows_held, run.state.count_windows());
+    let (width, height, _) = pair.lower.redraw(&mut run);
+    assert_eq!((width, height), (WHOLE.2, WHOLE.3));
+    assert_eq!(geometry(&run, &pair.below), rect(WHOLE));
+    watcher.roundtrip(&mut run);
+    assert_eq!(closed(&watcher), 1);
+
+    pair.upper_toplevel.destroy();
+    xdg.destroy();
+    pair.upper.roundtrip(&mut run);
+    assert_eq!(tiles(&run, pair.id), 1);
+    assert_eq!(keyboard_focus(&run), Some(surface_of(&pair.below)));
+    run.stop();
+}
+
+/// So it ends while the session is locked: the keyboard stays on the lock surface, and the unlock
+/// gives it to the window that is left.
+#[test]
+fn a_surface_destroyed_before_its_toplevel_ends_its_window_while_locked() {
+    let mut run = Running::start(None);
+    let mut pair = tiled_pair(&mut run);
+    let (mut locker, lock) = lock_session(&mut run);
+    let held = keyboard_focus(&run);
+    let (surface, xdg) = pair.upper.window.clone().expect("a window");
+    surface.destroy();
+    pair.upper.roundtrip(&mut run);
+    locker.pump(&mut run, "the window leaves the space", |_, state| {
+        !state.space.elements().any(|window| *window == pair.above)
+    });
+    assert_eq!(tiles(&run, pair.id), 1);
+    assert_eq!(keyboard_focus(&run), held);
+    pair.upper_toplevel.destroy();
+    xdg.destroy();
+    pair.upper.roundtrip(&mut run);
+    assert_eq!(keyboard_focus(&run), held);
+
+    lock.unlock_and_destroy();
+    locker.roundtrip(&mut run);
+    assert_eq!(keyboard_focus(&run), Some(surface_of(&pair.below)));
+    run.stop();
+}
+
+/// So it ends when its output is unplugged between the two and plugged in again: nothing of it
+/// is left on either output.
+#[test]
+fn a_surface_destroyed_before_its_toplevel_ends_its_window_across_an_unplug() {
+    let mut run = Running::start(None);
+    let mut pair = tiled_pair(&mut run);
+    let second = output_at(&run, 1);
+    let id = run.state.workspaces(&second)[0];
+    run.state.set_tiling(id, true);
+    assert!(run.state.move_window_to(&pair.above, id));
+    assert_eq!((tiles(&run, id), tiles(&run, pair.id)), (1, 1));
+
+    let (surface, xdg) = pair.upper.window.clone().expect("a window");
+    surface.destroy();
+    pair.upper.roundtrip(&mut run);
+    unplug(&mut run, &second);
+    assert!(!run.state.windows().any(|window| *window == pair.above));
+    plug_second(&mut run);
+    assert_eq!((tiles(&run, id), tiles(&run, pair.id)), (0, 1));
+    pair.upper_toplevel.destroy();
+    xdg.destroy();
+    pair.upper.roundtrip(&mut run);
+    assert_eq!((tiles(&run, id), tiles(&run, pair.id)), (0, 1));
+    assert_eq!(keyboard_focus(&run), Some(surface_of(&pair.below)));
     run.stop();
 }
 

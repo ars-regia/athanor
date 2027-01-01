@@ -57,6 +57,7 @@ mod reveal;
 
 mod session_calls;
 mod shutdown;
+mod space;
 mod state;
 mod tablet;
 mod tearing;

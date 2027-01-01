@@ -11,6 +11,7 @@ use crate::lock::Lock;
 use crate::look::{FilterElement, Filters};
 use crate::marks::Marks;
 use crate::output_management::{set_can_sync, Step};
+use crate::space::Space;
 use crate::state::{draw_view, new_output, Backend, State, View};
 use crate::Error;
 use smithay::backend::allocator::dmabuf::Dmabuf;
@@ -24,7 +25,6 @@ use smithay::backend::renderer::multigpu::gbm::GbmGlesBackend;
 use smithay::backend::renderer::multigpu::{ApiDevice, GpuManager};
 use smithay::backend::renderer::pixman::PixmanRenderer;
 use smithay::backend::renderer::{Bind, ExportMem, ImportDma, Offscreen, Texture};
-use smithay::desktop::{Space, Window};
 use smithay::output::Output;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::EventLoop;
@@ -396,7 +396,7 @@ impl State {
         if all_drawn {
             self.locked_drawn();
         }
-        self.space.refresh();
+        self.refresh_space();
         self.send_toplevel_states();
         self.send_dock_overlaps();
         self.refresh_materials();
@@ -461,7 +461,7 @@ impl Headless {
     pub fn read_back<O>(
         &mut self,
         what: &Target,
-        space: &Space<Window>,
+        space: &Space,
         marks: &Marks,
         pointer: Option<Pointer<'_>>,
         take: impl FnOnce(&[u8]) -> Result<O, Error>,
@@ -516,7 +516,7 @@ impl Headless {
 /// What an output is drawn from: the space, the lock, the input method's popups, the windows'
 /// marks, and what the magnifier and the filters do to it.
 type Shown<'a> = (
-    &'a Space<Window>,
+    &'a Space,
     Option<&'a Lock>,
     &'a [PlacedPopup],
     &'a Marks,

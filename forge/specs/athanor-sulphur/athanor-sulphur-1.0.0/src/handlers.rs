@@ -64,12 +64,13 @@ use smithay::wayland::shell::xdg::{
     XdgToplevelSurfaceData, XDG_POPUP_ROLE, XDG_TOPLEVEL_ROLE,
 };
 use smithay::wayland::shm::{ShmHandler, ShmState};
+use smithay::wayland::viewporter::ViewportCachedState;
 use smithay::wayland::xdg_activation::{
     XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
 };
 use std::any::Any;
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -318,6 +319,10 @@ fn bound_pending(surface: &WlSurface) {
                     .map(|piece| (RectangleKind::Add, piece))
                     .collect(),
             });
+        // No output shows more of a surface than this.
+        let mut viewport = states.cached_state.get::<ViewportCachedState>();
+        let viewport = viewport.pending();
+        viewport.dst = viewport.dst.map(|dst| dst.clamp((1, 1), usual.size));
     });
 }
 
@@ -1135,23 +1140,26 @@ impl State {
             .filter(|kept| self.workspace_of(kept) == Some(id))
             .cloned()
             .collect();
-        let index = |surface: &WlSurface| {
-            here.iter()
-                .position(|kept| kept.toplevel().is_some_and(|t| t.wl_surface() == surface))
-        };
+        let index: HashMap<WlSurface, usize> = here
+            .iter()
+            .enumerate()
+            .filter_map(|(at, kept)| Some((kept.toplevel()?.wl_surface().clone(), at)))
+            .collect();
         let parent: Vec<Option<usize>> = here
             .iter()
-            .map(|kept| {
-                kept.toplevel()
-                    .and_then(|t| t.parent())
-                    .and_then(|p| index(&p))
-            })
+            .map(|kept| index.get(&kept.toplevel()?.parent()?).copied())
             .collect();
         let full: Vec<bool> = here.iter().map(is_full_screen).collect();
-        let tile: Vec<bool> = here
+        let tree = self.tilings.iter().find(|(kept, _)| *kept == id);
+        let tiles: HashSet<usize> = tree
             .iter()
-            .zip(&full)
-            .map(|(kept, full)| !full && self.is_tile(kept))
+            .flat_map(|(_, tree)| tree.windows())
+            .filter_map(|kept| index.get(kept.toplevel()?.wl_surface()).copied())
+            .collect();
+        let tile: Vec<bool> = full
+            .iter()
+            .enumerate()
+            .map(|(at, full)| !full && tiles.contains(&at))
             .collect();
         // The window each one stands with: itself when it is full screen, has no parent here, or
         // its parent is a tile; else its parent's. A loop of parents ends after one pass.
@@ -1185,14 +1193,13 @@ impl State {
         };
         // Each root with the windows that stand with it, in their order, under the key of its
         // layer and its topmost window's place: raising any of them raises them all.
-        let mut heads = roots.clone();
-        heads.sort_unstable();
-        heads.dedup();
-        let mut groups: Vec<(u8, usize, Vec<usize>)> = heads
+        let mut with: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (at, head) in roots.iter().enumerate() {
+            with.entry(*head).or_default().push(at);
+        }
+        let mut groups: Vec<(u8, usize, Vec<usize>)> = with
             .into_iter()
-            .map(|head| {
-                let mut members: Vec<usize> =
-                    (0..here.len()).filter(|at| roots[*at] == head).collect();
+            .map(|(head, mut members)| {
                 members.sort_by_key(|at| *at != head);
                 let top = members.iter().copied().max().unwrap_or(head);
                 (layer(head), top, members)
@@ -1213,11 +1220,11 @@ impl State {
                 }
             })
             .collect();
-        if wanted == order {
-            return;
-        }
-        for kept in &wanted {
-            self.space.raise_element(kept, false);
+        // Those in their place at the bottom stay: each raise is a walk of the windows.
+        let in_place = |(one, other): &(&Window, &Window)| one == other;
+        let kept = wanted.iter().zip(&order).take_while(in_place).count();
+        for window in wanted.iter().skip(kept) {
+            self.space.raise_element(window, false);
         }
     }
 
@@ -1225,6 +1232,10 @@ impl State {
     /// the keyboard exclusively; the others are deactivated. Its workspace's tree, if it is
     /// tiled, splits it next (D2).
     pub fn focus(&mut self, window: &Window) {
+        #[cfg(test)]
+        {
+            self.focused += 1;
+        }
         self.lifted = Some(window.clone());
         self.space.raise_element(window, true);
         self.focus_tile(window);
@@ -1293,6 +1304,27 @@ impl State {
         self.press_sent_to(focus.as_ref());
     }
 
+    /// The window of `gone` ends: nothing keeps it. Its toplevel was destroyed, or its surface went
+    /// before the toplevel did and the space is about to drop it (`refresh_space`); in the second
+    /// case the toplevel, when it goes, finds the window ended already.
+    pub(crate) fn window_gone(&mut self, gone: &WlSurface) {
+        if let Some(window) = self.window_or_minimised(gone) {
+            if let Some(handle) = window.user_data().get::<ForeignToplevelHandle>() {
+                self.foreign_toplevel_state.remove_toplevel(handle);
+            }
+            self.drop_tile(&window);
+            self.space.unmap_elem(&window);
+            self.minimised.retain(|(kept, _)| *kept != window);
+            self.parked.retain(|(kept, _)| *kept != window);
+            self.left_workspace(&window);
+        }
+        self.foreign_toplevel_destroyed(gone);
+        // The keyboard does not leave a destroyed window by itself, nor does the pointer. What is
+        // under the pointer takes a walk of every window: one for all those a client leaves.
+        self.refocus(gone);
+        self.repoint_due = true;
+    }
+
     /// When `gone`, a destroyed window or a layer surface that gave the keyboard up, held the
     /// keyboard, the keyboard goes to the surface that holds it exclusively, else to the top
     /// window left that the user can see, so that the next window a client maps does not find
@@ -1312,19 +1344,35 @@ impl State {
     }
 
     /// Gives the keyboard to the surface that holds it exclusively, else to the top window the
-    /// user can see, else to nothing.
+    /// user can see, else to nothing. The windows of a client that left are in the space until each
+    /// is destroyed, and are passed over.
     pub fn focus_top(&mut self) {
         if let Some(surface) = self.exclusive_layer() {
             self.focus_exclusive(surface);
             return;
         }
-        let top = self
-            .space
-            .elements()
-            .rev()
-            .find(|window| shown(window))
-            .cloned();
-        match top {
+        // No window has the keyboard while locked: the unlock comes here for the one that will.
+        if self.lock.is_some() {
+            self.set_keyboard_focus(None);
+            return;
+        }
+        let alive = |window: &Window| {
+            let toplevel = window.toplevel();
+            toplevel.is_some_and(|toplevel| toplevel.wl_surface().is_alive())
+        };
+        let top = |state: &Self| {
+            let mut windows = state.space.elements().rev();
+            windows
+                .find(|window| alive(window) && shown(window))
+                .cloned()
+        };
+        // The top is read from the order the workspaces due a layout (`settle_gone`) will have.
+        if top(self).is_some() {
+            for id in self.layouts_due.clone() {
+                self.restack(Some(id));
+            }
+        }
+        match top(self) {
             Some(window) => self.focus(&window),
             None => self.set_keyboard_focus(None),
         }
@@ -1458,20 +1506,7 @@ impl XdgShellHandler for State {
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         uncount_shell(surface.wl_surface());
-        if let Some(window) = self.window_or_minimised(surface.wl_surface()) {
-            if let Some(handle) = window.user_data().get::<ForeignToplevelHandle>() {
-                self.foreign_toplevel_state.remove_toplevel(handle);
-            }
-            self.drop_tile(&window);
-            self.space.unmap_elem(&window);
-            self.minimised.retain(|(kept, _)| *kept != window);
-            self.parked.retain(|(kept, _)| *kept != window);
-            self.workspaces_changed();
-        }
-        self.foreign_toplevel_destroyed(surface.wl_surface());
-        // The keyboard does not leave a destroyed window by itself, nor does the pointer.
-        self.refocus(surface.wl_surface());
-        self.repoint();
+        self.window_gone(surface.wl_surface());
     }
 
     /// The window follows the pointer until every button is up, or the finger until it is

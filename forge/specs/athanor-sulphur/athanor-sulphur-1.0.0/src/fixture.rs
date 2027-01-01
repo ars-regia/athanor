@@ -1637,6 +1637,15 @@ impl Running {
     }
 
     fn stop(self) {
+        assert!(
+            self.state.space.agrees(),
+            "a window is not where it was put"
+        );
+        assert_eq!(
+            self.state.workspace_windows_held,
+            self.state.count_windows(),
+            "a window its workspace does not count"
+        );
         drop(self.quit);
         self.thread.join().expect("client thread");
     }

@@ -6,6 +6,7 @@
 
 use crate::drm_lease::Confirmation;
 use crate::handlers::popup_root;
+use crate::space::Space;
 use crate::state::{Backend, State};
 use athanor_i18n::Catalog;
 use smithay::backend::input::InputTime;
@@ -59,7 +60,7 @@ impl Lock {
     }
 
     /// Each lock surface takes the size of its output, after the outputs were laid out again.
-    pub fn resize(&self, space: &smithay::desktop::Space<smithay::desktop::Window>) {
+    pub fn resize(&self, space: &Space) {
         for (output, surface) in self.surfaces.iter().filter(|(_, surface)| surface.alive()) {
             let Some(area) = space.output_geometry(output) else {
                 continue;
@@ -219,10 +220,10 @@ impl State {
             // A click before the focus left grants no token (`GrabSerials::focus`).
             if keyboard.current_focus().is_some() {
                 self.grab_serials.focus = Some(SERIAL_COUNTER.next_serial());
+                self.loop_handle
+                    .insert_idle(|state| state.refresh_constraint());
             }
             self.aids_focus_changed(None);
-            self.loop_handle
-                .insert_idle(|state| state.refresh_constraint());
         }
         self.eis_focusing(surface.as_ref());
         keyboard.set_focus(self, surface, SERIAL_COUNTER.next_serial());
@@ -256,6 +257,19 @@ impl State {
         let under = self.pointer_target(pointer.current_location());
         if under.map(|(surface, _)| surface) != pointer.current_focus() {
             self.refresh_pointer();
+        }
+    }
+
+    /// What the windows that went since the last time leave to do, once for them all: the layout
+    /// of the workspaces they had a tile on, then `repoint`.
+    pub(crate) fn settle_gone(&mut self) {
+        for id in std::mem::take(&mut self.layouts_due) {
+            self.tile_layout(id);
+        }
+        if std::mem::take(&mut self.repoint_due) {
+            self.repoint();
+            // A constraint asked for since a window went found the pointer still there.
+            self.refresh_constraint();
         }
     }
 

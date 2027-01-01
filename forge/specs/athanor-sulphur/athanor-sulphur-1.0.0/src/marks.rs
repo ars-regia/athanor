@@ -13,6 +13,7 @@
 use crate::background_effect::Origin;
 use crate::dnd::moved;
 use crate::focus_theme::{Edge, Outline};
+use crate::space::Space;
 use crate::state::{context_name, full_screen_area, inset, laid_out, unconfined};
 use smithay::backend::renderer::element::memory::{
     MemoryRenderBuffer, MemoryRenderBufferRenderElement,
@@ -29,7 +30,7 @@ use smithay::backend::renderer::utils::{
 use smithay::backend::renderer::{Color32F, ImportAll, ImportMem, Renderer, Texture};
 use smithay::desktop::utils::{bbox_from_surface_tree, under_from_surface_tree};
 use smithay::desktop::{
-    layer_map_for_output, LayerSurface, PopupKind, PopupManager, Space, Window, WindowSurfaceType,
+    layer_map_for_output, LayerSurface, PopupKind, PopupManager, Window, WindowSurfaceType,
 };
 use smithay::output::Output;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
@@ -1567,7 +1568,7 @@ pub fn whole_on(window: &Window, area: Rectangle<i32, Logical>) -> bool {
 /// above it, with the window below the top layer while it does.
 pub fn lifted<'a>(
     focused: Option<&'a Window>,
-    space: &Space<Window>,
+    space: &Space,
     output: &Output,
 ) -> Option<&'a Window> {
     let area = space.output_geometry(output)?;
@@ -1580,12 +1581,7 @@ pub fn lifted<'a>(
 }
 
 /// The layer surfaces and the windows of `output`, front to back, with the windows' marks.
-pub fn stack<R>(
-    renderer: &mut R,
-    space: &Space<Window>,
-    output: &Output,
-    marks: &Marks,
-) -> Vec<Stacked<R>>
+pub fn stack<R>(renderer: &mut R, space: &Space, output: &Output, marks: &Marks) -> Vec<Stacked<R>>
 where
     R: Renderer + ImportAll + ImportMem,
     R::TextureId: Send + Clone + Texture + 'static,
@@ -1704,7 +1700,7 @@ where
 pub fn workspace<R>(
     renderer: &mut R,
     windows: &[(Window, Rectangle<i32, Logical>)],
-    space: &Space<Window>,
+    space: &Space,
     output: &Output,
     marks: &Marks,
 ) -> Vec<Stacked<R>>

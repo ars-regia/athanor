@@ -16,6 +16,7 @@ use crate::input_settings;
 use crate::look::FilterElement;
 use crate::marks::{surface_elements, Marks, Stacked, SurfaceElement};
 use crate::output_management::{set_can_sync, Step};
+use crate::space::Space;
 use crate::state::{Backend, State, BACKGROUND, FRAME_THROTTLE};
 use crate::Error;
 use smithay::backend::allocator::dmabuf::Dmabuf;
@@ -50,7 +51,6 @@ use smithay::backend::udev::{primary_gpu, UdevBackend, UdevEvent};
 use smithay::backend::SwapBuffersError;
 use smithay::desktop::layer_map_for_output;
 use smithay::desktop::utils::OutputPresentationFeedback;
-use smithay::desktop::Window;
 use smithay::input::keyboard::LedState;
 use smithay::output::{Mode, Output};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
@@ -685,7 +685,7 @@ impl Drm {
     pub fn read_back<O>(
         &mut self,
         what: &Target,
-        space: &smithay::desktop::Space<Window>,
+        space: &Space,
         marks: &Marks,
         pointer: Option<Pointer<'_>>,
         take: impl FnOnce(&[u8]) -> Result<O, Error>,
@@ -1903,7 +1903,7 @@ impl State {
             }
         }
         self.serve_captures();
-        self.space.refresh();
+        self.refresh_space();
         self.send_toplevel_states();
         self.send_dock_overlaps();
         self.refresh_materials();
@@ -2405,7 +2405,7 @@ fn after_nothing_new(
 fn render(
     renderer: &mut GlesRenderer,
     head: &mut Head,
-    space: &smithay::desktop::Space<Window>,
+    space: &Space,
     lock: Option<&crate::lock::Lock>,
     popups: &[crate::input_method::PlacedPopup],
     marks: &Marks,

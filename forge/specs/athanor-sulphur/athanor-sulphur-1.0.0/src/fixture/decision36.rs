@@ -55,6 +55,7 @@ fn a_content_type_is_applied_with_the_commit() {
     surface.commit();
     local.roundtrip(&mut run);
     assert_eq!(content_type_of(&run, &local), Type::Video);
+    run.stop();
 }
 
 /// The tag the compositor holds for the client's window, as of its last commit.
@@ -88,6 +89,7 @@ fn a_toplevel_tag_is_applied_with_the_commit() {
         description: Some("A new message".into()),
     };
     assert_eq!(tag_of(&run, &local), expected);
+    run.stop();
 }
 
 /// A confined window tagged with a privileged client's executable and unit, and described as a
@@ -131,6 +133,7 @@ fn a_tag_naming_a_privileged_client_grants_nothing() {
     let shown = frame(&mut run);
     assert_eq!(at(&shown, x - 2, middle), [255, 255, 255, 255]);
     assert_eq!(at(&shown, x - 3, middle), [0, 0, 0, 255]);
+    run.stop();
 }
 
 /// A probe lease of the fixture's state, and the flag its revocation sets.
