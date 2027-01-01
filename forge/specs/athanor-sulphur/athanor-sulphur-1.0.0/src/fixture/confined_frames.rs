@@ -76,14 +76,14 @@ fn menu_of(
 }
 
 /// Puts `local`'s window at `(x, y)` of the space, on top.
-fn put(run: &mut Running, local: &Local, (x, y): (i32, i32)) {
+pub(super) fn put(run: &mut Running, local: &Local, (x, y): (i32, i32)) {
     let window = window_of(run, local.id.as_ref().expect("an id"));
     run.state.space.map_element(window.clone(), (x, y), true);
     run.state.focus(&window);
 }
 
 /// The first of `points` that is not white.
-fn not_white(
+pub(super) fn not_white(
     shown: &[u8],
     width: i32,
     points: impl IntoIterator<Item = (i32, i32)>,
@@ -95,7 +95,7 @@ fn not_white(
 
 /// The points of the border's white line along the four sides of a frame of the first output,
 /// clear of the corners.
-fn white_line((x, y): (i32, i32), (w, h): (i32, i32)) -> Vec<(i32, i32)> {
+pub(super) fn white_line((x, y): (i32, i32), (w, h): (i32, i32)) -> Vec<(i32, i32)> {
     let across = (x + 20..x + w - 20).flat_map(|at| [(at, y - 2), (at, y + h + 1)]);
     let down = (y + 20..y + h - 20).flat_map(|at| [(x - 2, at), (x + w + 1, at)]);
     across.chain(down).collect()
@@ -165,7 +165,8 @@ fn a_popup_shows_nothing_where_its_frame_does_not() {
     assert!(shows.is_empty(), "popups show at {shows:?}");
 }
 
-/// One row of a popup's frame on the output is enough for its border, and nothing shows past it.
+/// One row of a popup's frame on the output is enough for its border, and nothing but its shadow
+/// shows past it.
 #[test]
 fn a_popup_with_one_row_in_view_shows_its_border() {
     let mut run = Running::start(None);
@@ -175,11 +176,11 @@ fn a_popup_with_one_row_in_view_shows_its_border() {
     let shown = frame(&mut run);
     let below = (AT.0 + 20..AT.0 + SIDE - 20).map(|x| (x, 2));
     assert_eq!(not_white(&shown, OUTPUTS[0].width, below), None, "below it");
-    assert!(background(&at(&shown, AT.0 + SIDE / 2, 10)), "past it");
+    assert!(unmarked(&at(&shown, AT.0 + SIDE / 2, 10)), "past it");
     run.stop();
 }
 
-/// A popup whose frame is under the bar paints nothing past the bar's zone.
+/// A popup whose frame is under the bar paints nothing past the bar's zone, where its shadow is.
 #[test]
 fn a_popup_under_the_bar_shows_nothing_past_it() {
     let mut run = Running::start(None);
@@ -187,9 +188,12 @@ fn a_popup_under_the_bar_shows_nothing_past_it() {
     let mut shell = Local::connect(&mut run, None);
     let _bar = shell.bar(&mut run, 30);
     let (mut local, _toplevel) = confined(&mut run);
-    let before = frame(&mut run);
     menu(&mut run, &mut local, (0, 25 - SIDE - AT.1), SIDE, MARGIN);
-    assert!(frame(&mut run) == before, "the popup shows under the bar");
+    let shown = frame(&mut run);
+    let mut past =
+        (30..200).flat_map(|y| (AT.0 - MARGIN..AT.0 + SIDE + MARGIN).map(move |x| (x, y)));
+    let paint = past.find(|(x, y)| !unmarked(&at(&shown, *x, *y)));
+    assert_eq!(paint, None, "the popup shows under the bar");
     run.stop();
 }
 
@@ -275,7 +279,7 @@ fn no_margin_covers_another_window_s_border() {
 }
 
 /// The outline of the window with the keyboard stays over the border of one below, though a third
-/// window, transparent, reaches over both from above.
+/// window, transparent, reaches over both from above. Its shadow may darken the outline.
 #[test]
 fn the_outline_of_a_window_between_two_others_stays_whole() {
     let mut run = Running::start(None);
@@ -302,7 +306,8 @@ fn the_outline_of_a_window_between_two_others_stays_whole() {
     run.state.space.raise_element(&above, false);
     let shown = frame(&mut run);
     for y in AT.1 - 3..AT.1 {
-        assert_eq!(at(&shown, corner.0 - 1, y), ACCENT, "the outline, row {y}");
+        let outline = at(&shown, corner.0 - 1, y);
+        assert!(dimmed(outline, ACCENT), "row {y}: {outline:?}");
     }
     let beside = at(&shown, corner.0 - 20, AT.1 - 2);
     assert_eq!(beside, WHITE, "the border below");
@@ -437,10 +442,11 @@ fn no_margin_covers_a_border_at_a_fractional_scale() {
     run.stop();
 }
 
-/// A window and its menu, alone on the output: a confined client shows nothing around their
-/// frames, and one outside a security context keeps both shadows.
+/// A window and its menu, alone on the output: a confined client paints nothing around their
+/// frames, where the compositor draws their shadows, and one outside a security context paints
+/// both of its own.
 #[test]
-fn only_an_unconfined_client_shows_a_shadow() {
+fn only_an_unconfined_client_paints_a_shadow() {
     for sandboxed in [true, false] {
         let mut run = Running::start(None);
         clear_the_fixture(&mut run);
@@ -469,8 +475,11 @@ fn only_an_unconfined_client_shows_a_shadow() {
         assert_eq!(at(&shown, AT.0 + 20, AT.1 + 20), BLUE, "the window");
         let past_the_window = around(AT, SIDE, 30);
         if sandboxed {
-            assert!(past_the_window.iter().all(background), "past the window");
-            assert_eq!(around(menu, 100, 20), [BLUE; 4], "past the menu");
+            assert!(past_the_window.iter().all(unmarked), "past the window");
+            // The menu's shadow darkens the window.
+            let past_the_menu = around(menu, 100, 20);
+            let window = |[red, green, blue, _]: &[u8; 4]| *red < 60 && *green < 60 && *blue > 180;
+            assert!(past_the_menu.iter().all(window), "{past_the_menu:?}");
         } else {
             assert_eq!(past_the_window, [BLUE; 4], "the window's shadow");
             assert_eq!(around(menu, 100, 20), [RED; 4], "the menu's shadow");
@@ -498,7 +507,12 @@ fn on_a_blurring_output(run: &mut Running) -> Local {
 }
 
 /// A subsurface of `local`'s window, `side` by `side`, at `at` of the window's surface.
-fn part(run: &mut Running, local: &mut Local, at: (i32, i32), side: i32) -> wl_surface::WlSurface {
+pub(super) fn part(
+    run: &mut Running,
+    local: &mut Local,
+    at: (i32, i32),
+    side: i32,
+) -> wl_surface::WlSurface {
     let (parent, _) = local.window.clone().expect("a window");
     let compositor: wl_compositor::WlCompositor = local.bind(4);
     let subcompositor: wl_subcompositor::WlSubcompositor = local.bind(1);

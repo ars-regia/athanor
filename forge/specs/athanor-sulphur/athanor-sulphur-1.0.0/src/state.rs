@@ -342,6 +342,8 @@ pub struct State {
     /// The magnifier and the colour filters, and the managers of athanor-a11y-v1.
     pub a11y: crate::a11y::A11y,
     pub focus_theme: crate::focus_theme::FocusTheme,
+    /// The bitmaps of the windows' and the popups' shadows (`shadow.rs`).
+    pub shadows: crate::shadow::Shadows,
     /// The key bindings of `bindings.toml` with the defaults (`user_bindings.rs`).
     pub user_bindings: crate::user_bindings::UserBindings,
     /// The keyboard's repeat, rate then delay as `repeat_info` takes them: `REPEAT_RATE` and
@@ -628,6 +630,7 @@ impl State {
             touchpad_switches: Vec::new(),
             a11y: crate::a11y::A11y::default(),
             focus_theme: crate::focus_theme::FocusTheme::default(),
+            shadows: crate::shadow::Shadows::default(),
             user_bindings: crate::user_bindings::UserBindings::default(),
             repeat: (REPEAT_RATE, REPEAT_DELAY),
             minimised: Vec::new(),
@@ -2261,6 +2264,7 @@ impl State {
             focused,
             outline,
             edge: self.focus_theme.edge(),
+            shadows: self.shadows.frame(self.focus_theme.dark()),
             blurred: self.blurred.clone(),
             drag: self.drawn_drag_icons(),
             slides: self.slides(),

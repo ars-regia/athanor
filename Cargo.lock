@@ -941,6 +941,7 @@ dependencies = [
  "athanor-edid",
  "athanor-i18n",
  "athanor-idle",
+ "athanor-style",
  "athanor-unit",
  "bitflags",
  "calloop",

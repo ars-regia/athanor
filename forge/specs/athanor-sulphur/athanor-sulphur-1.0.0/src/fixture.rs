@@ -372,6 +372,51 @@ fn background(px: &[u8; 4]) -> bool {
     px == &BACKGROUND.map(|c| (c * 255.0).round() as u8)
 }
 
+/// The background, alone or under the light shadows of a window and of a popup over it: opaque,
+/// and on the way to their colours, no further than all their layers together take it. Those
+/// colours are close enough for a mix of them to stay within 2 of the way to one.
+fn unmarked(px: &[u8; 4]) -> bool {
+    use athanor_style::sal::{shadow, LIGHT};
+    let layers = [shadow::panel(&LIGHT), shadow::float(&LIGHT)].concat();
+    let left = layers.iter().fold(1.0, |left, layer| {
+        left * (1.0 - f64::from(layer.colour[3]) / 255.0)
+    });
+    let near = |layer: &shadow::Layer, share: f64| {
+        let ways = BACKGROUND.iter().zip(layer.colour).zip(px).take(3);
+        ways.into_iter().all(|((from, to), px)| {
+            let from = f64::from(*from) * 255.0;
+            let way = from + (f64::from(to) - from) * share;
+            (f64::from(*px) - way).abs() <= 2.0
+        })
+    };
+    let most = ((1.0 - left) * 100.0).ceil() as u8;
+    px[3] == 255
+        && layers
+            .iter()
+            .any(|layer| (0..=most).any(|share| near(layer, f64::from(share) / 100.0)))
+}
+
+/// Only what a shadow gives passes for the background.
+#[test]
+fn a_colour_no_shadow_gives_is_a_mark() {
+    assert!(unmarked(&[39, 41, 42, 255]) && unmarked(&[43, 39, 48, 255]));
+    for px in [
+        [39, 41, 42, 254],
+        [55, 41, 42, 255],
+        [39, 41, 60, 255],
+        [61, 31, 71, 255],
+    ] {
+        assert!(!unmarked(&px), "{px:?}");
+    }
+}
+
+/// Whether `px` is `colour`, but for what one shadow over it darkens.
+fn dimmed(px: [u8; 4], colour: [u8; 4]) -> bool {
+    px.iter()
+        .zip(colour)
+        .all(|(px, colour)| px.abs_diff(colour) <= 8)
+}
+
 /// How long the compositor waits for the client.
 const TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -6443,6 +6488,10 @@ mod a11y;
 // Decision 31: the focus outline and the border of confined windows.
 #[cfg(test)]
 mod marks;
+
+// Decision 31: the shadow of the windows and popups whose edge is the compositor's.
+#[cfg(test)]
+mod shadow;
 
 // OS4's trusted path: the border in every state, and the reveal key's name plates.
 #[cfg(test)]

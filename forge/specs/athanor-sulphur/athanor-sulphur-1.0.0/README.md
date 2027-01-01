@@ -353,8 +353,8 @@ the divider `#c3c5d1ff`; an absent
 `window_hint` means the theme sets none, so the outline takes the accent. A key of the wrong type
 or out of range is skipped alone, the last value staying (a refused `window_hint` too), and an
 unknown key is skipped; both are logged. The corners are those of `radius_s`, which a window widens by 4 from 4 up, as cosmic-comp
-does. `is_dark` is only parsed, its type logged when wrong: nothing reads the mode, the other
-values being those of that mode already.
+does. `is_dark` chooses the colours of the shadows, light when it is absent; the other values are
+those of that mode already.
 
 | Appearance key | Accepted values |
 | --- | --- |
@@ -609,6 +609,21 @@ the outline of the window with the keyboard focus, from `appearance.toml` and `w
 which `src/focus_theme.rs` reads and follows, and a border of three fixed lines on every window and popup of a client in a
 security context, and of xwayland-satellite. `marks::stack` builds the stack of a frame for
 `draw_view` and for the DRM path alike.
+
+It also draws the shadow of every floating window, and of every popup of a window, whose edge is
+its own: a confined client's, and any other that shows nothing past its geometry
+(`src/shadow.rs`, decision 31), within the limits below. A tiled, maximised, full-screen or
+one-pixel window has none, nor has a popup of a layer surface. A shadow is a bitmap of the blurred rounded rectangle, in the measures and colours
+of Calmo's tokens (`athanor_style::sal`), cut in nine pieces so that one bitmap draws every large
+size. The bitmaps are shared and take at most 32 MiB; a small popup that finds no room for its
+own takes the large one, darker, and a shadow that finds no room for that one either is not
+drawn: at scale 4 the large one of a popup takes about 12 MiB, so of three large popups that the
+output's edges cut each in its own way the third has none. Nor is one drawn over more than 256 straight sides of borders in
+sight. Past 1024 such sides on an output, a side partly covered counting once for each part that
+shows, the compositor keeps only the rectangle that encloses the others, and draws no shadow over
+any part of it, even where no border is or where some of them have since been covered. Of each
+opaque region that covers borders, its first 32 rectangles count. A shadow stays off the straight lines of the borders seen below it, which `marks.rs`
+finds for each frame.
 
 The compositor keeps the keys of its bindings (`src/bindings.rs`, `doc_own_stack.md` OS13),
 which neither the focused client nor the input method's grab sees, press or release:

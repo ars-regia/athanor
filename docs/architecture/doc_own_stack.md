@@ -1470,6 +1470,12 @@ compositor and that the own compositor did not yet offer:
       a window's or a popup's, that of the window it belongs to included, where that line is seen,
       so that no number of shadows darkens a white line; the arcs of a border's corners, and a
       focus outline, may darken under it.
+      *Amended on 2026-12-31 (proposed, to be approved by the maintainer with the pull request that
+      records it):* a shadow is not drawn while its bitmap finds no room in the memory the
+      compositor keeps for them, nor over more of these lines than one shadow may stay off, nor, when
+      an output shows more of them than the compositor looks through there, over the rectangle that
+      encloses the others; the limits stand in `forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/README.md`, and the borders are
+      drawn all the same.
     - **Together.** The outline stands outside the border, so a confined window with the focus
       shows the accent around the three lines and the agent's window shows the accent alone. The
       difference is one of shape, whatever the accent, and the two marks together are 3 px wider

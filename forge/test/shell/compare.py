@@ -68,8 +68,12 @@ def sidebar_masked(golden_dir):
 
 
 def window_box(image):
-    """(width, height, x, y) of what is not the backdrop: the window with its frame."""
-    result = subprocess.run(["magick", str(image), "-format", "%@", "info:"],
+    """(width, height, x, y) of what is not the backdrop: the window with its frame, and not its shadow. The rig's
+    compositor stays in the light mode in every scene. Past the focus outline its shadow moves a channel of the
+    backdrop, #27292A, by 2 levels of 255 (measured in 144 captures of Settings, light and dark), and with no outline
+    by 4 next to the window (computed from the tokens); the trim leaves out both. A dark mode's shadow would move it
+    by up to 26, and widen the box."""
+    result = subprocess.run(["magick", str(image), "-fuzz", "2%", "-format", "%@", "info:"],
                             capture_output=True, text=True, check=True)
     match = re.fullmatch(r"([0-9]+)x([0-9]+)\+([0-9]+)\+([0-9]+)", result.stdout.strip())
     if not match:

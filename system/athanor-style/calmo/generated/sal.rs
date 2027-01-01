@@ -218,6 +218,55 @@ pub mod material {
     pub const HIGHLIGHT: f32 = 0.1;
 }
 
+/// `[shadow]` in tokens.toml: the shadow levels (doc_visual_language.md VL9, VL10), each
+/// the near layer, which is drawn over the other, and the far one.
+pub mod shadow {
+    use super::Palette;
+
+    /// One layer of a shadow, in logical pixels.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Layer {
+        /// How far down it lies from what casts it.
+        pub offset: f32,
+        /// The blur radius, as CSS `box-shadow` defines it.
+        pub blur: f32,
+        /// Its colour, straight-alpha sRGB.
+        pub colour: [u8; 4],
+    }
+
+    /// `shadow.panel`.
+    pub const fn panel(palette: &Palette) -> [Layer; 2] {
+        [
+            Layer {
+                offset: 1.0,
+                blur: 2.0,
+                colour: palette.shadow_near,
+            },
+            Layer {
+                offset: 6.0,
+                blur: 18.0,
+                colour: palette.shadow_panel,
+            },
+        ]
+    }
+
+    /// `shadow.float`.
+    pub const fn float(palette: &Palette) -> [Layer; 2] {
+        [
+            Layer {
+                offset: 2.0,
+                blur: 6.0,
+                colour: palette.shadow_near,
+            },
+            Layer {
+                offset: 24.0,
+                blur: 60.0,
+                colour: palette.shadow_float,
+            },
+        ]
+    }
+}
+
 /// The light variant, with the factory accent.
 pub const LIGHT: Palette = Palette {
     acc: [145, 65, 172, 255],

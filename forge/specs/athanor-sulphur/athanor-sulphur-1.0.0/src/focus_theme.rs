@@ -1,4 +1,5 @@
-//! The focus outline's width and colour, and the windows' corners and divider (decision 31, #918),
+//! The focus outline's width and colour, the windows' corners and divider (decision 31, #918), and
+//! the mode, whose colours a shadow takes (`shadow.rs`),
 //! from the user's `appearance.toml` of the preference store (decision 38; `doc_visual_language.md`
 //! VL4), which `athanor_sulphur_client::theme` writes from the appearance of VL4. The outline's
 //! on or off is `windows.toml`'s `active_hint` (`window_settings.rs`). Nothing here writes. A key
@@ -61,6 +62,7 @@ pub struct FocusTheme {
     pub(crate) hint: bool,
     outline: Outline,
     edge: Edge,
+    dark: bool,
     /// The last `window_hint` read, which a refused one leaves in place.
     window_hint: Option<[f32; 4]>,
 }
@@ -77,6 +79,7 @@ impl Default for FocusTheme {
                 radius: FACTORY_RADIUS,
                 divider: FACTORY_DIVIDER,
             },
+            dark: false,
             window_hint: None,
         }
     }
@@ -172,6 +175,11 @@ impl FocusTheme {
         self.edge
     }
 
+    /// Whether the mode is the dark one.
+    pub fn dark(&self) -> bool {
+        self.dark
+    }
+
     /// Reads `path`. An absent file gives the factory values; a file that cannot be read, or is
     /// refused whole, changes nothing, logged.
     pub fn load(&mut self, path: &Path) {
@@ -198,9 +206,7 @@ impl FocusTheme {
     fn load_text(&mut self, text: &str) -> Result<(), String> {
         let mut table = table(text)?;
         let factory = Self::default();
-        // `is_dark` is only parsed, so that a value of another type is logged: nothing reads the
-        // mode, the other values being those of that mode already.
-        key(&mut table, "is_dark", parse_bool, true, true);
+        self.dark = key(&mut table, "is_dark", parse_bool, factory.dark, self.dark);
         let accent = key(
             &mut table,
             "accent",

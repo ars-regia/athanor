@@ -94,6 +94,20 @@ class CssTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             generate.dock_rs(broken)
 
+    def test_a_shadow_level_reaches_the_stylesheet_and_the_toolkit(self):
+        near, far = self.tokens["shadow"]["float"]
+        text = generate.css(self.tokens, "light")
+        self.assertIn("box-shadow: 0 2px 6px @ath_shadow_near, 0 24px 60px @ath_shadow_float;", text)
+        self.assertEqual(text.count("box-shadow: 0 1px 2px @ath_shadow_near, 0 6px 18px @ath_shadow_panel;"), 4)
+        level = [near, {**far, "blur": 77}]
+        changed = {**self.tokens, "shadow": {**self.tokens["shadow"], "float": level}}
+        self.assertIn("0 24px 77px @ath_shadow_float;", generate.css(changed, "light"))
+        self.assertIn("blur: 77.0,", generate.sal_rs(changed))
+        self.assertNotIn("blur: 77.0,", generate.sal_rs(self.tokens))
+        for broken in ([near], [near, {**far, "blur": -1}]):
+            with self.assertRaises(ValueError):
+                generate.css({**self.tokens, "shadow": {"float": broken}}, "light")
+
     def test_translucent_colours_keep_their_alpha(self):
         self.assertRegex(generate.css(self.tokens, "light"), r"@define-color ath_d1 rgba\(\d+, \d+, \d+, 0\.5\);")
 
