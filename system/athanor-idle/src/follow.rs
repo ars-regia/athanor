@@ -47,7 +47,8 @@ impl Field {
         }
     }
 
-    fn max(self) -> u32 {
+    /// The largest time of the key's range, in seconds (SD3).
+    pub fn max(self) -> u32 {
         match self {
             Field::BlankAfter => BLANK_MAX,
             Field::SuspendAfterBattery | Field::SuspendAfterAc => SUSPEND_MAX,
@@ -135,7 +136,7 @@ pub fn migrate(store: &Store) -> Vec<(Field, u32)> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Last {
     Valid(Valid),
-    /// Absent at start: the page never wrote it, so its first valid value is a change.
+    /// Absent at start, or changed before the read made then: its first valid value is a change.
     AbsentAtStart,
     /// Invalid at start: its first valid value only becomes the last one, uncopied.
     InvalidAtStart,
@@ -165,6 +166,17 @@ impl Follow {
                 skipped => Some(skipped),
             }),
         }
+    }
+
+    /// The keys changed since the store is watched, before the read made at start: the next
+    /// valid value of each is a change.
+    pub fn touched(mut self, fields: &[Field]) -> Self {
+        for (field, last) in Field::ALL.iter().zip(&mut self.last) {
+            if fields.contains(field) {
+                *last = Last::AbsentAtStart;
+            }
+        }
+        self
     }
 
     /// Records what a read found for `field`; true when it is a skip the journal has not been
@@ -310,6 +322,15 @@ mod tests {
         assert_eq!(follow.changed(&blank(Key::Unparsable)), []);
         assert_eq!(follow.changed(&blank(Key::Never)), [(Field::BlankAfter, 0)]);
         assert_eq!(follow.changed(&blank(Key::Never)), []);
+    }
+
+    /// The page may write between the start of the watch and the end of the first read.
+    #[test]
+    fn a_key_changed_before_the_first_read_is_copied() {
+        let page = store(Key::Millis(60_000), Key::Never, Key::Absent);
+        let mut follow = Follow::start(&page).touched(&[Field::BlankAfter]);
+        assert_eq!(follow.changed(&page), [(Field::BlankAfter, 60)]);
+        assert_eq!(follow.changed(&page), []);
     }
 
     const SCHEMA: &str = include_str!(

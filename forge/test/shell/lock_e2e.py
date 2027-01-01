@@ -188,7 +188,7 @@ CGROUP = Path("/sys/fs/cgroup/athanor-lock.service")
 UNIT = Path("/repo/forge/specs/athanor-lock/athanor-lock-1.0.0/data/athanor-lock.service")
 # A key of the session's schemas the lock never reads.
 UNREAD = ("org.gnome.desktop.interface", "cursor-size")
-# The two keys of each variant, as Settings writes them (athanor-style's variant_keys).
+# The two keys of each variant, as Settings writes them (athanor-lock's aids).
 SCHEME = ("org.gnome.desktop.interface", "color-scheme")
 CONTRAST = ("org.gnome.desktop.a11y.interface", "high-contrast")
 VARIANT_KEYS = {

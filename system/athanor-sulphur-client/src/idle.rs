@@ -7,7 +7,7 @@
 //! an unreadable or unparsable one may hide a choice and must change nothing.
 
 use crate::cosmic_config;
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -47,45 +47,45 @@ pub fn user_dir() -> Option<PathBuf> {
     ))
 }
 
-/// The user's keys; every key is `Absent` when there is no home to read them from.
-pub fn read_user() -> Idle {
-    match user_dir() {
-        Some(dir) => read_in(&dir),
-        None => Idle {
-            screen_off_time: Key::Absent,
-            suspend_on_battery_time: Key::Absent,
-            suspend_on_ac_time: Key::Absent,
-        },
-    }
-}
+/// [`user_dir`], beneath `$XDG_CONFIG_HOME`.
+pub const CONFIG_DIR: &str = "cosmic/com.system76.CosmicIdle/v1";
 
 /// The keys in `dir`, a `com.system76.CosmicIdle/v1` directory.
 pub fn read_in(dir: &Path) -> Idle {
+    read_with(|name| open(&dir.join(name)))
+}
+
+/// The keys, each in the file `open` returns for its name, opened as [`open`] does.
+pub fn read_with(open: impl Fn(&str) -> io::Result<File>) -> Idle {
     Idle {
-        screen_off_time: read_key(&dir.join("screen_off_time")),
-        suspend_on_battery_time: read_key(&dir.join("suspend_on_battery_time")),
-        suspend_on_ac_time: read_key(&dir.join("suspend_on_ac_time")),
+        screen_off_time: read_key(open("screen_off_time")),
+        suspend_on_battery_time: read_key(open("suspend_on_battery_time")),
+        suspend_on_ac_time: read_key(open("suspend_on_ac_time")),
     }
 }
 
-/// One key, opened `O_NOFOLLOW | O_NONBLOCK`; it must be a regular file, so a FIFO or a link
-/// another process put there cannot block the daemon.
-fn read_key(path: &Path) -> Key {
-    let text = OpenOptions::new()
+/// The file `path`, opened `O_NOFOLLOW | O_NONBLOCK`, so a FIFO or a link another process put
+/// there cannot block the daemon.
+fn open(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOCTTY)
         .open(path)
-        .and_then(|file| {
-            if !file.metadata()?.is_file() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "not a regular file",
-                ));
-            }
-            let mut text = String::new();
-            file.take(MAX_BYTES + 1).read_to_string(&mut text)?;
-            Ok(text)
-        });
+}
+
+/// One key, which must be a regular file.
+fn read_key(file: io::Result<File>) -> Key {
+    let text = file.and_then(|file| {
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "not a regular file",
+            ));
+        }
+        let mut text = String::new();
+        file.take(MAX_BYTES + 1).read_to_string(&mut text)?;
+        Ok(text)
+    });
     match text {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Key::Absent,
         Err(_) => Key::Unreadable,
@@ -151,6 +151,12 @@ mod tests {
     }
 
     #[test]
+    fn the_two_names_of_the_directory_agree() {
+        let dir = user_dir().expect("HOME or XDG_CONFIG_HOME is set");
+        assert!(dir.ends_with(CONFIG_DIR), "{dir:?}");
+    }
+
+    #[test]
     fn tells_absent_unreadable_and_unparsable_apart() {
         let dir = scratch("keys");
         fs::write(dir.join("screen_off_time"), "None\n").expect("write");
@@ -168,10 +174,11 @@ mod tests {
         std::os::unix::fs::symlink(dir.join("suspend_on_battery_time"), dir.join("link"))
             .expect("link");
         fs::rename(dir.join("link"), dir.join("screen_off_time")).expect("rename");
-        assert_eq!(read_key(&dir.join("suspend_on_ac_time")), Key::Unreadable);
-        assert_eq!(read_key(&dir.join("screen_off_time")), Key::Unreadable);
+        let key = |name: &str| read_key(open(&dir.join(name)));
+        assert_eq!(key("suspend_on_ac_time"), Key::Unreadable);
+        assert_eq!(key("screen_off_time"), Key::Unreadable);
         fs::write(dir.join("big"), " ".repeat(5000) + "None").expect("write");
-        assert_eq!(read_key(&dir.join("big")), Key::Unreadable);
+        assert_eq!(key("big"), Key::Unreadable);
         // No directory at all: every key is absent.
         let gone = dir.join("missing");
         assert_eq!(read_in(&gone).screen_off_time, Key::Absent);

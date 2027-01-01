@@ -119,7 +119,6 @@ fn ready_is_sent_once_after_the_session_and_the_inhibitor_and_never_without_the_
             SOCKET.into(),
             Face::new(Variant::Light, None),
             Aids::none(),
-            Box::new(|last| last),
         );
         let mut shell = Offering(offered);
 

@@ -85,9 +85,10 @@ pub struct Session {
 }
 
 impl Session {
-    /// Points `HOME` and every `XDG_*` directory of this process into a new directory, compiles
-    /// the system's schemas into its data directory, and only then starts the bus and makes it
-    /// the session's. Call it once per test binary, before anything reads the store.
+    /// Points `HOME` and every `XDG_*` directory of this process into a new directory, makes it
+    /// the root of the system's files too, with the system's schemas compiled there and no profile
+    /// and no database of the machine's, and only then starts the bus and makes it the session's.
+    /// Call it once per test binary, before anything reads the store.
     pub fn start(name: &str) -> Session {
         let home = scratch(name);
         let dirs = [
@@ -97,7 +98,7 @@ impl Session {
             ("XDG_CACHE_HOME", home.join("cache")),
             ("XDG_STATE_HOME", home.join("state")),
             ("XDG_RUNTIME_DIR", home.join("run")),
-            ("XDG_DATA_DIRS", home.join("share")),
+            ("XDG_DATA_DIRS", home.join("usr/share")),
             ("XDG_CONFIG_DIRS", home.join("etc")),
         ];
         for (name, dir) in &dirs {
@@ -112,7 +113,8 @@ impl Session {
         for name in ["GSETTINGS_SCHEMA_DIR", "GSETTINGS_BACKEND", "DCONF_PROFILE"] {
             std::env::remove_var(name);
         }
-        compile_schemas(&home.join("share/glib-2.0/schemas"), &system_schemas());
+        compile_schemas(&home.join("usr/share/glib-2.0/schemas"), &system_schemas());
+        athanor_style::dconf::set_system_root(home.clone()).expect("one session");
         let config = home.join("bus.conf");
         std::fs::write(
             &config,

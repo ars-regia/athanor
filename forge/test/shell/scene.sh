@@ -33,10 +33,10 @@ if [ -n "${RIG_DATA_OVERLAY:-}" ]; then
     export XDG_DATA_DIRS=$RIG_DATA_OVERLAY:/usr/local/share:/usr/share
 fi
 # The appearance store as the image compiles it: GNOME's schemas with Athanor's schema and
-# vendor defaults in one directory, so the overrides apply. A seed's sibling file
-# <seed>.gsettings holds lines of `schema key value`, set before any client starts, as the
-# user's choice would be.
-schemas=$scratch/schemas
+# vendor defaults in one directory, so the overrides apply; it is one of the system's, read
+# before the container's own. A seed's sibling file <seed>.gsettings holds lines of
+# `schema key value`, set before any client starts, as the user's choice would be.
+schemas=/usr/local/share/glib-2.0/schemas
 mkdir -p "$schemas"
 cp /usr/share/glib-2.0/schemas/*.xml /repo/forge/specs/athanor-system-config/SOURCES/usr/share/glib-2.0/schemas/* "$schemas"/
 glib-compile-schemas --strict "$schemas"

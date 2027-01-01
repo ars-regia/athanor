@@ -27,11 +27,9 @@ WatchdogSec=30s
 Slice=session.slice
 
 # inhibitors.json survives a restart (SN7), so the directory outlives the stop and leaves with
-# $XDG_RUNTIME_DIR. "dconf" because GSettings maps dconf's shared-memory flag beneath
-# %t/dconf read-write to learn that a key changed, as xdg-desktop-portal-athanor.service
-# explains; Landlock grants the same path (SD17). Both private, as the grants require
-# (athanor_unit::dirs::private_dir).
-RuntimeDirectory=athanor-idle dconf
+# $XDG_RUNTIME_DIR. Private, as its Landlock grant requires (SD17,
+# athanor_unit::dirs::private_dir).
+RuntimeDirectory=athanor-idle
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
 

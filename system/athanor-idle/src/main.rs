@@ -1,12 +1,13 @@
 //! `athanor-idle`, the idle daemon (doc_session_daemons.md, SD3, SD4, SD5).
 //!
-//! The main thread runs the GLib main loop, on which GSettings reports changes of
-//! `org.athanor.desktop.idle` and of `enable-animations`, and on which the store of
+//! The main thread runs the GLib main loop, on which dconf's databases are watched for
+//! `org.athanor.desktop.idle` and `enable-animations`, and on which the store of
 //! cosmic-settings' Power page is watched and followed (SD3). The Wayland connection, the
 //! sequence and the buses run on a Tokio thread of their own, which the GLib thread tells of
-//! every change.
+//! every change. That thread starts first, with the default times (`settings`).
 
-use std::cell::RefCell;
+mod settings;
+
 use std::error::Error as StdError;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -19,29 +20,18 @@ use athanor_idle::i18n::{self, tr};
 use athanor_idle::orders::{Heard, Orders};
 use athanor_idle::wayland::{Display, Notice, Which};
 use athanor_idle::{
-    bus, choose, follow, screensaver, Action, Config, Event, Hold, Origin, Sequence, Timeouts,
-    Timer,
+    bus, choose, screensaver, Action, Event, Hold, Origin, Sequence, Timeouts, Timer,
 };
-use athanor_sulphur_client::idle as power_page;
+use athanor_style::home::Home;
 use athanor_unit::{journal, notify, sandbox};
 use futures_util::StreamExt;
-use gio::prelude::*;
+use settings::Prefs;
 use tokio::io::Interest;
 use tokio::sync::mpsc::{self, UnboundedSender};
 use tokio::sync::watch;
 
 /// The run after which the manager is told the daemon is healthy (doc_session.md, SN6).
 const HEALTHY_RUN: std::time::Duration = std::time::Duration::from_secs(60);
-
-const SCHEMA: &str = "org.athanor.desktop.idle";
-const INTERFACE: &str = "org.gnome.desktop.interface";
-
-/// What the GLib thread reads and the sequence needs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Prefs {
-    config: Config,
-    reduced_motion: bool,
-}
 
 fn main() -> ExitCode {
     athanor_unit::panic::install();
@@ -53,12 +43,12 @@ fn main() -> ExitCode {
         tracing::error!("no absolute XDG_RUNTIME_DIR");
         return ExitCode::FAILURE;
     };
+    // Before the confinement, which grants no read of the mounts in /proc.
+    let home = Home::open();
     // Before any GIO object and any thread: GLib's worker threads, zbus and Tokio are confined
     // from their first instruction (SD17).
     let confined = sandbox::ensure_single_threaded().and_then(|()| {
-        let (dir, grants) = confine::daemon(&runtime, power_page::user_dir().as_deref(), |name| {
-            std::env::var_os(name)
-        })?;
+        let (dir, grants) = confine::daemon(&runtime, &home)?;
         grants.apply()?;
         Ok(dir)
     });
@@ -70,9 +60,9 @@ fn main() -> ExitCode {
         }
     };
     i18n::init();
-    let Some((_watched, received)) = watch_settings() else {
-        return ExitCode::FAILURE;
-    };
+    // It holds the latest value only: every message is the whole current preferences, never a
+    // delta, so a newer one makes an older one redundant, and a burst of changes costs no memory.
+    let (prefs, received) = watch::channel(Prefs::default());
     std::thread::spawn(move || {
         if let Err(error) = serve(dir, received) {
             tracing::error!(%error, "athanor-idle stopped");
@@ -83,139 +73,9 @@ fn main() -> ExitCode {
     if let Err(error) = notify::spawn_restart_reset(HEALTHY_RUN) {
         tracing::warn!(%error, "cannot arm RESTART_RESET=1");
     }
+    settings::watch(prefs, home);
     glib::MainLoop::new(None, false).run();
     ExitCode::SUCCESS
-}
-
-/// The schema `id`, or `None` when it is not installed (`Settings::new` would abort).
-fn settings(id: &str) -> Option<gio::Settings> {
-    let schema = gio::SettingsSchemaSource::default()?.lookup(id, true)?;
-    Some(gio::Settings::new_full(
-        &schema,
-        None::<&gio::SettingsBackend>,
-        None,
-    ))
-}
-
-fn read(idle: &gio::Settings, interface: Option<&gio::Settings>) -> Prefs {
-    Prefs {
-        config: Config {
-            blank_after: idle.uint("blank-after"),
-            suspend_after_battery: idle.uint("suspend-after-battery"),
-            suspend_after_ac: idle.uint("suspend-after-ac"),
-        },
-        reduced_motion: interface.is_some_and(|s| !s.boolean("enable-animations")),
-    }
-}
-
-/// Writes each value; true when every write succeeded.
-fn write(idle: &gio::Settings, writes: Vec<(follow::Field, u32)>) -> bool {
-    let mut all = true;
-    for (field, value) in writes {
-        match idle.set_uint(field.key(), value) {
-            Ok(()) => tracing::info!(
-                "{} is {value}, from the Power page's {}",
-                field.key(),
-                field.store_key()
-            ),
-            Err(error) => {
-                tracing::warn!(%error, "cannot write {}", field.key());
-                all = false;
-            }
-        }
-    }
-    all
-}
-
-/// What the GLib thread keeps alive while the loop runs.
-struct Watched {
-    _idle: gio::Settings,
-    _interface: Option<gio::Settings>,
-    _monitor: Option<gio::FileMonitor>,
-}
-
-/// Runs SD16's migration once, follows the Power page, and sends the preferences at once and
-/// at every change. `None` when the schema is not installed.
-///
-/// Every message is the whole current preferences, never a delta, so a newer one makes an older
-/// one redundant: the channel keeps only the latest value and a burst of GSettings changes
-/// (the GLib thread is not ours to slow down) costs no memory and loses nothing the daemon needs.
-fn watch_settings() -> Option<(Watched, watch::Receiver<Prefs>)> {
-    let Some(idle) = settings(SCHEMA) else {
-        tracing::error!("the schema {SCHEMA} is not installed");
-        return None;
-    };
-    let interface = settings(INTERFACE).filter(|s| {
-        s.settings_schema()
-            .is_some_and(|schema| schema.has_key("enable-animations"))
-    });
-    if interface.is_none() {
-        tracing::warn!("{INTERFACE} enable-animations is not installed; the blank fades");
-    }
-
-    // A failed write leaves `migrated` false, so the next start copies again.
-    if !idle.boolean("migrated") && write(&idle, follow::migrate(&power_page::read_user())) {
-        if let Err(error) = idle.set_boolean("migrated", true) {
-            tracing::warn!(%error, "cannot set migrated");
-        }
-    }
-
-    let monitor = match power_page::user_dir() {
-        None => {
-            tracing::warn!("no home directory; the Power page is not followed");
-            None
-        }
-        Some(dir) => match gio::File::for_path(&dir)
-            .monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
-        {
-            Err(error) => {
-                tracing::warn!(%error, "cannot watch the Power page's store; it is not followed");
-                None
-            }
-            Ok(monitor) => {
-                let follow = RefCell::new(follow::Follow::start(&power_page::read_in(&dir)));
-                let idle = idle.clone();
-                monitor.connect_changed(move |_, _, _, _| {
-                    let writes = follow.borrow_mut().changed(&power_page::read_in(&dir));
-                    // A failed write is in the journal; the page's next change writes again.
-                    write(&idle, writes);
-                });
-                Some(monitor)
-            }
-        },
-    };
-
-    let (send, received) = {
-        let (idle, interface) = (idle.clone(), interface.clone());
-        prefs_channel(move || read(&idle, interface.as_ref()))
-    };
-    let on_idle = send.clone();
-    idle.connect_changed(None, move |_, _| on_idle());
-    if let Some(interface) = &interface {
-        interface.connect_changed(Some("enable-animations"), move |_, _| send());
-    }
-    Some((
-        Watched {
-            _idle: idle,
-            _interface: interface,
-            _monitor: monitor,
-        },
-        received,
-    ))
-}
-
-/// The channel from the GLib thread to the daemon, and the call that publishes `read()`'s value
-/// on it. It holds the latest value only; see `watch_settings`.
-fn prefs_channel(read: impl Fn() -> Prefs + Clone) -> (impl Fn() + Clone, watch::Receiver<Prefs>) {
-    let (changes, received) = watch::channel(read());
-    // `send_replace` stores the value even when the daemon thread has stopped; the process is
-    // then exiting.
-    (
-        move || {
-            changes.send_replace(read());
-        },
-        received,
-    )
 }
 
 fn serve(dir: PathBuf, received: watch::Receiver<Prefs>) -> Result<(), Box<dyn StdError>> {
@@ -536,34 +396,5 @@ mod tests {
             matches!(answered, Ok(Ok(()))),
             "no answer after the loop ran"
         );
-    }
-
-    fn prefs(blank_after: u32) -> Prefs {
-        Prefs {
-            config: Config {
-                blank_after,
-                suspend_after_battery: 0,
-                suspend_after_ac: 0,
-            },
-            reduced_motion: false,
-        }
-    }
-
-    /// A burst of changes faster than the daemon drains ends on the latest preferences. The
-    /// channel is the production one: its type holds a single value.
-    #[test]
-    fn a_flood_of_changes_ends_on_the_latest() {
-        let counter = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
-        let (send, mut received) = {
-            let counter = counter.clone();
-            prefs_channel(move || prefs(counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst)))
-        };
-        assert_eq!(*received.borrow_and_update(), prefs(0));
-        for _ in 0..100_000 {
-            send();
-        }
-        assert!(received.has_changed().is_ok_and(|changed| changed));
-        assert_eq!(*received.borrow_and_update(), prefs(100_000));
-        assert!(!received.has_changed().is_ok_and(|changed| changed));
     }
 }

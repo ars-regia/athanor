@@ -21,7 +21,7 @@ athanor-style = { path = "../../../../system/athanor-style", default-features = 
 athanor-trust-state = { path = "../../../../system/athanor-trust-state" }
 athanor-unit = { path = "../../../../system/athanor-unit", features = ["logind", "watchdog"] }
 calloop = { workspace = true }
-# The keys of AX2 that the accessibility menu reads and writes (LP6, AX13).
+# The bus connections GIO shares, kept from ending the lock (LP10).
 gio = { workspace = true }
 # The time and the date in the thread's time locale, as the greeter and the bar format them (LP6).
 glib = { workspace = true }
@@ -36,8 +36,9 @@ wayland-scanner = { workspace = true }
 zbus = { workspace = true }
 
 [dev-dependencies]
-# The tests' relay to the bus, which hands the inhibitor's descriptor on.
-nix = { workspace = true, features = ["socket", "uio"] }
+# The tests' relay to the bus, which hands the inhibitor's descriptor on; the watch that sees a
+# settings file opened.
+nix = { workspace = true, features = ["inotify", "socket", "uio"] }
 serde_json = { workspace = true }
 # The waits between two attempts to reach logind, on a paused clock.
 tokio = { workspace = true, features = ["full", "test-util"] }

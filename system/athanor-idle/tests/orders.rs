@@ -3,10 +3,10 @@
 //! starts late, is repeated until the session's `LockedHint` is true, and a person reads about
 //! one that does not arrive in the language of the system (SD4).
 //!
-//! The daemon takes the system bus, the catalogues and `/etc/locale.conf` at fixed paths, so
-//! each test runs itself again in a user and a mount namespace of its own and mounts its own
-//! over them: the host's are neither read nor written. It needs `sway`, as the shell rig's build
-//! image has it.
+//! The daemon takes the system bus, the system's settings, the catalogues and `/etc/locale.conf`
+//! at fixed paths, so each test runs itself again in a user and a mount namespace of its own and
+//! mounts its own over them: the host's are neither read nor written. It needs `sway`, as the
+//! shell rig's build image has it.
 
 mod common;
 
@@ -25,6 +25,9 @@ const ALONE: &str = "ATHANOR_IDLE_ORDERS_ALONE";
 const SYSTEM_BUS_DIR: &str = "/run/dbus";
 const CATALOGUES: &str = "/usr/share/locale";
 const LOCALE_CONF: &str = "/etc/locale.conf";
+const SCHEMAS: &str = "/usr/share/glib-2.0/schemas";
+/// Where else the daemon looks for the system's settings.
+const OTHER_SETTINGS: [&str; 3] = ["/etc/dconf", "/run/dconf", "/usr/local/share/glib-2.0"];
 const PO: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../forge/specs/athanor-idle/athanor-idle-1.0.0/po/it.po"
@@ -184,15 +187,25 @@ fn system() -> zbus::connection::Builder<'static> {
 }
 
 impl World {
-    /// Starts everything, the daemon last, with `blank-after` at `blank_after` seconds and an
-    /// environment without a locale, so the daemon takes the system's.
+    /// The world with `blank-after` at `blank_after` seconds.
     async fn start(blank_after: u32) -> World {
+        World::with(|session| blank(session, blank_after)).await
+    }
+
+    /// Starts everything, the daemon last, once `prepare` has made its settings, and with an
+    /// environment without a locale, so the daemon takes the system's.
+    async fn with(prepare: impl FnOnce(&Session)) -> World {
         let session = Session::start("orders");
         let base = session.base.clone();
         let state = Arc::new(State::default());
 
         fs::create_dir_all(SYSTEM_BUS_DIR).expect("the mount point of the system bus");
         mount(&["-t", "tmpfs", "tmpfs"], SYSTEM_BUS_DIR);
+        // The system's settings are the test's schemas alone.
+        let schemas = base.join("schemas");
+        mount(&["--bind", schemas.to_str().expect("UTF-8")], SCHEMAS);
+        let of_the_machine = OTHER_SETTINGS.iter().filter(|dir| Path::new(dir).is_dir());
+        of_the_machine.for_each(|dir| mount(&["-t", "tmpfs", "tmpfs"], dir));
         let config = base.join("system.conf");
         fs::write(
             &config,
@@ -252,7 +265,7 @@ impl World {
         })
         .await;
 
-        blank(&session, blank_after);
+        prepare(&session);
         let daemon = Running(
             session
                 .command(env!("CARGO_BIN_EXE_athanor-idle"))
@@ -416,6 +429,39 @@ fn the_order_reaches_a_lock_that_starts_late() {
         world.asked(2, 5).await;
         world.quiet(6, "the session is locked").await;
         assert_eq!(world.notices(), Vec::<String>::new());
+    });
+}
+
+/// The daemon orders the lock at the schema's time when the user's settings are not read (SD4); a
+/// settings file made later is followed.
+#[test]
+fn the_default_times_hold_when_the_settings_cannot_be_read() {
+    if !alone("the_default_times_hold_when_the_settings_cannot_be_read") {
+        return;
+    }
+    run(async {
+        let world = World::with(|session| {
+            // The schema's own time, one second here.
+            let schemas = session.base.join("schemas");
+            let schema = schemas.join("org.athanor.desktop.idle.gschema.xml");
+            let text = fs::read_to_string(&schema).expect("the schema");
+            let short = text.replace("<default>300</default>", "<default>1</default>");
+            assert_ne!(text, short, "blank-after's default");
+            fs::write(&schema, short).expect("the schema");
+            let compiled = Command::new("glib-compile-schemas").arg(&schemas).status();
+            assert!(compiled.expect("glib-compile-schemas on PATH").success());
+            let user = session.base.join("home/.config/dconf/user");
+            fs::create_dir_all(user).expect("a directory in its place");
+        })
+        .await;
+        world.asked(1, 12).await;
+        world.hint(true).await;
+        world.hint(false).await;
+        // A database that can be read, with another time: the seat is idle for that time too.
+        let user = world.session.base.join("home/.config/dconf/user");
+        fs::remove_dir(user).expect("the directory removed");
+        blank(&world.session, 2);
+        world.asked(2, 12).await;
     });
 }
 

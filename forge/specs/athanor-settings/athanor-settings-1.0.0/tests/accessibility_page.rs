@@ -94,7 +94,9 @@ fn private_session() -> Session {
     );
     let dir = std::env::temp_dir().join(format!("athanor-settings-a11y-{}", std::process::id()));
     let _stale = std::fs::remove_dir_all(&dir);
-    let schemas = dir.join("schemas");
+    // The system's files are the test's own, never the machine's.
+    athanor_style::dconf::set_system_root(dir.clone()).expect("one session");
+    let schemas = dir.join("usr/share/glib-2.0/schemas");
     std::fs::create_dir_all(&schemas).expect("mkdir");
     for name in GNOME {
         let source = Path::new("/usr/share/glib-2.0/schemas").join(name);

@@ -1231,11 +1231,11 @@ impl Shell {
         }
     }
 
-    /// Asks the compositor to lock the session (ext-session-lock-v1). Each output announced, and
-    /// each one announced while the lock holds, gets the surface [`Application::lock_surface`]
-    /// makes for it; the compositor answers with [`Application::locked`] or
-    /// [`Application::finished`]. Refused while a lock is asked for or held, and where the
-    /// compositor offers no `ext_session_lock_manager_v1`.
+    /// Asks the compositor to lock the session (ext-session-lock-v1), with the request sent
+    /// before it returns. Each output announced, and each one announced while the lock holds,
+    /// gets the surface [`Application::lock_surface`] makes for it; the compositor answers with
+    /// [`Application::locked`] or [`Application::finished`]. Refused while a lock is asked for or
+    /// held, and where the compositor offers no `ext_session_lock_manager_v1`.
     pub fn lock(&mut self) -> Result<(), Error> {
         if self.session_lock.is_some() {
             return Err("the session lock is already asked for or held".into());
@@ -1247,6 +1247,11 @@ impl Shell {
         self.session_lock = Some(lock);
         self.lock_asked.clear();
         self.lock_keys = None;
+        // Sent now, whatever the application does before the loop's next turn, which sends what a
+        // full socket left and ends the run on a connection that failed.
+        if let Err(error) = self.conn.flush() {
+            eprintln!("athanor-sal: the lock's request is not sent yet: {error}");
+        }
         Ok(())
     }
 
@@ -7454,6 +7459,49 @@ mod tests {
         thread
             .join()
             .map_err(|_| "the compositor's thread panicked")??;
+        Ok(())
+    }
+
+    /// The request of a lock has left when [`Shell::lock`] returns, with no turn of the loop:
+    /// whatever the application does next, such as reading its settings, comes after it.
+    #[test]
+    fn a_lock_is_asked_for_before_lock_returns() -> Result<(), Error> {
+        let offered = &[
+            ("wl_compositor", 4),
+            ("wl_shm", 1),
+            ("ext_session_lock_manager_v1", 1),
+        ];
+        let (client, server) = UnixStream::pair()?;
+        let thread = compositor(server, offered);
+        let sent = client.try_clone()?;
+        let conn = Connection::from_socket(client)?;
+        let (globals, queue) = registry_queue_init::<App>(&conn)?;
+        let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+        let (actions, _receiver) = channel::channel();
+        let mut app = new_app(
+            Box::new(Idle),
+            &conn,
+            &globals,
+            &queue.handle(),
+            event_loop.handle(),
+            false,
+            actions,
+        )?;
+        app.shell.lock()?;
+        // The compositor reads what was sent until here, and nothing after it.
+        sent.shutdown(std::net::Shutdown::Write)?;
+        let requests = thread
+            .join()
+            .map_err(|_| "the compositor's thread panicked")??;
+        let name = string("ext_session_lock_manager_v1");
+        let manager = requests
+            .iter()
+            .find(|(_, _, args)| args.get(4..4 + name.len()) == Some(&name[..]))
+            .and_then(|(_, _, args)| word(args, args.len().checked_sub(4)?));
+        let asked = requests
+            .iter()
+            .any(|(object, opcode, _)| Some(*object) == manager && *opcode == 1);
+        assert!(asked, "no lock among {requests:?}");
         Ok(())
     }
 
