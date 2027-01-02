@@ -44,7 +44,8 @@ ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
 RestrictRealtime=yes
-RestrictSUIDSGID=yes
+# No RestrictSUIDSGID=: with it systemd answers openat2 with ENOSYS, and the daemon opens the user's
+# settings with openat2 alone (SD17, `verify.py openat2`).
 LockPersonality=yes
 # Wayland, both D-Buses and journald, all over Unix sockets.
 RestrictAddressFamilies=AF_UNIX

@@ -64,7 +64,8 @@ SystemCallFilter=@system-service
 # the lock makes none: refused with EPERM, so a stray call fails instead of killing the guard.
 SystemCallFilter=~@chown:EPERM chmod:EPERM fchmod:EPERM fchmodat:EPERM fchmodat2:EPERM utime:EPERM utimes:EPERM utimensat:EPERM futimesat:EPERM setxattr:EPERM lsetxattr:EPERM fsetxattr:EPERM setxattrat:EPERM removexattr:EPERM lremovexattr:EPERM fremovexattr:EPERM removexattrat:EPERM
 RestrictRealtime=yes
-RestrictSUIDSGID=yes
+# No RestrictSUIDSGID=: with it systemd answers openat2 with ENOSYS, and the lock opens the user's
+# settings with openat2 alone (LP15, `verify.py openat2`).
 LockPersonality=yes
 RestrictAddressFamilies=AF_UNIX
 
