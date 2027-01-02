@@ -6330,10 +6330,11 @@ FOREIGN_PROGRAMS = {
 READ_BY_CALL = {"system/athanor-unit/src/peer.rs"}
 
 
-def crate_programs(root):
-    """({binary: first file:line of an exe-reading call or None}) for every crate under system/
-    and forge/specs: its package name, its [[bin]] names and its src/bin/*.rs files. A read in
-    a crate of this repository that the binary's crate depends on, directly or not, counts."""
+def crate_programs(root, call=EXE_READING_ADMISSION, by_call=READ_BY_CALL):
+    """({binary: first file:line of a `call`, by default an exe-reading one, or None}) for every
+    crate under system/ and forge/specs: its package name, its [[bin]] names and its
+    src/bin/*.rs files. A call in a crate of this repository that the binary's crate depends
+    on, directly or not, counts, unless its file is in `by_call`."""
     crates = {}
     for base in ("system", "forge/specs"):
         for manifest in walk(root / base, "Cargo.toml"):
@@ -6350,13 +6351,13 @@ def crate_programs(root):
             reads = []
             for source in walk(manifest.parent / "src", ".rs"):
                 for number, line in enumerate(read(source).split("\n"), 1):
-                    if EXE_READING_ADMISSION.search(line.split("//")[0]):
+                    if call.search(line.split("//")[0]):
                         reads.append((source.relative_to(root).as_posix(), number))
             crates[name or rel(manifest)] = (bins, deps, reads)
 
     def reads_of(name, seen):
         bins, deps, reads = crates[name]
-        own = next((f"{path}:{number}" for path, number in reads if not seen or path not in READ_BY_CALL), None)
+        own = next((f"{path}:{number}" for path, number in reads if not seen or path not in by_call), None)
         if own:
             return own
         seen.add(name)
@@ -6413,6 +6414,38 @@ def check_peer_exe():
         r.fail(problem)
     for (unit, program), why in FOREIGN_PROGRAMS.items():
         r.note(f"foreign: {unit}: {program}: {why}")
+    return r
+
+
+# A file opened by openat2, in code or through a function of OPENAT2_BY_CALL's files. Under
+# RestrictSUIDSGID=yes systemd answers the call with ENOSYS, as its filter cannot read the mode in
+# the call's structure, and no test outside the unit sees it: #2303 shipped the idle daemon and
+# the lock blind to the user's settings.
+OPENAT2_CALL = re.compile(r"\bopenat2\s*\(|\bHome::(?:open|at)\b|(?<!fn )\bown_dir_beneath\b")
+OPENAT2_BY_CALL = {"system/athanor-style/src/home.rs", "system/athanor-unit/src/dirs.rs"}
+
+
+def openat2_problems(root, units):
+    """Each user unit that runs a program that calls openat2 and whose last RestrictSUIDSGID=,
+    its drop-ins included, is on."""
+    programs = crate_programs(root, OPENAT2_CALL, OPENAT2_BY_CALL)
+    dropins, problems = separated_unit_dropins(root, units, separated=tuple(units))
+    for unit, text in sorted(units.items()):
+        text = "\n".join([text, *(dropin for _, dropin in dropins.get(unit, []))])
+        runs = (m.group(2).rsplit("/", 1)[-1] for m in map(UNIT_EXEC.match, map(str.strip, text.split("\n"))) if m)
+        program = next((program for program in runs if programs.get(program)), None)
+        values = re.findall(r"^\s*RestrictSUIDSGID\s*=(.*)$", text, re.M)
+        if program and values and values[-1].strip().lower() not in NAMESPACING_OFF:
+            problems.append(f"{unit}: sets RestrictSUIDSGID= and runs {program}, which calls openat2 at {programs[program]}: systemd answers that call with ENOSYS. Drop the line, with the reason in the unit (doc_session_daemons.md SD17, doc_lock_and_prompts.md LP15)")
+    return problems
+
+
+@check("openat2", "No user unit with RestrictSUIDSGID= runs a program that calls openat2, which systemd then refuses")
+def check_openat2():
+    r = Result()
+    units, problems = shipped_user_units(ROOT)
+    for problem in problems + openat2_problems(ROOT, units):
+        r.fail(problem)
     return r
 
 
